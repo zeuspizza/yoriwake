@@ -15,9 +15,10 @@ internal object JvmArgFiles {
      * [arguments] with every argument file expanded, and every VM options file's options following
      * the argument that names it, a relative path resolved against [workingDir], the test JVM's. A
      * file that cannot be read becomes a property no other run can match, so the environment reads
-     * as changed: what it would have set is unknown.
+     * as changed: what it would have set is unknown. A file [leftOut] answers true for is not read: the
+     * argument that names it is all there is of it.
      */
-    fun expand(arguments: List<String>, workingDir: File?): List<String> {
+    fun expand(arguments: List<String>, workingDir: File?, leftOut: (File) -> Boolean = { false }): List<String> {
         val expanded = ArrayList<String>(arguments.size)
         var expanding = true
         for (argument in arguments) {
@@ -28,23 +29,27 @@ internal object JvmArgFiles {
                 }
                 // `@@x` is the literal argument `@x`.
                 argument.startsWith("@@") -> expanded += argument.substring(1)
+                leftOut(fileOf(argument.substring(1), workingDir)) -> expanded += argument
                 else -> expanded += read(argument.substring(1), workingDir, "@", ::tokens)
             }
         }
         // The launcher hands the JVM what the argument files hold, so they can name an options file.
         return expanded.flatMap { argument ->
-            if (!argument.startsWith(VM_OPTIONS_FILE)) listOf(argument)
+            if (!argument.startsWith(VM_OPTIONS_FILE) || leftOut(fileOf(argument.removePrefix(VM_OPTIONS_FILE), workingDir))) listOf(argument)
             else listOf(argument) + read(argument.removePrefix(VM_OPTIONS_FILE), workingDir, VM_OPTIONS_FILE, ::vmOptions)
         }
     }
 
     private fun read(path: String, workingDir: File?, unreadable: String, split: (String) -> List<String>): List<String> {
-        val file = File(path).let { if (it.isAbsolute || workingDir == null) it else File(workingDir, path) }
+        val file = fileOf(path, workingDir)
         // Every byte reaches the digest as it is, whatever the file's encoding.
         val text = runCatching { file.readBytes().toString(Charsets.ISO_8859_1) }.getOrNull()
             ?: return listOf("-D$unreadable$path=${UUID.randomUUID()}")
         return split(text)
     }
+
+    private fun fileOf(path: String, workingDir: File?) =
+        File(path).let { if (it.isAbsolute || workingDir == null) it else File(workingDir, path) }
 
     private const val VM_OPTIONS_FILE = "-XX:VMOptionsFile="
 

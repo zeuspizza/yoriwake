@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -143,6 +145,7 @@ class DoctorMojo : AbstractMojo() {
             val forcing = if (declined != null || runDecline != null || base == null || changed == null) null else runCatching {
                 Doctor.forcing(root, mapDir, changed, sourceDirs, base)
             }
+            val forked = if (declined == null) forkView(root, each, configuration, module) else null
             val found = Doctor.task(
                 Doctor.TaskFacts(
                     taskPath = each.name,
@@ -188,6 +191,8 @@ class DoctorMojo : AbstractMojo() {
                                 )
                             }.getOrNull(),
                         ),
+                        SettingsCatalog.jvmArgumentsStrict.closes!!.token to
+                            forked?.let { DoctorGaps.jvmOptionsOf(it.arguments, it.environment.keys) }.orEmpty(),
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
@@ -321,6 +326,16 @@ class DoctorMojo : AbstractMojo() {
         )
         else -> null
     }
+
+    /** The test JVM's arguments and environment as a run compares them, null when they cannot be read. */
+    private fun forkView(root: File, each: TestExecutions.Found, configuration: Xpp3Dom, module: SettingValues): EnvironmentFingerprint.View? = runCatching {
+        val fork = Recording.ForkEnvironment(session, root)
+        fork.of(
+            project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version), configuration,
+            Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()), Settings.Environment.of(module, session),
+            classpath = emptyList(),
+        ).first
+    }.getOrNull()
 
     /** Maven's own JVM forks the tests unless the POM or the command line names another, whose version nobody read here. */
     private fun testJava(configuration: Xpp3Dom): Int? {

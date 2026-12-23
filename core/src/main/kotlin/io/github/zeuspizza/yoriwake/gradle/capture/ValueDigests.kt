@@ -110,14 +110,24 @@ internal object ValueDigests {
     /** Beside the map until the decode: the names a recording left guessable, for its one line about them. */
     private const val GUESSABLE_PENDING_FILE = "guessable-names.pending"
 
-    /** Leaves [names] for the decode of this run, or nothing of an earlier run's when there are none. */
-    fun writeGuessable(mapDir: File, names: Collection<String>) {
-        val file = File(mapDir, GUESSABLE_PENDING_FILE)
-        if (names.isEmpty()) file.delete() else writeAtomically(file, names.joinToString("") { Tsv.escape(it) + "\n" })
+    /** As [GUESSABLE_PENDING_FILE], the names whose values it withheld though nobody listed them. */
+    private const val WITHHELD_PENDING_FILE = "withheld-names.pending"
+
+    /** Leaves the names [protection] noted for the decode of this run, or nothing of an earlier run's when there are none. */
+    fun writeNoted(mapDir: File, protection: Protection) {
+        for ((name, names) in listOf(GUESSABLE_PENDING_FILE to protection.guessable, WITHHELD_PENDING_FILE to protection.withheld)) {
+            val file = File(mapDir, name)
+            if (names.isEmpty()) file.delete() else writeAtomically(file, names.joinToString("") { Tsv.escape(it) + "\n" })
+        }
     }
 
-    /** The names [writeGuessable] left, read once and removed. */
-    fun takeGuessable(mapDir: File): List<String> = File(mapDir, GUESSABLE_PENDING_FILE).let { file ->
+    /** The guessable names [writeNoted] left, read once and removed. */
+    fun takeGuessable(mapDir: File): List<String> = take(mapDir, GUESSABLE_PENDING_FILE)
+
+    /** The withheld names [writeNoted] left, read once and removed. */
+    fun takeWithheld(mapDir: File): List<String> = take(mapDir, WITHHELD_PENDING_FILE)
+
+    private fun take(mapDir: File, name: String): List<String> = File(mapDir, name).let { file ->
         runCatching { file.takeIf(File::isFile)?.readLines()?.filter(String::isNotEmpty)?.map(Tsv::unescape) }.getOrNull().orEmpty()
             .also { runCatching { file.delete() } }
     }
@@ -163,8 +173,10 @@ internal object ValueDigests {
 
     /** Why [component] cannot be compared, for a [match] that is neither same nor different. */
     fun uncomparable(component: String, match: Match): String = when (match) {
-        Match.UNTOLD -> "$component was withheld with text that may not be its own, whose change could not be told; list the whole " +
-            "property or variable in secretNames, or set $KEY_VARIABLE"
+        Match.UNTOLD -> "$component was withheld with text that may not be its own, whose change could not be told; " +
+            // No one name covers all the arguments.
+            (if (SecretParts.ownerOf(component) == EnvironmentFingerprint.JVM_ARGUMENTS) "" else "list the whole property or variable in secretNames, or ") +
+            "set $KEY_VARIABLE"
         Match.OTHER_KEY -> "$component was recorded under $KEY_VARIABLE, which is another key here, so its value cannot be " +
             "compared until the map is recorded again"
         else -> "$component was recorded under $KEY_VARIABLE, which is not set here, so its value cannot be compared"
@@ -198,6 +210,9 @@ internal object ValueDigests {
         /** The names that look secret whose value was stored in a form a reader of the map can guess. */
         val guessable = sortedSetOf<String>()
 
+        /** The names nobody listed whose value was withheld, as no run compared it before; without a key alone. */
+        val withheld = sortedSetOf<String>()
+
         private fun listed(name: String) = isKeyVariable(name) || secretNames.any { Glob.matches(it.trim(), name) }
 
         /** `*` stays within one directory here: a glob written for variables names no source file. */
@@ -216,6 +231,12 @@ internal object ValueDigests {
                 if (file) listedFile(name) || hidden && looksSecretFile(name) else listed(name) || hidden && looksSecret(name)
             }
         }
+
+        /** [secretName] for a value about to be stored: notes in [withheld] one nobody listed. */
+        fun hide(names: Collection<String>, file: Boolean = false, comparedBefore: Boolean = true): String? =
+            secretName(names, file, comparedBefore)?.also { name ->
+                if (key == null && !comparedBefore && !(if (file) listedFile(name) else listed(name))) withheld += name
+            }
 
         /**
          * Notes in [guessable] that a value going by [names] was stored for anybody to compare, when one

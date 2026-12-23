@@ -210,6 +210,20 @@ class TestInputsViewTest {
     }
 
     @Test
+    fun `the options compared are the build's, without yoriwake's agent and JaCoCo's`(@TempDir root: File, @TempDir cache: File) {
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        project.pluginManager.apply("java")
+        val test = project.tasks.getByName("test") as TestTask
+        test.maxHeapSize = "300m"
+        test.jvmArgs(AgentJar.argument(AgentJar.locationUnder(cache)), "-javaagent:$cache/jacocoagent.jar=destfile=x.exec", "-javaagent:/opt/probe.jar")
+
+        val arguments = environmentView(test).arguments
+
+        assertEquals(listOf("-javaagent:/opt/probe.jar"), arguments.filter { it.startsWith("-javaagent") })
+        assertContains(arguments, "-Xmx300m")
+    }
+
+    @Test
     fun `neither view holds the key's variable, and the parts of each joined text are named`(@TempDir root: File) {
         val project = ProjectBuilder.builder().withProjectDir(root).build()
         project.pluginManager.apply("java")

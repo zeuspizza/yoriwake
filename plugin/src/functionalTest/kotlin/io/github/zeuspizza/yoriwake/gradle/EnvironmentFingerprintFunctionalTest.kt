@@ -34,6 +34,7 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
             providers.gradleProperty("agent").orNull?.let { systemProperty("agent", "${'$'}it (${'$'}{System.getProperty("os.version")})") }
             providers.gradleProperty("args").orNull?.let { jvmArgs("@" + it) }
             providers.gradleProperty("options").orNull?.let { jvmArgs("-XX:VMOptionsFile=" + it) }
+            providers.gradleProperty("heap").orNull?.let { maxHeapSize = it }
         }
         yoriwake {
             providers.gradleProperty("include").orNull?.let { environmentInclude.add(it) }
@@ -216,6 +217,41 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         assertEquals(both, ranTests(dir), output)
         assertEquals("environment-changed", decisionNotes(dir)["refusal-kind"], output)
         assertContains(refusalLine(output), "sys:from.options")
+    }
+
+    @Test
+    fun `under jvmArgumentsStrict another heap size runs everything, and the same options narrow`(@TempDir dir: File) {
+        val strict = "-Pyoriwake.jvmArgumentsStrict"
+        // Two CI runs: whatever names the run itself is no option of the test JVM.
+        recorded(dir, strict, "-Pheap=256m", environment = System.getenv() + ("GITHUB_RUN_ID" to "1"))
+        val same = runner(dir, "test", "-Pyoriwake.select", strict, "-Pheap=256m")
+            .withEnvironment(System.getenv() + ("GITHUB_RUN_ID" to "2")).build().output
+        assertEquals(narrowed, ranTests(dir), same)
+
+        changeBetaAgain(dir)
+        val unset = runner(dir, "test", "-Pyoriwake.select", "-Pheap=320m").build().output
+        assertEquals(narrowed, ranTests(dir), unset)
+
+        File(dir, "src/main/java/dev/sample/Beta.java").appendText("// again\n")
+        val other = runner(dir, "test", "-Pyoriwake.select", strict, "-Pheap=320m").build().output
+        assertEquals(both, ranTests(dir), other)
+        assertEquals("environment-changed", decisionNotes(dir)["refusal-kind"], other)
+        assertContains(refusalLine(other), "jvm:arguments has another value")
+        assertFalse("320m" in refusalLine(other), other)
+    }
+
+    @Test
+    fun `turning on a setting that adds to the environment records an up-to-date suite again`(@TempDir dir: File) {
+        val untold = System.getenv() - "TZ"
+        recorded(dir, environment = untold)
+        runner(dir, "test").withEnvironment(untold).build()
+        for ((setting, component) in listOf(
+            "jvmArgumentsStrict" to "jvm:arguments",
+        )) {
+            assertFalse("\t$component\t" in fingerprints(dir).readText(), setting)
+            runner(dir, "test", "-Pyoriwake.$setting").withEnvironment(untold).build()
+            assertContains(fingerprints(dir).readText(), "\t$component\t")
+        }
     }
 
     @Test

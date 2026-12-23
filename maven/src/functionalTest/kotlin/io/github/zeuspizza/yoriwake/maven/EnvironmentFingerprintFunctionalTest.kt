@@ -168,6 +168,33 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     @Test
+    fun `under jvmArgumentsStrict another option in a file the argLine names runs every test, and the same options narrow`(@TempDir dir: File) {
+        // Outside the checkout, so editing it changes no path of the change set.
+        val options = File(dir, "test.args").apply { writeText("-Xmx256m\n") }
+        val strict = "-Dyoriwake.jvmArgumentsStrict"
+        val project = captured(dir, strict, argLine = "@${options.absolutePath}", environment = mapOf("GITHUB_RUN_ID" to "1"))
+        assertNarrowed(selecting(project, strict, environment = mapOf("GITHUB_RUN_ID" to "2")))
+
+        options.writeText("-Xmx320m\n")
+        assertNarrowed(selecting(project))
+        val output = selecting(project, strict)
+
+        assertRanEverything(project, output)
+        assertContains(refusalLine(output), "jvm:arguments has another value")
+        assertFalse("320m" in refusalLine(output), output)
+
+        // Listed, the file is kept as whether it is there, by its path from the root.
+        val listed = captured(
+            File(dir, "listed"), strict, argLine = "@test.args",
+        ) {
+            File(it, "lib/test.args").writeText("-Dpin=4711\n")
+            // By a module beside the one whose tests it starts: a file is secret in the maps of the whole build.
+            File(it, "app/pom.xml").edit { pom -> pom.replace("<artifactId>app</artifactId>", "<artifactId>app</artifactId>$LISTS_THE_FILE") }
+        }
+        assertContains(File(libMap(listed), "environment-fingerprints.tsv").readText(), "\tsecret:jvm:arguments/lib/test.args\tset")
+    }
+
+    @Test
     fun `another value in Surefire's systemProperties runs every test`(@TempDir dir: File) {
         val project = captured(dir, argLine = "", surefire = "<systemProperties><mode>fast</mode></systemProperties>")
         File(project, "lib/pom.xml").edit { it.replace("<mode>fast</mode>", "<mode>slow</mode>") }
@@ -669,6 +696,8 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     private companion object {
+        const val LISTS_THE_FILE = "<build><plugins><plugin><groupId>io.github.zeuspizza</groupId><artifactId>yoriwake-maven-plugin</artifactId>" +
+            "<configuration><secretNames><name>lib/test.args</name></secretNames></configuration></plugin></plugins></build>"
         const val SYSTEM_PROPERTIES_FILE = "<systemPropertiesFile>../../local.properties</systemPropertiesFile>"
     }
 }

@@ -615,7 +615,8 @@ What it compares:
   argument file or VM options file that cannot be read when the run starts makes the environment
   differ;
 - `TZ`, `LANG` and `LC_ALL`, and the environment variables `environmentInclude` lists, as
-  `env:<name>`. A listed name is compared whether or not it is set.
+  `env:<name>`. A listed name is compared whether or not it is set;
+- with [a setting of its own](#closing-the-known-gaps), the JVM's other options.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -648,8 +649,9 @@ What it does not compare:
   variables the tests read by name and are not compared, and says when a test read the whole
   environment, from the last recording;
 - what the build sets in its own `doFirst` actions, which run after yoriwake's;
-- JVM options other than `-D` (`-Xmx`, `--add-opens`, GC flags), and files on the classpath or in
-  the JDK;
+- JVM options other than `-D` (`-Xmx`, `--add-opens`, GC flags) and `JAVA_TOOL_OPTIONS`,
+  `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS`, until [`jvmArgumentsStrict`](#closing-the-known-gaps) is
+  set; and files on the classpath or in the JDK;
 - a variable read only by a child process the tests start;
 - the machine's own time zone and locale when `TZ`, `LANG` and `LC_ALL` are unset: two machines in
   different zones compare equal. Set `TZ`, or `-Duser.timezone` on the task, to compare it.
@@ -715,7 +717,11 @@ With a key, names that look secret are kept under it without being listed: those
 as `password`, `passphrase`, `secret`, `token` or `credentials`, or `api`, `access`, `private`,
 `signing` or `encryption` before `key` (`DB_PASSWORD`, `apiToken`; not `PWD` or
 `tokenizer.path`), and files named `.env` or `.env.*`. Without a key they stay guessable digests,
-as in every earlier release, and a recording names up to five of them. The rule reads names only: list the property or variable whose value is a
+as in every earlier release, and a recording names up to five of them; only what a [setting that
+closes a gap](#closing-the-known-gaps) adds to the comparison is withheld instead. Such a setting takes nothing out of the map: an option
+written into the build, or a variable the build sets on the test task, is a guessable digest there
+all the same, among what [build file edits](#build-file-edits) are judged by, until you list its name
+or set a key. The rule reads names only: list the property or variable whose value is a
 URL with a password in it (`https://user:password@host`).
 
 | Recorded | A build with the key | A build without it (a fork, a laptop) |
@@ -724,6 +730,7 @@ URL with a password in it (`https://user:password@host`).
 | under a key | compared | the secret unset or empty here: differs, runs everything. Set here: cannot be compared, runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) |
 | under another key | runs everything until the next recording | runs everything |
 | listed, without a key | set, empty or unset only | the same |
+| looks secret, without a key, and compared only because `jvmArgumentsStrict` is on | set, empty or unset only; the recording names it. Where a text does not show its end, as in the row above | the same |
 | listed, without a key, in a text that does not say where it ends (`token=abc,debug`, `token=abc@host/v1`: anything but letters, digits, `_`, `.`, `-` and `=` at its end), or equal to another value the POM writes at a place of that name | runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) | the same |
 
 A file recorded under a key counts as changed where it cannot be compared, and so does a listed file
@@ -2600,7 +2607,8 @@ The settings it suggests come in three blocks, never mixed:
   `nestedLauncherStrict` for a pattern that switches yoriwake's JUnit Platform listener off;
   `wrappedActionsStrict` for a build that wraps the test task's actions; `buildOutputStrict` for a
   file under a build directory the map records a test opening by path; `aliasReadsStrict` for a mount
-  or drive of this machine that shows a directory of the task's built classpath; and, for
+  or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
+  an option of the test JVM that is no system property; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2679,7 +2687,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `buildOutputStrict`: a file under a build directory is no commit's, so its paths do not show
     when one changed;
   - `aliasReadsStrict`: a commit's paths do not show the mounts and drives of the machine its tests
-    run on.
+    run on;
+  - `jvmArgumentsStrict`: a commit's paths do not show the options a run's machine or command line
+    gives the test JVM.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2906,6 +2916,22 @@ element.
   mount or drive; macOS does not say, and a CI machine may have other mounts than yours.
   What it costs a recording on Windows, where each drive or share a test reads from is compared
   with every listed directory, was not measured.
+- `jvmArgumentsStrict`: an option of the test JVM other than `-D` (`-Xmx`, `--add-opens`, a garbage
+  collector's) is not compared, so a test that depends on one is skipped when only it changed
+  outside a build file, as on another machine or by a command-line property ([The environment
+  fingerprint](#the-environment-fingerprint)). Set, all of them, in order, are compared as
+  `jvm:arguments`, those of the files they name included, and `JAVA_TOOL_OPTIONS`,
+  `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` as `env:<name>`: a selecting run that differs runs every
+  test. yoriwake's agent and JaCoCo's are left out, and `GRADLE_OPTS` and `MAVEN_OPTS` are the
+  build's own. Not read: a file one of the three variables names, or `-XX:Flags`. The line does not
+  say which option differs. A property `systemPropertyIgnore` lists is left out, also from a file
+  Maven's `argLine` names. A [secret](#secrets-in-a-map) found
+  in one is kept keyed or withheld; without a key, one whose end the text does not show
+  (`token=a@b`) runs every test until a key is set. On Maven a file that any module's `secretNames` lists is
+  kept so as a whole; on Gradle list the names in it. Set it on the runs that record too: a map
+  recorded without it runs every test once. An option that differs between builds, such as a path in
+  a temporary directory, runs every test each time. The doctor offers it when the build gives the
+  test JVM such an option, or one of the three variables is set.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3707,8 +3733,8 @@ the Gradle plugin.
   five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
-  `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>` and
-  `<strict>`, each overridden by its `-D`.
+  `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
+  `<jvmArgumentsStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

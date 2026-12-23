@@ -485,6 +485,19 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val jvmArgumentsStrict = Entry(
+        "jvmArgumentsStrict", Type.Flag, false, SettingNames.JVM_ARGUMENTS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "jvmArgumentsStrict", mavenElement = "jvmArgumentsStrict", mavenProperty = SettingNames.JVM_ARGUMENTS_STRICT,
+        closes = Gap(
+            "jvm-arguments",
+            "a test whose behaviour depends on a JVM option (heap, module opens, garbage collector) or on " +
+                "`JAVA_TOOL_OPTIONS` is skipped when only that option changed outside a build file",
+            true, "true",
+            "a change to any option of the test JVM, or to a variable the JVM takes options from, runs every test " +
+                "once, and so does the first run after it is turned on",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -503,7 +516,8 @@ internal object SettingsCatalog {
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
-        nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict, strict,
+        nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
+        jvmArgumentsStrict, strict,
     )
 
     /**

@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
@@ -62,6 +63,7 @@ internal object DoctorGaps {
         SettingsCatalog.wrappedActionsStrict to Detector.Task(::wrappedActions),
         SettingsCatalog.buildOutputStrict to Detector.Task(::buildOutputReads),
         SettingsCatalog.aliasReadsStrict to Detector.Task(::innerAliases),
+        SettingsCatalog.jvmArgumentsStrict to Detector.Task(::jvmOptions),
     )
 
     /**
@@ -113,6 +115,8 @@ internal object DoctorGaps {
             "a file under a build directory is no commit's, so its paths do not show when one changed",
         SettingsCatalog.aliasReadsStrict.closes!!.token to
             "a commit's paths do not show the mounts and drives of the machine its tests run on",
+        SettingsCatalog.jvmArgumentsStrict.closes!!.token to
+            "a commit's paths do not show the options a run's machine or command line gives the test JVM",
     )
 
     /**
@@ -437,6 +441,25 @@ internal object DoctorGaps {
             listOf(firstOf(aliases)),
         )
     }
+
+    /** Options the build gives the test JVM besides its system properties, or a variable the JVM takes options from. */
+    private fun jvmOptions(facts: Doctor.TaskFacts): Outcome? {
+        val options = facts.hostEvidence[SettingsCatalog.jvmArgumentsStrict.closes!!.token].orEmpty()
+        return if (options.isEmpty()) null else Evidence(
+            "the test JVM starts with options a selecting run does not compare with the recording's",
+            listOf(firstOf(options)),
+        )
+    }
+
+    /**
+     * What [jvmOptions] says of the [arguments] the build gives the test JVM, agents of yoriwake and
+     * JaCoCo left out, and of its [environment]: each cut at its `=` or `:`, as what follows can hold a secret.
+     */
+    fun jvmOptionsOf(arguments: List<String>, environment: Set<String>): List<String> = (
+        arguments.filter { it.startsWith("-") && !it.startsWith("-D") }.map { argument ->
+            argument.substringBefore('=').let { if (it.startsWith("-XX:")) it else it.substringBefore(':') }
+        } + EnvironmentFingerprint.OPTION_VARIABLES.filter { it in environment }
+        ).distinct()
 
     /** The first five of [names], and how many more there are. */
     private fun firstOf(names: List<String>): String =

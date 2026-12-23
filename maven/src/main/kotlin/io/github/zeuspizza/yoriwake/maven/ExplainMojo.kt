@@ -166,9 +166,7 @@ internal class Explaining(private val session: MavenSession, private val project
             if (strictStart.names.isNotEmpty()) unseenStart = strictStart.refusal(fork.agents(project, configuration, arguments, classpath).foreign)
             fork.of(
                 project, execution, configuration, arguments,
-                Settings.Environment(
-                    module[SettingsCatalog.systemPropertyIgnore] + ANSWER_SKIPS, module[SettingsCatalog.environmentInclude], module[SettingsCatalog.secretNames],
-                ),
+                Settings.Environment.of(module, session).ignoring(ANSWER_SKIPS),
                 classpath, strictStart, fork.origins(project),
             )
         }.getOrNull()

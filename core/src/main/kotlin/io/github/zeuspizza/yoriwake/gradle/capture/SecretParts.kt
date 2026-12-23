@@ -48,13 +48,14 @@ internal object SecretParts {
     /**
      * What a record holds of [text] as [component], and of the secrets [protection] keeps apart from it.
      * [told] when the whole is already reported as guessable: a name found inside may be a piece of it.
+     * [known] when a run compares the component with no setting on; see [ValueDigests.Protection.secretName].
      */
     fun record(
         component: String, text: NamedText, salt: ByteArray, protection: ValueDigests.Protection, told: Boolean = false,
-        normalize: (String) -> String,
+        known: Boolean = true, normalize: (String) -> String,
     ): Map<String, String> {
         val (rest, parts) = split(
-            component, text, normalize, { protection.secretName(it.names, it.file) }, { !told && protection.left(it.names, it.file) },
+            component, text, normalize, { protection.hide(it.names, it.file, known) }, { !told && protection.left(it.names, it.file) },
         )
         return parts.mapValues { (name, part) ->
             if (part.file) protection.fileForm(salt, name, part.value) else protection.form(salt, name, part.value, part.openEnded)

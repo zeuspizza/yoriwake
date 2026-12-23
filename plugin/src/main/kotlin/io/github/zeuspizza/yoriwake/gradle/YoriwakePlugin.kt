@@ -739,6 +739,15 @@ public abstract class YoriwakeExtension {
     public abstract val aliasReadsStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Compares every argument of the test JVM with the ones the map was recorded with, not only its
+     * system properties, and the variables the JVM takes options from (`JAVA_TOOL_OPTIONS`,
+     * `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`): `jvmArgumentsStrict = true`, or
+     * `-Pyoriwake.jvmArgumentsStrict` for one invocation. A selecting run that differs runs every test.
+     * Set it on the runs that record too. Off by default.
+     */
+    public abstract val jvmArgumentsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -788,6 +797,8 @@ public abstract class YoriwakeExtension {
         buildOutputStrict.convention(false)
         @Suppress("LeakingThis")
         aliasReadsStrict.convention(false)
+        @Suppress("LeakingThis")
+        jvmArgumentsStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

@@ -129,12 +129,20 @@ internal class DecodeRun(
     }
 
     /** What the map now holds of the build's secrets, by name, and what a new protection cost it. */
-    private fun reportProtection(guessable: List<String>, dropped: Boolean) {
+    private fun reportProtection(guessable: List<String>, withheld: List<String>, dropped: Boolean) {
         val names = guessable.distinct().sorted()
         if (names.isNotEmpty()) logger.lifecycle(
             "[yoriwake] $taskPath: the map holds a digest of ${names.size} ${if (names.size == 1) "value whose name looks" else "values whose names look"} " +
                 "secret (${ValueDigests.listNames(names)}), which whoever reads the map can test a guess against. List a name in " +
                 "secretNames to keep its value out, or set ${ValueDigests.KEY_VARIABLE} to compare it under a key."
+        )
+        // Not one a digest of is in the map all the same, among what build file edits are judged by.
+        val hidden = (withheld - names.toSet()).distinct().sorted()
+        if (hidden.isNotEmpty()) logger.lifecycle(
+            "[yoriwake] $taskPath: of ${hidden.size} ${if (hidden.size == 1) "value whose name looks" else "values whose names look"} " +
+                "secret (${ValueDigests.listNames(hidden)}) the map holds only whether it is set: a change to it runs no test, " +
+                "or every test on each run where the text around it does not show where it ends. " +
+                "Set ${ValueDigests.KEY_VARIABLE} to compare it."
         )
         if (dropped) logger.lifecycle(
             "[yoriwake] $taskPath: dropped what the map recorded of the environment and inputs of test JVMs this run did not " +
@@ -197,6 +205,7 @@ internal class DecodeRun(
             .also { runCatching { File(mapDir, TestInputs.PENDING_FILE).delete() } }
         // The names whose values the two above hold as digests a reader can guess from, for one line below.
         val guessable = ValueDigests.takeGuessable(mapDir)
+        val withheld = ValueDigests.takeWithheld(mapDir)
         val protection = ValueDigests.Protection(secretNames, ValueDigests.keyOrNull(), secretFiles)
         val pending = CaptureStart.Pending.decode(
             pendingHead(mapDir).takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() }
@@ -579,7 +588,7 @@ internal class DecodeRun(
                 )
             }
             else -> {
-                reportProtection(guessable + protection.guessable, decoded.unprotectedDropped)
+                reportProtection(guessable + protection.guessable, withheld + protection.withheld, decoded.unprotectedDropped)
                 runCatching { IsolatedPick.recordWall(mapDir, pick, testWall) }
                 runCatching { IsolatedPick.commit(mapDir, pick) }
                     .onFailure {

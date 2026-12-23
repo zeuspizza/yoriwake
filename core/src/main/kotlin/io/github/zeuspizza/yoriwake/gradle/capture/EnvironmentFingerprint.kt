@@ -64,16 +64,28 @@ internal object EnvironmentFingerprint {
     private const val JDK_UNAVAILABLE = "jdk.unavailable"
     private const val OS_NAME = "os.name"
     private const val OS_ARCH = "os.arch"
+    private const val JVM = "jvm:"
+
+    /** Every argument of the test JVM that sets no system property, in order, under `jvmArgumentsStrict`. */
+    const val JVM_ARGUMENTS = JVM + "arguments"
+
+    /** The variables the JVM and its launcher take arguments from, compared under `jvmArgumentsStrict`. */
+    val OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 
     /** Not secret, so stored and named as they are. */
     private val PLAIN = setOf(JDK_VERSION, JDK_VENDOR, JDK_EXECUTABLE, JDK_UNAVAILABLE, OS_NAME, OS_ARCH)
+
+    /** The components a setting adds to every recording made with it, so a map without one was made without it. */
+    private val ADDED_BY = mapOf(JVM_ARGUMENTS to "jvmArgumentsStrict")
 
     /**
      * What the daemon sees of the test JVM before it starts: the launcher's runtime version and
      * vendor (null when it has no metadata), the executable the task names, the daemon's OS and
      * architecture, every argument the JVM starts with, and the task's environment. [plain] holds
      * components a host stores as they are, such as what its view compares that an older one did not.
-     * [origins] says what a property's or variable's value was made from.
+     * [origins] says what a property's or variable's value was made from. [arguments] are the JVM's
+     * without yoriwake's agent and JaCoCo's, which a selecting run starts with other options;
+     * [argumentFiles] the files they name that are kept secret, by path, with a digest of their content.
      */
     data class View(
         val jdkVersion: String?,
@@ -85,6 +97,8 @@ internal object EnvironmentFingerprint {
         val environment: Map<String, String>,
         val plain: Map<String, String> = emptyMap(),
         val origins: NamedText.Origins = NamedText.Origins.None,
+        val arguments: List<String> = emptyList(),
+        val argumentFiles: Map<String, String> = emptyMap(),
     ) : Serializable {
         private companion object {
             private const val serialVersionUID = 1L
@@ -107,6 +121,8 @@ internal object EnvironmentFingerprint {
         userHome: String,
         osVersion: String? = System.getProperty("os.version"),
         val secretNames: List<String> = emptyList(),
+        /** `jvmArgumentsStrict`. */
+        val jvmArguments: Boolean = false,
     ) : Serializable {
         // Longest first, so a checkout under the home directory is named as the checkout.
         private val placeholders: List<Pair<String, String>> = listOf(
@@ -136,12 +152,17 @@ internal object EnvironmentFingerprint {
 
         fun ignoresProperty(name: String) = systemPropertyIgnore.any { Glob.matches(it.trim(), name) }
 
-        fun comparesVariable(name: String) = !ValueDigests.isKeyVariable(name) &&
+        fun comparesVariable(name: String) = listsVariable(name) || jvmArguments && name in OPTION_VARIABLES
+
+        /** Whether [name] is compared with no setting of its own on: every run compares it, or the build lists it. */
+        fun listsVariable(name: String) = !ValueDigests.isKeyVariable(name) &&
             (name in FIXED_VARIABLES || environmentInclude.any { Glob.matches(it.trim(), name) })
 
         /** The variables compared whether or not they are set: the fixed ones and those listed by name. */
-        fun namedVariables(): Set<String> =
-            (FIXED_VARIABLES + environmentInclude.map(String::trim).filter { '*' !in it && it.isNotEmpty() && !ValueDigests.isKeyVariable(it) }).toSortedSet()
+        fun namedVariables(): Set<String> = (
+            FIXED_VARIABLES + (if (jvmArguments) OPTION_VARIABLES else emptyList()) +
+                environmentInclude.map(String::trim).filter { '*' !in it && it.isNotEmpty() && !ValueDigests.isKeyVariable(it) }
+            ).toSortedSet()
 
         private companion object {
             private const val serialVersionUID = 1L
@@ -213,6 +234,19 @@ internal object EnvironmentFingerprint {
                 }.build()
             }
         }
+        if (rules.jvmArguments) {
+            // A property is compared by its own name above, but for one only this list holds.
+            val compared = view.jvmArgs.toSet()
+            val kept = view.arguments.filter { argument ->
+                val name = argument.takeIf { it.startsWith("-D") }?.removePrefix("-D")?.substringBefore('=') ?: return@filter true
+                val leftOut = rules.ignoresProperty(name)
+                if (leftOut) ignored += name
+                !leftOut && argument !in compared && !name.startsWith("yoriwake.")
+            }
+            values[JVM_ARGUMENTS] = NamedText.Builder().append(NamedText.ofArguments(kept, view.origins)).apply {
+                view.argumentFiles.toSortedMap().forEach { (path, content) -> append("\u0000@").named(listOf(path), file = true) { append(content) } }
+            }.build()
+        }
         (rules.namedVariables() + view.environment.keys.filter(rules::comparesVariable)).forEach { name ->
             values[VARIABLE + name] = view.environment[name]?.let { NamedText.read(it, view.origins, name) }
         }
@@ -226,18 +260,27 @@ internal object EnvironmentFingerprint {
     fun compute(view: View, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection = rules.protection()): Computed {
         val seen = see(view, rules)
         val components = sortedMapOf<String, String>(ORDER).apply { putAll(seen.plain) }
-        seen.values.forEach { (component, value) ->
-            val name = listOf(component.removePrefix(PROPERTY).removePrefix(VARIABLE))
-            when {
-                protection.secretName(name) != null -> components[component] = protection.form(salt, component, value?.let { rules.normalize(it.text) })
-                value == null -> components[component] = digest(salt, component, null)
-                else -> {
-                    components += SecretParts.record(component, value, salt, protection, told = protection.left(name), rules::normalize)
-                }
-            }
-        }
+        seen.values.forEach { (component, value) -> components += forms(component, value, salt, rules, protection) }
         protection.marker(salt)?.let { components[ValueDigests.PROTECTION] = it }
         return Computed(components, seen.ignored)
+    }
+
+    /**
+     * What is stored of [component]'s [value], null for a variable that is unset, and of the secrets in
+     * it. One no run compared before a setting was turned on is not [known]: a value whose name only
+     * looks secret is then withheld without a key, where a known one stays comparable.
+     */
+    private fun forms(
+        component: String, value: NamedText?, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection,
+        known: Boolean = component.startsWith(PROPERTY) || component.startsWith(VARIABLE) && rules.listsVariable(component.removePrefix(VARIABLE)),
+    ): Map<String, String> {
+        val name = listOf(component.removePrefix(PROPERTY).removePrefix(VARIABLE))
+        return when {
+            protection.hide(name, comparedBefore = known) != null ->
+                mapOf(component to protection.form(salt, component, value?.let { rules.normalize(it.text) }))
+            value == null -> mapOf(component to digest(salt, component, null))
+            else -> SecretParts.record(component, value, salt, protection, told = protection.left(name), known, rules::normalize)
+        }
     }
 
     /**
@@ -259,11 +302,12 @@ internal object EnvironmentFingerprint {
         var uncomparable: String? = null
         for (fingerprint in recorded) {
             val compared = fingerprint.filterKeys { each ->
-                val component = if (each.startsWith(SecretParts.PREFIX)) SecretParts.ownerOf(each) else each
+                val component = ownerOf(each)
                 when {
                     component.startsWith(PROPERTY) -> !rules.ignoresProperty(component.removePrefix(PROPERTY))
                     component.startsWith(VARIABLE) -> rules.comparesVariable(component.removePrefix(VARIABLE))
                     component.startsWith(STRICT) -> component in current.plain
+                    component == JVM_ARGUMENTS -> rules.jvmArguments
                     else -> component != ValueDigests.PROTECTION
                 }
             }
@@ -291,6 +335,14 @@ internal object EnvironmentFingerprint {
             return Check(Verdict.Changed(first, describe(first, compared[first], now, others)), current.ignored)
         }
         return Check(uncomparable?.let(Verdict::Unrecorded) ?: Verdict.Matches, current.ignored)
+    }
+
+    /** The component [component] is, or is a secret of. */
+    private fun ownerOf(component: String) = when {
+        !component.startsWith(SecretParts.PREFIX) -> component
+        // A file's path in it holds slashes of its own.
+        component.startsWith("${SecretParts.PREFIX}$JVM_ARGUMENTS/") -> JVM_ARGUMENTS
+        else -> SecretParts.ownerOf(component)
     }
 
     /**
@@ -396,7 +448,8 @@ internal object EnvironmentFingerprint {
             component.startsWith("jdk.") -> 1
             component.startsWith("os.") -> 2
             component.startsWith(PROPERTY) -> 3
-            else -> 4
+            component.startsWith(JVM) -> 4
+            else -> 5
         }
     }.thenBy { it }
 
@@ -423,6 +476,7 @@ internal object EnvironmentFingerprint {
             else "$setting found $recorded when the map was recorded and $now now"
         }
         val what = when {
+            recorded == null && component in ADDED_BY -> "${ADDED_BY[component]} is set now and was not when the map was recorded"
             recorded == null -> "$component is set now and was not when the map was recorded"
             now == null -> "$component was set when the map was recorded and is not now"
             component in PLAIN -> "$component was $recorded when the map was recorded and is $now now"

@@ -469,6 +469,108 @@ class EnvironmentFingerprintTest {
         assertFalse(File(mapDir, EnvironmentFingerprint.PENDING_FILE).exists(), "a run that records nothing keeps nothing pending")
     }
 
+    /** The view of a JVM given [arguments], as a host gives it: each `-D` in both lists. */
+    private fun started(vararg arguments: String, environment: Map<String, String> = emptyMap()) =
+        view(jvmArgs = arguments.toList(), environment = environment).copy(arguments = arguments.toList())
+
+    private fun strictArguments(vararg listed: String) = EnvironmentFingerprint.Rules(
+        emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci", secretNames = listed.toList(), jvmArguments = true,
+    )
+
+    private fun check(view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules, key: String? = null) =
+        EnvironmentFingerprint.check(mapDir, view, rules, key).verdict
+
+    @Test
+    fun `under jvmArgumentsStrict another option of the JVM is a change, its value not named, and without it none`() {
+        recordedUnder(started("-Xmx1g", "-Da=1"), strictArguments())
+        assertEquals(Verdict.Matches, check(started("-Xmx1g", "-Da=1"), strictArguments()))
+        val heap = check(started("-Xmx2g", "-Da=1"), strictArguments())
+        assertEquals(
+            "the test JVM's environment differs from the one the map was recorded in: jvm:arguments has another value than when the map was recorded",
+            assertIs<Verdict.Changed>(heap).reason,
+        )
+        // The last of two that repeat wins, so their order counts.
+        recordedUnder(started("-Xmx1g", "-Xmx2g"), strictArguments())
+        assertIs<Verdict.Changed>(check(started("-Xmx2g", "-Xmx1g"), strictArguments()))
+        // Turned off, a map recorded with it on is as good as any.
+        assertEquals(Verdict.Matches, check(started("-Xmx9g"), rules()))
+        // Turned on, a map recorded without it runs everything, and says so.
+        recordedUnder(started("-Xmx1g"))
+        assertContains(assertIs<Verdict.Changed>(check(started("-Xmx1g"), strictArguments())).reason, "jvmArgumentsStrict is set now and was not when")
+    }
+
+    @Test
+    fun `under jvmArgumentsStrict a system property is named by itself, and one another checkout places is no change`() {
+        recordedUnder(started("-Da=1", "-javaagent:/work/checkout/probe.jar"), strictArguments())
+        assertEquals("sys:a", assertIs<Verdict.Changed>(check(started("-Da=2", "-javaagent:/work/checkout/probe.jar"), strictArguments())).component)
+        val elsewhere = EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/runner/2", "/g", "/h", jvmArguments = true)
+        assertEquals(Verdict.Matches, check(started("-Da=1", "-javaagent:/runner/2/probe.jar"), elsewhere))
+        // One only the arguments hold, as from a file Maven's argLine names, is compared among them.
+        recordedUnder(view(jvmArgs = emptyList()).copy(arguments = listOf("-Dfrom.file=1")), strictArguments())
+        assertEquals("jvm:arguments", assertIs<Verdict.Changed>(check(view(jvmArgs = emptyList()).copy(arguments = listOf("-Dfrom.file=2")), strictArguments())).component)
+    }
+
+    @Test
+    fun `under jvmArgumentsStrict the variables the JVM takes options from are compared, set or not`() {
+        for (name in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")) {
+            recordedUnder(started(environment = mapOf(name to "-Xss2m")), strictArguments())
+            assertEquals("env:$name", assertIs<Verdict.Changed>(check(started(), strictArguments())).component)
+            assertEquals(Verdict.Matches, check(started(), rules()))
+            recordedUnder(started(), strictArguments())
+            assertEquals("env:$name", assertIs<Verdict.Changed>(check(started(environment = mapOf(name to "-Xss2m")), strictArguments())).component)
+            // The build's own JVM takes these, not the tests'.
+            assertEquals(Verdict.Matches, check(started(environment = mapOf("GRADLE_OPTS" to "-Xmx1g", "MAVEN_OPTS" to "-Xmx1g")), strictArguments()))
+        }
+    }
+
+    @Test
+    fun `a secret in an option compared only by jvmArgumentsStrict is withheld without a key, and what stands beside it compared`() {
+        fun probe(token: String, port: Int) = started(
+            "-javaagent:/opt/probe.jar=token=$token,port=$port", environment = mapOf("JAVA_TOOL_OPTIONS" to "-Dapi.token=$token -Xss${port}m"),
+        )
+        val protection = strictArguments().protection(key = null)
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "t") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, probe("hunter2", 1), strictArguments(), protection)
+        EnvironmentFingerprint.write(mapDir, emptyList(), listOf("w"), EnvironmentFingerprint.readPending(mapDir))
+        assertEquals(setOf("token", "api.token"), protection.withheld.toSet())
+        assertTrue(protection.guessable.isEmpty(), "${protection.guessable}")
+        assertFalse("hunter2" in mapFiles())
+        assertEquals("set", EnvironmentFingerprint.recorded(mapDir).single()["secret:jvm:arguments/token"])
+
+        assertEquals(Verdict.Matches, check(probe("hunter3", 1), strictArguments()))
+        assertEquals("jvm:arguments", assertIs<Verdict.Changed>(check(probe("hunter2", 2), strictArguments())).component)
+
+        recordedKeyed(probe("hunter2", 1), strictArguments())
+        // Of the two that changed, the first by name.
+        assertEquals("secret:env:JAVA_TOOL_OPTIONS/api.token", assertIs<Verdict.Changed>(check(probe("hunter3", 1), strictArguments(), key)).component)
+        assertIs<Verdict.Unrecorded>(check(probe("hunter2", 1), strictArguments(), null))
+    }
+
+    @Test
+    fun `a secret file the arguments name is kept whole and apart, and a property systemPropertyIgnore lists is in none`() {
+        val rules = EnvironmentFingerprint.Rules(
+            listOf("build.*"), emptyList(), "/work", "/g", "/h", secretNames = listOf("lib/test.args"), jvmArguments = true,
+        )
+        fun view(content: String, build: String) = started().copy(
+            arguments = listOf("@lib/test.args", "-Dbuild.number=$build"), argumentFiles = mapOf("lib/test.args" to content.repeat(64)),
+        )
+        recordedUnder(view("a", "1"), rules)
+        val record = EnvironmentFingerprint.recorded(mapDir).single()
+        assertEquals("set", record["secret:jvm:arguments/lib/test.args"])
+        assertEquals(Verdict.Matches, check(view("b", "2"), rules))
+        assertEquals(Verdict.Matches, check(view("b", "2"), rules()))
+        assertEquals(listOf("build.number"), EnvironmentFingerprint.check(mapDir, view("a", "1"), rules, null).ignored)
+        recordedKeyed(view("a", "1"), rules)
+        assertIs<Verdict.Changed>(check(view("b", "1"), rules, key))
+        assertEquals(Verdict.Matches, check(view("a", "2"), rules, key))
+    }
+
+    private fun recordedKeyed(view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules) {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "t") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, view, rules, rules.protection(key))
+        EnvironmentFingerprint.write(mapDir, emptyList(), listOf("w"), EnvironmentFingerprint.readPending(mapDir))
+    }
+
     private val key = "0123456789abcdef0123456789abcdef"
     private val otherKey = "fedcba9876543210fedcba9876543210"
 
