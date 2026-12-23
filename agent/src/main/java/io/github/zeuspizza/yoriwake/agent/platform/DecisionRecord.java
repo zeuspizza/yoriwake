@@ -20,6 +20,7 @@ import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RUN_TOKE
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.VERSION_NOTE;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.WRITER_NOTE;
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv;
 import io.github.zeuspizza.yoriwake.agent.host.AttachedLoader;
 import io.github.zeuspizza.yoriwake.agent.select.Rules;
@@ -93,6 +94,14 @@ public final class DecisionRecord {
     // Facts about the whole run, such as why it ran everything, which no per-test row can carry.
     private final List<String> notes = Collections.synchronizedList(new ArrayList<String>());
 
+    // Where the tests left out are listed for GraalVM's native test image, or null when none is made.
+    private volatile NativeTestIds nativeTestIds;
+
+    /** Has {@code ids} written with this record, a failure noted in it; null writes none. */
+    void writeWith(NativeTestIds ids) {
+        nativeTestIds = ids;
+    }
+
     public void add(String testId, Verdict verdict) {
         rows.add(new Row(testId, verdict, null));
     }
@@ -151,6 +160,11 @@ public final class DecisionRecord {
      */
     // Synchronized so two writes of one record never interleave.
     public synchronized void writeTo(File dir, Rules rules) {
+        // Before the notes are written, since a list that cannot be is one of them; and whether or not
+        // the record has a directory, which a test that replaced the system properties took away.
+        if (ATTACHED) {
+            listLeftOut();
+        }
         if (dir == null || !ATTACHED) {
             return;
         }
@@ -219,6 +233,22 @@ public final class DecisionRecord {
         publish(dir, DECISIONS_FILE + "." + JVM + "-" + writerId + DECISIONS_PART_SUFFIX, out.toString(), pid, write);
     }
 
+    /**
+     * Lists the tests left out for GraalVM's native test image. Never throws: a list that cannot be
+     * written is noted, for the build to say the image would lack them.
+     */
+    private void listLeftOut() {
+        NativeTestIds ids = nativeTestIds;
+        if (ids == null) {
+            return;
+        }
+        try {
+            ids.write(JVM + "-" + writerId);
+        } catch (Throwable failed) {
+            noteFields(AgentContract.NATIVE_TEST_IDS_NOTE, ids.dir.getPath(), String.valueOf(failed));
+        }
+    }
+
     /** Never throws: a rule that cannot be computed for one row costs that row's rules, not the record. */
     private static String tokensFor(Rules rules, Row row) {
         try {
@@ -264,25 +294,30 @@ public final class DecisionRecord {
                     staging.toPath(), StandardCharsets.UTF_8)) {
                 writer.write(content);
             }
-            try {
-                moveReplacing(staging, target);
-            } catch (java.nio.file.AtomicMoveNotSupportedException notAtomic) {
-                // Same directory, so unexpected; a non-atomic move still beats writing in place.
-                // The message says which move failed, since the two have different causes.
-                try {
-                    Files.move(staging.toPath(), target.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException fallbackFailed) {
-                    throw new IOException("the non-atomic fallback move failed: " + fallbackFailed,
-                            fallbackFailed);
-                }
-            }
+            replace(staging, target);
         } catch (IOException | RuntimeException swallowed) {
             // Never left behind: a staging file is no record, and nothing else would delete it.
             staging.delete();
             // One line, no stack trace: this runs at shutdown in someone else's build.
             System.out.println("[yoriwake] could not write " + name + " (writer " + writerId
                     + ", write " + write + "): " + swallowed);
+        }
+    }
+
+    /** Moves {@code staging} over {@code target}, atomically where the file system can. */
+    static void replace(File staging, File target) throws IOException {
+        try {
+            moveReplacing(staging, target);
+        } catch (java.nio.file.AtomicMoveNotSupportedException notAtomic) {
+            // Same directory, so unexpected; a non-atomic move still beats writing in place.
+            // The message says which move failed, since the two have different causes.
+            try {
+                Files.move(staging.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException fallbackFailed) {
+                throw new IOException("the non-atomic fallback move failed: " + fallbackFailed,
+                        fallbackFailed);
+            }
         }
     }
 

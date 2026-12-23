@@ -582,18 +582,10 @@ internal object SelectingStep {
         val (kind, reason) = environmentRefusal(check.verdict) ?: return
         host.lifecycle("[yoriwake] ${host.name}: $reason, so the whole suite runs.")
         host.refuse(kind, reason)
-        // Not current: with no changed class the decision would otherwise not capture, and the old
-        // fingerprint would refuse every later run.
-        recordEverything(host, mapDir, observing)
-    }
-
-    /**
-     * What a refusal made as the task starts leaves to do: a full run that records the map, unless it
-     * was recorded in isolation. Never taken for current, as nothing was compared with it.
-     */
-    fun recordEverything(host: Host, mapDir: File, observing: Boolean) {
         // Never read under a refusal; deleted so a previous run's file is not mistaken for this one's.
         runCatching { ChangeSetFile.of(mapDir).delete() }
+        // A map that is not current: with no changed class the decision would otherwise call it
+        // current and not capture, and the old fingerprint would refuse every later run.
         applyCapture(
             host, mapDir, observing,
             decideCapture(

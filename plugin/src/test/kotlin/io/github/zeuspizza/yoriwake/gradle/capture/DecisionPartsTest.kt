@@ -46,6 +46,17 @@ class DecisionPartsTest {
     private fun rows(dir: File) = lines(dir).filter { !it.startsWith("#") }
 
     @Test
+    fun `each test JVM's failure to list what it left out is kept`(@TempDir dir: File) {
+        val note = AgentContract.NATIVE_TEST_IDS_NOTE
+        part(dir, "20-1", listOf(row("a", "SKIPPED")), "$note\t/ids\tfull")
+        part(dir, "3-1", listOf(row("b", "SKIPPED")), "$note\t/ids\tdenied")
+
+        merge(dir)
+
+        assertEquals(listOf("/ids\tfull", "/ids\tdenied"), noted(dir, note))
+    }
+
+    @Test
     fun `every test JVM's rows, lines and counts are one record`(@TempDir dir: File) {
         part(dir, "20-1", listOf(row("a"), row("b", "SKIPPED")), "outcome\tnarrowed", "tally\treaches-change=1,skipped=1",
             marked = listOf("#+a\treaches-change", "#+b\tnone", "#=a\tSUCCESSFUL"))

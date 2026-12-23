@@ -62,6 +62,13 @@ public final class AgentContract {
      */
     public static final String NARROW_PLAIN_RUNNERS_PROPERTY = "yoriwake.plainRunners.narrow";
 
+    /**
+     * {@code true} when the build makes a GraalVM native test image from the ids JUnit lists of the
+     * tests that run: the test JVM lists the tests it leaves out beside them, in the listener's own
+     * directory and under its file prefix. Absent, it lists nothing.
+     */
+    public static final String NATIVE_TEST_IDS_PROPERTY = "yoriwake.internal.nativeTestIds";
+
     /** {@link #NARROW_PLAIN_RUNNERS_PROPERTY}'s value for plain JUnit 4. */
     public static final String NARROW_PLAIN_JUNIT4 = "junit4";
 
@@ -989,6 +996,13 @@ public final class AgentContract {
      * pattern no JVM of the task matched.
      */
     public static final String DEPENDS_ON_TESTS_NOTE = "depends-on-tests";
+
+    /**
+     * {@code directory \t failure}: the tests this writer left out could not be listed there for
+     * GraalVM's native test image ({@link #NATIVE_TEST_IDS_PROPERTY}), so an image made from that
+     * directory lacks them. The build says so.
+     */
+    public static final String NATIVE_TEST_IDS_NOTE = "native-test-ids-not-listed";
 
     /** A JUnit 4 class whose runner is not on the allow-list. */
     public static final String CLASS_RUNS_WHOLE_JUNIT4_RUNNER = "junit4-runner";

@@ -355,6 +355,10 @@ internal class Recording(
         )
         // A selecting or complement execution may leave out every test, which Surefire would otherwise fail on.
         if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) child(configuration, "failIfNoTests").value = "false"
+        // Its extension has Surefire and Failsafe list the ids of the tests that ran, and makes the image from them.
+        if ((kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) && project.getPlugin(GRAALVM_PLUGIN) != null) {
+            properties.setProperty(AgentContract.NATIVE_TEST_IDS_PROPERTY, "true")
+        }
         // Only once the kind is known: a run that stays selecting or complementing keeps the build's forks,
         // and so does one that keeps its in-JVM parallelism, which captures nothing.
         if (isolated && keepsParallelism == null && (kind == RunPlan.Kind.RECORD || kind == RunPlan.Kind.OBSERVE)) {
@@ -975,6 +979,8 @@ internal class Recording(
 
         /** The module property the `argLine` names [ChangeSetFile.process] by. */
         private const val PROCESS_PROPERTY = "yoriwake.internal.process"
+
+        private const val GRAALVM_PLUGIN = "org.graalvm.buildtools:native-maven-plugin"
 
         /** The fingerprint component saying the invocation's user properties are compared. */
         private const val USER_PROPERTIES_COMPONENT = "maven.user-properties"

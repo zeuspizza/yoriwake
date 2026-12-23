@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
-import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import java.io.File
 import org.gradle.api.Project
@@ -20,7 +19,8 @@ private class NativeTestImage(val path: String, val ids: File?)
  * The path of a task in this build that makes a native test image from the ids of the tests [test]
  * runs, as the task graph has it once it is ready; unset when there is none. GraalVM's native plugin
  * has the test task list those ids in a directory and builds the image from it, with no discovery of
- * its own: a test left out here is not tested natively either, and nothing says so.
+ * its own. The tests selection leaves out are listed there by the test JVM; a class left to a later
+ * task is not, and the image build waits for [test] alone.
  */
 internal fun nativeTestImageBuild(project: Project, test: Test, buildMemo: BuildMemo?): Provider<String> {
     val build = project.objects.property(String::class.java)
@@ -36,22 +36,6 @@ internal fun nativeTestImageBuild(project: Project, test: Test, buildMemo: Build
         images.firstOrNull { written == null || it.ids == null || it.ids in written }?.let { build.set(it.path) }
     }
     return build
-}
-
-/**
- * Runs the whole suite when [imageBuild] makes a native test image from the tests that run here, and
- * says whether it does. A test the change does not reach on the JVM can still fail natively, and one
- * left out here is left out of the image.
- */
-internal fun refuseForANativeTestImage(test: Test, imageBuild: Provider<String>): Boolean {
-    val path = imageBuild.orNull ?: return false
-    val reason = "$path builds its image from the tests that run here"
-    test.logger.lifecycle(
-        "[yoriwake] ${test.path}: $reason, so the whole suite runs. To narrow ${test.path}, run it in a build " +
-            "without nativeTest."
-    )
-    refuse(test, RefusalKind.NATIVE_TEST_IDS, reason)
-    return true
 }
 
 private fun nativeTestImages(graph: TaskExecutionGraph): List<NativeTestImage> =

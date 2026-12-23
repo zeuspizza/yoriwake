@@ -53,6 +53,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
     // The run's inputs, decision, tally and record; null for a nested launcher, which records nothing.
     private final SelectionRun run;
 
+    /** Where the tests left out are listed for GraalVM's native test image, or null when none is made. */
+    private final NativeTestIds nativeTestIds;
+
     /** Each {@code glob \t class} already noted, so a class tag reaching every method notes once. */
     private final java.util.Set<String> notedTags = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -72,11 +75,19 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     SelectionFilter(boolean nested) {
+        this(nested, nested ? null : NativeTestIds.ofThisJvm());
+    }
+
+    SelectionFilter(boolean nested, NativeTestIds nativeTestIds) {
         this.nested = nested;
         // Not counted as a writer: the writer note says how many records describe this task. Its
         // record hook is installed at construction: a run that discovers no tests never calls
         // apply(), and a refused run that discovered nothing must still record why.
         this.run = nested ? null : new SelectionRun();
+        this.nativeTestIds = nativeTestIds;
+        if (run != null) {
+            run.decisions().writeWith(nativeTestIds);
+        }
     }
 
     @Override
@@ -280,6 +291,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         // out is the observation, and a test it left out must still run to show its outcome.
         if (run.observing()) {
             return FilterResult.included("the run observes selection");
+        }
+        if (nativeTestIds != null && selected.excluded()) {
+            nativeTestIds.leaveOut(descriptor);
         }
         return selected;
     }

@@ -23,6 +23,7 @@
    "io.github.zeuspizza.yoriwake.maven.MavenTrialFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.ModulePathFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.maven.MultiReleaseFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.NativeTestIdsFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.OptimisticModeFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.PathsNoTestReadsFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.ReleasedDependenciesFunctionalTest": 2,
