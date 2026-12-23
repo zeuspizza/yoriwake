@@ -94,6 +94,26 @@ class QueryFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a test -Pyoriwake alwaysRun pins is in the answer and in every variant's, beside the build's own pins`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        sample(
+            dir, "build.gradle.kts" to minimalBuild + "\nyoriwake { alwaysRun.add(\"dev.sample.A0PinnedTest\") }\n",
+            "src/test/java/dev/sample/A0PinnedTest.java" to
+                "package dev.sample;\nclass A0PinnedTest { @org.junit.jupiter.api.Test void passes() {} }\n",
+        )
+        changeBeta(dir)
+
+        val json = query(dir, "-Pyoriwake.alwaysRun=dev.sample.AlphaTest", "--variants=optimistic")
+
+        val all = setOf("dev.sample.AlphaTest", "dev.sample.BetaTest", "dev.sample.A0PinnedTest")
+        assertEquals(all, listedClasses(json), json)
+        assertEquals(all, listedClasses(json, "optimistic"), json)
+        assertContains(json, "\"alwaysRunPatterns\": [\"dev.sample.A0PinnedTest\", \"dev.sample.AlphaTest\"]")
+        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.alwaysRun=dev.sample.AlphaTest").build()
+        assertEquals(all, ranTests(dir))
+    }
+
+    @Test
     fun `a build script edit runs everything, and the answer has no list to read as none`(@TempDir root: File) {
         val dir = File(root, "project").apply { mkdirs() }
         sample(dir)

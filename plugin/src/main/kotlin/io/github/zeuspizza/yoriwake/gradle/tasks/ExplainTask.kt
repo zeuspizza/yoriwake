@@ -1133,7 +1133,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     outputDir = query.flatMap { it.askedOutputDir },
                     limit = query.flatMap { it.limit }.map { it.toInt() },
                     variants = query.flatMap { it.variants },
-                    alwaysRun = values[SettingsCatalog.alwaysRun],
+                    alwaysRun = ProjectSettings.alwaysRun(values, settings),
                     classGranularity = settings.classGranularity,
                 )
                 configure(task)

@@ -204,6 +204,7 @@ internal class Explaining(private val session: MavenSession, private val project
                 stamp = { error("an explanation writes no selection record") },
                 stopsAfterFailure = true,
                 properties = properties,
+                alwaysRun = module[SettingsCatalog.alwaysRun],
                 explaining = true,
                 listedName = mapDir.name,
                 worked = { done, base, unedited -> worked = Triple(done, base, unedited) },
