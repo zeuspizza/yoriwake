@@ -33,6 +33,10 @@ internal object ProjectSettings {
     /** Every entry the wiring reads, which a task's snapshot holds. */
     val ENTRIES: List<SettingsCatalog.Entry<*>> get() = SettingsCatalog.ENTRIES.filter { it in READERS }
 
+    /** The tests a run always runs: the build's list, then the `-P` one, unchecked. */
+    fun alwaysRun(values: SettingValues, settings: Settings): List<String> =
+        (values[SettingsCatalog.alwaysRun] + settings.alwaysRun).map(String::trim).filter(String::isNotEmpty)
+
     private fun <T> Source.extension(read: (YoriwakeExtension) -> T?): T? = extension?.let(read)
 
     internal val READERS: Map<SettingsCatalog.Entry<*>, (Source) -> Any?> = mapOf(

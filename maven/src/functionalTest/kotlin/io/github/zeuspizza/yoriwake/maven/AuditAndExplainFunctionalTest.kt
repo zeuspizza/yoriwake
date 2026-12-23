@@ -371,6 +371,22 @@ class AuditAndExplainFunctionalTest {
     }
 
     @Test
+    fun `query lists a test alwaysRun names, though the change cannot reach it`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+
+        FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:query", "-pl", "lib", "-Dyoriwake.base=HEAD",
+            "-Dyoriwake.query.files=lib/src/main/java/dev/demo/lib/Greeter.java", "-Dyoriwake.alwaysRun=dev.demo.lib.CounterTest",
+        ).succeeded()
+
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        val answer = File(map, "query.json").readText()
+        assertContains(answer, "\"className\": \"dev.demo.lib.CounterTest\", \"verdict\": \"ALWAYS_RUN\"")
+        assertContains(answer, "\"alwaysRunPatterns\": [\"dev.demo.lib.CounterTest\"]")
+    }
+
+    @Test
     fun `query on a POM edit runs everything and lists nothing`(@TempDir dir: File) {
         val project = committed(dir)
         FunctionalMaven.run(maven, project, "verify").succeeded()

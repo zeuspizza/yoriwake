@@ -9710,6 +9710,14 @@ MUTATIONS = [
      "        val paths by lazy { runCatching { handedPaths(test, rootDir, moduleDirs, buildPath) }.getOrNull() }",
      "        val paths by lazy { emptySet<File>() }",
      functional_suite, "a sibling's resource a test walks to from the directory its environment hands it forces the run"),
+    ("the query leaves out the pins of the command line", EXPLAIN_TASK,
+     "                    alwaysRun = ProjectSettings.alwaysRun(values, settings),",
+     "                    alwaysRun = values[SettingsCatalog.alwaysRun],",
+     functional_suite, "a test -Pyoriwake alwaysRun pins is in the answer and in every variant's, beside the build's own pins"),
+    ("Maven's query leaves out every pin", MAVEN_EXPLAIN,
+     "                alwaysRun = module[SettingsCatalog.alwaysRun],\n",
+     "",
+     maven_suite, "query lists a test alwaysRun names, though the change cannot reach it"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

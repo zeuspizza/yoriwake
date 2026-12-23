@@ -291,9 +291,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         // Validated at configuration time so a typo fails the build now rather than protecting
         // nothing. The agent re-parses the same string in the test JVM.
-        val alwaysRun = (
-            values[SettingsCatalog.alwaysRun] + settings.alwaysRun
-            ).map(String::trim).filter(String::isNotEmpty)
+        val alwaysRun = ProjectSettings.alwaysRun(values, settings)
         if (alwaysRun.isNotEmpty()) {
             val joined = alwaysRun.joinToString(",")
             runCatching { io.github.zeuspizza.yoriwake.agent.select.AlwaysRun.from(joined) }.onFailure { refused ->
