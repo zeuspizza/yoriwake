@@ -48,6 +48,7 @@ internal object MapProvenance {
         AgentContract.MISS_TOUCH_FILE,
         AgentContract.LISTING_TOUCH_FILE,
         AgentContract.DEBUG_TOUCH_FILE,
+        AgentContract.ENV_READS_FILE,
         CoverageDecoder.LINE_DIGESTS_FILE,
         CoverageDecoder.CONSTANT_FIELDS_FILE,
         CoverageDecoder.MASKED_DIGESTS_FILE,
