@@ -1808,10 +1808,11 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
 - `decisions.tsv` records each of its tests. It names no suite, and neither does a test report.
 - A change only `@BeforeSuite` or `@AfterSuite` code reaches runs the suite with at least the test
   class next to that code: the suite's first, or its last.
-- A `@Suite` still fails for finding no test when another filter, such as a tag, removes the last
-  tests selection kept, or when all it has left never gives a test: an inner `@Suite` without one, a
-  `@Disabled` parameterized or repeated test, a `@TestFactory` that returns nothing. A map holds no
-  row for those, so they are kept. `@Suite(failIfNoTests = false)` avoids that.
+- A `@Suite` whose other tests the build's own filters, such as its tags, leave out does not run
+  either, from JUnit Platform 1.8 on. One still fails for finding no test when all it has left never
+  gives any: an inner `@Suite` without one, a `@Disabled` parameterized or repeated test, a
+  `@TestFactory` that returns nothing. A map holds no row for those, so they are kept.
+  `@Suite(failIfNoTests = false)` avoids that.
 
 ### Class templates inside a `@Suite`
 

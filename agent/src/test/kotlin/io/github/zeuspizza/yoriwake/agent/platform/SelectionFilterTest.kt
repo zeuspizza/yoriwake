@@ -1659,6 +1659,57 @@ class SelectionFilterTest {
         assertEquals(emptySet(), root.children)
     }
 
+    /** Filters [root] while the build's own filter, asked after this one, leaves out the ids holding `slow`; the suites and tests left. */
+    private fun SelectionFilter.discoverWithoutSlow(root: TestDescriptor): Set<String> {
+        val own = PostDiscoveryFilter { FilterResult.includedIf("slow" !in "${it.uniqueId}") }
+        val request = LauncherDiscoveryRequestBuilder.request().filters(own).build()
+        RequestFilters().launcherDiscoveryStarted(request)
+        try {
+            root.accept { descriptor ->
+                val out = apply(descriptor).excluded() || own.apply(descriptor).excluded()
+                if (!descriptor.isRoot && descriptor.children.isEmpty() && out) descriptor.removeFromHierarchy()
+            }
+        } finally {
+            RequestFilters().launcherDiscoveryFinished(request)
+        }
+        return root.descendants.filter(TestDescriptor::isTest).map { it.uniqueId.toString() }.toSet() +
+            root.children.map { it.uniqueId.toString() }
+    }
+
+    @Test
+    fun `a Platform Suite goes though the build's own filter leaves out its last test`(@TempDir dir: File) {
+        val left = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val slow = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:slow()]"
+        val reached = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:reached()]"
+        for ((index, order) in listOf(arrayOf(left, slow), arrayOf(slow, left)).withIndex()) {
+            // The build never runs `slow`, so the map does not hold it.
+            assertEquals(emptySet(), selectingInSuites(File(dir, "$index"), left).discoverWithoutSlow(treeOf(*order)), "${order.toList()}")
+        }
+        assertEquals(setOf(reached, platformSuite), selectingInSuites(File(dir, "kept"), left, reached).discoverWithoutSlow(treeOf(left, slow, reached)))
+    }
+
+    @Test
+    fun `a Platform Suite stays for a test vintage runs though the build's own filter leaves it out`(@TempDir dir: File) {
+        val case = VintageSuites.Case::class.java
+        val slow = underRunner(File(dir, "tree"), VintageSuites.Nested::class.java, case, "slow", "Sub", case.name, platformSuites = listOf(VintageSuites.Nested::class.java))
+        val suite = generateSequence(slow) { it.parent.orElse(null) }.first { "${it.uniqueId}".endsWith("[suite:${VintageSuites.Nested::class.java.name}]") }
+        val left = "${suite.uniqueId}/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val one = Descriptor(left, test = true)
+        suite.addChild(one)
+
+        // Judged alone, as when it is visited before the other.
+        val request = LauncherDiscoveryRequestBuilder.request().filters(PostDiscoveryFilter { FilterResult.includedIf("slow" !in "${it.uniqueId}") }).build()
+        val filter = selectingInSuites(File(dir, "map"), left)
+        RequestFilters().launcherDiscoveryStarted(request)
+        try {
+            assertTrue(filter.apply(one).excluded())
+        } finally {
+            RequestFilters().launcherDiscoveryFinished(request)
+        }
+
+        assertTrue(suite.parent.isPresent)
+    }
+
     @Test
     fun `a Platform Suite goes again when it is discovered again`(@TempDir dir: File) {
         val test = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
