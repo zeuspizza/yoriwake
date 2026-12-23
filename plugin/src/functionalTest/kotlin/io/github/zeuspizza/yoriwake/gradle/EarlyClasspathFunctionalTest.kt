@@ -309,6 +309,50 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a module whose transformed jar the test task takes by its elements counts as reached, from a reused configuration too`(@TempDir root: File) {
+        val published = "dependencies { api(project(\":apart\")) }"
+        // No resolution of the tool names what its jar holds, only the tasks that make it.
+        val bundled = "val inside by configurations.creating\ndependencies { inside(project(\":apart\")) }\ntasks.jar { from(inside) }"
+        for ((cached, uses) in listOf(true to published, false to published, true to bundled)) {
+            val dir = File(root, "$cached${uses.length}").apply { mkdirs() }
+            sample(
+                dir,
+                rewriting + "\n" + """
+                    val tool by configurations.creating {
+                        isCanBeConsumed = false
+                        attributes.attribute(rewritten, true)
+                        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+                        attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+                    }
+                    dependencies { tool(project(":other")) }
+                    tasks.test { inputs.files(tool.elements) }
+                """.trimIndent(),
+            )
+            // `app` declares `other` for the tool alone, and names `apart` nowhere.
+            File(dir, "other/build.gradle.kts").appendText("\n$uses\n")
+            File(dir, "app/build.gradle.kts").run { writeText(readText().replace("dependencies { implementation(project(\":other\")) }", "")) }
+            File(dir, "app/src/integrationTest").deleteRecursively()
+            commit(dir, "the tests start with a tool of another module's")
+            fun run(vararg arguments: String) = if (cached) runner(dir, *arguments) else uncached(dir, *arguments)
+            run(":app:test").build()
+
+            File(dir, "apart/src/main/java/dev/apart/Value.java").writeText(source("apart", 2))
+
+            fun tested(): String {
+                File(dir, "app/build/test-results").deleteRecursively()
+                val output = run(":app:test", *selecting).build().output
+                assertTrue(File(dir, "app/build/test-results/test/TEST-dev.app.LibTest.xml").isFile, "cached=$cached, $uses\n$output")
+                return output
+            }
+            tested()
+            // Stores the entry over the map that run recorded, for the next one to load.
+            assertEquals(TaskOutcome.UP_TO_DATE, run(":app:test", *selecting).build().task(":app:test")?.outcome)
+            val again = tested()
+            if (cached) assertContains(again, "Reusing configuration cache")
+        }
+    }
+
+    @Test
     fun `a plugin that turns a module's jar into a Java module has its tests run on the jar this build makes`(@TempDir dir: File) {
         sample(
             dir,
