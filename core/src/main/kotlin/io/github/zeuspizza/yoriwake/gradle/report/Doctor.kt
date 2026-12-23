@@ -166,6 +166,8 @@ internal object Doctor {
         val scheduled: Boolean = false,
         /** Whether it names `yoriwake.select`, so a build it runs selects. */
         val selects: Boolean = false,
+        /** Whether it names `yoriwake.complement`, and does so without `complementStampStrict` or `strict`. */
+        val complementsUnstamped: Boolean = false,
     )
 
     /** What differs between the two build tools in what the doctor says. */
@@ -254,11 +256,17 @@ internal object Doctor {
                 trustsMaps = text.contains("trustedMaps"),
                 scheduled = SCHEDULED.containsMatchIn(text),
                 selects = text.contains(SettingNames.SELECT),
+                complementsUnstamped = COMPLEMENT.containsMatchIn(text) && !STAMPS_STRICTLY.containsMatchIn(text),
             )
         }
     }.getOrNull()
 
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
+
+    /** The run's flag alone, not a setting whose name starts with it. */
+    private val COMPLEMENT = Regex(Regex.escape(SettingNames.COMPLEMENT) + """\b""")
+
+    private val STAMPS_STRICTLY = Regex("""yoriwake\.(complementStampStrict|strict)\b(?!=false)""")
 
     private val SCHEDULED = Regex("""(?m)^\s*schedule\s*:|CI_PIPELINE_SOURCE\s*==\s*["']schedule["']|\bcron\s*\(""")
 

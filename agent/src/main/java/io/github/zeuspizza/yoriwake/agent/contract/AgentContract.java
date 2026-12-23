@@ -444,6 +444,16 @@ public final class AgentContract {
      */
     public static final String STAMP_LATE_CONFIGURATION_NOTE = "configuration-late";
 
+    /** A selection record note, under {@code complementStampStrict}: the salt of the {@link #STAMP_EXTENDED_NOTE_PREFIX} digests. */
+    public static final String STAMP_EXTENDED_SALT_NOTE = "extended-salt";
+
+    /**
+     * What such a record's notes start with for the working directory, each variable and each file read
+     * by path, followed by its name: the note holds the value's salted or keyed digest, whether it is
+     * set, or why it could not be told.
+     */
+    public static final String STAMP_EXTENDED_NOTE_PREFIX = "extended:";
+
     /**
      * A selection record note, only under {@code buildOutputStrict}: a digest of each file under a build
      * directory the map's tests read by path, as the tests started.

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.capture.ExtendedStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
@@ -38,6 +39,8 @@ internal object MavenStamp {
         /** Which values the record may not hold a guessable digest of, and what each was made from. */
         protection: ValueDigests.Protection = ValueDigests.Protection.NONE,
         origins: NamedText.Origins = NamedText.Origins.None,
+        /** What `complementStampStrict` adds; null where it is off. */
+        extended: ExtendedStamp.Source? = null,
     ): SelectionRecord.Reading {
         val top = git.run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()
         val buildRoot = top?.let { runCatching { root.canonicalFile.relativeTo(File(it).canonicalFile).invariantSeparatorsPath }.getOrNull() }
@@ -57,6 +60,7 @@ internal object MavenStamp {
                 origins,
             ),
             readByPath = readByPath,
+            extended = extended,
         ) {
             // A jar resolved from a tail is named as its copy in the local repository would be: the
             // same repository at another location digests alike. Its content is still digested.

@@ -471,7 +471,9 @@ internal class Selection(
         }
         val token = UUID.randomUUID().toString()
         host.property(AgentContract.RUN_TOKEN_PROPERTY, token)
-        runCatching { SelectionRecord.writeStart(mapDir, SelectionRecord.Start(token, stamp().forStart())) }
+        val notes = mutableListOf<String>()
+        runCatching { SelectionRecord.writeStart(mapDir, SelectionRecord.Start(token, stamp().forStart(notes))) }
+            .onSuccess { notes.forEach { host.lifecycle("[yoriwake] ${host.name}: $it") } }
             .onFailure { log.debug("[yoriwake] ${host.name}: the selection record's start could not be written ($it)") }
     }
 

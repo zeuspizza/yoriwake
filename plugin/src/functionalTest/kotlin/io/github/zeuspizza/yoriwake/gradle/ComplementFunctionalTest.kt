@@ -123,6 +123,92 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under complementStampStrict a file read by path, a variable or a working directory that differs leaves nothing out`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        writeSample(
+            dir,
+            extraBuild = "\ntasks.test { systemProperty(\"root\", rootDir.path); providers.gradleProperty(\"dir\").orNull?.let { workingDir = file(it) } }\n",
+        )
+        File(dir, "src/test/java/dev/sample/YankeeTest.java").writeText(
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            class YankeeTest {
+                @Test void reads() throws Exception {
+                    new Alpha().twice(1);
+                    System.getenv("DB_MODE");
+                    System.getenv("SAMPLE_TOKEN");
+                    java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("root"), "local.txt"));
+                }
+            }
+            """.trimIndent(),
+        )
+        committed(dir)
+        File(dir, ".git/info/exclude").appendText("\nlocal.txt\nelsewhere/\n")
+        val fixture = File(dir, "local.txt").apply { writeText("planted-content") }
+        File(dir, "elsewhere").mkdirs()
+        val environment = System.getenv() + mapOf("DB_MODE" to "planted-mode", "SAMPLE_TOKEN" to "planted-token")
+        val strict = "-Pyoriwake.complementStampStrict"
+        runner(dir, "test").withEnvironment(environment).build()
+        changeAlpha(dir)
+        commit(dir, "change alpha")
+
+        /** The complement of the record in [saved], with [flags] and [environment]. */
+        fun complemented(saved: File, vararg flags: String, environment: Map<String, String>, keepResults: Boolean = false): String {
+            if (!keepResults) File(dir, "build/test-results").deleteRecursively()
+            return runner(dir, "test", "-Pyoriwake.complement=${saved.absolutePath}", *flags).withEnvironment(environment).build().output
+        }
+        val maps = File(dir, ".gradle/yoriwake")
+        val recorded = File(root, "recorded").also { maps.copyRecursively(it) }
+        fun selected(name: String, vararg flags: String): Pair<File, String> {
+            maps.deleteRecursively()
+            recorded.copyRecursively(maps)
+            File(dir, "build/test-results").deleteRecursively()
+            val output = runner(dir, "test", SELECT, BASE, *flags).withEnvironment(environment).build().output
+            assertEquals(setOf("XrayTest", "YankeeTest", "ZuluTest"), selectionRecord(dir)?.let(::ranIn), output)
+            return File(root, name).also { maps.copyRecursively(it) } to output
+        }
+
+        val (without, _) = selected("without")
+        val (saved, selecting) = selected("strict", strict)
+        assertContains(selecting, "holds only whether these are set, as their names look secret: SAMPLE_TOKEN")
+        assertFalse("planted-" in selectionRecord(dir).orEmpty())
+        assertFalse("extended" in File(without, "${mapDir(dir).name}/${AgentContract.SELECTION_FILE}").readText())
+        val every = everyTest + "dev.sample.YankeeTest"
+
+        val same = complemented(saved, strict, environment = environment)
+        assertEquals(early, ranTests(dir), same)
+        // Straight after, so an earlier result could stand for either: one that differs, and one without the setting.
+        val again = complemented(saved, strict, environment = environment + ("DB_MODE" to "other"), keepResults = true)
+        assertEquals(every, ranTests(dir), again)
+        complemented(saved, strict, environment = environment)
+        val dropped = complemented(saved, environment = environment, keepResults = true)
+        assertEquals(every, ranTests(dir), dropped)
+        // Withheld without a key: another value of a secret is not seen.
+        val token = complemented(saved, strict, environment = environment + ("SAMPLE_TOKEN" to "planted-other"))
+        assertEquals(early, ranTests(dir), token)
+        val mode = complemented(saved, strict, environment = environment + ("DB_MODE" to "other"))
+        assertEquals(every, ranTests(dir), mode)
+        assertContains(mode, "differs from this run in the environment variable `DB_MODE`, which a test reads")
+        val unset = complemented(saved, strict, environment = environment - "SAMPLE_TOKEN")
+        assertEquals(every, ranTests(dir), unset)
+        assertContains(unset, "the environment variable `SAMPLE_TOKEN`")
+        val directory = complemented(saved, strict, "-Pdir=elsewhere", environment = environment)
+        assertEquals(every, ranTests(dir), directory)
+        assertContains(directory, "differs from this run in the test JVM's working directory")
+        val flag = complemented(without, strict, environment = environment)
+        assertEquals(every, ranTests(dir), flag)
+        assertContains(flag, "complementStampStrict, which is on in one of the two runs only")
+        fixture.writeText("other")
+        val file = complemented(saved, strict, environment = environment)
+        assertEquals(every, ranTests(dir), file)
+        assertContains(file, "differs from this run in `local.txt`, which a test reads by its path")
+        // Off on both runs, as before the setting: nothing of these is compared.
+        val off = complemented(without, environment = environment + ("DB_MODE" to "other"))
+        assertEquals(early, ranTests(dir), off)
+    }
+
+    @Test
     fun `a fail-fast selecting run leaves no record, so a test whose result it dropped runs in the complement`(@TempDir dir: File) {
         captured(dir)
         File(dir, "src/main/java/dev/sample/Alpha.java").writeText(

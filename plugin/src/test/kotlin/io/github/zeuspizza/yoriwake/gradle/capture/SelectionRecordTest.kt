@@ -242,7 +242,12 @@ class SelectionRecordTest {
         val late = SelectionRecord.Start(start.token, start.stamp, "late")
         assertEquals(start.stamp, SelectionRecord.Start.decode(late.encode())?.stamp)
         assertEquals("late", SelectionRecord.Start.decode(late.encode())?.lateConfiguration)
-        listOf(null, "", "token", late.encode() + "\nextra").forEach {
+        val extended = start.stamp.copy(extended = ExtendedStamp("00ff", mapOf("workingDir" to "d", "file:a\tb" to "set")))
+        for (each in listOf(SelectionRecord.Start("token", extended), SelectionRecord.Start("token", extended, "late"))) {
+            assertEquals(extended, SelectionRecord.Start.decode(each.encode())?.stamp)
+            assertEquals(each.lateConfiguration, SelectionRecord.Start.decode(each.encode())?.lateConfiguration)
+        }
+        listOf(null, "", "token", late.encode() + "\nextra", SelectionRecord.Start("token", extended).encode() + "\nextra").forEach {
             assertNull(SelectionRecord.Start.decode(it), "decoded ${it?.replace("\n", "|")}")
         }
     }

@@ -34,6 +34,7 @@ import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.TEST_TASKS_C
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.ExtendedStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
@@ -426,6 +427,12 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
 
         val filterVerdict = project.provider { readFilterVerdict(test, fromBuildScript) }
+        // Only when on, so a build without it keeps the key it had: a selecting run's record holds more under it.
+        if (selecting && values[SettingsCatalog.complementStampStrict]) test.inputs.property("yoriwake.complementStampStrict", true)
+        fun stampIdentity() = StampIdentity.of(
+            project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict }, environment.secretNames,
+            if (values[SettingsCatalog.complementStampStrict]) StampIdentity.Extended(mapDir, environment, secretFiles(project)) else null,
+        )
 
         // Registered in this order because `doFirst` prepends: the recorder must run before the
         // parallelism check can throw, so `yoriwakeAudit` can name the cause; the isolation after
@@ -442,7 +449,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
-            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart, environment.secretNames)
+            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, buildMemo, lineEndingsStrict, buildOutputStrict, stampIdentity())
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
@@ -459,7 +466,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // was asked to select, so tests named on it still run as named.
         if (runPlan.asked != RunPlan.Kind.RECORD) declineNamedTests(test, mapDir, fromBuildScript, runPlan.observing)
         reportResolvedConfiguration(project, test, mapDir, scopeOutcome, fromBuildScript)
-        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict, strictStart, buildOutputStrict, environment.secretNames)
+        if (selecting) startSelectionRecord(test, mapDir, stampIdentity())
         // Next to last, so its action runs before every other one: the mode the test JVM and every
         // capture decision read is the one this run decided, whatever a build script set there.
         val decidedMode = Strictness.OPTIMISTIC.token().takeIf { selecting && settings.mode == Strictness.OPTIMISTIC }
@@ -1277,11 +1284,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * any other action of ours but the Develocity decline: the commit, whether the tree is clean,
      * the task, the build, the classpath and the task's configuration. See [SelectionRecord].
      */
-    private fun startSelectionRecord(
-        project: Project, test: Test, mapDir: File, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart,
-        buildOutputStrict: Boolean, secretNames: List<String>,
-    ) {
-        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict }, secretNames)
+    private fun startSelectionRecord(test: Test, mapDir: File, identity: StampIdentity) {
         test.doFirst(YORIWAKE_ACTION) {
             File(mapDir, SelectionRecord.START_FILE).delete()
             if (declinedUnderDevelocity(test)) return@doFirst
@@ -1293,7 +1296,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
             }
             val token = java.util.UUID.randomUUID().toString()
             test.systemProperty(RUN_TOKEN_PROPERTY, token)
-            runCatching { SelectionRecord.writeStart(mapDir, SelectionRecord.Start(token, identity.observe(test).forStart())) }
+            val notes = mutableListOf<String>()
+            runCatching { SelectionRecord.writeStart(mapDir, SelectionRecord.Start(token, identity.observe(test).forStart(notes))) }
+                .onSuccess { notes.forEach { test.logger.lifecycle("[yoriwake] ${test.path}: $it") } }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: the selection record's start could not be written ($it)") }
         }
     }
@@ -1487,7 +1492,20 @@ internal class StampIdentity(
     /** The map whose files read by path are part of the stamp, under `buildOutputStrict`; else null. */
     private val readsOf: File?,
     private val secretNames: List<String>,
+    private val extended: Extended?,
 ) : java.io.Serializable {
+
+    /** What `complementStampStrict` reads the rest of the stamp by: the map's reads, and which values it may not store. */
+    class Extended(val mapDir: File, val rules: EnvironmentFingerprint.Rules, val secretFiles: Provider<List<String>>) : java.io.Serializable {
+
+        fun source(test: Test, rootDir: File) = ExtendedStamp.Source(
+            mapDir, rootDir, test.workingDir, test.classpath.files,
+            runCatching { environmentView(test) }.getOrNull(), rules, rules.protection(files = secretFiles.get()),
+        )
+    }
+
+    /** Whether `complementStampStrict` is on. */
+    val strict: Boolean get() = extended != null
 
     /** [again]: every transformed jar read anew, as for a complement, which nothing checks after this. */
     fun observe(test: Test, again: Boolean = false): SelectionRecord.Reading {
@@ -1503,6 +1521,7 @@ internal class StampIdentity(
             buildPath = buildPath,
             configuration = configurationOf(test, agentArgument, secretNames, strictStart),
             readByPath = readsOf?.let { map -> { recorded -> ReadByPath.stamp(map, rootDir, TrackedText(rootDir, byBytes = lineEndingsStrict), recorded) } },
+            extended = extended?.source(test, rootDir),
         ) {
             SelectionRecord.classpathDigest(
                 test.classpath.files, rootDir, gradleUserHome, TrackedText(rootDir, byBytes = lineEndingsStrict),
@@ -1512,9 +1531,12 @@ internal class StampIdentity(
     }
 
     companion object {
-        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: File?, secretNames: List<String>) = StampIdentity(
+        fun of(
+            project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: File?,
+            secretNames: List<String>, extended: Extended?,
+        ) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
-            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart, readsOf, secretNames,
+            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart, readsOf, secretNames, extended,
         )
     }
 }

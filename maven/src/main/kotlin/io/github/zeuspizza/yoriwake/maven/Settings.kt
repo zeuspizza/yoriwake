@@ -290,6 +290,11 @@ internal class Settings(
             project, session, SettingNames.ENVIRONMENT_READS_STRICT, moduleConfiguration(project, session)?.getChild("environmentReadsStrict"),
         )
 
+        /** `-Dyoriwake.complementStampStrict` over the module's `<complementStampStrict>`; null when neither is given. */
+        fun complementStampStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.COMPLEMENT_STAMP_STRICT, moduleConfiguration(project, session)?.getChild("complementStampStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

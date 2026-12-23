@@ -776,6 +776,14 @@ public abstract class YoriwakeExtension {
     public abstract val doFirstEnvironmentStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Has a complement run compare, with the selecting run it completes, the test JVM's working
+     * directory, the variables the tests read by name and the untracked files they read by path:
+     * `complementStampStrict = true`, or `-Pyoriwake.complementStampStrict` for one invocation. Where
+     * one differs the complement runs every test. Set it on both runs. Off by default.
+     */
+    public abstract val complementStampStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -831,6 +839,7 @@ public abstract class YoriwakeExtension {
         zoneAndLocaleStrict.convention(false)
         @Suppress("LeakingThis")
         environmentReadsStrict.convention(false)
+        complementStampStrict.convention(false)
         @Suppress("LeakingThis")
         doFirstEnvironmentStrict.convention(false)
         @Suppress("LeakingThis")

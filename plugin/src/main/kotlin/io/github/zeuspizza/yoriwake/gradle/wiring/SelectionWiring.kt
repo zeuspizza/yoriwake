@@ -514,12 +514,10 @@ internal fun TestTaskWiring.configureComplement(
     test: Test,
     mapDir: File,
     runPlan: RunPlan,
-    agent: File?,
     buildMemo: BuildMemo?,
     lineEndingsStrict: Boolean,
     buildOutputStrict: Boolean,
-    strictStart: StrictStart,
-    secretNames: List<String>,
+    identity: StampIdentity,
 ) {
     val from = runPlan.complementFrom ?: return
     val record = if (from.isEmpty()) {
@@ -555,6 +553,13 @@ internal fun TestTaskWiring.configureComplement(
     }
     // The record as an input: a new one must run the task again, and never find it up to date.
     test.inputs.property("yoriwake.complement", text?.let(::complementDigest) ?: "none")
+    if (identity.strict) {
+        // None of what it compares is an input of the task, whose earlier result would stand for a run that differs.
+        test.outputs.upToDateWhen { false }
+        // Nor may its result stand for a later complement without the setting.
+        test.inputs.property("yoriwake.complementStampStrict", true)
+        test.outputs.doNotCacheIf("complementStampStrict compares what is no input of the task") { true }
+    }
     val leftAlone = declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir))
     if (unusable != null) {
         val (kind, reason) = unusable
@@ -569,7 +574,6 @@ internal fun TestTaskWiring.configureComplement(
     // Everything the selecting run ran may be left out.
     allowAnEmptyRun(test)
     val recorded = SelectionRecord.stampOf(read)
-    val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict }, secretNames)
     val listed = read.ran().size
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.
