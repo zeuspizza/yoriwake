@@ -65,7 +65,7 @@ guess.
   `src/main/java/dev/beta/Thing.java`, `beta/src` or its output's `beta/build` all keep it, as
   does the module's build directory wherever it lies (`build/beta`). A test that builds the path from
   single names or walks the tree to it is not seen. The module's build script and its other files
-  are left out too when nothing else can carry them to a test: no class or resource
+  under `src/` are left out too when nothing else can carry them to a test: no class or resource
   of the task holds their path or file name (a resource as ASCII or UTF-16 text; one in another
   encoding, or compressed, is not read for it), the task hands its test JVM no path into the module
   (in a JVM argument, an environment value, a declared input or its working directory) and depends
@@ -88,7 +88,7 @@ guess.
   - the file still exists, and the map shows that no test JVM read it: the map recorded every test
     JVM's reads, and the task runs no test code in a JVM the agent cannot see. A `.class` file and
     an archive always count, as the map does not hold every read of one;
-  - it is no build logic: no `*.gradle`, `*.gradle.kts`, `*.versions.toml` or `gradle.properties`
+  - it is no build logic: no `*.gradle`, `*.gradle.kts`, `*.versions.toml`, `gradlew`, `gradlew.bat` or `gradle.properties`
     (the module's own counts by its effect: [Build file edits](#build-file-edits)), and
     nothing under a `gradle` or `buildSrc` directory, an included build or a directory with a
     settings script of its own. A submodule and a path outside the root count as well;
@@ -257,10 +257,10 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files,
   docs-site sources, API dumps, `docs/`, `.github/`, another build this one does not include and a
   Node project beside the build), unless kept (see [Paths no test reads](#paths-no-test-reads));
-  and a Java or Kotlin source of a module that is not
+  and a Java, Kotlin, Groovy or Scala source of a module that is not
   on the task's runtime classpath, which no compiled class of the task names, or that module's build
   script or other file (on Maven, one under `src/`) when nothing carries it to a test (see [How it
-  works](#how-it-works)); and a Java or Kotlin source of another module on the task's runtime
+  works](#how-it-works)); and a Java, Kotlin, Groovy or Scala source of another module on the task's runtime
   classpath compiled to classes no entry of that classpath carries, or of one of its source sets
   other than `main` whose output is neither built nor on that classpath, such as the module's test
   classes, which no class, resource or path the task hands its tests names. The console counts the first two and names each
@@ -647,8 +647,9 @@ What it compares:
   `env:<name>`. A listed name is compared whether or not it is set;
 - with [settings of their own](#closing-the-known-gaps), the JVM's other options, the machine's time
   zone and locale, every variable the tests read, and what the test task's `doFirst` actions set;
-- whether the map was recorded under a strict setting that records more (`attributeReadsStrict`,
-  `jdkInternalsStrict`), as `strict.<setting>`, compared only by a run under that setting.
+- whether the map was recorded under `attributeReadsStrict`, `jdkInternalsStrict`,
+  `aliasReadsStrict`, `javaAgentStrict`, `nestedLauncherStrict` or `wrappedActionsStrict`, as
+  `strict.<setting>`, compared only by a run under that setting.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -659,8 +660,9 @@ newer). A selecting run with a `-D` the recording run did not have, or with anot
 everything, naming the property: `-Dtest`, `-DskipITs` or an IDE's injected properties too. Only
 Surefire's and Failsafe's own switches for how to treat a failure (`maven.test.failure.ignore`,
 `surefire.rerunFailingTestsCount`) and what to report (`trimStackTrace`, `surefire.useFile`) are
-left out without being listed, wherever they are set: a test that reads one itself is not selected
-for its value. A [POM edit](#build-file-edits) that sets one of these properties is no difference
+left out without being listed, wherever they are set, and the two directories Maven 4 hands every
+test JVM (`session.rootDirectory`, `session.topDirectory`): a test that reads one itself is not
+selected for its value. A [POM edit](#build-file-edits) that sets one of these properties is no difference
 either; one that writes the switch into the plugin's `<configuration>` is. A
 per-build value, such as the CI-friendly `revision` set to `1.0.$BUILD`, belongs in
 `<systemPropertyIgnore>`. The variables are Maven's own environment and the execution's
@@ -1666,7 +1668,7 @@ in 0.10.0 too.
   [reviewed ones](#reviewed-java-agents).
 - **Runtime images holding more than the JDK, and exploded JDK builds.** A class the runtime image
   holds outside the `java.*` and `jdk.*` modules (JavaFX in some distributions) counts as yours, so
-  a native library it loads makes every later test in that JVM run after any change. An exploded
+  an unreviewed [native library](#native-libraries) it loads makes every later test in that JVM run after any change. An exploded
   JDK build's classes are not in an image, so all of them count as yours. Both select wider, never
   narrower.
 - **Edits that do not change bytecode.** A comment or formatting change is already served by
@@ -1830,7 +1832,7 @@ well, recorded `NOT_IN_MAP` unless it is pinned or declares a changed path.
   (`startup-coverage`). A map recorded before 0.6 keeps that reading for a specification until
   a run that records afresh. A closure added to a feature narrows the same way, since only the
   specification's features reach it, unless its file holds an `@IgnoreIf` or `@Requires` condition
-  (any annotation naming a class): a closure added there runs everything, as a new class does.
+  (any annotation naming a class): a closure added there runs everything, as one outside the features does.
 - An `@IgnoreIf` or `@Requires` condition runs every test of the JVMs that evaluated it, edited
   (`startup-coverage`) or added (`annotations-unrecorded`): Spock evaluates it while discovering
   tests, before any of them starts, even one that reads `instance`, `shared` or `data`, so what it
@@ -3985,8 +3987,8 @@ the Gradle plugin.
 - **`-DskipTests` and Failsafe 3.6.0 or newer**: the property no longer skips integration tests, so
   they run, and yoriwake selects and records them as in any run. `-DskipITs` skips them.
 - **`failIfNoTests`**: a selecting or complement run that may leave out every test of an execution
-  turns it off for that execution, and for the Failsafe `verify` that reads its summary. A run that
-  leaves nothing out keeps it.
+  turns it off for that execution, and for the Failsafe `verify` that reads its summary. After a
+  selection that was refused, which runs every test, `verify` keeps it.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,
@@ -4428,6 +4430,25 @@ format versioning.
   its content, such as an included build's, a `files(...)` one or one in `mavenLocal()`. The first
   bump of a library runs more tests than later ones: every test where they run on the module path,
   elsewhere also those that looked for a name the library's jar did not hold.
+- **Record the map once on 0.12.0:** run all tests without `-Pyoriwake.select`, on Gradle with
+  `--rerun`; a default branch that records on every push does it by itself. Until then the map lacks
+  what 0.11.0 did not record:
+  - a project file a test read through a link made where it had read before: a change to that file
+    can still leave the test out;
+  - what the test JVMs listed, so a [new class](#a-new-class) runs every test;
+  - on Maven, what each class touched in a test JVM that runs JUnit 4 on Surefire 3.6.1, or is
+    reused: most classes run on any change.
+- **Pull requests with a [trusted-map list](#who-can-write-the-map-you-restore), yoriwake-action's
+  included,** run everything until the default branch has recorded on 0.12.0, as the map's digest
+  covers one more file. What you do: merge the upgrade and let the default branch run. Do not purge
+  the cache.
+- **A build that sets `strict`** runs every test once: this release's new settings are in it.
+- **Secrets in the tests' environment:** a map still holds the digests 0.11.0 wrote until you name
+  the secrets and record again; see [Secrets in a map](#secrets-in-a-map). On Gradle, a selecting run
+  on 0.11.0 also stored the environment's values in the configuration cache. Gradle deletes an entry
+  nobody uses for seven days, so there is nothing to do on your machine; delete a CI cache or an
+  artifact that holds `.gradle/configuration-cache`.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.12.0`, one ordinary cache miss.
 - **What runs changes without a new flag (Gradle):** a jar an artifact transform wrote counts by its
   content, not by where Gradle keeps it; see
   [Generated files on the test classpath](#generated-files-on-the-test-classpath).

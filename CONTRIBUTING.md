@@ -13,8 +13,8 @@ them: the functional suite runs a test JVM on each. `-Pyoriwake.functional.testJ
 others for a local run. `-Pyoriwake.functional.forks=<n>` runs each functional suite in `<n>` test
 JVMs at once, each with a TestKit home of its own; without it a suite runs in one. CI runs each
 functional suite in shards by test class;
-`-Pyoriwake.functional.shard=2/5 -Pyoriwake.functional.shardTable=linux` runs the same classes
-as a CI job's shard 2 of 5, to reproduce one; without the table property every class hashes.
+`-Pyoriwake.functional.shard=2/6 -Pyoriwake.functional.shardTable=linux` runs the same classes
+as a CI job's shard 2 of 6, to reproduce one; without the table property every class hashes.
 A new functional test class needs an entry in the shard table, `.github/functional-shards.json`, in
 each suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to add.
 A release's rehearsal runs the same shards (`release.yml`): a change to their number, tasks or table
@@ -179,7 +179,7 @@ shards as their projected cost needs, and the benchmark's tests; one to those so
 machinery runs every guard. Every guard also runs each day on `main` when it moved since the last
 green run of every guard (a red one names the commits since), and on dispatch in each release check.
 Otherwise each of these runs in 16 shards of its
-selected guards, balanced by the costs CI measured (`--shard I/8`, with the same `--mode` and `--changed` as the job, reproduces one), and a
+selected guards, balanced by the costs CI measured (`--shard I/16`, with the same `--mode` and `--changed` as the job, reproduces one; where CI took fewer shards, the job's name says how many), and a
 check job under the job's name fails unless every guard the run selects fired in exactly one shard.
 The costs are `scripts/guard_costs.json`. Every run's `--results` records each guard's seconds, and
 both checks print each shard's projected and measured job and its margin to the job's limit, and
