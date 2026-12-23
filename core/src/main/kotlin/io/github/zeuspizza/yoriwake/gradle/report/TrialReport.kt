@@ -106,12 +106,11 @@ internal object TrialReport {
         e.declined?.let { return Row(e, State.DECLINED, it) }
         e.develocity?.let { return Row(e, State.DECLINED, it) }
         e.doctorDecline?.let { return Row(e, State.DECLINED, it) }
-        if (!e.taskFactsFresh) {
-            // A task with no test classes is skipped and runs no action of its own; one that had
-            // classes but did not run (its compile or another dependency failed) is not a pass.
-            return if (e.doctorFresh && e.testClasses == 0) Row(e, State.NO_TESTS, null)
-            else Row(e, State.NOT_RECORDED, Reason.NOT_RUN.token)
-        }
+        // A task with no test classes is skipped and runs no action of its own, though its decode may
+        // still write that it has none; one that had classes but did not run (its compile or another
+        // dependency failed) is not a pass.
+        if (e.doctorFresh && e.testClasses == 0 && (e.tests ?: 0) == 0) return Row(e, State.NO_TESTS, null)
+        if (!e.taskFactsFresh) return Row(e, State.NOT_RECORDED, Reason.NOT_RUN.token)
         if (e.tests == 0) return Row(e, State.NO_TESTS, null)
         val missing = when {
             !e.mapExists -> Reason.NO_MAP
@@ -141,11 +140,12 @@ internal object TrialReport {
 
     /**
      * The doctor marks a task it configures as `supported`; without it the task is declined, and
-     * its first blocking finding is why.
+     * its first blocking finding is why. A task with no tests is neither: the doctor says only that.
      */
     fun doctorDecline(findings: List<Pair<String, String>>): String? {
         if (findings.isEmpty() || findings.any { it.first == Doctor.Token.SUPPORTED.token }) return null
-        return findings.firstOrNull { it.second == Doctor.Severity.BLOCKS.token }?.first ?: "declined"
+        return findings.firstOrNull { it.second == Doctor.Severity.BLOCKS.token }?.first
+            ?: "declined".takeIf { findings.none { it.first == Doctor.Token.NO_TESTS.token } }
     }
 
     /**

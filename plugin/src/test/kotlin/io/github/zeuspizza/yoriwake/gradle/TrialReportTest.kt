@@ -51,6 +51,7 @@ class TrialReportTest {
         val skipped = recorded.copy(taskFactsFresh = false, tests = null, testClasses = 0)
         assertEquals(State.NO_TESTS to null, classify(skipped))
         assertEquals(State.NO_TESTS to null, classify(recorded.copy(tests = 0)))
+        assertEquals(State.NO_TESTS to null, classify(skipped.copy(taskFactsFresh = true, coverageRecords = 0)), "its decode wrote that it has none")
         assertEquals(State.NOT_RECORDED to "not-run", classify(skipped.copy(doctorFresh = false)))
         assertEquals(State.NOT_RECORDED to "not-run", classify(skipped.copy(testClasses = 2)))
         assertEquals(State.NOT_RECORDED to "not-run", classify(skipped.copy(testClasses = null)))
@@ -110,6 +111,13 @@ class TrialReportTest {
         assertEquals(listOf("jacoco-disabled", "framework"), findings.map { it.first })
         assertEquals("jacoco-disabled", TrialReport.doctorDecline(findings))
         assertNull(TrialReport.doctorDecline(listOf("supported" to "info", "framework" to "info")))
+    }
+
+    @Test
+    fun `a task the doctor finds no tests in is not declined`() {
+        assertNull(TrialReport.doctorDecline(listOf("no-tests" to "info")))
+        assertEquals("jacoco-disabled", TrialReport.doctorDecline(listOf("no-tests" to "info", "jacoco-disabled" to "blocks")))
+        assertEquals("declined", TrialReport.doctorDecline(listOf("framework" to "info")))
     }
 
     @Test
