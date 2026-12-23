@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -194,7 +195,7 @@ internal class Explaining(private val session: MavenSession, private val project
             narrowLineOnlyChanges: Boolean,
             settings: io.github.zeuspizza.yoriwake.gradle.SettingValues = module,
         ): Pair<Properties, Triple<SelectingStep.Worked, String, Set<String>>?> {
-            if (mapDir.isDirectory) mapDir.copyRecursively(copy, overwrite = true)
+            if (mapDir.isDirectory) copyMap(mapDir, copy)
             val properties = Properties().apply { setProperty(AgentContract.MAP_DIR_PROPERTY, copy.path) }
             var worked: Triple<SelectingStep.Worked, String, Set<String>>? = null
             selection.apply(

@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
+import io.github.zeuspizza.yoriwake.gradle.symbolicLink
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -89,5 +91,22 @@ class MapFilesReadTest {
     @Test
     fun `the digested list is exactly the files the decode writes`() {
         assertEquals(digestedByName.values.sorted(), MapProvenance.DIGESTED)
+    }
+
+    @Test
+    fun `a map is copied without a file that was gone by then, as one a running test task had just replaced`(@TempDir dir: File) {
+        val map = File(dir, "map").apply { mkdirs() }
+        File(map, "coverage.tsv").writeText("rows")
+        File(map, "raw").mkdirs()
+        File(map, "raw/worker-1.exec").writeText("record")
+        // Listed, and not there when it is opened.
+        symbolicLink(File(map, "environment.pending.tmp"), File(dir, "gone"))
+        val copy = File(dir, "copy")
+
+        copyMap(map, copy)
+
+        assertEquals("rows", File(copy, "coverage.tsv").readText())
+        assertEquals("record", File(copy, "raw/worker-1.exec").readText())
+        assertEquals(setOf("coverage.tsv", "raw"), copy.list()!!.toSet())
     }
 }

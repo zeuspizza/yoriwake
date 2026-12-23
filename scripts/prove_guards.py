@@ -237,6 +237,7 @@ SELECTING_STEP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chang
 SELECTION_SETUP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectionSetup.kt"
 PATH_GLOB = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/PathGlob.java"
 LAST_LOOK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/LastLook.kt"
+MAP_COPY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MapCopy.kt"
 READ_BY_PATH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ReadByPath.kt"
 INNER_ALIASES = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/InnerAliases.java"
 CLASSPATH_FILES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ClasspathFiles.kt"
@@ -6126,6 +6127,10 @@ MUTATIONS = [
      "    val tagged = asked + written\n",
      "    val tagged = asked\n",
      functional_suite, "under testWrittenPathsUnread a second edit of a written file runs the test whose tag names it"),
+    ("explain fails on a file a test task beside it replaced", MAP_COPY,
+     "            if (file.exists()) throw failed\n",
+     "            throw failed\n",
+     unit_suite, "a map is copied without a file that was gone by then, as one a running test task had just replaced"),
     ("explain asks a selecting test task for its inputs before the build made its classpath", EXPLAIN_TASK,
      "if (written == null || hasContentJudgedByClasspath(test)) null",
      "if (written == null) null",
