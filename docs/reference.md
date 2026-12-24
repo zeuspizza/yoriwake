@@ -4879,6 +4879,8 @@ format versioning.
   refuses a file an earlier release wrote.
 - **`buildOutputStrict` with `secretNames`:** where you listed a file after the recording, a complement
   run runs every test until the map is recorded again.
+- **Maven, `jvmArgumentsStrict` with a relative `<workingDirectory>`:** the first selecting run of such a
+  module runs every test once more; it narrows once the map is recorded again.
 
 ## Prior art
 

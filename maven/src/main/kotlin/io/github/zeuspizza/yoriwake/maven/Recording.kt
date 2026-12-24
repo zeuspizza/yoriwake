@@ -417,7 +417,7 @@ internal class Recording(
             environment, undated, isolated,
             stamp = {
                 val extended = if (!settingsOf(project)[SettingsCatalog.complementStampStrict]) null else ExtendedStamp.Source(
-                    mapDir, root, resolved(project, configuration.getChild("workingDirectory")?.value)?.let(::File) ?: project.basedir,
+                    mapDir, root, workingDirectory(project, session, configuration).takeIf(::isKnown),
                     classpath, environment?.first, environment?.second, protectionOf(project),
                 )
                 stampOf(project, execution, key, mapDir, configuration, classpath, hostArguments, text, origins, extended = extended)
@@ -1100,8 +1100,8 @@ internal class Recording(
                 hostArguments,
                 System.getenv() + configuration.getChild("environmentVariables")?.children.orEmpty()
                     .associate { it.name to resolved(project, it.value) },
-                resolved(project, configuration.getChild("workingDirectory")?.value)
-                    ?.let { File(it).takeIf(File::isAbsolute) ?: File(project.basedir, it) } ?: project.basedir,
+                // A fork's number is dropped here, not marked: a marked path names no file, whose agent would go unseen.
+                workingDirectory(project.basedir, resolved(project, configuration.getChild("workingDirectory")?.value).orEmpty()),
             )
 
         /** What each value of [project]'s configuration was made from, by its POM and its parents'. */
@@ -1192,11 +1192,12 @@ internal class Recording(
         private fun forkArguments(
             project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>, lists: Settings.Environment, secretFiles: MutableMap<String, String>,
         ): List<String> {
-            val workingDir = resolved(project, configuration.getChild("workingDirectory")?.value)?.let(::File) ?: project.basedir
+            val workingDir = workingDirectory(project, session, configuration)
             val listed = ValueDigests.Protection(lists.secretNames, null, lists.secretFiles)
             return JvmArgFiles.expand(hostArguments, workingDir) { file ->
                 val path = file.absoluteFile.normalize().let { it.relativeToOrNull(root.absoluteFile.normalize()) ?: it }.invariantSeparatorsPath
-                (listed.hidesFile(path) || ValueDigests.looksSecretFile(path)).also { if (it) secretFiles[path] = TestInputs.contentOf(file) }
+                // One that cannot be read here is no secret to keep: read as any other, it matches no run.
+                isReadable(file) && (listed.hidesFile(path) || ValueDigests.looksSecretFile(path)).also { if (it) secretFiles[path] = TestInputs.contentOf(file) }
             }.filterNot(::ownAgent)
         }
 
