@@ -318,6 +318,37 @@ The merged results files are attached to the draft release `sweep-39621843299`
 `bench/readme_charts.py --headline`, narrowing from each row's `selected_distinct` and
 `full_distinct`.
 
+## The 0.12.0 sweep
+
+The full arm on GitHub's runners, 2026-12-23 and 24, the plugin at
+[`1d12b54`](https://github.com/zeuspizza/yoriwake/commit/1d12b54), beside 0.11.0's of 2026-12-22 at
+[`2b528a8`](https://github.com/zeuspizza/yoriwake/commit/2b528a8): the same 42 projects, targets
+drawn as in 0.1.0's sweep, 495 of the edits the same in both.
+
+| | 0.12.0 | 0.11.0 |
+|---|--:|--:|
+| Edits in the 42 projects | 513 | 502 |
+| Edits that broke a test | 235 | 234 |
+| Edits that ran under 100% of the suite | 176 | 170 |
+| Median share of those | 92.5% | 92.1% |
+| Failures missed, all edits | 4 of 5,332 | 0 of 5,320 |
+| Edits where a miss was possible, test set-ups included | 101 | 96 |
+| Failures missed on those | 4 of 1,029 | 0 of 1,016 |
+| Not judged, two tests of one name | 2 | 2 |
+
+- **The 4 misses** are tests whose failure is not the edit's: each passes alone on the edited code.
+  They count as missed all the same, as in every sweep here. Three are kafka's: two waits that ran
+  out (50 ms and 2,000 ms, on a runner that had run the whole suite at a load of 12) and one test
+  that met a security provider the second of them had not removed. One is micrometer's
+  `JvmGcMetricsTest.gcMetricsAvailableAfterGc`, a timing flake 0.1.0's sweep met as well
+  ([Caveats](#caveats)). [Each of them, and every
+  setting](reference.md#what-each-setting-buys-measured).
+- **The two rows of failures overlap:** 942 of the 1,029 are among the 5,332; the other 87 come from
+  seven test set-ups of this project's (its samples, and variants of detekt's and mockito's builds).
+  The rest of the 5,332 were induced on edits that ran every test, where nothing can be missed.
+- **Not in it:** the budgeted recording on anki-android, duckduckgo-android, iceberg and kafka for
+  want of time on the runner, and one of kafka's 21 isolated slices, whose one change stalled.
+
 ## Cache entry size
 
 What the cache holds after one recording build, at

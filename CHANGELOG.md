@@ -15,6 +15,180 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+**0.11.0 can leave out a test that should run,** with the build green, in the cases the first 15 entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` (Maven: `-Dyoriwake.select`) until you do. Two of them were seen in the code and not on 0.11.0 itself: a jar the build makes that gains or loses its directories' entries, and a read through a `SecureDirectoryStream`.
+
+**On Maven, 0.11.0 can let your coverage rule pass unchecked:** where one `<execution>` holds JaCoCo's `prepare-agent` and `check`, a run that records the map passes any rule. If your POM is like that, run the check once on 0.12.0. Earlier versions with Maven support set the same scope and were not tried.
+
+**Your map:** left alone; the format stays at 7. The first selecting run runs every test, once, where the test classpath holds a jar an artifact transform wrote, as on Android, and in a build that sets `strict`. With yoriwake-action or a trusted-map list, pull requests run every test until the default branch has recorded on 0.12.0; do not purge the cache. Record the map once on 0.12.0: until then a new class runs every test, and a read through a link made where the test had read before can still leave that test out ([From 0.11.0 to 0.12.0](docs/reference.md#from-0110-to-0120)).
+
+### Known limitations
+
+Not fixed in this release ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.12.0/docs/reference.md#what-is-not-supported)). 0.11.0 has them too, but for the first Gradle one, which was not tried there.
+
+Can leave out a test, on default settings:
+
+- A database file the build generates onto the test classpath, opened only through a reviewed native driver such as SQLite's. Pin the test with `alwaysRun`.
+- On macOS and Windows: a missing file added in another letter case than a test asked for it in. Pin the test with `alwaysRun`.
+- A test that lists your classes or sources, in five rarer cases found by reading the code, such as a test class rewritten in Kotlin. Pin it with `alwaysRun`.
+- Since 0.6.0: another module's file named only by a resource that is compressed, or in an encoding that does not keep ASCII bytes as they are (other than UTF-16). Pin the test with `alwaysRun`.
+- Gradle, with the configuration cache on: the tests take a file from another module's build directory that no task makes and that appears only after the entry was stored; an uncommitted edit in that module can leave them out. Delete `.gradle/configuration-cache` once the file is there.
+- Gradle: a build edit that changes only an input property of the test task whose value is an array, or holds `@` and five to eight characters `0-9a-f`. Hand an array over as a list; after an edit to the other kind, run once without `-Pyoriwake.select`.
+
+Can leave out a test, only with a setting you turned on:
+
+- A pin on a JUnit Platform `@Suite` class (a tag, `alwaysRun` or a scoped `dependsOn`) does not keep the suite's tests. Name or tag the test classes in it.
+- The settings the doctor recommends from a replay do not count possible (order-dependent) misses. Read them in the replay's `settings.md` first.
+
+Can fail a build; no test is lost:
+
+- TestNG on the JUnit Platform, on Gradle, and on Maven with Surefire 3.6.1: TestNG stops when a kept test's `dependsOnMethods` or `dependsOnGroups` test was left out. Name the tests others depend on in `alwaysRun`.
+
+Costs time, or concerns native images and secrets:
+
+- Gradle, with the configuration cache on: a change to a main source stores a new entry where Gradle alone reuses the one it has.
+- GraalVM: a JUnit 3 `TestSetup` class in a JUnit 4 `@Suite`, every test of it left out by the build's filter, can be missing from an image made after a selecting run. Make the image from a run without selection.
+- Gradle, with the configuration cache on: `yoriwakeQuery`, `yoriwakeExplain` and `yoriwakeDoctor` still store the values of the environment in its entry.
+
+### Added
+
+- `aliasReadsStrict` records a read through a mount or drive alias of a directory inside the project;
+  the doctor offers it, `strict` turns it on. Map: one recorded without it runs every test once under it.
+- `attributeReadsStrict` counts a query of a file's size, time or existence as a read of it; the
+  doctor offers it, `strict` turns it on. Map: set, one recorded without it runs every test once.
+- `buildOutputStrict` counts a file under a build directory a test opens by path; the doctor offers it,
+  `strict` turns it on. Map: one recorded without it runs every test once under it.
+- `complementStampStrict` has a complement run compare the working directory, the variables tests read
+  and the untracked files they read; the doctor offers it, `strict` turns it on. Map: left alone.
+- `jvmArgumentsStrict`, `zoneAndLocaleStrict` and `environmentReadsStrict` compare the test JVM's options,
+  the machine's time zone and locale, and every variable the tests read by name; the doctor offers each,
+  `strict` turns them on. Map: one recorded without one of them runs every test once under it.
+- `doFirstEnvironmentStrict` (Gradle) compares what the test task's `doFirst` actions set; the doctor
+  offers it, `strict` turns it on. Map: one recorded without it runs every test once under it.
+- `ideStateStrict` counts a change to a committed IDE file; the doctor offers it, `strict` turns it
+  on. Map: left alone.
+- `javaAgentStrict` runs every test when an unknown Java agent is attached (not Mockito's, Byte
+  Buddy's or Kover's); `strict` turns it on. Map: one recorded without it runs every test once.
+- `jdkInternalsStrict` runs the tests let into the JDK's class-loading internals; the doctor offers
+  it, `strict` turns it on. Map: set, one recorded without it runs every test once.
+- `lineEndingsStrict` compares by their bytes tracked text resources, and tracked files a test opens by
+  their source path; the doctor offers it, `strict` turns it on. Map: one recorded without it runs every
+  test once under it.
+- `nestedLauncherStrict` never filters a JUnit launcher started during discovery; the doctor offers
+  it, `strict` turns it on. Map: one recorded without it runs every test once under it.
+- `testWrittenPathsUnread` (opt-in): files the tests write into the source tree and no test read no
+  longer run every test. Map: left alone.
+- `wrappedActionsStrict` (Gradle) runs every test when the build wraps the test task's actions; the
+  doctor offers it, `strict` turns it on. Map: one recorded without it runs every test once under it.
+
+### Changed
+
+- The audit's headline names a native library that makes 10% or more of the tests run on any change.
+  Map: left alone.
+- Gradle: configuring a build of many modules takes less time. Map: left alone.
+- `yoriwakeDoctor --gap-history` gives the real reason `normalizationStrict` is not checked per
+  commit. Map: left alone.
+- A build edit no longer runs every test just because GraalVM's native plugin (1.1.4+) is applied. Map: left alone.
+- JavaFX's software natives count as reviewed: headless tests narrow (Linux: until a font). Map: left alone.
+- A run forced by a tracked file coverage cannot see names it, and the `pathIgnore` entry that would
+  leave it out. Map: left alone.
+- A new class no test could have found runs only the affected tests. Map: record again to get it.
+- A changed Scala source runs the tests its compiled classes reach, not every test. Map: left alone.
+- Another project's Groovy or Scala source the task cannot reach is no change. Map: left alone.
+- Vintage: a JUnit 3 `suite()` class none of whose tests is reached no longer runs. Map: left alone.
+- Vintage: a pin or scoped `dependsOn` naming a suite class the build runs keeps its tests. Map: left alone.
+- A jar a Gradle artifact transform wrote counts by its content, not its cache path. Map: left alone;
+  one full run where the classpath holds one.
+- With a trusted-map list, yoriwake-action's included, pull requests run every test until the default
+  branch has recorded on 0.12.0. Map: left alone.
+- Gradle: a file outside `src/` of a project the task cannot reach is no change. Map: left alone.
+- Gradle: a settings helper such as `includeWithFlags ':x'` only declares its project. Map: left alone.
+
+### Fixed
+
+- A new test class, and a deleted or moved class source, also run the tests that listed its
+  directory; 0.11.0 could leave them out. Map: until recorded again, each runs every test.
+- Gradle: a selecting run is no longer up to date, or from the build cache, when `TZ`, `LANG`, `LC_ALL`
+  or a variable in `environmentInclude` changed. Since 0.3.0. Map: left alone.
+- Every test runs when a jar the build makes gains or loses its directories' entries. Map: left alone.
+- A library jar that gains or loses its directories' entries counts as changed, and so does a jar the
+  `doFirst` of a Gradle complement run writes. Map: left alone.
+- Tests on the module path all run when a bumped library changes its module or adds a package. Map: left alone.
+- Gradle: a clean build of an Android module on a JVM module no longer fails, and tests no longer run
+  on a sibling project's old jar where a transform rewrites it. Since 0.8.0. Map: left alone.
+- Gradle: a test task that takes a sibling's transformed jar as an input off its classpath runs its
+  tests when a module behind that jar changes. Map: left alone.
+- A teardown that is first in its JVM to read a moved classpath file or an ignored path, or to use a
+  changed jar, reruns its class, also as the JVM's last. Map: left alone.
+- Gradle: a second edit of a file that forces, or that a tag names, runs its tests again. Map: left alone.
+- A project file read through a link the test made where it had read before is recorded, so a change to it
+  runs that test. Map: left alone; the next recording has the read.
+- A file a test opens through a `SecureDirectoryStream`, by its name in a directory held open, counts
+  as read. Map: left alone; the reads count once it is recorded again.
+- Two builds running one test task at once no longer share its change set. Map: left alone.
+- Gradle: a narrowing setting turned off, or a new `dependsOn` entry, runs the tests left out before. Map: left alone.
+- A pin or `dependsOn` naming an inherited `@Nested` class (`SubTest$Inner`) reaches it on JUnit 5.14.5 and later. Map: left alone.
+- A space around a Gradle `dependsOn` glob no longer makes it match nothing. Map: left alone.
+- Gradle and Maven: a GraalVM native test image holds the tests a narrowed `test` run left out.
+  Map: left alone.
+- Maven: `report` is no longer empty, and `check` no longer passes any rule, in one `<execution>`
+  with `prepare-agent`. Map: left alone.
+- Gradle, configuration cache off: a run yoriwake does not instrument no longer leaves an earlier
+  run's JaCoCo execution file for the report and the verification to read. Map: left alone.
+- Gradle: a fresh checkout's second identical build no longer runs its tests again. Map: left alone.
+- Gradle: a recording with no map in place runs its tests; the build cache does not answer it. Map: left alone.
+- Gradle: `pathIgnore`'s defaults also apply beside Kover and yoriwake's bundled JaCoCo agent. Map:
+  left alone.
+- Observe: a test an assumption skips on plain JUnit 4 or for its whole class is no failure. Map: left alone; the next recording applies it.
+- Maven: `decisions.tsv` lists and counts each test once, not once per discovery pass. Map: left alone.
+- Android on Gradle 8.14: a build that reuses its configuration-cache entry no longer fails. Map: left alone.
+- A JUnit Platform `@Suite` whose tests are all left out, by selection alone or with the build's own
+  tags, no longer fails the build: it does not run. Map: left alone.
+- `yoriwakeExplain` in the same build as its test task no longer fails on a file the tests are writing.
+  Map: left alone.
+- Gradle: a selecting run that leaves out every test a build script's `filter` matches no longer fails. Map: left alone.
+- Gradle, several test JVMs: `decisions.tsv` and the summary line cover the whole task. Map: left alone.
+- Gradle: generated packages count in the JaCoCo report from the first recording on. Map: left alone.
+- Gradle: the build after a clean one no longer reruns every test of generated sources. Map: left alone.
+- A build edit narrows when the same JDK is installed under another path. Map: left alone; its first build edit runs all.
+- Maven: `-Dmaven.test.failure.ignore` and Surefire's other failure and report switches no longer
+  make a selecting run run every test. Map: left alone.
+- Maven: a package only generated sources declare counts in the build's JaCoCo reports and checks on
+  a recording run. Map: left alone.
+- Maven: `mvn package -DskipTests yoriwake:<doctor|explain|query>` answers as the selecting build
+  would, but for a POM edit; the MCP server's query runs `package` too. Map: left alone.
+- Maven: a recording run no longer empties `jacoco.exec`, so `jacoco:check` and the reports read
+  what ran. Map: left alone.
+- Maven's replay no longer runs everything at each commit for its own extensions file. Map: left
+  alone.
+- Maven: a recording run under Surefire's `runLastFailed` no longer shrinks the map. Map: left alone.
+- Maven: Failsafe 3.6 selects and records under `-DskipTests`, which its tests run under. Map: left
+  alone.
+- Maven: a failure switch in a POM's properties runs no extra test. Map: left alone.
+- A new test class with a private constant no longer runs every test, a refused one says why, and
+  an edited one no longer runs its whole JVM. Map: left alone.
+- Doctor, audit and console say what to do, once, and that a task has no tests. Map: left alone.
+- Maven: a selecting run prints its summary; a `<test>` in the POM records and selects. Map: left alone.
+- Gradle 8: a selecting run that leaves out a task's every test passes under `--warning-mode=fail`. Map: left alone.
+- `narrowPlainRunners`: a retry runs a failed JUnit 4 test again; it was left out, failing the build. Map: left alone.
+- The query lists the tests `-Pyoriwake.alwaysRun` pins, and on Maven those of `<alwaysRun>` and
+  `-Dyoriwake.alwaysRun`, as the run includes them. Map: left alone.
+- Maven: the build names the exclude Apache RAT up to 0.16 needs for `.yoriwake/`. Map: left alone.
+- A replay or cancelled Maven trial leaves no `submodule.*` keys in `.git/config`. Map: left alone.
+- Maven: JUnit 4 on Surefire 3.6.1, and reused forks, no longer run most classes on any change.
+  Map: left alone; narrows once re-recorded.
+- Maven's trial and replay name a licence check that refuses the files they add. Map: left alone.
+
+### Security
+
+- A killed `isolatedCaptureBudget` recording no longer leaves the test JVM's arguments, passwords
+  included, beside the map, and the next one runs every test. Map: left alone; an old file is deleted.
+- `secretNames` and `YORIWAKE_FINGERPRINT_KEY` keep guessable digests of secrets out of the map;
+  `systemPropertyIgnore` alone did not. Map: left alone.
+- Gradle: a selecting run no longer stores the values of the environment in the configuration cache.
+  Delete a CI cache that holds `.gradle/configuration-cache`. Map: left alone.
+
 ## [0.11.0] - 2026-12-23
 
 **Known problem in this release,** on Gradle: an Android module that depends on a plain JVM module fails every clean build without the configuration cache, on Gradle 8.14 any Android module fails when a build reuses a configuration cache entry, and, rarely, tests can run on an old jar. See the first of the known limitations below for what to do.
@@ -700,7 +874,8 @@ First release. **Your map:** none exists yet; the first full run records one.
 - Pinning with `@Tag("yoriwake-always-run")`, `yoriwake { alwaysRun }` and `-Pyoriwake.alwaysRun`.
 - `-Pyoriwake.isolatedCapture`, which records the map with a fresh test JVM per test class.
 
-[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/zeuspizza/yoriwake/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/zeuspizza/yoriwake/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/zeuspizza/yoriwake/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/zeuspizza/yoriwake/compare/v0.8.0...v0.9.0
