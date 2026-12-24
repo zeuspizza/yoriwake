@@ -26,7 +26,9 @@ The README shows the release it ships with; the headline figures of the earlier 
   commons-io and in shenyu, which ran everything.
 - Optimistic mode at 0.9.0 missed 54 of the failures it put at risk in its offline replay (55 in
   the generated-edit table), which left out 21 of glide's 31 edits; 0.10.0's covers them, so the two
-  do not compare. Without glide, 17 were missed at 0.9.0 and 16 at 0.10.0.
+  do not compare. Without glide, 17 were missed at 0.9.0 and 16 at 0.10.0. The replay
+  did not know the edits on which the mode runs every test
+  ([why](#what-each-setting-bought-at-0110)), so it may name a few misses too many.
 
 ## Real commits, per project
 
@@ -160,7 +162,7 @@ measured again.
 | &nbsp;&nbsp;default on the same rows |  | 431 (346 narrowed) | 0 of 4,915 | 1,523 | 100.0% |  |  |  |
 | Isolated-capture budget (`isolatedCaptureBudget`), 2x | 28 | 346 (316 narrowed) | 0 of 3,432 | 1,013 | 80.6% | 1.06x (median of 28 projects) | not measured | not measured |
 | &nbsp;&nbsp;default on the same rows |  | 346 (293 narrowed) | 0 of 3,432 | 1,452 | 100.0% |  |  |  |
-| Optimistic mode (`mode=optimistic`) | 39 | 379 (379 narrowed) | 40 of 4,050 | 172 | 28.7% | same as default (records nothing of its own) | 77.9% | 0 of 1 |
+| Optimistic mode (`mode=optimistic`) | 39 | 379 (379 narrowed) | 40 of 4,050 | 172 (too low, see below) | 28.7% (too low, see below) | same as default (records nothing of its own) | 77.9% | 0 of 1 |
 | &nbsp;&nbsp;default on the same rows |  | 379 (379 narrowed) | 0 of 4,050 | 1,137 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
@@ -191,18 +193,24 @@ measured again.
   out tests on 96 changes that broke tests; 1,016 failures were induced there and none was seen
   missed. 2 of them could not be judged, since two tests share the failing test's name.
 
-What optimistic mode misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test rules recorded on
-379 narrowed generated edits in 39 open-source projects, it would have missed 40 of the 4,043
-failures the two windows put at risk (0.99%), 25 of them in one Spring Boot application,
-realworld-springboot-java (of its 88). With it, dubbo, kafka and opentelemetry-java are the suites
-over 5%: suites not to use it on. How far it narrows: it ran 252,156 of the 640,562 tests the safe
-rule ran on those edits (60.6% fewer); on the 242 of them in single-JVM suites the median ran 52.7
-percentage points less of the suite, but the answer is per suite: 66 to 94 points on grpc-java,
-camel, spring-test, spring-boot, mockk, dubbo, spring-security, moshi, realworld-springboot-java,
-mockito and spring-framework; at most 6 on kestra, micronaut-core, conductor, armeria, iceberg,
-junit5, kotlinx-serialization, spring-boot-webmvc-test and spring-petclinic. Shares of tests, not of
-time. On the 17 real commits measured, 1 failure was at risk and the mode would have run that test,
-which says little: few real commits break a test.
+**Optimistic mode's shares at 0.11.0 are too good:** the mode runs more tests than they say. The
+replay behind them did not know that the mode runs every test when tests loaded a changed class and
+none executed it, and counted such edits as narrowed. They were not computed again. At 0.12.0 the same
+mistake gave a median share of 27.9%; the corrected one is 35.3% ([the
+correction](reference.md#optimistic-mode)). The misses changed by one there, from 47 to 46 of 4,053.
+
+What optimistic mode misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test
+rules recorded on 379 narrowed generated edits in 39 open-source projects, it would have missed 40
+of the 4,043 failures the two windows put at risk (0.99%), 25 of them in one Spring Boot
+application, realworld-springboot-java (of its 88). With it, dubbo, kafka and opentelemetry-java are
+the suites over 5%: suites not to use it on. How far it narrows: it ran 252,156 of the 640,562 tests
+the safe rule ran on those edits (60.6% fewer, too good as said above); on the 242 of them in
+single-JVM suites the median ran 52.7 percentage points less of the suite, but the answer is per
+suite: 66 to 94 points on grpc-java, camel, spring-test, spring-boot, mockk, dubbo, spring-security,
+moshi, realworld-springboot-java, mockito and spring-framework; at most 6 on kestra, micronaut-core,
+conductor, armeria, iceberg, junit5, kotlinx-serialization, spring-boot-webmvc-test and
+spring-petclinic. Shares of tests, not of time. On the 17 real commits measured, 1 failure was at
+risk and the mode would have run that test, which says little: few real commits break a test.
 
 ### Real commits at 0.11.0, by kind of change
 
@@ -267,7 +275,7 @@ checked against its own full run. Rows of one sample, not rates.
 | &nbsp;&nbsp;default on the same rows |  | 407 (321 narrowed) | 0 of 4,736 | 1,523 | 100.0% |  |  |  |
 | Isolated-capture budget (`isolatedCaptureBudget`), 2x | 18 | 227 (212 narrowed) | 5 of 2,570 (5 order-dependent) | 797 | 83.4% | 1.27x (median of 18 projects) | not measured | not measured |
 | &nbsp;&nbsp;default on the same rows |  | 227 (200 narrowed) | 0 of 2,570 | 1,013 | 100.0% |  |  |  |
-| Optimistic mode (`mode=optimistic`) | 37 | 354 (354 narrowed) | 18 of 3,917 | 210 | 31.8% | same as default (records nothing of its own) | 69.5% | 0 of 6 |
+| Optimistic mode (`mode=optimistic`) | 37 | 354 (354 narrowed) | 18 of 3,917 | 210 (too low, see below) | 31.8% (too low, see below) | same as default (records nothing of its own) | 69.5% | 0 of 6 |
 | &nbsp;&nbsp;default on the same rows |  | 354 (354 narrowed) | 0 of 3,917 | 1,220 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
@@ -297,6 +305,9 @@ checked against its own full run. Rows of one sample, not rates.
 - **Where a miss was possible:** over the 44 projects of the same run, the default's selections
   left out tests on 88 changes that broke tests; 935 failures were induced there and none was
   missed.
+
+**The shares at 0.10.0 are too good too,** as are those back to 0.7.0, for the reason given [under
+0.11.0](#what-each-setting-bought-at-0110). They were not computed again.
 
 What optimistic mode misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test
 rules recorded on 354 narrowed generated edits in 37 open-source projects, it would have missed 18
