@@ -174,6 +174,9 @@ Its line says what selection would have left out, and whether any test that fail
 [yoriwake] :test observed: selection would have narrowed; no test failed; 0 would-be misses; 9 tests would have been skipped, 0.0 s of recorded test time (instrumented, summed over forks; not a wall-clock saving). observation.json lists them.
 ```
 
+Without an edit there is nothing to select by, and in a suite of a few classes every test may still
+run, because the classes share one Java process. The line then says so.
+
 `observation.json`, in the task's map directory, lists each test it would have skipped and each
 would-be miss: a test that failed and that selection would not have run. Run it on a few real
 changes before going on; what it cannot show is in

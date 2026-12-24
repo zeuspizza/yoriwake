@@ -92,6 +92,20 @@ internal object SharedJvmAdvice {
             "${host.flag}${SettingNames.SELECT}. That run then takes $cost. Why, and what it costs: $EXPLAINED"
     }
 
+    /**
+     * Why [counts]'s tests that share a test JVM with the change would run, for a run that observes and has
+     * no [line]. One whose tests take so few [seconds] that no setting would pay is told that this is usual.
+     */
+    fun why(counts: Counts, seconds: Double): String {
+        val these = if (counts.shared == 1) "${if (counts.ran == 1) "It" else "1 of them"} was not seen to use the code you changed. It shares a Java process (a " +
+            "test JVM) with it, so it may still be affected."
+        else "${counts.shared} of them were not seen to use the code you changed. They share a Java process (a test JVM) " +
+            "with it, so it may still affect them."
+        val next = if (seconds < leastSeconds) " This is usual in a small suite, where there is little time to save: you need not change anything."
+        else ""
+        return "$these$next More: $EXPLAINED"
+    }
+
     /** Whether the map holds a test class recorded alone, or was recorded under a budget that found none to pick. */
     fun recordedApart(mapDir: File): Boolean =
         CoverageDecoder.captureMode(mapDir) != AgentContract.MODE_SHARED ||

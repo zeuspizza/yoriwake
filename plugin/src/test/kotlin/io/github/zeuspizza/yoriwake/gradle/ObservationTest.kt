@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonToken
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
+import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -360,5 +361,75 @@ class ObservationTest {
 
         assertEquals(0, report.failures)
         assertContains(Observation.line(report), "no test failed")
+    }
+
+    private val more = " More: https://github.com/zeuspizza/yoriwake/blob/main/docs/reference.md#recording-each-test-class-in-its-own-jvm"
+
+    @Test
+    fun `with no change the line says so in words, and what to do`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("full-run", "empty-change-set"), alpha to "EMPTY_CHANGE_SET", bar to "EMPTY_CHANGE_SET")
+        worker(mapDir, "1", Triple("SUCCESSFUL", 1L, alpha), Triple("SUCCESSFUL", 2L, bar))
+
+        assertEquals(
+            "[yoriwake] :test observed: every test ran, no test failed. Git shows no changed file since the last recording, and " +
+                "without one yoriwake skips nothing: a run with yoriwake.select would have run them all too. To see " +
+                "which tests it would skip, change a class and run the same command again.",
+            Observation.line(Observation.write(mapDir, run)),
+        )
+    }
+
+    @Test
+    fun `where selection skips nothing the line says why, once`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("narrowed"), alpha to "REACHES_CHANGE", bar to "SHARES_JVM_WITH_CHANGE", qux to "SHARES_JVM_WITH_CHANGE")
+        worker(mapDir, "1", Triple("SUCCESSFUL", 1L, alpha), Triple("SUCCESSFUL", 2L, bar), Triple("FAILED", 2L, qux))
+        val report = Observation.write(mapDir, run)
+        fun line(shared: Int, ran: Int = 3, discovered: Int = ran, advised: Boolean = false) =
+            Observation.line(report, SharedJvmAdvice.Counts(shared, ran, discovered), advised)
+        fun nothing(all: String) = "[yoriwake] :test observed: every test ran, 1 test failed. For this change a run with yoriwake.select would have run $all too."
+
+        assertEquals(
+            nothing("all 3 tests") + " 2 of them were not seen to use the code you changed. They share a Java process (a test JVM) with it, so " +
+                "it may still affect them. This is usual in a small suite, where there is little time to save: you need not change anything." + more,
+            line(2),
+        )
+        assertEquals(
+            nothing("all 60 tests") + " 1 of them was not seen to use the code you changed. It shares a Java process (a test JVM) with it, so " +
+                "it may still be affected. This is usual in a small suite, where there is little time to save: you need not change anything." + more,
+            line(1, ran = 60),
+        )
+        assertEquals(nothing("all 150 tests"), line(136, ran = 150, advised = true), "the line that follows says why")
+        assertContains(line(1, ran = 1), "the only test too. It was not seen to use the code you changed. It shares a Java process")
+        assertEquals(nothing("the only test") + " decisions.tsv, beside the map, says why for each test.", line(0, ran = 1))
+        assertContains(line(2, ran = 3, discovered = 4), "0 tests would have been skipped", message = "a test is left out that left no record")
+        assertContains(Observation.line(report), "0 tests would have been skipped", message = "the record does not hold the whole task")
+    }
+
+    @Test
+    fun `a suite whose tests take their time is not told that there is little to save`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("narrowed"), alpha to "REACHES_CHANGE", bar to "SHARES_JVM_WITH_CHANGE")
+        worker(mapDir, "1", Triple("SUCCESSFUL", 20_000_000_000L, alpha), Triple("SUCCESSFUL", 20_000_000_000L, bar))
+
+        val line = Observation.line(Observation.write(mapDir, run), SharedJvmAdvice.Counts(1, 2, 2))
+
+        assertTrue(line.endsWith("so it may still be affected.$more"), line)
+    }
+
+    @Test
+    fun `a partial report without a change still says so in words`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("full-run", "empty-change-set"), alpha to "EMPTY_CHANGE_SET")
+        worker(mapDir, "1", Triple("SUCCESSFUL", 1L, alpha), Triple("SUCCESSFUL", 2L, bar))
+
+        val line = Observation.line(Observation.write(mapDir, run))
+
+        assertContains(line, "Git shows no changed file")
+        assertContains(line, "run the same command again. Partial: 1 tests ran")
+    }
+
+    @Test
+    fun `a partial report keeps its count of tests without a verdict`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("narrowed"), alpha to "REACHES_CHANGE")
+        worker(mapDir, "1", Triple("SUCCESSFUL", 1L, alpha), Triple("SUCCESSFUL", 2L, bar))
+
+        assertContains(Observation.line(Observation.write(mapDir, run), SharedJvmAdvice.Counts(0, 1, 1)), "Partial: 1 tests ran")
     }
 }

@@ -67,6 +67,22 @@ class DecisionPartsTest {
     }
 
     @Test
+    fun `an observing run's counts are of what a selecting run would have run`(@TempDir dir: File) {
+        fun observed(test: String, reason: String) = "#?" + row(test, reason)
+        part(
+            dir, "20-1", listOf("a", "b", "c").map { row(it, "OBSERVING") }, "tally\treaches-change=1,shares-jvm-with-change=1,skipped=1",
+            marked = listOf(
+                "#+a\treaches-change", "#+b\tshares-jvm-changed-class", "#+c\tnone",
+                observed("a", "REACHES_CHANGE"), observed("b", "SHARES_JVM_WITH_CHANGE"), observed("c", "SKIPPED"),
+            ),
+        )
+
+        val counts = assertNotNull(assertNotNull(merge(dir)).sharedJvm)
+
+        assertEquals(listOf(1, 2, 3), listOf(counts.shared, counts.ran, counts.discovered))
+    }
+
+    @Test
     fun `a record that does not hold the whole task counts nothing`(@TempDir dir: File) {
         part(dir, "20-1", listOf(row("a", "SHARES_JVM_WITH_CHANGE")), "tally\tshares-jvm-with-change=1", marked = listOf("#+a\tshares-jvm-changed-class"))
         part(dir, "3-1", listOf(row("b")), "tally\treaches-change=1", declaredRows = 2)
