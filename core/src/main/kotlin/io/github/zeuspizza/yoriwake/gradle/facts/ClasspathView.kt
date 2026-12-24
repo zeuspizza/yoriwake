@@ -114,7 +114,7 @@ internal data class SourceSetLayout(val name: String, val sourceDirs: List<Strin
 /**
  * The modules [paths] lie in, or lie above strictly below [rootDir]: a directory above a module
  * hands over every module under it, and the root or anything above it hands over none. Looked up by
- * directory, since a build asks it of every file its tasks read for each test task.
+ * directory, since a build asks it of every path its tasks read for each test task.
  */
 internal fun modulesHolding(paths: Collection<File>, rootDir: File, moduleDirs: Map<String, String>): Set<String> {
     val root = rootDir.absoluteFile.toPath().normalize()

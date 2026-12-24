@@ -40,7 +40,16 @@ internal class ProjectFacts(
     /** The directories of the projects with an Android or Kotlin Multiplatform plugin, whose source trees [allSourceDirs] may miss. */
     val unreported: Set<String> = emptySet(),
     private val rootDir: File,
+    private val readingTree: () -> Unit = {},
 ) {
+    /** Without the root's own, which every file lies in. */
+    val moduleDirectories: ModuleDirectories by lazy {
+        ModuleDirectories(moduleDirs.keys.filter(String::isNotEmpty).mapTo(mutableSetOf()) { rootDir.resolve(it).normalize() }, readingTree)
+    }
+
+    /** The [dependencyClosure] of every test task, told together. */
+    val closures: DependencyClosures by lazy { DependencyClosures(moduleDirectories) }
+
     /** [allSourceDirs] and [buildDirs] by their paths from the root: told once per build, as every test task asks for them. */
     val sourceDirPaths: List<String> by lazy { ForcingPaths.sourceDirs(rootDir, allSourceDirs) }
     val excludedPaths: List<String> by lazy { WorkingTree.excluded(rootDir, buildDirs.values) }
@@ -115,7 +124,9 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                 }
             }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported, project.rootDir)
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported, project.rootDir) {
+            memo?.count(YoriwakePlugin.INPUT_TREES_COUNTER)
+        }
     }
     val compute = { memo?.time(YoriwakePlugin.WALK_COUNTER, walk) ?: walk() }
     return if (memo == null) compute() else memo.value(YoriwakePlugin.FACTS_KEY + project.rootDir.path, compute)

@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Project
+import org.gradle.api.execution.TaskExecutionGraph
 import org.gradle.api.tasks.testing.Test
 import java.io.File
 
@@ -221,7 +222,7 @@ internal fun classpathFacts(
         storesHanded -> project.provider { runCatching { handedPaths(test, project.rootDir, facts.moduleDirs, project.rootProject.buildTreePath) }.getOrNull() }
         else -> null
     },
-    closure = if (reaches) dependencyClosure(project, test, facts.moduleDirs) else project.provider { emptySet<String>() },
+    closure = if (reaches) dependencyClosure(project, test, facts, memo) else project.provider { emptySet<String>() },
     buildPath = project.rootProject.buildTreePath,
     // Read when the change set reaches outside this module, as `declared` is: resolving every
     // source set's output may configure the tasks that compile it.
@@ -258,33 +259,69 @@ internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, Stri
 internal fun dependencyClosure(
     project: Project,
     test: Test,
-    moduleDirs: Map<String, String>,
+    facts: ProjectFacts,
+    memo: BuildMemo?,
 ): org.gradle.api.provider.Provider<Set<String>> {
     val closure = project.objects.setProperty(String::class.java)
     closure.set(null as Iterable<String>?)
     val build = project.rootProject
     val rootDir = project.rootDir
-    project.gradle.taskGraph.whenReady { graph ->
+    val moduleDirs = facts.moduleDirs
+    val listener = facts.closures.add(project.gradle.taskGraph, { closure.set(it) }) { graph ->
         runCatching {
             val read = mutableSetOf<File>()
-            // Without the root's own, which every file lies in.
-            val modules = ModuleDirectories(moduleDirs.keys.filter(String::isNotEmpty).mapTo(mutableSetOf()) { rootDir.resolve(it).normalize() })
             // Here, not as the test task runs: loaded from the configuration cache's entry, a provider of a
             // transform's output no longer names the project it comes of.
             val transformed = transformedInputs(test).toMutableSet()
             val behind = producersOf(transformed.pathsIn(build.buildTreePath), build, graph)
             modulesDependedOn(test, build) { task ->
                 if (task != test) {
-                    val inputs = checkNotNull(earlyFiles(task.inputs.files, modules)) { "the inputs of ${task.path} could not be listed" }
+                    val inputs = checkNotNull(earlyFiles(task.inputs.files, facts.moduleDirectories)) { "the inputs of ${task.path} could not be listed" }
                     read += inputs.files
                     transformed += inputs.projects
                 }
                 (if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)) +
                     if (task == test) behind else emptySet()
             } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
-        }.getOrNull()?.let { closure.set(it) }
+        }.getOrNull()
+    }
+    project.gradle.taskGraph.whenReady { graph ->
+        listener(graph)
+        memo?.writeCountsAgain()
     }
     return closure
+}
+
+/**
+ * The closures of a build's test tasks, each told as its own listener of the task graph runs. The last of
+ * them looks again at the trees they shared: where a listener of the build's own has put a file into another
+ * module meanwhile, each closure gains what is there by now. A test task that asked before that listener ran
+ * gains it too, as the task that reads the tree will. None is set before that look, so one it never came to
+ * stays unknown.
+ */
+internal class DependencyClosures(private val modules: ModuleDirectories) {
+    private class One(val set: (Set<String>?) -> Unit, val tell: (TaskExecutionGraph) -> Set<String>?, val told: Set<String>?)
+
+    private val asked = mutableListOf<One>()
+    private var waiting = 0
+
+    /** [tell] gives null where it cannot be told, and is asked again for what may have moved. Returns the listener for [graph]. */
+    fun add(graph: TaskExecutionGraph, set: (Set<String>?) -> Unit, tell: (TaskExecutionGraph) -> Set<String>?): (TaskExecutionGraph) -> Unit {
+        // Gradle does not run a listener added while the others run, as when one of them configures
+        // every task: waited for, it would keep the last look from ever coming.
+        val runs = graph.allTasks.isEmpty()
+        synchronized(this) { if (runs) waiting++ }
+        return { ready -> synchronized(this) { ask(One(set, tell, tell(ready)), runs, ready) } }
+    }
+
+    private fun ask(one: One, awaited: Boolean, graph: TaskExecutionGraph) {
+        asked += one
+        if (awaited) waiting--
+        if (waiting > 0) return
+        val moved = modules.moved()
+        asked.forEach { each -> each.set(if (moved) each.told?.let { before -> each.tell(graph)?.plus(before) } else each.told) }
+        asked.clear()
+    }
 }
 
 /** The projects whose transformed output [test] has as an input off its classpath, whose own are told by its resolution. Throws where that cannot be told. */
@@ -297,7 +334,7 @@ private fun transformedInputs(test: Test): Set<TransformedProject> =
  * through a transform: a jar may hold another module's classes that no resolution names. Those the build
  * runs, or all where it runs none, as when only `yoriwakeExplain` runs.
  */
-private fun producersOf(modules: Set<String>, build: Project, graph: org.gradle.api.execution.TaskExecutionGraph): Set<org.gradle.api.Task> {
+private fun producersOf(modules: Set<String>, build: Project, graph: TaskExecutionGraph): Set<org.gradle.api.Task> {
     val all = modules.map { build.project(it) }.flatMapTo(mutableSetOf()) { module ->
         module.configurations.flatMap { made -> listOf(made.outgoing.artifacts) + made.outgoing.variants.map { it.artifacts } }
             .flatMap { it.buildDependencies.getDependencies(null) }

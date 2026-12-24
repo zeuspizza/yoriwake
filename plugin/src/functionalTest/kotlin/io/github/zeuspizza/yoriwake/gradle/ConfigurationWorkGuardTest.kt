@@ -170,6 +170,26 @@ class ConfigurationWorkGuardTest {
     }
 
     @Test
+    fun `a tree many tasks before a test read is gone through twice, however many ask`(@TempDir tmp: File) {
+        // Read again by each `Test` task that depends on it, a tree of the whole repository took most of the
+        // time a selecting build of a hundred modules needs to configure.
+        val trees = listOf(3, 6).map { subprojects ->
+            val dir = fixture(File(tmp, "rooted-$subprojects"), subprojects)
+            (1..subprojects).forEach { index ->
+                File(dir, "mod$index/build.gradle.kts").appendText(
+                    "\nval reads by tasks.registering { inputs.files(fileTree(rootDir) { exclude(\"**/build/**\") }) }\ntasks.test { dependsOn(reads) }\n",
+                )
+            }
+            // A test task asks what the tasks before it read only for a change outside its module: here all but mod1's.
+            File(dir, "mod1/src/main/java/dev/guard/mod1/Thing.java").appendText("class Other { }\n")
+            observe(dir, GRADLE_VERSIONS.first(), SELECTING).count(YoriwakePlugin.INPUT_TREES_COUNTER)
+        }
+
+        // The second time by the last to ask, for what the build wrote meanwhile.
+        assertEquals(listOf(2L, 2L), trees, "trees gone through with 3 and with 6 subprojects")
+    }
+
+    @Test
     fun `a reusing build re-asks git and runs no configuration phase at all`(@TempDir tmp: File) {
         val dir = fixture(File(tmp, "reuse"), subprojects = 3)
         // The second build must reuse. Unpacking the agent at configuration time would invalidate

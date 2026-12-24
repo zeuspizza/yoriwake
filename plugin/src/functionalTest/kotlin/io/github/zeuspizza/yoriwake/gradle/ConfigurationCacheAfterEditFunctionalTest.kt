@@ -398,6 +398,121 @@ class ConfigurationCacheAfterEditFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("AlphaTest", "BetaTest", "LibTest"), ran(dir))
     }
 
+    /** `more` and `same` read one tree, which `app` reads in part; the late file is in no change set, as git ignores it. */
+    @Test
+    fun `test tasks that share what one tree holds each decide as if they had read it`(@TempDir dir: File) {
+        val two = "kit/two/src/main/java/dev/two/Two.java"
+        fun reads(names: String) = "\nval reads by tasks.registering { inputs.files(fileTree(\"..\") { include(\"$names\") }) }\ntasks.test { dependsOn(reads) }\n"
+        fun write(path: String, text: String) = File(dir, path).apply { parentFile.mkdirs() }.writeText(text)
+        fun twoIs(body: String) = write(two, "package dev.two;\npublic class Two { int two() { $body } }\n")
+        twoModules(dir) {
+            File(dir, "app/build.gradle.kts").appendText(reads("kit/one/**/note.txt"))
+            listOf("more", "same").forEach { module ->
+                write("$module/build.gradle.kts", minimalBuild + reads("kit/**/note.txt"))
+                write("$module/${oneClass.first}", oneClass.second)
+                write("$module/${oneTest.first}", oneTest.second)
+            }
+            write("kit/one/note.txt", "one")
+            write("kit/two/build.gradle.kts", minimalBuild)
+            twoIs("return 2;")
+            File(dir, "settings.gradle.kts").appendText("include(\"more\", \"same\", \"kit:one\", \"kit:two\")\n")
+            committed(dir)
+        }
+        val tests = arrayOf(":app:test", ":more:test", ":same:test", "--parallel")
+        fun ranAfter(entry: String, step: String): Map<String, Set<String>> {
+            listOf("more", "same").forEach { File(dir, "$it/build/test-results").deleteRecursively() }
+            run(dir, entry, step, *tests, "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+            return listOf("app", "more", "same").associateWith { ranTests(File(dir, it)) }
+        }
+        run(dir, "stored", "the recording", *tests)
+
+        twoIs("return 1 + 1;")
+        assertEquals(mapOf("app" to setOf(), "more" to setOf(), "same" to setOf<String>()), ranAfter("stored", "no task reads the changed module"))
+
+        write("kit/two/build/note.txt", "late")
+        val reached = mapOf("app" to setOf(), "more" to setOf("dev.sample.AlphaTest"), "same" to setOf("dev.sample.AlphaTest"))
+        assertEquals(reached, ranAfter("stored", "two of them read it now"))
+        twoIs("return 3 - 1;")
+        assertEquals(reached, ranAfter("reused", "a further edit"))
+    }
+
+    /**
+     * `more` and `same` copy one tree. The build writes a file of it, from a class of a module nothing else
+     * ties to either test task, once `more` has been told what the tree holds and before `same` is.
+     */
+    @Test
+    fun `a file the build writes as its task graph is ready counts for a test task that asks later`(@TempDir dir: File) {
+        val two = "kit/two/src/main/java/dev/two/Two.java"
+        fun write(path: String, text: String) = File(dir, path).apply { parentFile.mkdirs() }.writeText(text)
+        fun twoIs(body: String) = write(two, "package dev.two;\npublic class Two { int two() { $body } }\n")
+        val copies = "\nval copied by tasks.registering(Copy::class) { from(fileTree(\"..\") { include(\"kit/**/note.txt\") }); into(layout.buildDirectory.dir(\"copied\")); eachFile { path = name } }\n" +
+            "tasks.test { dependsOn(copied) }\n"
+        val writes = "tasks.test { gradle.taskGraph.whenReady { file(\"../kit/two/build/note.txt\").run { parentFile.mkdirs(); writeText(file(\"../$two\").readText()) } } }\n"
+        twoModules(dir) {
+            listOf("more", "same").forEach { module ->
+                write("$module/build.gradle.kts", minimalBuild + copies + if (module == "same") writes else "")
+                write("$module/${oneClass.first}", oneClass.second)
+                write(
+                    "$module/${oneTest.first}",
+                    """
+                    package dev.sample;
+                    import java.nio.file.Files;
+                    import java.nio.file.Paths;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertFalse;
+                    class AlphaTest { @Test void doubles() throws Exception {
+                        new Alpha().twice(1);
+                        var note = Paths.get("build/copied/note.txt");
+                        assertFalse(Files.exists(note) && Files.readString(note).contains("broken"));
+                    } }
+                    """.trimIndent(),
+                )
+            }
+            write("kit/two/build.gradle.kts", minimalBuild)
+            twoIs("return 2;")
+            // Gradle runs no listener a task configured here adds.
+            write("build.gradle.kts", "if (providers.gradleProperty(\"eager\").isPresent) gradle.taskGraph.whenReady { subprojects { tasks.all { } } }\n")
+            File(dir, "settings.gradle.kts").appendText("include(\"more\", \"same\", \"kit:two\")\n")
+            committed(dir)
+        }
+        val broke = listOf("--no-configuration-cache", "--configuration-cache", "--no-configuration-cache -Peager").associateWith { cache ->
+            // As in a fresh checkout: only the build writes it.
+            fun fresh() = listOf("kit/two", "more", "same").forEach { File(dir, "$it/build").deleteRecursively() }
+            fun runner(vararg more: String) = runner(dir).withArguments(":more:test", ":same:test", "--continue", "--stacktrace", "--no-watch-fs", *cache.split(" ").toTypedArray(), *more)
+            fresh()
+            twoIs("return 2;")
+            runner("--rerun-tasks").build()
+            fresh()
+            twoIs("return 1 + 1;")
+            runner("-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+            fresh()
+            twoIs("int broken = 2; return broken;")
+            // Twice more on what the first left, the last from the entry the one before it stored.
+            val outputs = List(3) { runner("-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output }
+            assertEquals(cache == "--configuration-cache", "Configuration cache entry reused" in outputs.last(), outputs.last())
+            outputs.map { output -> Regex("(\\w+):test FAILED").findAll(output).map { it.groupValues[1] }.toSet() }
+        }
+        assertEquals(broke.mapValues { List(3) { setOf("more", "same") } }, broke)
+    }
+
+    @Test
+    fun `a test left out stays left out where a listener of the build configures every task`(@TempDir dir: File) {
+        twoModules(dir) {
+            File(dir, "lib/build.gradle.kts").writeText(minimalBuild + "\ngradle.taskGraph.whenReady { rootProject.subprojects { tasks.all { } } }\n")
+            File(dir, "app/build.gradle.kts").run { writeText(readText().replace("implementation(project(\":lib\"))", "")) }
+            File(dir, "app/src/test/java/dev/sample/LibTest.java").delete()
+            committed(dir)
+        }
+        val run = { more: Array<String> -> runner(dir).withArguments(":app:test", "--stacktrace", "--no-watch-fs", *more).build() }
+        run(arrayOf())
+        File(dir, libClass).writeText(lib("return 2 - 1;"))
+        File(dir, "app/build/test-results").deleteRecursively()
+
+        run(arrayOf("-Pyoriwake.select", "-Pyoriwake.base=HEAD"))
+
+        assertEquals(emptySet(), ran(dir), "the changed module is none the tests or a task before them read")
+    }
+
     /** `lib` as a submodule: git names the whole of it as one path, however many of its files changed. */
     @Test
     fun `an edit inside a submodule is seen on a reused entry`(@TempDir dir: File) {

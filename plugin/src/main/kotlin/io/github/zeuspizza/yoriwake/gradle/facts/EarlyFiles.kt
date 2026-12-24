@@ -18,7 +18,9 @@ import org.gradle.api.internal.file.FileTreeInternal
 import org.gradle.api.internal.file.FilteredFileCollection
 import org.gradle.api.internal.file.FilteredFileTree
 import org.gradle.api.internal.file.SubtractingFileCollection
+import org.gradle.api.internal.file.collections.DirectoryFileTree
 import org.gradle.api.internal.file.collections.FileSystemMirroringFileTree
+import org.gradle.api.internal.file.collections.FileTreeAdapter
 import org.gradle.api.internal.file.collections.ProviderBackedFileCollection
 import org.gradle.api.internal.provider.BuildableBackedProvider
 import org.gradle.api.internal.provider.ProviderInternal
@@ -29,6 +31,7 @@ import org.gradle.api.tasks.util.PatternSet
 import org.gradle.api.tasks.util.internal.IntersectionPatternSet
 import java.io.File
 import java.lang.reflect.Modifier
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What a file collection holds as far as it can be told before the tasks it depends on ran: its
@@ -72,15 +75,75 @@ internal fun earlyFiles(collection: FileCollection, modules: ModuleDirectories? 
 internal fun transformedProjects(collection: FileCollection): Set<TransformedProject>? =
     runCatching { EarlyWalk(lists = false, asks = false).also { (collection as FileCollectionInternal).visitStructure(it) }.found().projects }.getOrNull()
 
-/** A build's module directories, absolute and normalized, looked up by directory: every tree of every task asks. */
-internal class ModuleDirectories(private val all: Set<File>) {
+/**
+ * A build's module directories, absolute and normalized, looked up by directory: every tree of every task asks.
+ *
+ * It lives as long as one build, and with it what was read of a tree: many test tasks depend on the same
+ * task, or on tasks that read the same directory, and each asks when the task graph is ready, before any
+ * task has run. A listener of the build's own may write a file in between, so the last to ask looks again
+ * ([moved]). [reading] is told of each tree with modules below its root that is gone through.
+ */
+internal class ModuleDirectories(private val all: Set<File>, private val reading: () -> Unit = {}) {
     private val under = mutableMapOf<File, MutableSet<File>>().apply {
         all.forEach { module -> generateSequence(module.parentFile) { it.parentFile }.forEach { getOrPut(it, ::mutableSetOf) += module } }
     }
 
     /** Those strictly below [dir]. */
     fun below(dir: File): Set<File> = under[dir].orEmpty()
+
+    private class Told(val files: Set<File>, val again: () -> Set<File>, val named: () -> NamedTree?)
+
+    private val told = ConcurrentHashMap<NamedTree, Told>()
+
+    /**
+     * Whether a tree told since the last call has files in other modules by now, or cannot be read any more.
+     * Each is forgotten, so that whoever asks next reads it as it is.
+     */
+    fun moved(): Boolean {
+        val before = told.toMap()
+        told.clear()
+        // A tree whose names the build has changed since tells nothing of another it stood for.
+        return before.any { (tree, last) -> last.named() != tree || runCatching { last.again() }.getOrNull() != last.files }
+    }
+
+    /** What [read] gives for the tree, asked once until [moved] for all trees of the same names below the same root. */
+    fun ofTree(root: File, patterns: PatternSet, fileTree: FileTreeInternal, read: () -> Set<File>): Set<File> {
+        // Told by its root alone.
+        if (below(root).isEmpty()) return read()
+        val named = { NamedTree.of(root, patterns, fileTree) }
+        val tree = named()
+        val tell = { reading(); read() }
+        return if (tree == null) tell() else told.computeIfAbsent(tree) { Told(tell(), tell, named) }.files
+    }
 }
+
+/** A directory's tree that its root and patterns tell in full, copied, as a build may still change its own. */
+private data class NamedTree(val root: File, val patterns: List<Names>) {
+    data class Names(val includes: Set<String>, val excludes: Set<String>, val caseSensitive: Boolean)
+
+    companion object {
+        /**
+         * Null for any other tree, which each task then reads for itself: one of another kind, or with a
+         * condition of the build's own, whose answer nothing says is the same when asked again.
+         */
+        fun of(root: File, patterns: PatternSet, fileTree: FileTreeInternal): NamedTree? = runCatching {
+            val tree = (fileTree as? FileTreeAdapter)?.tree as? DirectoryFileTree ?: return null
+            if (tree.javaClass != DirectoryFileTree::class.java || tree.dir != root || tree.patterns !== patterns) return null
+            val all = patterns.withThoseItNarrows()
+            if (all.any { !it.isGradles() || it.hasCondition() }) return null
+            NamedTree(root, all.map { Names(it.includes.toSet(), it.excludes.toSet(), it.isCaseSensitive) }.toList())
+        }.getOrNull()
+    }
+}
+
+/** A tree filtered again, as every copy does, keeps the patterns it had in the other set. */
+private fun PatternSet.withThoseItNarrows(): Sequence<PatternSet> = generateSequence(this) { (it as? IntersectionPatternSet)?.other }
+
+/** Whether it matches as Gradle's own patterns do: Gradle makes most of a class of its own that changes nothing. */
+private fun PatternSet.isGradles(): Boolean = javaClass.classLoader == PatternSet::class.java.classLoader &&
+    javaClass.getMethod("getAsSpec").declaringClass.let { it == PatternSet::class.java || it == IntersectionPatternSet::class.java }
+
+private fun PatternSet.hasCondition(): Boolean = includeSpecs.isNotEmpty() || excludeSpecs.isNotEmpty()
 
 /**
  * With [lists] false, only tells whether a collection holds something back: it lists no file. With
@@ -148,35 +211,36 @@ private class EarlyWalk(
     override fun visitFileTree(root: File, patterns: PatternSet, fileTree: FileTreeInternal) {
         if (!lists) return
         // Gradle makes the content of a tree asked for its `files` an input of the configuration cache.
-        if (modules == null) files += fileTree.files else tellModules(modules, root, patterns, fileTree)
+        files += if (modules == null) fileTree.files else modules.ofTree(root, patterns, fileTree) { tellModules(modules, root, patterns, fileTree) }
     }
 
     /**
-     * Of the modules below the root, those with a file the tree has. Gradle notes nothing of a visit, so
-     * the names in each of the others are asked for as well: one that writes there itself stores another
-     * entry until its output is all there.
+     * Of the modules below the root, those with a file the tree has, each told by a path in it: a file's own
+     * name may be one no path can be made of, and each of thousands would be looked up for every test task. Gradle
+     * notes nothing of a visit, so the names in each of the others are asked for as well: one that writes
+     * there itself stores another entry until its output is all there.
      */
-    private fun tellModules(modules: ModuleDirectories, root: File, patterns: PatternSet, fileTree: FileTreeInternal) {
-        files += File(root, "any")
+    private fun tellModules(modules: ModuleDirectories, root: File, patterns: PatternSet, fileTree: FileTreeInternal): Set<File> {
+        val told = linkedSetOf(File(root, "any"))
         val below = modules.below(root)
-        if (below.isEmpty()) return
+        if (below.isEmpty()) return told
         // Directories between the root and a file found: a module among them has one.
         val holding = mutableSetOf<File>()
         fileTree.visit(object : FileVisitor {
             override fun visitDir(details: FileVisitDetails) = Unit
 
             override fun visitFile(details: FileVisitDetails) {
-                files += details.file
-                generateSequence(details.file) { it.parentFile }.takeWhile { holding.add(it) && it != root }.count()
+                generateSequence(details.file.parentFile) { it.parentFile }.takeWhile { holding.add(it) && it != root }.count()
             }
         })
-        val without = below - holding
-        // A condition of the build's own may ask for more than a name, so each may come to have one. A
-        // tree filtered again, as every copy does, keeps those it had in the other set.
-        val all = generateSequence(patterns) { (it as? IntersectionPatternSet)?.other }
-        if (all.any { it.includeSpecs.isNotEmpty() || it.excludeSpecs.isNotEmpty() }) {
-            files += without
-            return
+        // As paths too: a JDK may hold two spellings of one accented name for one path.
+        val held = holding.mapNotNullTo(mutableSetOf(), ::pathOf)
+        val without = below.filterTo(mutableSetOf()) { it !in holding && pathOf(it)?.let(held::contains) != true }
+        (below - without).mapTo(told) { File(it, "any") }
+        // A condition of the build's own may ask for more than a name, so each may come to have one.
+        if (patterns.withThoseItNarrows().any(PatternSet::hasCondition)) {
+            told += without
+            return told
         }
         fun watched(dir: File) = generateSequence(dir) { it.parentFile }.any { it in without }
         // The names, and of each whether it is a directory: a link may come to lead to one.
@@ -189,6 +253,7 @@ private class EarlyWalk(
 
             override fun visitFile(details: FileVisitDetails) = Unit
         })
+        return told
     }
 
     /** An archive's or a single file's tree: the file itself, as listing an archive unpacks it. */
