@@ -22,6 +22,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.capture.ExtendedStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
@@ -441,10 +442,11 @@ internal class Recording(
         )
         // A selecting or complement execution may leave out every test, which Surefire would otherwise fail on.
         if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) {
-            allowNoTests(configuration)
-            // A refused selection leaves nothing out: a summary with no test is then the build's own.
-            if (execution.artifactId == FAILSAFE && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null) {
-                narrowedSummaries += summariesOf(project, execution)
+            // A refused one, or a selection with no map, leaves nothing out: a run with no test, or a summary of none, is the build's own.
+            val leavesOut = kind == RunPlan.Kind.COMPLEMENT || !MapReader.noMap(mapDir)
+            if (leavesOut && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null) {
+                allowNoTests(configuration)
+                if (execution.artifactId == FAILSAFE) narrowedSummaries += summariesOf(project, execution)
             }
             if (runsOnlyLastFailed(project, execution, configuration, knownReports)) {
                 log.info("[yoriwake] $name: runLastFailed is set, so only the tests that failed last time run, of those this run would")
