@@ -8797,6 +8797,16 @@ MUTATIONS = [
      "File(File(File(home, \"agent\"), digest), \"yoriwake-agent.jar\")",
      "File(File(home, \"agent\"), \"yoriwake-agent-$digest.jar\")",
      maven_unit_suite, "the agent derives an automatic module even when its digest starts with a digit"),
+    # The modules of a parallel Maven build come here side by side; on Windows one that opens or replaces
+    # the file while another moves it fails, and its module then records nothing.
+    ("a Maven module that cannot put the agent in place at once records nothing", MAVEN_AGENT_JAR,
+     "        return AgentJar.extractTo(of(home, digest).parentFile, bytes)\n",
+     "        return of(home, digest).also { io.github.zeuspizza.yoriwake.gradle.wiring.replaceWhole(it, bytes) }\n",
+     maven_unit_suite, "a module that cannot put the agent in place yet tries again"),
+    ("a Maven module that cannot write the ignore file at once records nothing", MAVEN_RECORDING,
+     "            oneAtATime(ignore) { if (!ignore.isFile) replaceWhole(ignore, \"*\\n\".toByteArray()) }\n",
+     "            if (!ignore.isFile) replaceWhole(ignore, \"*\\n\".toByteArray())\n",
+     maven_unit_suite, "a module that cannot write the ignore file yet tries again"),
     # The agent sits a directory below the agent home: matching only its direct parent would put it
     # into the environment fingerprint, and every map recorded before would run in full once.
     ("the Maven fingerprint keeps the agent of a digest directory", MAVEN_AGENT_JAR,
