@@ -388,11 +388,25 @@ class OptimisticModeFunctionalTest : FunctionalTestSupport() {
 
         assertContains(runner(dir, "test", "-Pyoriwake.disabled").build().output, "Configuration cache entry stored")
 
-        assertFalse(File(dir, "build").exists(), "the root holds ${File(dir, "build").walk().toList()}")
+        assertEquals(emptyList(), reportedReads(dir))
         // The same build with a mode in use reads where it comes from, and Gradle reports that.
         runner(dir, "test", "-Pyoriwake.mode=safe").build()
-        assertTrue(File(dir, "build/reports/configuration-cache").isDirectory)
+        assertContains(reportedReads(dir).joinToString(), "ORG_GRADLE_PROJECT_yoriwake.mode")
     }
+
+    /**
+     * What the configuration cache reports under the root's `build/` say was read, where Gradle wrote any;
+     * nothing else may lie there. Without what CI's init script asks for in every build of the job, a
+     * mirror of Maven Central: Gradle reports that with or without a plugin.
+     */
+    private fun reportedReads(dir: File): List<String> =
+        File(dir, "build").walk().filter(File::isFile).toList().flatMap { file ->
+            assertEquals("configuration-cache-report.html", file.name, "the root's build holds $file")
+            val data = file.readText().substringAfter("// begin-report-data").substringBefore("// end-report-data")
+            val reads = data.split("{\"trace\":").drop(1)
+            assertTrue(reads.isNotEmpty(), "$file names no read")
+            reads.filter { "\"yoriwake_central_mirror_" !in it }
+        }
 
     @Test
     fun `a disabled build ignores a mode set in gradle properties`(@TempDir dir: File) {

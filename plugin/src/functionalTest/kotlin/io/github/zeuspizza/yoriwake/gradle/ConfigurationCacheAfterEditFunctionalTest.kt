@@ -180,7 +180,7 @@ class ConfigurationCacheAfterEditFunctionalTest : FunctionalTestSupport() {
         }
 
         lists("reused", "a recording", "return n;")
-        val select = arrayOf("-Pyoriwake.select", "-Pyoriwake.base=main")
+        val select = arrayOf("-Pyoriwake.select", "-Pyoriwake.base=HEAD")
         lists("stored", "a selecting run", "return n + 2;", *select)
         lists("reused", "its second edit", "return n + 3;", *select)
         assertContains(File(mapDir(dir), "raw/${AgentContract.LAST_RUN_FILE}").readText(), alpha, message = "the changed file it ran")
