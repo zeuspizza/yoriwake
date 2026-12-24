@@ -3284,11 +3284,11 @@ element.
   on both runs, the selection record also holds the test JVM's working directory, each environment
   variable the map records a test reading by name or [the environment
   fingerprint](#the-environment-fingerprint) compares, and each file under the root a test read by its
-  path that git does not track and the classpath does not hold. Where one
-  differs the complement runs every test, naming it (on Gradle its test task is then never up to date
-  nor taken from the build cache, which compare none of these), and so does one with the setting on
-  in only one of the two. The working directory and the variables are as the test task has them before its own
-  `doFirst` actions. The names come from the map's last recording: what a new test reads is not
+  path that git does not track and the classpath does not hold. A class file counts as its class and
+  is not compared. Where one differs the complement runs every test, naming it (on Gradle its test
+  task is then never up to date nor taken from the build cache, which compare none of these), and so
+  does one with the setting on in only one of the two. The working directory and the variables are as
+  the test task has them before its own `doFirst` actions. The names come from the map's last recording: what a new test reads is not
   compared until it was recorded, and of a test that reads the whole environment
   (`System.getenv()`) only the variables read by name are. Where the map cannot say which files the
   tests read (a test JVM that counts as reading every file, after it starts a child process for one),
