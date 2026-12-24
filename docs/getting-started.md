@@ -21,14 +21,14 @@ should select for:
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.11.0"
+    id("io.github.zeuspizza.yoriwake") version "0.12.0"
 }
 ```
 
 Where the test setup lives in a convention plugin of an included build, such as `build-logic/`,
 apply `jacoco` and yoriwake in that convention plugin, and add the plugin to that build's
 dependencies by its marker:
-`implementation("io.github.zeuspizza.yoriwake:io.github.zeuspizza.yoriwake.gradle.plugin:0.11.0")`.
+`implementation("io.github.zeuspizza.yoriwake:io.github.zeuspizza.yoriwake.gradle.plugin:0.12.0")`.
 
 Maven needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform or plain JUnit 4, and
 `git` on `PATH`.
@@ -39,7 +39,7 @@ the root POM (in a build whose root only aggregates, the shared parent):
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.11.0</version>
+  <version>0.12.0</version>
   <extensions>true</extensions>
 </plugin>
 <plugin>
@@ -67,15 +67,6 @@ On Maven, also check:
 Android and Kotlin Multiplatform builds have their own limits:
 [supported hosts](reference.md#supported-hosts). Every version supported:
 [supported matrix](reference.md#supported-matrix).
-
-**Android, in 0.11.0,** there is a [known problem](https://github.com/zeuspizza/yoriwake/blob/be500ff3b62a5a7786f4a8ef255404e10b6ae5de/docs/reference.md#known-in-0110-not-fixed-yet),
-fixed in 0.12.0:
-
-- On Gradle 8.14, run every command below without the configuration cache. If an Android module depends
-  on a plain JVM module, make that module's jar first, in a build of its own (`./gradlew :jvm:jar`),
-  or a clean build fails with `Failed to transform`.
-- On Gradle 9.8, if an Android module depends on a plain JVM module, add `--configuration-cache` to each
-  Gradle command below.
 
 **Commit the build edit before going on.** Until it is committed, the build-script or POM edit is
 part of every change, and a changed build file can run every test

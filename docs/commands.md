@@ -178,7 +178,10 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.replay=<dir>` | Where `yoriwakeDoctor` reads a replay's table; default `build/yoriwake-replay`. See [Settings measured on your history](reference.md#settings-measured-on-your-history). |
 
 `yoriwake.internal.*` properties exist for this project's own measurements and are unsupported:
-they may change or disappear in any release.
+they may change or disappear in any release. One of them, `yoriwake.internal.select.classGranularity`,
+runs the whole class of each selected test on the JUnit Platform. In 0.12.0 a selected parameterized
+test or test factory does not keep the rest of its class, and a retry can leave out the failed test it
+was started for: do not set it in a build that retries failed tests.
 
 [`scripts/measure-toll.sh`](../scripts/measure-toll.sh) `<dir> <task>` runs both timed builds and
 then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml` and no Gradle

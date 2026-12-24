@@ -1215,6 +1215,10 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
   since renamed or removed, as it does without yoriwake.
 - **Not covered:** `nativeTest -x test` after a budgeted recording whose `testYoriwakeIsolated` did not
   run builds the image without the classes it was to run; run `test nativeTest` instead.
+- **Known in 0.12.0, not fixed yet:** where a JUnit 4 `@Suite` holds a class whose own `suite()` returns
+  a JUnit 3 `TestSetup` over that class, and the build's filter leaves out every test of it, an image
+  made after a run that leaves out the whole suite lacks those tests. Make the image from a run without
+  `-Pyoriwake.select` (on Maven `-Dyoriwake.select`).
 
 ## Kover
 
@@ -1281,8 +1285,8 @@ everything as `environment-changed` ([The environment fingerprint](#the-environm
 - **Test JVM JDK.** The agent is compiled with `release = 11`, so 11 is the floor. A test JVM on 25
   is tested with Gradle 9.8.0 only: Gradle runs Java 25 toolchains from 9.1.
 - **Not in the table, so not tested on a release:** Android hosts (below), and Kotlin Multiplatform
-  until a release's matrix run has run its functional test; Kotest and TestNG, which the suite runs
-  in every cell but which are captured and always run in full rather than narrowed, and plain
+  until a release's matrix run has run its functional test; Kotest and plain TestNG (`useTestNG()`), which
+  the suite runs in every cell but which are captured and always run in full rather than narrowed, and plain
   JUnit 4, which with `narrowPlainRunners` narrows only by whole class
   ([JUnit 4 and the vintage engine](#junit-4-and-the-vintage-engine), [Kotlin](#kotlin)).
 - **[Maven](#maven).** Not a cell of `matrix.yml`: a release runs the Maven plugin's own functional
@@ -1451,10 +1455,9 @@ Three things differ:
 
 ## What is not supported
 
-### Known in 0.11.0, not fixed yet
+### Known in 0.12.0, not fixed yet
 
-What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
-in 0.10.0 too.
+What a default setup can meet comes first. 0.11.0 has these too.
 
 **Can leave out a test, on default settings:**
 
@@ -1462,19 +1465,51 @@ in 0.10.0 too.
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
-- **A database file the build generates onto the test classpath** (0.11.0 too). Tests that open it only
+- **A database file the build generates onto the test classpath.** Tests that open it only
   through a reviewed native driver, such as SQLite's, are not seen to read it, and a change of it alone
   leaves them out. Pin them with `alwaysRun`.
-- **A file that was missing is added in another letter case than a test asked for it in** (0.11.0 too),
-  on a file system that ignores case, as on macOS and Windows. The two names count as two files. Pin the
-  test with `alwaysRun`.
+- **A file that was missing is added in another letter case than a test asked for it in,** on a file
+  system that ignores case, as on macOS and Windows. The two names count as two files. Pin the test
+  with `alwaysRun`.
+- **A test lists your classes or sources, or asks for one by name, and a class moves, goes or comes.**
+  Pin such a test with `alwaysRun`: it can be left out in these cases, found by reading the code and
+  not seen in a run:
+  - a test class moves to another output directory, rewritten in Kotlin or moved from `src/main` to
+    `src/test`;
+  - a class moves out of a source file that stays, to a new file of its own;
+  - the test only checks that a class can be found, and that class is deleted;
+  - a main class is deleted in a module that is on the test classpath as a jar;
+  - a new class comes to a source set that is not on the test classpath.
+
+  Two more such cases are in [A new class](#a-new-class).
+- **Gradle, with the configuration cache on: the tests take a file or directory from another module's
+  build directory that no task of the build makes,** and it appears only after the cache entry was
+  stored (not tried on 0.11.0). A run that reuses the entry does not count that module as reached, so an
+  uncommitted edit there can leave the tests out. Make the task that writes the file part of the build,
+  or, once the file is there, delete `.gradle/configuration-cache` so that a new entry is stored; a run
+  with `--no-configuration-cache` is not affected.
+- **Gradle: a build edit changes only an input property of the test task whose value is an array, or
+  holds `@` and five to eight characters `0-9a-f` (`user@1a2b3c`).** Such a value is taken for an
+  object without content and not compared, so the edit counts as none and can leave the tests out. Hand
+  an array over as a list, and after an edit to the other kind run once without `-Pyoriwake.select`.
 
 **Can leave out a test, only with a setting you turned on:**
 
+- **A pin names a JUnit Platform `@Suite` class.** The tags `yoriwake-always-run` and
+  `yoriwake-depends-on:` on the suite, and an `alwaysRun` entry or a scoped `dependsOn` with its name,
+  do not keep the suite's tests. Tag or name the test classes the suite runs instead. An `alwaysRun`
+  entry for an annotation the suite carries (`@com.acme.Slow`) does keep them.
 - **You take the settings the doctor recommends from a replay.** It counts a setting as safe when it
   missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
+
+**Can fail a build; no test is lost:**
+
+- **TestNG on the JUnit Platform, on Gradle and Maven** (on Maven, Surefire 3.6.1 runs TestNG there by
+  itself). When selection keeps a test with `dependsOnMethods` or `dependsOnGroups` and leaves out a
+  test it depends on, TestNG stops with a `TestNGException`, no test runs and the build fails. Name
+  the tests that others depend on in `alwaysRun`, with those they depend on themselves.
 
 **Costs time, leaves out nothing:**
 
@@ -1923,7 +1958,7 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
-      - uses: zeuspizza/yoriwake-action@v0.11.0
+      - uses: zeuspizza/yoriwake-action@v0.12.0
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
@@ -1962,7 +1997,7 @@ allprojects {
 
 ```yaml
 env:
-  YORIWAKE_VERSION: 0.11.0      # the version your build applies
+  YORIWAKE_VERSION: 0.12.0      # the version your build applies
 
 jobs:
   test:
@@ -4475,6 +4510,8 @@ format versioning.
   what 0.11.0 did not record:
   - a project file a test read through a link made where it had read before: a change to that file
     can still leave the test out;
+  - which directories of your own jars have an entry of their own: a jar that gains or loses them can
+    still leave out a test that asks for one;
   - what the test JVMs listed, so a [new class](#a-new-class) runs every test;
   - on Maven, what each class touched in a test JVM that runs JUnit 4 on Surefire 3.6.1, or is
     reused: most classes run on any change.
