@@ -1,9 +1,11 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import org.apache.maven.execution.MavenSession
@@ -15,6 +17,7 @@ import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.Properties
+import org.codehaus.plexus.util.xml.Xpp3Dom
 
 /**
  * `mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial`: whether yoriwake records this
@@ -106,6 +109,7 @@ class TrialMojo : AbstractMojo() {
             build.getProperty("firstError")?.let {
                 log.info("[yoriwake] trial: the build failed: $it. ${build.getProperty("cause").orEmpty()}")
             }
+            settingsTable(rows, cache).forEach { log.info("[yoriwake] $it") }
             TrialReport.lines(verdict).forEach { log.info("[yoriwake] $it") }
             log.info("[yoriwake] trial: ${File(output, TrialReport.MARKDOWN_FILE)}")
             verdict.failure?.let { throw MojoFailureException("[yoriwake] ${verdict.lastLine}") }
@@ -114,6 +118,22 @@ class TrialMojo : AbstractMojo() {
             channel.close()
         }
     }
+
+    /** What each setting would change, as the first recording the trial's build made of the executions in [rows]. */
+    private fun settingsTable(rows: List<TrialReport.Row>, cache: File): List<String> = runCatching {
+        val found = TestExecutions.of(session).associateBy { it.key }
+        val optimistic = Settings.modeOf(session) == Strictness.OPTIMISTIC
+        val (recorded, without) = rows.mapNotNull { found[it.evidence.task] }.map { each ->
+            SettingsTable.Task(
+                each.name, MapLocation.forTask(cache, each.key), SettingsTable.On.of(ModuleSettings.of(each.project, session), optimistic),
+                // Whether its JUnit provider lets a setting leave classes out is not known here, so none is offered.
+                judgesPlainRunners = false,
+                forks = Declines.forksOf(each.project, session, each.execution.configuration as? Xpp3Dom ?: Xpp3Dom("configuration")),
+            )
+        }.partition { SettingsTable.hasMap(it.mapDir) }
+        // The trial's build ran one module at a time.
+        SettingsTable.afterRecording(recorded.map { SettingsTable.Recorded(it, first = true) }, without, Doctor.Host.MAVEN, atOnce = 1, SettingsTable.Where.TRIAL)
+    }.getOrDefault(emptyList())
 
     private fun refuse(reason: String): Nothing = throw MojoFailureException("[yoriwake] trial refused: $reason")
 

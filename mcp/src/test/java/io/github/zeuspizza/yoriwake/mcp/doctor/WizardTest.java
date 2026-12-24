@@ -32,7 +32,7 @@ class WizardTest {
                 + " \"yes\": [\"" + OPTIMISTIC + "\"], \"no\": []},\n"
                 + "      {\"token\": \"replay-recording\", \"question\": \"row B adds isolatedCaptureBudget=2x: does your recording job afford it?\","
                 + " \"yes\": [\"" + BUDGET + "\"], \"no\": []}\n    ]";
-        String json = "{\n  \"version\": 2,\n  \"replay\": {\n    \"state\": \"recommended\",\n    \"findings\": [],\n"
+        String json = "{\n  \"version\": 3,\n  \"replay\": {\n    \"state\": \"recommended\",\n    \"findings\": [],\n"
                 + "    \"recommended\": [\n"
                 + "      {\"token\": \"opt-in\", \"severity\": \"narrows\", \"source\": \"replay\", \"sentence\": \"narrowDependencies narrows: a cost\","
                 + " \"remedy\": null, \"details\": [], \"line\": \"" + A1.replace("\"", "\\\"") + "\"},\n"
@@ -165,7 +165,7 @@ class WizardTest {
     @Test
     void aWrongInvocationOrAFileWithoutAReplayAnswerFails(@TempDir File dir) throws IOException {
         File noReplay = new File(dir, "task-doctor.json");
-        Files.write(noReplay.toPath(), "{\"version\": 2, \"findings\": []}".getBytes(StandardCharsets.UTF_8));
+        Files.write(noReplay.toPath(), "{\"version\": 3, \"findings\": []}".getBytes(StandardCharsets.UTF_8));
 
         assertEquals(2, exit(new Wizard(null)));
         assertEquals(2, exit(new Wizard(null), "--interactive"));
@@ -222,7 +222,7 @@ class WizardTest {
     void aGapIsOfferedAndItsLineAddedOnYes(@TempDir File dir) throws IOException {
         Scripted console = new Scripted("y", "n");
 
-        String output = run(new Wizard(console), closesJson(dir, 2));
+        String output = run(new Wizard(console), closesJson(dir, 3));
 
         assertTrue(console.prompts.get(0).startsWith("Close this gap? pathIgnoreNodeStrict closes a gap"), console.prompts.toString());
         assertTrue(output.contains("A setting that closes a gap: trustedMaps closes a gap"), output);
@@ -232,14 +232,14 @@ class WizardTest {
 
     @Test
     void aGapDeclinedAddsNoLine(@TempDir File dir) throws IOException {
-        String output = run(new Wizard(new Scripted("n")), closesJson(dir, 2));
+        String output = run(new Wizard(new Scripted("n")), closesJson(dir, 3));
 
         assertTrue(output.contains("No line to add"), output);
     }
 
     @Test
     void withoutATerminalEveryGapIsListed(@TempDir File dir) throws IOException {
-        String output = run(new Wizard(null), closesJson(dir, 2));
+        String output = run(new Wizard(null), closesJson(dir, 3));
 
         assertTrue(output.contains("pathIgnoreNodeStrict closes a gap") && output.contains("trustedMaps closes a gap"), output);
         assertTrue(output.contains("line: " + NODE), output);
@@ -251,7 +251,7 @@ class WizardTest {
 
     /** [closesJson] with a second covered setting, and the root's `strict` covering both. */
     private static File strictJson(File dir) throws IOException {
-        String json = new String(Files.readAllBytes(closesJson(dir, 2).toPath()), StandardCharsets.UTF_8)
+        String json = new String(Files.readAllBytes(closesJson(dir, 3).toPath()), StandardCharsets.UTF_8)
                 .replace("\n  ]\n}\n", ",\n    {\"token\": \"closes-gap\", \"severity\": \"info\", \"source\": \"static\","
                         + " \"sentence\": \"pathIgnoreDefaults closes a gap: a nested build\", \"remedy\": \"a cost\","
                         + " \"details\": [], \"line\": \"" + NESTED.replace("\"", "\\\"") + "\","
@@ -299,7 +299,7 @@ class WizardTest {
     @Test
     void anotherReleasesFileIsRefused(@TempDir File dir) throws IOException {
         ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int exit = new Wizard(null).run(new String[] {"--interactive", closesJson(dir, 1).getPath()},
+        int exit = new Wizard(null).run(new String[] {"--interactive", closesJson(dir, 2).getPath()},
                 new PrintStream(OutputStream.nullOutputStream()), new PrintStream(err, true, StandardCharsets.UTF_8));
 
         assertEquals(1, exit);
@@ -308,7 +308,7 @@ class WizardTest {
 
     @Test
     void aGapsHistoryIsPrintedBeforeItsQuestion(@TempDir File dir) throws IOException {
-        File file = closesJson(dir, 2);
+        File file = closesJson(dir, 3);
         String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).replace(
                 "\"gap\": \"node-script-reads\"}",
                 "\"gap\": \"node-script-reads\", \"history\": {\"advice\": \"enable\","
@@ -326,7 +326,7 @@ class WizardTest {
 
     @Test
     void aListedGapsHistoryIsPrintedWithoutATerminal(@TempDir File dir) throws IOException {
-        File file = closesJson(dir, 2);
+        File file = closesJson(dir, 3);
         String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).replace(
                 "\"gap\": \"restored-map-unvetted\"}",
                 "\"gap\": \"restored-map-unvetted\", \"history\": {\"lines\": [\"not checked per commit: restored maps\"]}}");

@@ -8,9 +8,12 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
+import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.wiring.AdvisedOnce
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
@@ -183,10 +186,21 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Internal("what the test task handed the isolated one in this build; unset without a budget")
     abstract val handedOver: Property<IsolatedArguments>
 
+    /** The settings the project already has on, which the table of settings leaves out. */
+    @get:Internal
+    var settingsOn: SettingsTable.On = SettingsTable.On()
+
+    /** Prints what each setting would change as the build ends, after a first recording. */
+    @get:Internal
+    abstract val settingsTable: Property<SettingsTableService>
+
     @TaskAction
     fun decode() {
         try {
             decodeRun()
+            runCatching {
+                if (!SettingsTable.hasMap(mapDir) && Audit.TaskFacts.read(mapDir).noTests != true) settingsTable.get().board.recordedNothing(tableTask())
+            }
         } finally {
             requireNothingLeftOut()
         }
@@ -204,6 +218,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 "they ran nowhere in this build. Let that task run, or pass -P${Settings.ISOLATED_CAPTURE_BUDGET}=1x"
         )
     }
+
+    private fun tableTask() = SettingsTable.Task(taskPath.get(), mapDir, settingsOn)
 
     /** Whether this build's test task handed test classes over that the isolated task never took. */
     private fun leftOut() = !companionExcluded && handedOver.orNull?.has(mapDir) == true
@@ -275,6 +291,7 @@ internal abstract class DecodeTask : DefaultTask() {
             ),
             host = Doctor.Host.GRADLE,
             firstToAdvise = { advised.get().first() },
+            recorded = { first -> runCatching { settingsTable.get().board.recorded(tableTask(), first) } },
         ).run()
     }
 
@@ -324,6 +341,8 @@ internal abstract class DecodeTask : DefaultTask() {
         /** Whether the build may fail over a test that passed on a retry. */
         val failsOnRetryPass: Provider<Boolean>? = null,
         val retriesAllBelow: Provider<Int>? = null,
+        /** The settings the project already has on, for the table of settings. */
+        val settingsOn: SettingsTable.On = SettingsTable.On(),
     )
 
     internal companion object {
@@ -392,6 +411,10 @@ internal abstract class DecodeTask : DefaultTask() {
                 val advised = AdvisedOnce.of(project)
                 task.usesService(advised)
                 task.advised.set(advised)
+                task.settingsOn = wired.settingsOn
+                val table = SettingsTableService.of(project)
+                task.usesService(table)
+                task.settingsTable.set(table)
                 val failures = TaskFailures.of(project)
                 task.usesService(failures)
                 task.failures.set(failures)

@@ -24,7 +24,8 @@ One block per test task, each finding `ok`, `widens`, `narrows` or `BLOCKS`, wit
 [yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests"
 ```
 
-It runs no test and writes `doctor.json` beside the map.
+It runs no test and writes `doctor.json` beside the map. Once there is a map it ends with
+[what each setting would change](reference.md#what-each-setting-would-change).
 [Checking a build before its first run](reference.md#checking-a-build-before-its-first-run).
 
 ## Audit
@@ -100,7 +101,8 @@ re-runs cannot settle is listed as undetermined, never as caught.
 It runs every test task once in full, leaves your working tree as it was, writes
 `build/yoriwake-trial/trial.json` and `trial.md`, prints one line per task and ends with
 `TRIAL: PASS` or `TRIAL: FAIL (<reason>)`. Each task is `recorded`, `declined`, `not-recorded` or
-`no-tests`. It never prints a share, a time or a saving.
+`no-tests`. Above that it prints [what each setting would change](reference.md#what-each-setting-would-change);
+it never says what yoriwake would save.
 
 ## Running what a selection skipped
 

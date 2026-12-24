@@ -1,7 +1,10 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import java.util.Collections
+import java.util.WeakHashMap
 import org.apache.maven.AbstractMavenLifecycleParticipant
+import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.model.Plugin
 import org.apache.maven.rtinfo.RuntimeInformation
@@ -121,10 +124,22 @@ internal class YoriwakeLifecycle @Inject constructor(
         val records = wired.values.any { it !is ScopeOutcome.NotApplied }
         val hooks = listOfNotNull(
             agentScope.takeIf { records },
-            if (records) Recording(session, wired, facts.packages) else null,
+            if (records) Recording(session, wired, facts.packages).also { recordings[session.request] = it } else null,
             trial,
         )
         if (hooks.isNotEmpty()) session.request.executionListener = ChainedListener(session.request.executionListener, hooks)
+    }
+
+    /** This invocation's recording, for its end; by the request, which every session of it shares. */
+    private val recordings: MutableMap<MavenExecutionRequest, Recording> = Collections.synchronizedMap(WeakHashMap())
+
+    /** Says what each setting would change, after Maven's own result: it is over every module of the invocation. */
+    override fun afterSessionEnd(session: MavenSession) {
+        try {
+            AfterSession.run(session, recordings.remove(session.request)?.settingsTable().orEmpty()) { log.info("[yoriwake] $it") }
+        } catch (_: Throwable) {
+            // A report: whatever stopped it, the build's result stands.
+        }
     }
 
     /** A test execution, the JaCoCo goal whose agent reaches its JVMs, and why it is declined, if it is. */

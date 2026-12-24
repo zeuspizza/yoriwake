@@ -71,6 +71,9 @@ class TrialFunctionalTest : FunctionalTestSupport() {
         assertContains(output, ":gamma:test: no-tests")
         assertContains(output, "2 recorded, 0 declined, 0 not recorded, 1 no tests")
         assertTrue(output.trimEnd().lines().any { it.endsWith("TRIAL: PASS") })
+        // Said once for both, and above the verdict, which stays yoriwake's last line.
+        assertEquals(1, output.lines().count { "First recording done: 2 tests" in it }, output)
+        assertTrue(output.lines().last { it.startsWith("[yoriwake] ") }.endsWith("TRIAL: PASS"), output)
         assertContains(trialJson(repo), "\"pass\": true")
         val markdown = File(repo, "build/yoriwake-trial/trial.md").readText()
         assertFalse('%' in markdown, "the trial printed a share: $markdown")

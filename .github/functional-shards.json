@@ -35,6 +35,7 @@
       "io.github.zeuspizza.yoriwake.maven.SeedRepositoriesFunctionalTest": 4,
       "io.github.zeuspizza.yoriwake.maven.SelectionFunctionalTest": 1,
       "io.github.zeuspizza.yoriwake.maven.SequentialRecordingFunctionalTest": 2,
+      "io.github.zeuspizza.yoriwake.maven.SettingsTableFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.maven.SeveralPlansFunctionalTest": 5,
       "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 5,
       "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 3
@@ -119,6 +120,7 @@
       "io.github.zeuspizza.yoriwake.gradle.ScriptClasspathFailureCaptureTest": 5,
       "io.github.zeuspizza.yoriwake.gradle.SelectionFunctionalTest": 3,
       "io.github.zeuspizza.yoriwake.gradle.SequentialRecordingFunctionalTest": 1,
+      "io.github.zeuspizza.yoriwake.gradle.SettingsTableFunctionalTest": 1,
       "io.github.zeuspizza.yoriwake.gradle.ShadowedJacocoRuntimeFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.SpringScanFunctionalTest": 6,
       "io.github.zeuspizza.yoriwake.gradle.StampedConstantsFunctionalTest": 5,
@@ -214,6 +216,7 @@
       "io.github.zeuspizza.yoriwake.gradle.ScriptClasspathFailureCaptureTest": 4,
       "io.github.zeuspizza.yoriwake.gradle.SelectionFunctionalTest": 5,
       "io.github.zeuspizza.yoriwake.gradle.SequentialRecordingFunctionalTest": 1,
+      "io.github.zeuspizza.yoriwake.gradle.SettingsTableFunctionalTest": 1,
       "io.github.zeuspizza.yoriwake.gradle.ShadowedJacocoRuntimeFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.SpringScanFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.StampedConstantsFunctionalTest": 5,

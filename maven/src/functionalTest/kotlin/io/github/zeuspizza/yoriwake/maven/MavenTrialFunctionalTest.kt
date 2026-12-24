@@ -74,6 +74,8 @@ class MavenTrialFunctionalTest {
         assertContains(output, "[yoriwake] $app: recorded")
         assertContains(output, "2 recorded, 0 declined, 0 not recorded, 0 no tests")
         assertContains(output, "TRIAL: PASS")
+        assertEquals(1, output.lines().count { "First recording done" in it }, output)
+        assertTrue(output.indexOf("First recording done") < output.indexOf("TRIAL: PASS"), output)
         val json = File(out(project), "trial.json").readText()
         assertContains(json, "\"host\": \"maven\"")
         assertContains(json, "\"pass\": true")

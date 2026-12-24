@@ -100,9 +100,10 @@ internal object IsolatedPick {
      * Ranks the test classes of the map in [mapDir], or null when there is no map of this schema.
      * Per class, the sum over its tests in shared JVMs of the in-scope classes that JVM had first
      * touched at or before the test, less the classes the test's own coverage holds, never below 0:
-     * how many one-class changes would reach the test only through its JVM.
+     * how many one-class changes would reach the test only through its JVM. [check] is called as the
+     * largest file is read, for a caller that has only so long.
      */
-    fun rank(mapDir: File): Ranking? {
+    fun rank(mapDir: File, check: () -> Unit = {}): Ranking? {
         val version = File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).takeIf(File::isFile)?.readText()?.trim()
         val coverageFile = File(mapDir, AgentContract.COVERAGE_FILE)
         if (version != "${AgentContract.MAP_SCHEMA_VERSION}" || !coverageFile.isFile) return null
@@ -122,13 +123,22 @@ internal object IsolatedPick {
             val owner = classOf(id)
             if (name != null && owner != null && name != owner) nested.getOrPut(owner) { HashSet() }.add(name)
         }
-        rows(AgentContract.COVERAGE_FILE).filter { it.size >= 4 }.forEach { row ->
-            val id = row[3]
-            nestedOf(id)
-            covered.getOrPut(id) { HashSet() }.addAll(row[2].split(',').filter(String::isNotEmpty))
-            val owner = classOf(id) ?: return@forEach
-            val nanos = row[1].toLongOrNull() ?: 0L
-            seconds[owner] = (seconds[owner] ?: 0.0) + nanos / 1e9
+        val testNanos = HashMap<String, Long>()
+        val names = HashMap<String, String>()
+        // One row at a time, its class names shared: a large suite's file is over 100 MB, more than a daemon spares twice.
+        coverageFile.useLines { lines ->
+            lines.filter(String::isNotBlank).map(Tsv::split).filter { it.size >= 4 }.forEachIndexed { index, row ->
+                if (index % 1000 == 0) check()
+                val id = row[3]
+                nestedOf(id)
+                covered.getOrPut(id) { HashSet() }.let { own ->
+                    row[2].splitToSequence(',').filter(String::isNotEmpty).forEach { name -> own.add(names.getOrPut(name) { name }) }
+                }
+                val nanos = row[1].toLongOrNull() ?: 0L
+                testNanos.merge(id, nanos, Long::plus)
+                val owner = classOf(id) ?: return@forEachIndexed
+                seconds[owner] = (seconds[owner] ?: 0.0) + nanos / 1e9
+            }
         }
 
         val touches = HashMap<String, MutableList<Long>>()
@@ -162,8 +172,6 @@ internal object IsolatedPick {
         }
         // Measured JVM time. A map recorded before a JVM's test plans were read as one has a row per
         // plan, folded here into the JVM that ran them.
-        val testNanos = HashMap<String, Long>()
-        rows(AgentContract.COVERAGE_FILE).filter { it.size >= 4 }.forEach { testNanos.merge(it[3], it[1].toLongOrNull() ?: 0L, Long::plus) }
         val jvmOf = { id: String -> id.replace(LATER_PLAN, "") }
         val uptime = HashMap<String, Double>()
         rows(CoverageDecoder.JVM_SECONDS_FILE).filter { it.size >= 2 }.forEach { row ->

@@ -559,6 +559,8 @@ different things in two categories. A test checks this table against the code, b
 | doctor-severity | `blocks`, `info`, `narrows`, `widens` | `doctor.json` (each entry's `severity`) and the doctor's console report |
 | doctor-source | `map`, `recorded`, `replay`, `static` | `doctor.json` (each entry's `source`): whether a finding comes from the build alone, the last run's facts, the map, or a replay's table |
 | doctor-replay-state | `cannot-tell`, `no-set`, `no-table`, `not-checked`, `recommended`, `stale` | the map root's `doctor.json` (`replay.state`): what the doctor could recommend from a replay's table |
+| settings-basis | `at-least`, `number`, `words` | the map root's `doctor.json` (`settingsTable.rows`): whether a setting's `share` is worked out, a lower end, or not given |
+| settings-can-skip | `no`, `order-dependent`, `yes` | the same rows (`canSkip`): whether the setting can skip a test that would fail |
 | line-only-kept | `asked`, `class-unmatched`, `class-vanished`, `debug-touch-absent`, `line-digests-absent`, `out-of-scope`, `output-file-changed`, `path-deleted`, `unobserved-jvms`, `walk-incomplete` | `explain.json` (`keptChanged`) and the console: why `narrowLineOnlyChanges` kept a changed source path changed |
 | filter-verdict | `no`, `yes` | the configuring console line, as `unfiltered=` |
 | forcing-path-origin | `generated-in-sources`, `untracked`, `written-during-capture` | `explain.json` (`forcingPathOrigins`) and the console |
@@ -631,7 +633,7 @@ miss does not show.
 | `SELECTION_VERSION` | `1` | `selection.tsv` | The meaning of a field or the stamp changes |
 | `DECISIONS_VERSION` | `2` | `decisions.tsv` | The meaning of a field changes. Adding a field is not a bump |
 
-`doctor.json` carries its own `version`, the doctor payload version: 2. It is bumped when a key is
+`doctor.json` carries its own `version`, the doctor payload version: 3. It is bumped when a key is
 added, removed or moved, or its meaning changes; the wizard refuses any other.
 
 The plugin and the agent ship in one jar, so they always agree with each other. Versions exist for

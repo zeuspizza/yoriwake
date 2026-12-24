@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.refuseTrialBesideSelection
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
@@ -151,6 +152,9 @@ internal object TrialWiring {
         val report = root.tasks.register(TrialReportTask.NAME, TrialReportTask::class.java) { task ->
             task.group = "verification"
             task.description = "Reports, per test task, whether this trial recorded coverage, and fails when none did"
+            val table = SettingsTableService.of(root)
+            task.usesService(table)
+            task.settingsTable.set(table)
             task.tasksSeen.set(root.provider { seen() })
             task.cacheDir.set(root.cacheDir().absolutePath)
             task.baseline.set(root.provider { baseline })

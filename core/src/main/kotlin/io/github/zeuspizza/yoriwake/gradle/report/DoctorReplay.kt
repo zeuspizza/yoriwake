@@ -62,6 +62,10 @@ internal object DoctorReplay {
         STALE("stale"),
         NO_TABLE("no-table"),
         NOT_CHECKED("not-checked"),
+        ;
+
+        /** Whether the replay's own table says what each setting did, so that no estimate is needed. */
+        val measured: Boolean get() = this == RECOMMENDED || this == NO_SET
     }
 
     /** The `-P` (Maven: `-D`) flag a replayed setting is turned on with, by its name in the table (`isolatedCaptureBudget=2x`). */
@@ -626,7 +630,9 @@ internal object DoctorReplay {
                 else "{\"line\": ${Json.string(Doctor.strictLine(host))}, \"place\": ${Json.string(Doctor.strictPlace(host))}, " +
                     "\"covers\": ${Json.strings(covers)}" +
                     (DoctorHistory.strictLine(closes.map { it.first })?.let { ", \"history\": ${Json.string(it)}" } ?: "") + "}",
-            ).append("\n")
+            ).append(",\n")
+            // Added as the build ends, once every task was looked at (SettingsTable.addTo).
+            append("  $NO_TABLE_YET\n")
             append("}\n")
         }
         file.parentFile.mkdirs()

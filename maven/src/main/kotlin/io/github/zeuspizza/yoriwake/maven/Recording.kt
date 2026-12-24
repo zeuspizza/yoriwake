@@ -14,6 +14,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
@@ -50,6 +51,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.pendingHead
 import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.replaceWhole
 import io.github.zeuspizza.yoriwake.gradle.wiring.undatedRunMarker
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.apache.maven.execution.ExecutionEvent
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.MojoExecution
@@ -119,7 +121,16 @@ internal class Recording(
         val failurePolicy: Outcomes.Policy,
         /** Whether Surefire would pass over a test JVM it killed at its time limit: with failures ignored, it only logs it. */
         val hidesATimeout: Boolean,
+        /** Whether `narrowPlainRunners` can leave out its plain JUnit 4 classes. */
+        val judgesPlainRunners: Boolean,
     )
+
+    private val recorded = ConcurrentLinkedQueue<SettingsTable.Recorded>()
+    private val recordedNothing = ConcurrentLinkedQueue<SettingsTable.Task>()
+
+    /** What each setting would change here, once every execution ended, after a first recording; see [SettingsTable.afterRecording]. */
+    fun settingsTable(): List<String> = if (recorded.isEmpty() || ReplayWiring.active(session)) emptyList()
+    else SettingsTable.afterRecording(recorded.toList(), recordedNothing.toList(), Doctor.Host.MAVEN, session.request.degreeOfConcurrency)
 
     private val selection = Selection(session, root, log).also { it.validate() }
 
@@ -491,6 +502,7 @@ internal class Recording(
             hidesATimeout = ForkFailures.hidesATimeout(
                 written("testFailureIgnore", "maven.test.failure.ignore"), written("forkedProcessTimeoutInSeconds", "surefire.timeout"),
             ),
+            judgesPlainRunners = facts.judgesPlainRunners,
         )
     }
 
@@ -590,6 +602,13 @@ internal class Recording(
         val patterns = run.patterns.map(EffectiveScope::prefixOf).filter(String::isNotEmpty).distinct()
         val buildDirs = session.allProjects.map { it.build.directory }
         val classpath = run.classpath
+        // For the table of settings alone: what cannot be read of the execution costs the table, not the map.
+        val tableTask = runCatching {
+            SettingsTable.Task(
+                nameOf(project, execution), run.mapDir, SettingsTable.On.of(settingsOf(project), selection.optimistic),
+                run.judgesPlainRunners, Declines.forksOf(project, session, execution.configuration ?: Xpp3Dom("configuration")),
+            )
+        }.getOrNull()
         DecodeRun(
             taskPath = nameOf(project, execution),
             patterns = patterns,
@@ -646,10 +665,12 @@ internal class Recording(
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
             firstToAdvise = { AdvisedOnce.first(session) },
+            recorded = { first -> tableTask?.let { recorded += SettingsTable.Recorded(it, first) } },
             noTestRan = {
                 succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
             },
         ).run()
+        if (tableTask != null && !SettingsTable.hasMap(run.mapDir) && Audit.TaskFacts.read(run.mapDir).noTests != true) recordedNothing += tableTask
     }
 
     private fun view(project: MavenProject, execution: MojoExecution, classpath: List<File>, configuration: Xpp3Dom?): ClasspathView =

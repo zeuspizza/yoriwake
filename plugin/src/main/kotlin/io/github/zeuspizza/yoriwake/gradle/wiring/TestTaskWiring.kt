@@ -85,6 +85,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
@@ -543,6 +544,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 retries = project.provider { retries(test) },
                 failsOnRetryPass = project.provider { failsOnRetryPass(test) },
                 retriesAllBelow = project.provider { retriesAllBelow(test) },
+                settingsOn = SettingsTable.On.of(values, optimistic = settings.mode == Strictness.OPTIMISTIC),
             ),
             fromBuildScript,
         )

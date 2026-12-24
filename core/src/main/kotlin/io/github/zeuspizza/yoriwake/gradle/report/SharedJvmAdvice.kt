@@ -26,6 +26,21 @@ internal object SharedJvmAdvice {
     /** One in this many of the tests discovered: below it, selection already skips most of the suite. */
     private const val ONE_IN = 4
 
+    /** Under this much test time a test left out saves less than the build tool's own start. */
+    val leastSeconds: Double get() = System.getProperty(LEAST_SECONDS_PROPERTY)?.toDoubleOrNull() ?: 30.0
+
+    /** For the functional suites, whose fixtures' tests take no such time. */
+    const val LEAST_SECONDS_PROPERTY = "yoriwake.internal.leastTestSeconds"
+
+    /** The least drop in the share of tests run for which a longer recording is worth naming. */
+    private const val LEAST_GAIN = 1.0 / ONE_IN
+
+    /**
+     * Whether the share of tests that runs falls clearly from [now] to [then]: when so for the lower end
+     * of what a setting that records test classes alone would run, that setting may be worth trying.
+     */
+    fun clearlyFewer(now: Double, then: Double): Boolean = now - then >= LEAST_GAIN - 1e-9
+
     private const val EXPLAINED = "${Doctor.REFERENCE}#recording-each-test-class-in-its-own-jvm"
 
     /**
@@ -78,7 +93,7 @@ internal object SharedJvmAdvice {
     }
 
     /** Whether the map holds a test class recorded alone, or was recorded under a budget that found none to pick. */
-    private fun recordedApart(mapDir: File): Boolean =
+    fun recordedApart(mapDir: File): Boolean =
         CoverageDecoder.captureMode(mapDir) != AgentContract.MODE_SHARED ||
             (IsolatedPick.Stamp.read(File(mapDir, IsolatedPick.STAMP_FILE))?.budget ?: 1.0) > 1.0
 

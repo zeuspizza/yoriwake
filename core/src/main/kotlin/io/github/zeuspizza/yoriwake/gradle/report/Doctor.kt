@@ -31,7 +31,7 @@ internal object Doctor {
     const val DOCTOR_FILE = "doctor.json"
 
     /** Bumped when the payload's shape changes. */
-    const val PAYLOAD_VERSION = 2
+    const val PAYLOAD_VERSION = 3
 
     /** The oldest test JVM the agent runs in. */
     const val AGENT_JAVA_FLOOR = 11
@@ -829,7 +829,7 @@ internal object Doctor {
             Token.SHARED_JVMS.token, Severity.INFO,
             "$shared of ${modes.size} test JVMs of this map were recorded shared, where one class's first touch can " +
                 "widen selection to the tests after it",
-            "whether recording each class in its own JVM would pay off is not judged here; see " +
+            "the table of the settings, last in this output, says what recording test classes in their own JVM may change; see " +
                 "$REFERENCE#recording-each-test-class-in-its-own-jvm",
             source = Source.MAP,
         )
