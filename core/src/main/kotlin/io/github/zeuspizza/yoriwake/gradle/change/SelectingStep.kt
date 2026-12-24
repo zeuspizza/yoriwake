@@ -200,7 +200,7 @@ internal object SelectingStep {
             otherModulesStrict = inputs.otherModulesStrict,
             isIdeState = isIdeState,
         )
-        PathIgnoreReport.lines(scoped.ignore, mapDir).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
+        PathIgnoreReport.lines(scoped.ignore, mapDir, scoped.letterCase).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
         if (scoped.droppedFiles.isNotEmpty()) {
             host.lifecycle(
                 "[yoriwake] ${host.name}: ${scoped.droppedFiles.size} changed file(s) of modules this task neither " +
@@ -244,9 +244,9 @@ internal object SelectingStep {
         }
         val classpathFiles = classpathFilesRule(
             mapDir, classpathFacts, inputs.text, bump?.discount ?: { false }, inputs.stampedFiles,
-            leftOut = { host.lifecycle("[yoriwake] ${host.name}: ${stampedFilesLine(it, mapDir)}") },
+            leftOut = { host.lifecycle("[yoriwake] ${host.name}: ${stampedFilesLine(it, mapDir, letterCase = scoped.letterCase)}") },
             normalization = inputs.normalization,
-            normalizedOut = { host.lifecycle("[yoriwake] ${host.name}: ${normalizedFilesLine(it, mapDir)}") },
+            normalizedOut = { host.lifecycle("[yoriwake] ${host.name}: ${normalizedFilesLine(it, mapDir, scoped.letterCase)}") },
             renamed = bump?.renamed.orEmpty(),
             buildOutputStrict = inputs.buildOutputStrict,
             writtenByTests = { writtenByTests = it },
@@ -296,7 +296,7 @@ internal object SelectingStep {
                 if (directories.isEmpty() || it.forces) it else it.withMovedFiles((it.movedFiles + directories).distinct().sorted())
             }
         if (!widening.forces && !noMap) {
-            ListedDirectories.reason(mapDir, directories)?.let {
+            ListedDirectories.reason(mapDir, directories, scoped.letterCase)?.let {
                 host.lifecycle("[yoriwake] ${host.name}: a class is new, or a class or its source is gone, and $it")
             }
         }
@@ -425,6 +425,8 @@ internal object SelectingStep {
                 // Only when there is one, so a build without a declaration hands over what it did.
                 if (scoped.ignore.ignored.isEmpty()) emptyMap()
                 else mapOf(IGNORED_PATHS_PROPERTY to scoped.ignore.ignored.map(PathIgnore::encode))
+            ) + (
+                if (scoped.letterCase.ignored()) mapOf(AgentContract.IGNORES_CASE_PROPERTY to listOf("true")) else emptyMap()
             ) + (
                 // In the file rather than a property: an explanation decides in the host's own JVM,
                 // which reads this file and no property of the test JVM's. Absent, the selector

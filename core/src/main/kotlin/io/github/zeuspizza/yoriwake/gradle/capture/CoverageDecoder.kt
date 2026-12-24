@@ -1258,6 +1258,8 @@ internal object CoverageDecoder {
         }
         val timeline = Timeline(several)
         val inScope = { name: String -> includePackages.isEmpty() || includePackages.any { name.startsWith(it) } }
+        // A file asked for by its path may spell the package's directories in another letter case, and be found by it.
+        val fileInScope = { name: String -> includePackages.isEmpty() || includePackages.any { name.startsWith(it, ignoreCase = true) } }
         val own = { name: String -> ownPackages.isEmpty() || ownPackages.any { name.startsWith(it) } }
         val first = HashMap<String, Int>()
         // The same, leaving out metadata reads: what dates a class whose scan-visible declarations did not change.
@@ -1294,7 +1296,7 @@ internal object CoverageDecoder {
         val reached = HashMap<String, Int>()
         val missed = HashMap<String, Int>()
         val listed = HashMap<Pair<String, String>, Int>()
-        val listings = listingSink(rootDir, jarModules?.keys.orEmpty(), inScope) { kind, value, sequence ->
+        val listings = listingSink(rootDir, jarModules?.keys.orEmpty(), fileInScope) { kind, value, sequence ->
             listed.merge(kind to value, timeline.touched(sequence), ::minOf)
         }
         val debug = HashMap<String, Int>()
@@ -1396,7 +1398,7 @@ internal object CoverageDecoder {
                 debugTouch(FIRST_TOUCH_ANY, 0)
             }
             val discovery = readTouches(
-                worker, number, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, listings, debugTouch,
+                worker, number, inScope, fileInScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, listings, debugTouch,
                 metadataRead, unobservedAt,
                 { what, sequence -> internals += Tsv.join(jvm, classAt.ceilingEntry(sequence)?.value.orEmpty(), what) },
             )
@@ -1471,6 +1473,8 @@ internal object CoverageDecoder {
         worker: File,
         plan: Long,
         inScope: (String) -> Boolean,
+        /** [inScope] of a class a file's path names, which another letter case can. */
+        fileInScope: (String) -> Boolean,
         firstTouch: (String, Int) -> Unit,
         touchNamed: (String, Int) -> Unit,
         resources: ResourceSink,
@@ -1529,6 +1533,11 @@ internal object CoverageDecoder {
             val named = { name: String -> if (inScope(name)) { touch(name, sequence); if (planStarted) touchNamed(name, sequence) } }
             if (parts[1] == TOUCH_LOOKUP && parts[2] == FIRST_TOUCH_ANY) {
                 unobserved(UNOBSERVED_NAMED, if (planStarted) sequence else 0, "a class was looked up by a name that was not recorded")
+            }
+            if (parts[1] == TOUCH_READ) namesForPath(parts[2]).filter { !inScope(it) && fileInScope(it) }.forEach { name ->
+                touch(name, sequence)
+                if (planStarted) touchNamed(name, sequence)
+                debugged(name, sequence)
             }
             when (parts[1]) {
                 TOUCH_PLAN_STARTED -> if (!startRecorded) { startRecorded = true; planStarted = true; planStartedAt = sequence }

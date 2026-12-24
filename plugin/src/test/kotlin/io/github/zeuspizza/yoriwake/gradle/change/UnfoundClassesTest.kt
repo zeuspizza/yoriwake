@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -33,6 +34,7 @@ class UnfoundClassesTest {
     private var buildDirs = mapOf<String, String>()
     private var held = setOf("a.Held")
     private var unionFilter: String? = null
+    private var letterCase = LetterCase.TOLD_APART
     private var change = ChangeDetection.Change(
         setOf("a.New"), emptyList(), prefixesByPath = mapOf("src/main/java/a/New.java" to setOf("a.New")),
     )
@@ -103,7 +105,7 @@ class UnfoundClassesTest {
 
     private fun judge(prefix: String = "a.New"): UnfoundClasses.Verdict =
         UnfoundClasses.judge(
-            setOf(prefix), map, TaskArtifacts(classpath, buildDirs.values), change, facts(), unionFilter, held.associateWith { "digest" },
+            setOf(prefix), map, TaskArtifacts(classpath, buildDirs.values), change, facts(), unionFilter, held.associateWith { "digest" }, letterCase,
         )
 
     /** Why the class is not let through; null when it is. */
@@ -154,6 +156,22 @@ class UnfoundClassesTest {
         table(AgentContract.LISTING_TOUCH_FILE, "j\t0\trecorded\t")
         listed(AgentContract.LISTING_NAME, "New.java")
         assertFound("asked for the file New.java")
+    }
+
+    @Test
+    fun `where the file system ignores case, a lookup or a read of its name in another letter case could have found it`() {
+        fun assertOnlyThere(why: String) {
+            letterCase = LetterCase.TOLD_APART
+            assertNull(reason())
+            letterCase = LetterCase.IGNORED
+            assertFound(why)
+        }
+        add(AgentContract.FIRST_TOUCH_FILE, "j", "1", "A.new")
+        assertOnlyThere("looked for a.New")
+
+        table(AgentContract.FIRST_TOUCH_FILE, "j\t1\ta.Held")
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "lists/A.new.txt")
+        assertOnlyThere("a file a test read names it")
     }
 
     @Test

@@ -175,7 +175,7 @@ class DoctorMojo : AbstractMojo() {
                     pathIgnoreUnread = pathIgnore?.exceptionOrNull()?.let { it.message ?: it.toString() }
                         ?: if (memo.tracked == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
                     handed = runCatching { view.handedPaths() }.getOrNull(),
-                    namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
+                    namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles(), view.rootDir),
                     looseSources = runCatching { selection.looseSources(module[SettingsCatalog.notReadByTests]) }.getOrNull(),
                     trackedSources = memo.tracked?.sources.orEmpty(),
                     unobservedJvms = DoctorGaps.unobservedJvms(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),

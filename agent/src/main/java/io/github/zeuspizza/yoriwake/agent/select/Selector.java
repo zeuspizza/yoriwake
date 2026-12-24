@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * Decides which tests a change can reach. Every rule that forces a full run is evaluated before
@@ -362,6 +363,9 @@ public final class Selector {
                     Collections.<String>emptySet());
         }
         map = withoutUnchangedMetadataReads(map, change, changedClassPrefixes);
+        // As recorded, for a touch that stands in for a full run: there it must name the class exactly.
+        MapReader.Result exact = map;
+        map = asChanged(map, change, changedClassPrefixes);
 
         List<MapReader.Entry> tests = new ArrayList<>();
         List<MapReader.Entry> classScoped = new ArrayList<>();
@@ -417,7 +421,7 @@ public final class Selector {
         // window, or a selection of every test, which would run the whole suite without recording.
         boolean startupTouched = touchesStartup(global, changedClassPrefixes, changedBytes);
         if (startupTouched) {
-            String undated = undatedStartup(map, global, changedClassPrefixes, changedBytes, knownTestIds,
+            String undated = undatedStartup(exact, global, changedClassPrefixes, changedBytes, knownTestIds,
                     change.exemptTestClasses());
             if (undated != null) {
                 return Decision.fullRun(
@@ -446,7 +450,7 @@ public final class Selector {
                 // Discovery runs it whether the map knows it or not.
                 continue;
             }
-            if (datesByTouch && datedByTouch(map, tests, prefix, changedClassPrefixes, change.exemptTestClasses())) {
+            if (datesByTouch && datedByTouch(exact, tests, prefix, changedClassPrefixes, change.exemptTestClasses())) {
                 // Its shared-JVM window selects every test that ran from its first touch on.
                 continue;
             }
@@ -611,6 +615,8 @@ public final class Selector {
         Collection<String> changed = changedWithUnjudgedLines(map, change);
         Collection<String> linesOnly = linesOnlyOf(map, change);
         map = withoutUnchangedMetadataReads(map, change, changed);
+        MapReader.Result exact = map;
+        map = asChanged(map, change, changed);
         List<MapReader.Entry> entries = map.entries();
 
         List<MapReader.Entry> tests = new ArrayList<>();
@@ -639,14 +645,14 @@ public final class Selector {
         Set<String> bytes = bytesOnly(change.changedBytes(), changed);
         boolean startupTouched = touchesStartup(global, changed, bytes);
         boolean startupUndated = startupTouched
-                && undatedStartup(map, global, changed, bytes, knownTestIds, change.exemptTestClasses()) != null;
+                && undatedStartup(exact, global, changed, bytes, knownTestIds, change.exemptTestClasses()) != null;
         if (startupUndated) {
             forcing.add(Decision.FullRunKind.STARTUP_COVERAGE);
         }
         for (String prefix : changed) {
             if (!knownToMap(entries, prefix, changed)
                     && !change.ownTestClasses().contains(prefix)
-                    && !datedByTouch(map, tests, prefix, changed, change.exemptTestClasses())
+                    && !datedByTouch(exact, tests, prefix, changed, change.exemptTestClasses())
                     && refusingAbsence(map, prefix, change, changed) != null) {
                 forcing.add(Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED);
                 break;
@@ -811,6 +817,14 @@ public final class Selector {
             }
         }
         return found;
+    }
+
+    /** The map as the file system this run selects on tells names apart; see {@link MapReader.Result#comparedIn}. */
+    private static MapReader.Result asChanged(MapReader.Result map, ChangeSet change, Collection<String> changedClassPrefixes) {
+        Set<String> changed = new HashSet<>(changedClassPrefixes);
+        changed.addAll(change.changedBytes());
+        changed.addAll(change.linesOnly());
+        return map.comparedIn(change.letterCase(), changed);
     }
 
     /**
@@ -1325,8 +1339,9 @@ public final class Selector {
         Map<String, Integer> arrived = firstTouchWindows(map, tests, lines, Collections.<String>emptySet(), exempt,
                 loosened, new ArrayList<MapReader.FirstTouch>());
         Map<String, Integer> seen = new HashMap<>();
+        UnaryOperator<String> spelled = map.letterCase().spelledAs(lines);
         for (MapReader.FirstTouch touch : debug.touches()) {
-            String name = touch.className();
+            String name = spelled.apply(touch.className());
             if (AgentContract.FIRST_TOUCH_ANY.equals(name) || touchesChange(name, lines, lines)) {
                 seen.merge(touch.jvm(), touch.sequence(), Math::min);
             }
@@ -1380,7 +1395,9 @@ public final class Selector {
      * listing that opens one is added to {@code opening}.
      */
     private static Map<String, Integer> movedFileWindows(MapReader.Result map, List<MapReader.Entry> tests,
-            Collection<String> moved, List<MapReader.FirstTouch> opening) {
+            Collection<String> movedFiles, List<MapReader.FirstTouch> opening) {
+        LetterCase letterCase = map.letterCase();
+        Collection<String> moved = letterCase.fold(movedFiles);
         Map<String, Integer> opens = new HashMap<>();
         MapReader.ResourceReads reads = map.resourceReads();
         MapReader.Listings listings = map.listings();
@@ -1401,8 +1418,10 @@ public final class Selector {
             }
         }
         if (reads != null) {
+            List<String> folded = map.foldedReads();
+            int next = 0;
             for (MapReader.FirstTouch read : reads.reads()) {
-                if (readsMoved(read.className(), moved)) {
+                if (readsMoved(folded == null ? read.className() : folded.get(next++), moved)) {
                     opens.merge(read.jvm(), read.sequence(), Math::min);
                     opening.add(read);
                 }
@@ -1411,13 +1430,13 @@ public final class Selector {
         if (directories && listings != null) {
             for (MapReader.FirstTouch listing : listings.directories()) {
                 if (AgentContract.FIRST_TOUCH_ANY.equals(listing.className())
-                        || moved.contains(listing.className() + "/")) {
+                        || moved.contains(letterCase.fold(listing.className()) + "/")) {
                     opens.merge(listing.jvm(), listing.sequence(), Math::min);
                     opening.add(listing);
                 }
             }
             Set<String> files = new HashSet<>();
-            for (String file : moved) {
+            for (String file : movedFiles) {
                 if (file.startsWith("/")) {
                     files.add(file.toLowerCase(java.util.Locale.ROOT));
                 }
@@ -1425,6 +1444,10 @@ public final class Selector {
             for (MapReader.FirstTouch asked : listings.names()) {
                 String name = asked.className().substring(asked.className().lastIndexOf('/') + 1);
                 if (files.contains("/" + name.toLowerCase(java.util.Locale.ROOT))) {
+                    opens.merge(asked.jvm(), asked.sequence(), Math::min);
+                    opening.add(asked);
+                } else if (moved.contains(letterCase.fold("/" + name))) {
+                    // One the file system takes for the same though it differs by more than case, such as an accent's form.
                     opens.merge(asked.jvm(), asked.sequence(), Math::min);
                     opening.add(asked);
                 }
@@ -1546,8 +1569,12 @@ public final class Selector {
         if (reads == null) {
             return opens;
         }
+        Collection<String> paths = map.letterCase().fold(ignored);
+        List<String> folded = map.foldedReads();
+        int next = 0;
         for (MapReader.FirstTouch read : reads.reads()) {
-            if (reads.recorded(read.jvm()) && readsIgnored(read.className(), ignored)) {
+            String path = folded == null ? read.className() : folded.get(next++);
+            if (reads.recorded(read.jvm()) && readsIgnored(path, paths)) {
                 opens.merge(read.jvm(), read.sequence(), Math::min);
                 opening.add(read);
             }

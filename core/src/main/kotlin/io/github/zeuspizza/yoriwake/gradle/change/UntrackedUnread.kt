@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.capture.ZipContent
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import java.io.File
 import java.nio.file.Files
 
@@ -30,6 +31,7 @@ internal object UntrackedUnread {
         changed: Collection<String>,
         candidates: Collection<String>,
         git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
+        letterCase: LetterCase = LetterCase.of(rootDir),
     ): Judged? {
         if (bases.isEmpty()) return null
         val snapshot = File(mapDir, WorkingTree.SNAPSHOT_FILE).takeIf(File::isFile)?.readText()?.let(WorkingTree::parse) ?: return null
@@ -46,15 +48,15 @@ internal object UntrackedUnread {
             }
         }
         // Without every JVM's reads, `no-read-evidence` keeps them all.
-        return Judged(seen, read(PathIgnore.recordedReads(mapDir).orEmpty(), seen))
+        return Judged(seen, read(PathIgnore.recordedReads(mapDir).orEmpty(), seen, letterCase))
     }
 
     /** Those of [paths] one of [reads] is, lies above or lies below, as through a link to a directory or in an archive. */
-    private fun read(reads: List<String>, paths: Set<String>): Set<String> {
+    private fun read(reads: List<String>, paths: Set<String>, letterCase: LetterCase): Set<String> {
         if (AgentContract.FIRST_TOUCH_ANY in reads) return paths
-        val rows = reads.toHashSet()
-        val above = reads.flatMapTo(HashSet()) { upwards(it.substringBefore("!/")) }
-        return paths.filterTo(LinkedHashSet()) { path -> path in above || upwards(path).any(rows::contains) }
+        val rows = reads.mapTo(HashSet(), letterCase::fold)
+        val above = reads.flatMapTo(HashSet()) { upwards(letterCase.fold(it.substringBefore("!/"))) }
+        return paths.filterTo(LinkedHashSet()) { letterCase.fold(it).let { path -> path in above || upwards(path).any(rows::contains) } }
     }
 
     private fun upwards(path: String): List<String> =

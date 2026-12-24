@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.bytecode.DigestScan
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -204,11 +205,11 @@ class ListedDirectoriesTest {
         val changed = setOf("./", "src/", "/New.class")
         fun reason(vararg rows: String, directories: Set<String> = changed): String? {
             File(map, AgentContract.LISTING_TOUCH_FILE).writeText((listOf("j\t0\trecorded\t") + rows).joinToString("") { "$it\n" })
-            return ListedDirectories.reason(map, directories)
+            return ListedDirectories.reason(map, directories, LetterCase.TOLD_APART)
         }
 
-        assertContains(ListedDirectories.reason(map, changed).orEmpty(), "does not record what the test JVMs listed, so every test runs")
-        assertNull(ListedDirectories.reason(map, emptySet()))
+        assertContains(ListedDirectories.reason(map, changed, LetterCase.TOLD_APART).orEmpty(), "does not record what the test JVMs listed, so every test runs")
+        assertNull(ListedDirectories.reason(map, emptySet(), LetterCase.TOLD_APART))
         assertNull(reason("j\t1\tdirectory\tother", "j\t1\tname\ta/Other.class"))
         assertContains(reason("j\t1\tdirectory\tsrc").orEmpty(), "a test JVM listed src,")
         assertContains(reason("j\t1\tdirectory\t*").orEmpty(), "a directory that could not be told")

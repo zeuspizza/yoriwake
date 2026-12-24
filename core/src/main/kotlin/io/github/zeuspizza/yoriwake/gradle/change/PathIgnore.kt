@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
@@ -452,15 +453,17 @@ internal object PathIgnore {
     /**
      * What the map at [mapDir] says about each of [paths]: read when the selector opens a window for
      * it in some JVM; otherwise not read when every JVM that ran a test recorded its reads, and no
-     * read evidence when any did not.
+     * read evidence when any did not. [letterCase] is the project's file system's.
      */
-    fun evidence(paths: Collection<String>, mapDir: File): Map<String, Evidence> {
+    fun evidence(paths: Collection<String>, mapDir: File, letterCase: LetterCase): Map<String, Evidence> {
         if (paths.isEmpty()) return emptyMap()
-        val map = runCatching { MapReader.read(mapDir) }.getOrNull()
+        val map = runCatching { MapReader.read(mapDir).comparedIn(letterCase, emptyList()) }.getOrNull()
         val everyJvmRecorded = recordedEveryJvm(map)
+        // All at once first: most often no JVM read any, and one look at the reads says so.
+        val read = map?.takeIf { it.isUsable && Selector.ignoredPathWindows(it, paths).isNotEmpty() }
         return paths.associateWith { path ->
             when {
-                map != null && map.isUsable && Selector.ignoredPathWindows(map, listOf(path)).isNotEmpty() -> Evidence.READ
+                read != null && Selector.ignoredPathWindows(read, listOf(path)).isNotEmpty() -> Evidence.READ
                 everyJvmRecorded -> Evidence.NOT_READ
                 else -> Evidence.NO_READ_EVIDENCE
             }
@@ -482,20 +485,25 @@ internal object PathIgnore {
      * Which of [paths], root-relative source files, a test JVM of the map at [mapDir] opened. Null
      * when the map does not say so of every JVM.
      */
-    fun sourcesRead(mapDir: File?, paths: Collection<String>): Set<String>? {
+    fun sourcesRead(mapDir: File?, paths: Collection<String>, letterCase: LetterCase): Set<String>? {
         val map = runCatching { MapReader.read(mapDir ?: return null) }.getOrNull()
         if (!recordedEveryJvm(map)) return null
         val reads = map?.resourceReads() ?: return null
         if (map.entries().any { entry -> map.positionsOf(entry.testId()).any { !reads.recordedSources(it.jvm()) } }) return null
-        return readLocations(reads.reads().map { it.className() }, paths)
+        return readLocations(reads.reads().map { it.className() }, paths, letterCase)
     }
 
     /**
      * Which of [locations], root-relative files or `<archive>!/<entry>`, one of [reads] reads: the
      * file, a directory above it, the archive holding it read whole, an entry of it when it is an
-     * archive, or every file.
+     * archive, or every file. [letterCase] is the project's file system's: a read of `Notes.md`, found
+     * or not, is one of `notes.md` where it ignores case.
      */
-    fun readLocations(reads: List<String>, locations: Collection<String>): Set<String> {
+    fun readLocations(reads: List<String>, locations: Collection<String>, letterCase: LetterCase): Set<String> {
+        if (letterCase.ignored()) {
+            val read = readLocations(reads.map(letterCase::fold), locations.map(letterCase::fold), LetterCase.TOLD_APART)
+            return locations.filterTo(mutableSetOf()) { letterCase.fold(it) in read }
+        }
         return locations.filterTo(mutableSetOf()) { location ->
             reads.any { row ->
                 row == AgentContract.FIRST_TOUCH_ANY || row == location || location.startsWith("$row/") ||

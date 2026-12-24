@@ -330,11 +330,14 @@ internal class TaskArtifacts(
      * read a file it can name. [naming] says what counts as naming one; an ancestor counts for paths
      * assembled at runtime. Known limit: a test that walks the repository from its root names
      * nothing, and under [Naming.CLASS_SOURCE] neither does one that joins single names. [looseIn]
-     * gives the module directory of a path outside that module's `src`; see [needles].
+     * gives the module directory of a path outside that module's `src`; see [needles]. With [ignoringCase]
+     * the file's name, alone or with directories before it, counts in any letter case; one without a
+     * dot, such as `VERSION`, only as a string constant or the end of one, since `getVersion` holds it.
      */
     fun pathsNamedInClasses(
         paths: Collection<String>,
         naming: Naming = Naming.ANCESTORS,
+        ignoringCase: Boolean = false,
         looseIn: (path: String) -> String? = { null },
     ): Set<String> {
         if (paths.isEmpty()) {
@@ -346,18 +349,22 @@ internal class TaskArtifacts(
         }
         // A non-ASCII path counts as named: class files hold modified UTF-8, so its bytes vary.
         val unsearchable = paths.filterTo(mutableSetOf()) { path -> path.any { it.code > 127 } }
-        val needlesByPath = (paths - unsearchable).associateWith { path ->
-            needles(path, naming, looseIn(path)).filter { it.isNotEmpty() }.map { it.toByteArray(Charsets.ISO_8859_1) }
+        val textsByPath = (paths - unsearchable).associateWith { path -> needles(path, naming, looseIn(path)).filter { it.isNotEmpty() } }
+        val needlesByPath = textsByPath.mapValues { (_, texts) -> texts.map { it.toByteArray(Charsets.ISO_8859_1) } }
+        // The file's name and what leads to it: `core/build` in any case is in every class `BuildX` of a package `core`.
+        val inAnyCase = if (!ignoringCase) emptyMap() else textsByPath.mapValues { (path, texts) ->
+            texts.filter { it.endsWith(path.substringAfterLast('/')) || "/src" in it }
+                .map { text -> text.toByteArray(Charsets.ISO_8859_1).also(::lowerCase) }
         }
         if (needlesByPath.isEmpty()) {
             return unsearchable
         }
         val found = mutableSetOf<String>()
-        directories.forEach { root -> searchClasses(root, needlesByPath, found) }
+        directories.forEach { root -> searchClasses(root, needlesByPath, found, inAnyCase) }
         // Without own jars, a module that packages its classes could vouch for no path.
         ownJars.forEach { jar ->
             searchJarEntries(jar, needlesByPath.keys, found, { it.endsWith(".class") }) { bytes, hits ->
-                matchPaths(bytes, needlesByPath, hits)
+                matchPaths(bytes, needlesByPath, hits, inAnyCase)
             }
         }
         return found + unsearchable
@@ -410,6 +417,8 @@ internal class TaskArtifacts(
         root: File,
         needlesByPath: Map<String, List<ByteArray>>,
         found: MutableSet<String>,
+        /** What names each path in any letter case, in small letters; none where case is told apart. */
+        inAnyCase: Map<String, List<ByteArray>>,
     ) {
         val stack = ArrayDeque(listOf(root))
         var visited = 0
@@ -429,7 +438,7 @@ internal class TaskArtifacts(
                     !entry.name.endsWith(".class") -> Unit
                     // Too big to read is not "the name is not in it".
                     entry.length() > MAX_RESOURCE_BYTES -> found += needlesByPath.keys
-                    else -> matchPaths(runCatching { entry.readBytes() }.getOrNull(), needlesByPath, found)
+                    else -> matchPaths(runCatching { entry.readBytes() }.getOrNull(), needlesByPath, found, inAnyCase)
                 }
             }
         }
@@ -792,11 +801,18 @@ internal class TaskArtifacts(
         }
     }
 
+    /** [bytes] with their ASCII capitals made small, in place. */
+    private fun lowerCase(bytes: ByteArray) {
+        for (index in bytes.indices) if (bytes[index] in 'A'.code..'Z'.code) bytes[index] = (bytes[index] + 32).toByte()
+    }
+
     /** Every path whose name, or an ancestor of it, appears in these bytes. Null bytes are a hit. */
     private fun matchPaths(
         bytes: ByteArray?,
         needlesByPath: Map<String, List<ByteArray>>,
         found: MutableSet<String>,
+        /** What names each path in any letter case, in small letters; none where case is told apart. */
+        inAnyCase: Map<String, List<ByteArray>>,
     ) {
         if (bytes == null) {
             found += needlesByPath.keys
@@ -807,7 +823,25 @@ internal class TaskArtifacts(
                 found += path
             }
         }
+        if (inAnyCase.isEmpty()) return
+        val small = bytes.copyOf().also(::lowerCase)
+        inAnyCase.forEach { (path, needles) ->
+            val bare = '.' !in path.substringAfterLast('/')
+            if (path !in found && needles.any { contains(small, it) && (!bare || endsAConstant(bytes, String(it, Charsets.ISO_8859_1))) }) found += path
+        }
     }
+
+    /** Whether a string constant of the class is [name] in any letter case, or a path that ends in it; so for a class that cannot be read. */
+    private fun endsAConstant(bytes: ByteArray, name: String): Boolean = runCatching {
+        val reader = ClassReader(bytes)
+        (1 until reader.itemCount).any { index ->
+            val at = reader.getItem(index)
+            if (at == 0 || bytes[at - 1].toInt() != STRING_ENTRY) return@any false
+            val text = reader.getItem(reader.readUnsignedShort(at))
+            val constant = String(bytes, text + 2, reader.readUnsignedShort(text), Charsets.UTF_8)
+            constant.endsWith(name, ignoreCase = true) && (constant.length == name.length || constant[constant.length - name.length - 1] in "/\\")
+        }
+    }.getOrDefault(true)
 
     private fun searchJar(
         jar: File,

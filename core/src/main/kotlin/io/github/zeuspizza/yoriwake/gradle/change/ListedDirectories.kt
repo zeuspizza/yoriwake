@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import java.io.File
@@ -63,12 +64,13 @@ internal object ListedDirectories {
     }
 
     /** Why the tests of some JVM run for [directories], for the run's own report; null when none does. */
-    fun reason(mapDir: File, directories: Set<String>): String? {
+    fun reason(mapDir: File, directories: Set<String>, letterCase: LetterCase): String? {
         if (directories.isEmpty()) return null
         val listings = MapReader.listingsOf(mapDir) ?: return "the map does not record what the test JVMs listed, so every test runs"
         if (ANYWHERE in directories) return "it lies outside the root project, where no listing is recorded, so every test runs"
+        val changed = letterCase.fold(directories)
         val listed = listings.values(AgentContract.LISTING_DIRECTORY)
-            .filter { it == AgentContract.FIRST_TOUCH_ANY || "$it/" in directories }
+            .filter { it == AgentContract.FIRST_TOUCH_ANY || letterCase.fold(it) + "/" in changed }
             .map { if (it == AgentContract.FIRST_TOUCH_ANY) "a directory that could not be told" else it }
         val asked = listings.values(AgentContract.LISTING_NAME)
             .filter { name -> directories.any { it.equals("/" + name.substringAfterLast('/'), ignoreCase = true) } }

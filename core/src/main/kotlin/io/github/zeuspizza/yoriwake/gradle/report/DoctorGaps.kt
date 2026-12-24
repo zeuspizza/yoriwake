@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
@@ -193,9 +194,16 @@ internal object DoctorGaps {
      * Which of the given root-relative paths a compiled class on [classpath] names by its file name,
      * as a selecting run asks before leaving a path out ([PathIgnore.apply]).
      */
-    fun namedInClasses(classpath: Collection<File>, buildDirs: Collection<String>, testOutputs: Collection<File>): (Collection<String>) -> Set<String>? {
+    fun namedInClasses(
+        classpath: Collection<File>, buildDirs: Collection<String>, testOutputs: Collection<File>, rootDir: File,
+    ): (Collection<String>) -> Set<String>? {
         val artifacts by lazy { TaskArtifacts(classpath, buildDirs, testOutputs) }
-        return { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) }
+        return { candidates ->
+            // As a run, which asks so of files alone: a directory's name or a tool's is in too many classes.
+            val (files, others) = candidates.partition { LetterCase.of(rootDir).ignored() && File(rootDir, it).isFile }
+            artifacts.pathsNamedInClasses(others, TaskArtifacts.Naming.FILE_NAME) +
+                artifacts.pathsNamedInClasses(files, TaskArtifacts.Naming.FILE_NAME, ignoringCase = true)
+        }
     }
 
     /** Whether the task runs code in JVMs the agent cannot see, as a selecting run tells it. */
@@ -424,7 +432,8 @@ internal object DoctorGaps {
             "Whether a test reads a committed IDE file (${firstOf(files)})", "no map here records what every test JVM read",
         )
         if (AgentContract.FIRST_TOUCH_ANY in reads) return null
-        val read = PathIgnore.readLocations(reads, files).sorted()
+        val letterCase = facts.pathIgnore?.let { LetterCase.of(it.rootDir) } ?: LetterCase.TOLD_APART
+        val read = PathIgnore.readLocations(reads, files, letterCase).sorted()
         return if (read.isEmpty()) null else Evidence(
             "a test JVM of this task read a committed IDE file, whose change a selecting run leaves out",
             listOf(firstOf(read)),

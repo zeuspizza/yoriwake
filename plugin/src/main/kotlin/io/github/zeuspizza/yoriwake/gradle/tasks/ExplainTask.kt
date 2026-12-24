@@ -844,7 +844,7 @@ internal abstract class ExplainTask : DefaultTask() {
             )
             writeExplanation(
                 mapDir, taskPath, base, scoped, established, decision, widening, capture, step.forcing, branch,
-                PathIgnoreReport.evidence(scoped.ignore, mapDir),
+                PathIgnoreReport.evidence(scoped.ignore, mapDir, scoped.letterCase),
                 unconfirmed,
                 mode = strictness.token(),
                 loosened = loosened,

@@ -233,6 +233,12 @@ public final class AgentContract {
     public static final String IGNORED_PATHS_PROPERTY = "yoriwake.change.ignored";
 
     /**
+     * {@code true} when the file system the project lies on ignores letter case, so a changed path is
+     * the one a test JVM read, asked for in vain or listed under another letter case. Unset, it is not.
+     */
+    public static final String IGNORES_CASE_PROPERTY = "yoriwake.change.ignoresCase";
+
+    /**
      * The base flag as the build's command line spells it, {@code -Dyoriwake.base} on Maven, for the
      * advice an empty change set gives. Unset, it is Gradle's {@code -Pyoriwake.base}.
      */

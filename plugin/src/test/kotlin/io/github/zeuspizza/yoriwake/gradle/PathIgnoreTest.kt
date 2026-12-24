@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore.Protection
 import io.github.zeuspizza.yoriwake.gradle.change.validated
@@ -447,9 +448,9 @@ class PathIgnoreTest {
     @Test
     fun `a map that records no reads is said to give no read evidence`(@TempDir root: File) {
         val applied = PathIgnore.apply(listOf("docs/a.md"), declaration(root, "docs/**"), handsUnknown, namesNothing)
-        val lines = PathIgnoreReport.lines(applied, File(root, "no-map"))
+        val lines = PathIgnoreReport.lines(applied, File(root, "no-map"), LetterCase.TOLD_APART)
         assertTrue(lines.any { "nothing can show that the paths pathIgnore left out are unread" in it }, "$lines")
-        assertEquals(PathIgnore.Evidence.NO_READ_EVIDENCE, PathIgnoreReport.evidence(applied, File(root, "no-map"))["docs/a.md"])
+        assertEquals(PathIgnore.Evidence.NO_READ_EVIDENCE, PathIgnoreReport.evidence(applied, File(root, "no-map"), LetterCase.TOLD_APART)["docs/a.md"])
     }
 
     private fun withDefaults(root: File, vararg entries: String, sourceDirs: List<String> = emptyList()) =
@@ -520,7 +521,9 @@ class PathIgnoreTest {
             )
             return PathIgnore.recordedReads(mapDir)
         }
-        fun read(vararg rows: String) = PathIgnore.readLocations(reads(*rows)!!, listOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"))
+        fun read(vararg rows: String) = PathIgnore.readLocations(
+            reads(*rows)!!, listOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"), LetterCase.TOLD_APART,
+        )
 
         assertEquals(emptySet(), read("a/classes/other.list", "a/libs/a.jar!/other.list", "a/class", "a/libs/a.jar2!/y.list", "a/f.zip2"))
         assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list"), read("a/classes/x.list", "a/libs/a.jar!/y.list"))
@@ -532,13 +535,13 @@ class PathIgnoreTest {
 
         val sources = listOf("a/src/main/scala/A.scala", "a/src/main/scala/B.scala")
         reads(sources[0])
-        assertEquals(setOf(sources[0]), PathIgnore.sourcesRead(mapDir, sources))
+        assertEquals(setOf(sources[0]), PathIgnore.sourcesRead(mapDir, sources, LetterCase.TOLD_APART))
         // A map from before source files were among the reads, one that recorded none, and no map.
         file("RESOURCE_TOUCH_FILE").writeText("run/w1\t0\trecorded\t\nrun/w1\t1\tread\ta/x.txt\n")
-        assertNull(PathIgnore.sourcesRead(mapDir, sources))
+        assertNull(PathIgnore.sourcesRead(mapDir, sources, LetterCase.TOLD_APART))
         reads(sources[0], recorded = false)
-        assertNull(PathIgnore.sourcesRead(mapDir, sources))
-        assertNull(PathIgnore.sourcesRead(null, sources))
+        assertNull(PathIgnore.sourcesRead(mapDir, sources, LetterCase.TOLD_APART))
+        assertNull(PathIgnore.sourcesRead(null, sources, LetterCase.TOLD_APART))
     }
 
     @Test
@@ -635,7 +638,7 @@ class PathIgnoreTest {
         assertEquals(listOf("lib/src/main/java/A.java"), applied.kept)
         assertEquals(setOf("default:nested-build"), applied.ignored.map { it.label }.toSet())
         assertEquals(setOf("forge"), applied.ignored.map { it.nestedRoot }.toSet())
-        assertTrue(PathIgnoreReport.lines(applied, File(root, "map")).any { it.startsWith("forge holds a build of its own") })
+        assertTrue(PathIgnoreReport.lines(applied, File(root, "map"), LetterCase.TOLD_APART).any { it.startsWith("forge holds a build of its own") })
     }
 
     @Test
@@ -757,7 +760,7 @@ class PathIgnoreTest {
         assertEquals(setOf("default:node-project"), applied.ignored.map { it.label }.toSet())
         assertEquals("ui", PathIgnore.nodeProjectRoot("ui/packages/ds/src/x.ts", node(root)))
         // The console says nothing of another build for a Node project.
-        assertTrue(PathIgnoreReport.lines(applied, File(root, "map")).none { "a build of its own" in it })
+        assertTrue(PathIgnoreReport.lines(applied, File(root, "map"), LetterCase.TOLD_APART).none { "a build of its own" in it })
         assertTrue(applied.ignored.all { it.nestedRoot == null })
     }
 

@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore.Protection
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -69,6 +70,7 @@ class UntrackedUnreadTest {
         named: Set<String> = emptySet(),
         taskInputs: List<String> = emptyList(),
         git: (List<String>) -> String? = { ChangeDetection.rawGit(root, it) },
+        letterCase: LetterCase = LetterCase.TOLD_APART,
     ): PathIgnore.Applied {
         val mapDir = map(root, captured, reads)
         val declaration = PathIgnore.Declaration(entries, root, emptyList(), emptyList(), emptySet(), defaults)
@@ -76,7 +78,7 @@ class UntrackedUnreadTest {
         return PathIgnore.gated(
             PathIgnore.apply(
                 changed, declaration, { emptyList() },
-                judged = { UntrackedUnread.judge(root, mapDir, bases, changed, it, git) },
+                judged = { UntrackedUnread.judge(root, mapDir, bases, changed, it, git, letterCase) },
             ) { candidates -> candidates.filterTo(mutableSetOf()) { it in named } },
             { PathIgnore.recordsEveryJvm(mapDir) },
             { taskInputs },
@@ -102,6 +104,15 @@ class UntrackedUnreadTest {
         assertLeftOut(applied(root, reads = listOf("app/other.txt", "app/logs2/app.log", "app/logs/app.log.1")), case = "another file read")
         File(root, log).delete()
         assertLeftOut(applied(root), case = "absent now")
+    }
+
+    @Test
+    fun `where the file system ignores case, a file read under another letter case stays`(@TempDir root: File) {
+        repository(root)
+        for (read in listOf(log.uppercase(), log.substringBeforeLast('/').uppercase(), log.uppercase() + "/below")) {
+            assertLeftOut(applied(root, reads = listOf(read)), case = read)
+            assertStays(applied(root, reads = listOf(read), letterCase = LetterCase.IGNORED), Protection.READ_AT_CAPTURE, case = read)
+        }
     }
 
     @Test

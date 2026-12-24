@@ -30,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * Reads the decoded coverage map from inside the test JVM.
@@ -139,6 +140,17 @@ public final class MapReader {
             rows[3 * size + 1] = sequence;
             rows[3 * size + 2] = indexOf(className);
             size++;
+        }
+
+        /** These touches with each class name as {@code spelled} gives it, sharing the rows: a map can hold millions. */
+        Touches renamed(UnaryOperator<String> spelled) {
+            Touches copy = new Touches();
+            for (String name : names) {
+                copy.names.add(spelled.apply(name));
+            }
+            copy.rows = rows;
+            copy.size = size;
+            return copy;
         }
 
         private int indexOf(String name) {
@@ -316,6 +328,8 @@ public final class MapReader {
         private JarTouches missTouches;
         private Listings listings;
         private JarTouches debugTouches;
+        private LetterCase letterCase = LetterCase.TOLD_APART;
+        private List<String> foldedReads;
         private final String unusableReason;
         private final Reason reason;
 
@@ -347,21 +361,9 @@ public final class MapReader {
                 return this;
             }
             Set<String> names = new HashSet<>(unchanged);
-            Result copy = new Result(entries, null, null);
-            copy.instrumentationScope = instrumentationScope;
-            copy.loadedClasses = loadedClasses;
-            copy.loadedScope = loadedScope;
-            copy.effectiveScope = effectiveScope;
-            copy.positions = positions;
+            Result copy = copy();
             copy.firstTouches = redated(firstTouches, metadataFirst, names);
             copy.namedTouches = redated(namedTouches, metadataNamed, names);
-            copy.resourceReads = resourceReads;
-            copy.jarTouches = jarTouches;
-            copy.missTouches = missTouches;
-            copy.listings = listings;
-            copy.debugTouches = debugTouches;
-            copy.metadataFirst = metadataFirst;
-            copy.metadataNamed = metadataNamed;
             return copy;
         }
 
@@ -379,6 +381,71 @@ public final class MapReader {
                 }
             }
             return false;
+        }
+
+        /**
+         * This map as a run reads it whose file system tells names apart as {@code letterCase} says: where
+         * it ignores case, its paths are compared so ({@link #letterCase}), and a touch of one of the
+         * {@code changed} classes under another letter case, as a file asked for in vain can have, takes the
+         * name the change gives it.
+         */
+        public Result comparedIn(LetterCase letterCase, java.util.Collection<String> changed) {
+            if (!letterCase.ignored()) {
+                return this;
+            }
+            Result copy = copy();
+            copy.letterCase = letterCase;
+            if (changed.isEmpty()) {
+                return copy;
+            }
+            UnaryOperator<String> spelled = letterCase.spelledAs(changed);
+            copy.firstTouches = renamed(firstTouches, spelled);
+            copy.namedTouches = renamed(namedTouches, spelled);
+            return copy;
+        }
+
+        /**
+         * The path of each of {@link #resourceReads}' reads as {@link #letterCase} folds it, in their
+         * order; null where case is told apart. Kept, since an explanation asks it once for each path.
+         */
+        List<String> foldedReads() {
+            if (foldedReads == null && letterCase.ignored() && resourceReads != null) {
+                List<String> folded = new ArrayList<>(resourceReads.reads().size());
+                for (FirstTouch read : resourceReads.reads()) {
+                    folded.add(letterCase.fold(read.className()));
+                }
+                foldedReads = folded;
+            }
+            return foldedReads;
+        }
+
+        private Result copy() {
+            Result copy = new Result(entries, unusableReason, reason);
+            copy.instrumentationScope = instrumentationScope;
+            copy.loadedClasses = loadedClasses;
+            copy.loadedScope = loadedScope;
+            copy.effectiveScope = effectiveScope;
+            copy.positions = positions;
+            copy.firstTouches = firstTouches;
+            copy.namedTouches = namedTouches;
+            copy.metadataFirst = metadataFirst;
+            copy.metadataNamed = metadataNamed;
+            copy.resourceReads = resourceReads;
+            copy.jarTouches = jarTouches;
+            copy.missTouches = missTouches;
+            copy.listings = listings;
+            copy.debugTouches = debugTouches;
+            copy.letterCase = letterCase;
+            return copy;
+        }
+
+        /** How this map's paths are compared with changed ones; see {@link #comparedIn}. */
+        LetterCase letterCase() {
+            return letterCase;
+        }
+
+        private static List<FirstTouch> renamed(List<FirstTouch> touches, UnaryOperator<String> spelled) {
+            return touches instanceof Touches ? ((Touches) touches).renamed(spelled) : touches;
         }
 
         private static List<FirstTouch> redated(List<FirstTouch> touches, Map<String, Integer> metadata, Set<String> unchanged) {

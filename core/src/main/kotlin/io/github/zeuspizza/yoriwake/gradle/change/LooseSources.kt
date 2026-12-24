@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import java.io.File
@@ -58,6 +59,7 @@ internal class LooseSources(
         mapDir: File?,
         git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
         read: (String) -> String? = BuildFileReach.reader(rootDir),
+        letterCase: LetterCase = LetterCase.of(rootDir),
     ): Map<String, PathIgnore.Protection?> {
         val shaped = candidates.filter { mayMatch(rootDir, it) }
         if (shaped.isEmpty()) return emptyMap()
@@ -71,14 +73,14 @@ internal class LooseSources(
         }
         if (loose.isEmpty()) return emptyMap()
         val naming = naming(rootDir, read)
-        val listed by lazy { listedDirectories(mapDir) }
+        val listed by lazy { listedDirectories(mapDir)?.let(letterCase::fold) }
         val new = newSince(bases, loose, git)
         return loose.associateWith { path ->
             when {
                 includedBuildDirs?.any { path.startsWith("$it/") } != false -> PathIgnore.Protection.BUILD_FILE
                 naming(path) -> PathIgnore.Protection.NAMED_IN_BUILD
                 // A listing answers otherwise once a file came or went, and no read can name one the recording did not hold.
-                (path in new || !File(rootDir, path).exists()) && listed?.let { dirs -> directoriesAbove(path).any(dirs::contains) } != false ->
+                (path in new || !File(rootDir, path).exists()) && listed?.let { dirs -> directoriesAbove(path).any { letterCase.fold(it) in dirs } } != false ->
                     PathIgnore.Protection.READ_AT_CAPTURE
                 else -> null
             }

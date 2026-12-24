@@ -83,6 +83,14 @@ class LineOnlyRecordTest {
     }
 
     @Test
+    fun `a read of a class file by its package's name in another letter case becomes a debug touch too`() {
+        capture("1", recorded, started, "2\t${AgentContract.TOUCH_READ}\t/work/build/classes/com/Acme/Source.class", complete)
+        decode()
+
+        assertEquals(2, debugRows().toMap()["com.Acme.Source"])
+    }
+
+    @Test
     fun `a line number seen during discovery is dated at the JVM's start`() {
         capture("1", recorded, "1\t${AgentContract.TOUCH_STACK}\tcom.acme.Early", started, complete)
         decode()

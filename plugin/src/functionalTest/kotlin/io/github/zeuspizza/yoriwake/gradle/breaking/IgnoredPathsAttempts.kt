@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.breaking
 
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -1317,7 +1316,6 @@ class IgnoredPathsAttempts : BreakAttempt() {
 
     // Track: code reading. Boundary: the missing file is kept as the test spelt it, and git names the one
     // added in another letter case, which a file system that ignores case takes for the same.
-    @Disabled("Known gap: a file asked for in vain is known by the exact name asked for")
     @Test
     fun `a document added in another letter case than the test asked for runs that test`(@TempDir dir: File) {
         File(dir, "probe").writeText("")

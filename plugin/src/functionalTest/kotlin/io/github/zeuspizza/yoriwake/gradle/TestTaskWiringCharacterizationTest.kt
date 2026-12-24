@@ -440,7 +440,8 @@ class TestTaskWiringCharacterizationTest {
             yoriwake.change.sources=src/main/java/dev/sample/Alpha.java\tdev.sample.Alpha
             yoriwake.change.unmappable=
             """.trimIndent().replace("\\t", "\t"),
-            normalise(selectChangeSet),
+            // Handed over only where the file system ignores letter case.
+            normalise(selectChangeSet).replace("yoriwake.change.ignoresCase=true\n", ""),
         )
     }
 }

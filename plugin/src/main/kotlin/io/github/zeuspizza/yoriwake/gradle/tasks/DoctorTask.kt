@@ -234,7 +234,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     else -> null
                 },
                 handed = handed.orNull?.toSet(),
-                namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
+                namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files, rootDir),
                 looseSources = looseSources,
                 trackedSources = if (declined) emptyList() else service.tracked?.sources.orEmpty(),
                 unobservedJvms = DoctorGaps.unobservedJvms(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
