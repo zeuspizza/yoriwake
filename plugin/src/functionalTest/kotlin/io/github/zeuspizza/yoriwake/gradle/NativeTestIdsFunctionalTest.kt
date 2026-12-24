@@ -15,8 +15,8 @@ import kotlin.test.assertTrue
 class NativeTestIdsFunctionalTest : FunctionalTestSupport() {
 
     /**
-     * [minimalBuild] with GraalVM's native plugin. The arguments that look for a GraalVM are emptied
-     * and the image builds only list the ids they are given, so none is needed.
+     * [minimalBuild] with GraalVM's native plugin. The arguments that look for a GraalVM are emptied,
+     * the tests' image only lists the ids it is given and the application's does nothing, so none is needed.
      */
     private val graalVmBuild = minimalBuild.replace(
         "id(\"io.github.zeuspizza.yoriwake\")",
@@ -29,15 +29,16 @@ class NativeTestIdsFunctionalTest : FunctionalTestSupport() {
                 buildArgs.set(emptyList<String>())
             }
         }
-        listOf("nativeCompile", "nativeTestCompile").forEach { name ->
-            tasks.named(name) {
-                actions = emptyList()
-                val ids = layout.buildDirectory.dir("test-results/test/testlist").get().asFile
-                val image = layout.buildDirectory.file(name + ".txt").get().asFile
-                doLast {
-                    val lists = ids.listFiles().orEmpty().filter { it.name.startsWith("junit-platform-unique-ids") }
-                    image.writeText(lists.joinToString("") { it.readText() })
-                }
+        // An application's image reads no test ids and does not wait for `test`, which empties their
+        // directory as it starts.
+        tasks.named("nativeCompile") { actions = emptyList() }
+        tasks.named("nativeTestCompile") {
+            actions = emptyList()
+            val ids = layout.buildDirectory.dir("test-results/test/testlist").get().asFile
+            val image = layout.buildDirectory.file("nativeTestCompile.txt").get().asFile
+            doLast {
+                val lists = ids.listFiles().orEmpty().filter { it.name.startsWith("junit-platform-unique-ids") }
+                image.writeText(lists.joinToString("") { it.readText() })
             }
         }
     """.trimIndent()
