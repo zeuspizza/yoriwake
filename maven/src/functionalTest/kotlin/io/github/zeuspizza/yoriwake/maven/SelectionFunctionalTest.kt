@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -1660,5 +1661,75 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
 
         // Its load dates it, so the tests from that load on in its JVM run.
         assertContains(output, "Running dev.demo.lib.LoaderTest")
+    }
+
+    /** A database of one table, `catalog(state text)`, whose one row holds 24 letters, `x`: gzip, then Base64. */
+    private val emptyCatalog =
+        "H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGAGYiYGBACxWZD4jAyEATODXlk3L0gx4xEGIBoFNABWjGzi0tKMviWJSTmpyYkliTn56VCKyTnI1THEVSHE0cnHVQEqqFFckgiM85LUihJNSNw8YQCiUTBMgRQjk20FDgAAhhQVagAEAAA="
+
+    /** The database lib's tests find on their classpath, as a step of the build would leave it, its row [state]. */
+    private fun generateCatalog(project: File, state: String) {
+        val empty = java.util.zip.GZIPInputStream(java.util.Base64.getDecoder().decode(emptyCatalog).inputStream()).readBytes()
+        File(project, "lib/target/generated-catalog/catalog.db").apply { parentFile.mkdirs() }
+            .writeBytes(String(empty, Charsets.ISO_8859_1).replace("x".repeat(24), state.padEnd(24)).toByteArray(Charsets.ISO_8859_1))
+    }
+
+    @Test
+    fun `a generated database that changed runs the test that opens it through SQLite`(@TempDir dir: File) {
+        assumeFalse(System.getProperty("os.name").startsWith("Windows"), "only the Linux and macOS builds were reviewed")
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<dependencies><dependency><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.53.4.0</version>" +
+                "<scope>test</scope></dependency></dependencies>\n  <build><testResources><testResource>" +
+                "<directory>\${project.build.directory}/generated-catalog</directory></testResource></testResources></build>",
+        )
+        // First, so no changed class has loaded in its JVM when it runs, and only the database could select it.
+        File(project, "lib/src/test/java/dev/demo/lib/AaCatalogTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import java.io.InputStream;
+            import java.nio.file.*;
+            import java.sql.*;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class AaCatalogTest {
+                static String path() throws Exception { return Paths.get(AaCatalogTest.class.getResource("/catalog.db").toURI()).toString(); }
+
+                /** The driver's library from a folder it is told of: it finds its own by a child process on Linux. */
+                static Connection connect(String name) throws Exception {
+                    String os = System.getProperty("os.name").startsWith("Mac") ? "Mac" : "Linux";
+                    String arch = System.getProperty("os.arch").matches("aarch64|arm64") ? "aarch64" : "x86_64";
+                    String file = System.mapLibraryName("sqlitejdbc");
+                    Path folder = Files.createTempDirectory("sqlite");
+                    try (InputStream in = org.sqlite.SQLiteJDBCLoader.class.getResourceAsStream("/org/sqlite/native/" + os + "/" + arch + "/" + file)) {
+                        Files.copy(in, folder.resolve(file));
+                    }
+                    System.setProperty("org.sqlite.lib.path", folder.toString());
+                    return DriverManager.getConnection("jdbc:sqlite:" + name);
+                }
+
+                @Test void reads() throws Exception {
+                    try (Connection connection = connect(path());
+                            ResultSet row = connection.createStatement().executeQuery("select state from catalog")) {
+                        row.next();
+                        assertEquals(24, row.getString(1).length());
+                    }
+                }
+            }
+            """.trimIndent() + "\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a catalog")
+        generateCatalog(project, "old")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        editGreeter(project)
+        assertFalse("Running dev.demo.lib.AaCatalogTest" in selecting(project))
+
+        generateCatalog(project, "new")
+        val output = selecting(project)
+
+        assertContains(output, "Running dev.demo.lib.AaCatalogTest")
+        assertContains(output, "lib/target/test-classes/catalog.db")
     }
 }

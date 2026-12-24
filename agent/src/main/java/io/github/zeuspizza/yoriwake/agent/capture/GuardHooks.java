@@ -12,9 +12,11 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.net.URL;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -37,13 +39,26 @@ final class GuardHooks {
     /** What the JVM strips from a native's name to find its symbol. */
     static final String PREFIX = "$yoriwake$";
 
+    /** In place of what a call means: the wrap reports the native's last byte array, the name of a database to open. */
+    static final String DATABASE_NAME = "a database's name";
+    /** In place of what a call means: the wrap reports the native's last byte array, SQL to run. */
+    static final String DATABASE_SQL = "a database's SQL";
+
     /**
      * Guard class, its native method and descriptor, and what turning it on means. A native whose
-     * first argument is a boolean turns it on when that is true; any other turns it on with every call.
+     * first argument is a boolean turns it on when that is true; any other turns it on with every call,
+     * but for {@link #DATABASE_NAME} and {@link #DATABASE_SQL}, which report the argument itself. A class
+     * with several rows is guarded only with every one of them wrapped.
      */
     static final String[][] NATIVE_WRAPS = {
         {"org/sqlite/core/NativeDB", "enable_load_extension", "(Z)I",
             "SQLite extension loading was enabled on a connection"},
+        // Every way of the driver's to name a file ends in one of these, at each version reviewed.
+        {"org/sqlite/core/NativeDB", "_open_utf8", "([BI)V", DATABASE_NAME},
+        {"org/sqlite/core/NativeDB", "restore", "([B[BLorg/sqlite/core/DB$ProgressObserver;III)I", DATABASE_NAME},
+        {"org/sqlite/core/NativeDB", "backup", "([B[BLorg/sqlite/core/DB$ProgressObserver;III)I", DATABASE_NAME},
+        {"org/sqlite/core/NativeDB", "prepare_utf8", "([B)J", DATABASE_SQL},
+        {"org/sqlite/core/NativeDB", "_exec_utf8", "([B)I", DATABASE_SQL},
         // A link the JDK's createSymbolicLink would have recorded the target of.
         {"net/rubygrapefruit/platform/internal/jni/PosixFileFunctions", "symlink",
             "(Ljava/lang/String;Ljava/lang/String;Lnet/rubygrapefruit/platform/internal/FunctionResult;)V",
@@ -64,6 +79,16 @@ final class GuardHooks {
             "Netty io_uring was given an operation outside its own: opcode ",
             "0,2,6,9,10,11,13,14,15,16,19,22,23,26,27,30,34,47,48"},
     };
+
+    private static final Set<String> GUARD_CLASSES = new HashSet<>();
+
+    static {
+        for (String[][] table : new String[][][] {NATIVE_WRAPS, ENTRY_CHECKS}) {
+            for (String[] wrap : table) {
+                GUARD_CLASSES.add(wrap[0]);
+            }
+        }
+    }
 
     /** Why no guard can be armed in this JVM; null once the transformer is in place. */
     private volatile String disarmed;
@@ -253,16 +278,17 @@ final class GuardHooks {
         return found[0];
     }
 
-    /** The wrap or entry check of the guard class named {@code className}, or null. */
-    static String[] wrapFor(String className) {
+    /** The wraps and entry checks of the guard class named {@code className}, none for any other class. */
+    static List<String[]> wrapsFor(String className) {
+        List<String[]> wraps = new ArrayList<>();
         for (String[][] table : new String[][][] {NATIVE_WRAPS, ENTRY_CHECKS}) {
             for (String[] wrap : table) {
                 if (wrap[0].equals(className)) {
-                    return wrap;
+                    wraps.add(wrap);
                 }
             }
         }
-        return null;
+        return wraps;
     }
 
     /**
@@ -313,8 +339,9 @@ final class GuardHooks {
 
     /**
      * {@code Consumer s = GUARD; if (s != null) s.accept(new Object[] {why, on});} then the renamed
-     * native with every argument, static or not. {@code on} is the first argument when it is a
-     * boolean, otherwise {@code Boolean.TRUE}.
+     * native with every argument, static or not. {@code on} is the last byte array for {@link
+     * #DATABASE_NAME} and {@link #DATABASE_SQL}, the first argument when it is a boolean, otherwise
+     * {@code Boolean.TRUE}.
      */
     private static void writeWrapper(MethodVisitor body, String holder, String owner, int access, String name,
             String descriptor, String why) {
@@ -340,7 +367,15 @@ final class GuardHooks {
         body.visitInsn(Opcodes.DUP);
         body.visitInsn(Opcodes.ICONST_1);
         Type[] arguments = Type.getArgumentTypes(descriptor);
-        if (arguments.length > 0 && arguments[0].getSort() == Type.BOOLEAN) {
+        if (DATABASE_NAME.equals(why) || DATABASE_SQL.equals(why)) {
+            int handedOver = -1;
+            int at = argument;
+            for (Type type : arguments) {
+                handedOver = "[B".equals(type.getDescriptor()) ? at : handedOver;
+                at += type.getSize();
+            }
+            body.visitVarInsn(Opcodes.ALOAD, handedOver);
+        } else if (arguments.length > 0 && arguments[0].getSort() == Type.BOOLEAN) {
             body.visitVarInsn(Opcodes.ILOAD, argument);
             body.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;",
                     false);
@@ -476,12 +511,15 @@ final class GuardHooks {
         @Override
         public byte[] transform(ClassLoader loader, String className, Class<?> redefined, ProtectionDomain domain,
                 byte[] bytes) {
-            String[] wrap = className == null ? null : wrapFor(className);
-            if (wrap == null) {
+            // Asked for every class defined: no list is made for one that is no guard class.
+            if (className == null || !GUARD_CLASSES.contains(className)) {
                 return null;
             }
             try {
-                byte[] rewritten = wrapped(bytes, wrap, holder);
+                byte[] rewritten = bytes;
+                for (String[] wrap : wrapsFor(className)) {
+                    rewritten = wrapped(rewritten, wrap, holder);
+                }
                 arm(loader, className);
                 return rewritten;
             } catch (Throwable t) {

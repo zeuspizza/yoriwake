@@ -355,8 +355,9 @@ internal object SettingsCatalog {
         agentProperty = AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY,
         closes = Gap(
             "native-reviewed-reads",
-            "a reviewed native library handed the path of a class file or jar as data, or reached by reflection " +
-                "past what its review covers, can depend on a changed class with no load the capture sees",
+            "a reviewed native library handed the path of a class file, a jar or a file the build generates as data, " +
+                "or reached by reflection past what its review covers, can depend on a changed class or file with no " +
+                "load or read the capture sees",
             true, "true",
             "every native library load counts as unreviewed, so each test JVM that loads one runs every test after " +
                 "that load whenever anything changes, from the next recording on",

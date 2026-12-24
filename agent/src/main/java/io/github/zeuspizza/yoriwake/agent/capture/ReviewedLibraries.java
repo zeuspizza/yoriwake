@@ -71,7 +71,8 @@ public final class ReviewedLibraries {
         {"org.rocksdb.RocksDB", "libz\\.so\\.1\\.(2\\.11|3)|libsnappy\\.so\\.1\\.1\\.(8|10)|liblz4\\.so\\.1\\.9\\.[34]"
             + "|libzstd\\.so\\.1\\.(4\\.8|5\\.5)"
             + "|libz\\.1\\.3\\.2\\.dylib|libsnappy\\.1\\.3\\.1\\.dylib|liblz4\\.1\\.10\\.0\\.dylib|libzstd\\.1\\.5\\.7\\.dylib"},
-        // Safe unless a connection enables extension loading, which lets SQL load any library.
+        // Safe unless a connection enables extension loading, which lets SQL load any library. The same
+        // condition holds the calls that name a database's file, so each it opens is recorded.
         {"org.sqlite.SQLiteJDBCLoader",
             "(sqlite-([0-9.]+|unknown)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-)?"
                 + "libsqlitejdbc\\.(so|dylib|jnilib)",

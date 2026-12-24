@@ -111,7 +111,7 @@ internal object DoctorGaps {
             "what the normalization leaves out is a file the build writes, which a commit's paths do not show; " +
                 "a changed resource of the sources counts by its own path, ignored or not, unless notReadByTests lists it",
         SettingsCatalog.nativeReviewedStrict.closes!!.token to
-            "a commit's paths do not show whether a reviewed native library reads a changed class",
+            "a commit's paths do not show whether a reviewed native library reads a changed class or file",
         SettingsCatalog.lineEndingsStrict.closes!!.token to
             "a commit's paths do not show which checkout the map or selection record comes from",
         SettingsCatalog.javaAgentStrict.closes!!.token to

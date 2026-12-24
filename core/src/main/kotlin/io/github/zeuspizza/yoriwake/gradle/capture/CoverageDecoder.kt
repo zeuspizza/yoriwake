@@ -1692,8 +1692,9 @@ internal object CoverageDecoder {
             // This agent records the source files a JVM opens among its reads; a map before it did not.
             recorded = { resource(RESOURCE_RECORDED, RESOURCE_RECORDED_SOURCES, 0) },
             read = { kind, path, sequence ->
-                // The agent kept it as beneath the root; one this cannot key could be any file.
-                val key = ClasspathFiles.keyOf(rootDir, path)
+                // The agent kept it as beneath the root; one this cannot key could be any file, as is one
+                // the agent could not name.
+                val key = if (path == FIRST_TOUCH_ANY) null else ClasspathFiles.keyOf(rootDir, path)
                 if (key == null) resource(RESOURCE_READ, FIRST_TOUCH_ANY, sequence) else resource(kind, key, sequence)
             },
             archive = { path, sequence ->

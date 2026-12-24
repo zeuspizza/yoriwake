@@ -53,6 +53,11 @@ final class ResourceReads {
     private final java.util.Set<String> queriedPaths = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** How many of them are remembered: a suite can query a new temporary file in every test. */
     private static final int QUERIED_KEPT = 10_000;
+    /**
+     * The databases beneath the root SQLite opened, and the lock files beside them, by the names they are
+     * recorded under: never looked into, see {@link #database}.
+     */
+    private final java.util.Set<String> databases = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Whether each directory checked so far is the root under another name. */
     private final Map<String, Boolean> rootAliases = new java.util.concurrent.ConcurrentHashMap<>();
     /** Under {@code aliasReadsStrict}, the project's directories a read may reach by another name; else null. */
@@ -160,6 +165,48 @@ final class ResourceReads {
     }
 
     /**
+     * A database SQLite opens at {@code path}, and the journal and the log it reads beside it, or beside
+     * the file a link leads to, there or not. None of them is opened: closing one gives up the locks
+     * SQLite holds on it in this process.
+     */
+    void database(String path) {
+        String absolute = new File(path).getAbsolutePath();
+        java.util.Set<String> places = new java.util.LinkedHashSet<>();
+        places.add(absolute);
+        try {
+            Path given = Paths.get(absolute);
+            // One SQLite is about to create is known by its directory.
+            places.add((java.nio.file.Files.exists(given) ? realPath(given)
+                    : realPath(given.getParent()).resolve(given.getFileName())).toString());
+        } catch (IOException | RuntimeException unresolved) {
+            // No such directory, or a name no Path takes: the name stands.
+        }
+        for (String place : places) {
+            List<String> forms = recordedAs(place);
+            if (!forms.isEmpty()) {
+                databases.addAll(forms);
+                databases.add(place);
+                databases.add(place + "-shm");
+            }
+            for (String suffix : new String[] {"", "-journal", "-wal"}) {
+                touchForms(recordedAs(place + suffix), false);
+            }
+        }
+    }
+
+    /** Whether {@code file}, recorded under {@code forms}, is a database SQLite opened or its lock file, by any name. */
+    private boolean isDatabase(File file, List<String> forms) {
+        if (databases.isEmpty()) {
+            return false;
+        }
+        try {
+            return !java.util.Collections.disjoint(databases, forms) || databases.contains(realPath(file.toPath()).toString());
+        } catch (IOException | RuntimeException absent) {
+            return false;
+        }
+    }
+
+    /**
      * The attribute hooks' sink: the {@link File} or {@link Path} whose size, time, type, access or
      * existence is asked for. Counts as a read of the file, there or not: what is missing now is what a
      * change can add. A directory or an archive queried is none, since a host asks after every entry of
@@ -194,7 +241,8 @@ final class ResourceReads {
             }
             if (!path.endsWith(".class")) {
                 List<String> forms = recordedAs(file.getAbsolutePath());
-                if (!forms.isEmpty() && (path.endsWith(".jar") || ZipContent.holdsAZip(file))) {
+                if (!forms.isEmpty() && !isDatabase(file, forms)
+                        && (path.endsWith(".jar") || ZipContent.holdsAZip(file))) {
                     return;
                 }
                 touchForms(forms, named);

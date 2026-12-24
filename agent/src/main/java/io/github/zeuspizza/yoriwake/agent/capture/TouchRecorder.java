@@ -138,6 +138,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             ReviewedChildren.reviewed(ReviewedChildren.caller(), null);
             ReviewedReaders.metadataRead();
             guard(new Object[] {"", Boolean.FALSE});
+            SqliteFiles.inSql(new byte[0]);
             listings.warmUp();
             // JDK classes the agent's ASM cannot read take no hooks; said here, under its own name.
             unsupported = ClassFileSupport.testJvmUnsupported(
@@ -745,9 +746,11 @@ public final class TouchRecorder implements CaptureSession.Touches {
         }
         String[] guardClasses = entry[2].split(",");
         for (String guardClass : guardClasses) {
-            String unarmed = installed.unarmed(caller, GuardHooks.wrapFor(guardClass));
-            if (unarmed != null) {
-                return unarmed;
+            for (String[] wrap : GuardHooks.wrapsFor(guardClass)) {
+                String unarmed = installed.unarmed(caller, wrap);
+                if (unarmed != null) {
+                    return unarmed;
+                }
             }
         }
         return GuardHooks.unlisted(caller, guardClasses[0], entry[3], entry[4].split(","));
@@ -758,15 +761,49 @@ public final class TouchRecorder implements CaptureSession.Touches {
      * check the operation it was given, which ends the reason. Turned on, the
      * reviewed library can reach native code nobody reviewed, so every class counts as touched from
      * here. Recorded even inside another sink: the call is the library's, not the agent's.
+     *
+     * <p>For {@link GuardHooks#DATABASE_NAME} and {@link GuardHooks#DATABASE_SQL} the second is the
+     * argument the native was given, and the files it names count as read.
      */
     void guard(Object call) {
         try {
             Object[] pair = (Object[]) call;
+            boolean sql = GuardHooks.DATABASE_SQL.equals(pair[0]);
+            if (sql || GuardHooks.DATABASE_NAME.equals(pair[0])) {
+                byte[] given = (byte[]) pair[1];
+                if (!sql || SqliteFiles.mayName(given)) {
+                    databases(given, sql);
+                }
+                return;
+            }
             if (Boolean.TRUE.equals(pair[1])) {
                 touch(AgentContract.TOUCH_ALL, pair.length > 2 ? pair[0] + String.valueOf(pair[2]) : (String) pair[0]);
             }
         } catch (Throwable t) {
             incomplete = "a guarded native call could not be recorded: " + t;
+        }
+    }
+
+    /** Records a read of each database file that name or SQL gives, and of every file when one cannot be told. */
+    private void databases(byte[] given, boolean sql) {
+        boolean outer = inside.get() == null;
+        boolean[] mine = outer ? inside.enter() : null;
+        try {
+            List<String> files = sql ? SqliteFiles.inSql(given) : SqliteFiles.opened(given);
+            if (files == null) {
+                touchNamed(AgentContract.TOUCH_RESOURCE, AgentContract.FIRST_TOUCH_ANY);
+                return;
+            }
+            for (String file : files) {
+                reads.database(file);
+            }
+        } catch (Throwable t) {
+            // Not its message, which can quote the SQL or the name.
+            incomplete = "a database file could not be recorded: " + t.getClass().getName();
+        } finally {
+            if (mine != null) {
+                mine[0] = false;
+            }
         }
     }
 
