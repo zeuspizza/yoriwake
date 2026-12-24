@@ -69,14 +69,10 @@ internal class HostCoverage(
          * `destFile` may come from anywhere in the POM. Called before they write a record under [mapDir].
          */
         fun of(session: MavenSession, project: MavenProject, configuration: Xpp3Dom, argLine: String, mapDir: File): HostCoverage {
-            fun text(value: String?) = forkText(value) { name ->
-                if (name == "basedir" || name == "project.basedir") project.basedir.path else Declines.property(project, session, name)
-            }
+            fun text(value: String?) = forkText(project, session, value)
             val arguments = listOf(argLine, toolOptionsOf(configuration), launcherOptionsOf(configuration))
                 .flatMap { splitArguments(text(it)) }
-            val directory = text(configuration.getChild("workingDirectory")?.value).trim()
-                .let { if (it.isEmpty()) project.basedir else under(project.basedir, it) }
-            val file = EffectiveScope.agentOptions(arguments)?.let { executionFile(it, directory) }
+            val file = EffectiveScope.agentOptions(arguments)?.let { executionFile(it, workingDirectory(project, session, configuration)) }
             val read = session.goals.any { it.contains("jacoco") } ||
                 session.projects.any { module -> READING_GOALS.any { JacocoAdoption.executions(module, it).isNotEmpty() } }
             return HostCoverage(file, read, CoverageDecoder.recordsDir(mapDir).list().orEmpty().toSet())
@@ -86,11 +82,43 @@ internal class HostCoverage(
 
 private fun under(directory: File, path: String) = File(path).let { if (it.isAbsolute) it else File(directory, path) }
 
+/** Where a test JVM of [configuration] starts: Maven takes a relative directory from the module's, wherever it was started itself. */
+internal fun workingDirectory(project: MavenProject, session: MavenSession, configuration: Xpp3Dom): File =
+    workingDirectory(project.basedir, forkText(project, session, configuration.getChild("workingDirectory")?.value))
+
+/**
+ * [text], a working directory as [forkText] gives it, below [basedir] when it is relative. Of one that
+ * is a single expression nobody set Maven hands on nothing, and the test JVM starts in the module's;
+ * one that Maven itself resolves stays marked.
+ */
+internal fun workingDirectory(basedir: File, text: String): File =
+    text.trim().let { if (it.isEmpty() || it == UNKNOWN) basedir else under(basedir, it) }
+
+/** Whether [directory], as [workingDirectory] gives it, holds no expression only Maven could resolve. */
+internal fun isKnown(directory: File) = UNKNOWN !in directory.path
+
+/** Whether [file] can be read here: not one below a directory of a fork's own, or one only Maven could resolve. */
+internal fun isReadable(file: File) = isKnown(file) && FORK_NUMBER !in file.path
+
+private fun forkText(project: MavenProject, session: MavenSession, value: String?): String = forkText(value) { name ->
+    if (name == "basedir" || name == "project.basedir") project.basedir.path
+    else Declines.property(project, session, name) ?: ofMaven(name)
+}
+
 /** Stands for the number Surefire gives each test JVM, which it fills in as it starts one. */
 private const val FORK_NUMBER = "\u0001"
 
 /** Stands for an expression nothing here can resolve. */
 private const val UNKNOWN = "\u0002"
+
+/** Stands for one that has a value, which only Maven knows; more than [UNKNOWN], so it is never taken for one nobody set. */
+private const val OF_MAVEN = UNKNOWN + UNKNOWN
+
+/** What stands for an expression of [name] that Maven gives a value though no property has the name; null for any other. */
+internal fun ofMaven(name: String): String? = OF_MAVEN.takeIf { MAVEN_NAMES.containsMatchIn(name) }
+
+/** What Maven's evaluator of a plugin's parameters resolves beside properties. */
+private val MAVEN_NAMES = Regex("^(session|settings|project|pom|mojo|plugin)(\\.|$)|^basedir/|^(localRepository|reactorProjects|mojoExecution|executedProject)$")
 
 private val FORK_NUMBER_NAMES = listOf("surefire.forkNumber", "surefire.threadNumber")
 

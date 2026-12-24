@@ -195,6 +195,24 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     @Test
+    fun `under jvmArgumentsStrict a file the argLine names is read from the working directory the module sets`(@TempDir dir: File) {
+        val strict = "-Dyoriwake.jvmArgumentsStrict"
+        val project = captured(dir, strict, argLine = "@jvm.args", surefire = "<workingDirectory>it-run</workingDirectory>") {
+            File(it, "lib/it-run/jvm.args").apply { parentFile.mkdirs() }.writeText("-Xmx256m\n")
+        }
+
+        assertNarrowed(selecting(project, strict))
+
+        // Below a directory of each fork's own what a secret file holds is unknown, not nothing.
+        val forked = captured(
+            File(dir, "forked"), strict, argLine = "@.env.args", surefire = "<workingDirectory>it-run\${surefire.forkNumber}</workingDirectory>",
+        ) {
+            for (fork in 1..8) File(it, "lib/it-run$fork/.env.args").apply { parentFile.mkdirs() }.writeText("-Dpin=4711\n")
+        }
+        assertRanEverything(forked, selecting(forked, strict))
+    }
+
+    @Test
     fun `a variable an expression names is compared by the value a plugin gives it during the build`(@TempDir dir: File) {
         val file = File(dir, "mode.properties").apply { writeText("db.mode=a\n") }
         val project = captured(

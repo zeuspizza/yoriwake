@@ -16,6 +16,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -70,6 +71,24 @@ class HostCoverageTest {
         assertNull(executionFile(mapOf("destfile" to forkText("\${line}", lookup)), dir))
         assertEquals("/d/x", forkText("\${nested}", lookup))
         assertNull(executionFile(emptyMap(), File(forkText("\${unknown}", lookup))))
+    }
+
+    @Test
+    fun `a test JVM's directory is taken from its module's, one of its fork's number standing for no directory`() {
+        val module = File(dir, "app")
+
+        assertEquals(module, workingDirectory(module, ""))
+        assertEquals(File(module, "it-run"), workingDirectory(module, " it-run "))
+        assertEquals(dir.absoluteFile, workingDirectory(module, dir.absolutePath))
+        assertEquals(module, workingDirectory(module, forkText("\${unset}") { null }))
+        // Not `it-run`, whose files another test JVM may start with.
+        val forked = workingDirectory(module, forkText("it-run\${surefire.forkNumber}") { null })
+        assertTrue(forked.name.startsWith("it-run") && forked.name != "it-run", forked.name)
+        assertTrue(isKnown(forked), "every run has the same forks")
+        assertFalse(isKnown(workingDirectory(module, forkText("\${session.executionRootDirectory}/conf") { null })))
+        assertFalse(isKnown(workingDirectory(module, forkText("\${session.executionRootDirectory}", ::ofMaven))), "Maven resolves it")
+        for (name in listOf("basedir/conf", "settings.localRepository", "project.artifact", "localRepository")) assertNotNull(ofMaven(name), name)
+        for (name in listOf("it.dir", "projects", "sessionDir")) assertNull(ofMaven(name), name)
     }
 
     @Test
