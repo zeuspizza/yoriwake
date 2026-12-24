@@ -49,6 +49,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.StrictCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.withoutKey
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ModulePath
@@ -1808,7 +1809,11 @@ internal fun untrustedActionNamed(test: Test, jacocoOn: Boolean, rootDir: File):
  * record shows ([untrustedAction]) may still add one: it runs after the comparison.
  */
 internal fun asksModulePath(test: Test, jvmArguments: List<String>, jacocoOn: Boolean): Boolean =
-    ModulePath.asked(jvmArguments) { test.environment[it]?.toString() } || untrustedAction(test, jacocoOn) != null
+    asksModulePath(jvmArguments, test.environment, untrustedAction(test, jacocoOn) != null)
+
+/** The same of a JVM started with [jvmArguments] in [environment], where the task has an [untrusted] action or not. */
+internal fun asksModulePath(jvmArguments: List<String>, environment: Map<String, Any?>, untrusted: Boolean): Boolean =
+    ModulePath.asked(jvmArguments) { environment[it]?.toString() } || untrusted
 
 /**
  * Which libraries a test task's JVM may take from the module path: any when its options may hand it
@@ -2025,12 +2030,13 @@ internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
  */
 internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<File>?): TestInputs.View =
     testInputsView(
-        testInputsSettings(test, rootDir), rootDir, dependencyOutputs, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files,
+        testInputsSettings(test, rootDir).withVariables(test.environment), rootDir, dependencyOutputs, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files,
     )
 
 /**
- * The part of [testInputsView] that lists no file, which a task other than [test] may keep. [jdk] reads
- * the digest of the JDK at a home; a caller that is configuring passes a read through [JdkInstallSource].
+ * The part of [testInputsView] that lists no file and holds no variable, which a task other than [test]
+ * may keep; [withVariables] adds those as it runs. [jdk] reads the digest of the JDK at a home; a caller
+ * that is configuring passes a read through [JdkInstallSource].
  */
 internal fun testInputsSettings(
     test: Test, rootDir: File, allJvmArgs: List<String> = test.allJvmArgs, jdk: (File) -> String? = JdkInstall::digestOf,
@@ -2038,10 +2044,7 @@ internal fun testInputsSettings(
     val root = rootDir.absoluteFile.normalize()
     val components = sortedMapOf<String, String>()
     val named = mutableMapOf<String, List<NamedText.Span>>()
-    fun put(component: String, text: NamedText) {
-        components[component] = text.text
-        if (text.spans.isNotEmpty()) named[component] = text.spans
-    }
+    fun put(component: String, text: NamedText) = put(component, text, components, named)
     // A task path a nested input's description names: an isolated capture runs a companion task.
     fun text(value: Any?): String = value.toString().replace(test.path, "<task>")
     components[GRADLE_VERSION] = org.gradle.util.GradleVersion.current().version
@@ -2065,14 +2068,25 @@ internal fun testInputsSettings(
     // Every system property but yoriwake's, those systemPropertyIgnore leaves out of the environment
     // fingerprint included: a build edit that changes one reaches the tests all the same.
     put("system-properties", NamedText.ofArguments(arguments.filter { it.startsWith("-D") && !it.startsWith("-Dyoriwake.") }.sorted()))
-    // The key is no input of the tests, and this view can be stored with a task.
-    val daemon = System.getenv().filterKeys { !ValueDigests.isKeyVariable(it) }
-    test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.forEach { (name, value) ->
-        val now = value?.toString().orEmpty()
-        if (daemon[name] != now) put("env:$name", NamedText.read(now))
-    }
-    daemon.keys.filterNot { it in test.environment }.forEach { components["env-removed:$it"] = "-" }
     return TestInputs.View(components, plain = setOf(GRADLE_VERSION), named = named)
+}
+
+private fun put(component: String, text: NamedText, components: MutableMap<String, String>, named: MutableMap<String, List<NamedText.Span>>) {
+    components[component] = text.text
+    if (text.spans.isNotEmpty()) named[component] = text.spans
+}
+
+/** [this] with what the build makes of the [environment] its tests start with; the key is no input of theirs. */
+internal fun TestInputs.View.withVariables(environment: Map<String, Any?>): TestInputs.View {
+    val components = components.toMutableMap()
+    val named = named.toMutableMap()
+    val daemon = System.getenv().withoutKey()
+    environment.withoutKey().forEach { (name, value) ->
+        val now = value?.toString().orEmpty()
+        if (daemon[name] != now) put("env:$name", NamedText.read(now), components, named)
+    }
+    daemon.keys.filterNot { it in environment }.forEach { components["env-removed:$it"] = "-" }
+    return copy(components = components, named = named)
 }
 
 /**
@@ -2186,54 +2200,53 @@ internal fun readsState(mapDir: File, rootDir: File, buildOutput: Boolean, lineE
 private fun ownAgent(argument: String) =
     argument.startsWith("-javaagent:") && JavaAgents.trusted(File(argument.removePrefix("-javaagent:").substringBefore('=')))
 
-/** What the doctor says of the options the build gives [test]'s JVM; Gradle's own defaults are none. */
+/** What the doctor says of the options the build gives [test]'s JVM, those of a variable apart; Gradle's own defaults are none. */
 internal fun jvmOptionsOf(test: Test): List<String> = DoctorGaps.jvmOptionsOf(
     listOfNotNull(test.minHeapSize?.let { "-Xms" }, test.maxHeapSize?.let { "-Xmx" }) + JacocoSwap.jvmArgsWithoutAgent(test).filterNot(::ownAgent),
-    test.environment.keys,
+    environment = emptySet(),
 )
 
 /**
  * The Java agents [test]'s JVM starts with besides yoriwake's, JaCoCo's and the reviewed ones, as
- * configured when called. Asked before the tasks that make the classpath ran, [classpath] is
- * [earlyClasspath].
+ * configured when called.
  */
-internal fun foreignAgents(
-    test: Test, allJvmArgs: List<String> = test.allJvmArgs, classpath: () -> Collection<File> = { test.classpath.files },
-): List<JavaAgents.Found> = attachedAgents(test, allJvmArgs, classpath).foreign
+internal fun foreignAgents(test: Test): List<JavaAgents.Found> = attachedAgents(test).foreign
 
-/** [test]'s classpath, no artifact transform started for it. Throws where that cannot be told: an agent then counts as unknown. */
-internal fun earlyClasspath(test: Test): () -> Collection<File> = { checkNotNull(earlyFiles(test.classpath)).files }
-
-private fun attachedAgents(test: Test, allJvmArgs: List<String>, classpath: () -> Collection<File>) =
-    JavaAgents.read(startOptions(test, allJvmArgs), classpath)
+private fun attachedAgents(test: Test) = JavaAgents.read(startOptions(test)) { test.classpath.files }
 
 /** What [test]'s JVM starts with, as configured when called. */
-internal fun startOptions(test: Test, allJvmArgs: List<String> = test.allJvmArgs): List<StartOptions.Option> =
-    StartOptions.of(allJvmArgs, test.environment.mapValues { it.value?.toString() }, test.workingDir)
+private fun startOptions(test: Test): List<StartOptions.Option> =
+    StartOptions.of(test.allJvmArgs, test.environment.mapValues { it.value?.toString() }, test.workingDir)
 
 /**
  * What [test] says of its test JVM before starting it; see [EnvironmentFingerprint.View]. The OS is
  * the daemon's: the test JVM runs on the same machine. A setting of [strict] that is on adds what it
  * finds as a component of its own.
  */
-internal fun environmentView(
-    test: Test, allJvmArgs: List<String> = test.allJvmArgs, strict: StrictStart = StrictStart(),
-    classpath: () -> Collection<File> = { test.classpath.files },
-): EnvironmentFingerprint.View {
+internal fun environmentView(test: Test, strict: StrictStart = StrictStart()): EnvironmentFingerprint.View =
+    environmentSettings(test).startedWith(test.environment, strict, LastLook.isWrapped(LastLook.actionNames(test))) { attachedAgents(test) }
+
+/** The part of [environmentView] no variable has a say in, which a task other than [test] may keep. */
+internal fun environmentSettings(test: Test, allJvmArgs: List<String> = test.allJvmArgs): EnvironmentFingerprint.View {
     val metadata = runCatching { test.javaLauncher.get().metadata }.getOrNull()
-    val agents = if (strict.names.isEmpty()) null else attachedAgents(test, allJvmArgs, classpath)
     val arguments = JvmArgFiles.expand(allJvmArgs, test.workingDir)
     return EnvironmentFingerprint.View(
         metadata?.javaRuntimeVersion, metadata?.vendor, test.executable,
         System.getProperty("os.name"), System.getProperty("os.arch"),
-        // Without the key: this view is stored with the explain task.
-        arguments, test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.mapValues { it.value?.toString().orEmpty() },
-        plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty() +
-            StrictCapture.components(StrictCapture.names(test.systemProperties)),
+        arguments, environment = emptyMap(),
+        plain = StrictCapture.components(StrictCapture.names(test.systemProperties)),
         arguments = arguments.filterNot(::ownAgent),
         localeFrom = MachineDefaults.LocaleFrom.ARGUMENTS,
     )
 }
+
+/** [this], of [environmentSettings], for a JVM started in [environment] by a task whose actions the build [wrapped] or not. */
+internal fun EnvironmentFingerprint.View.startedWith(
+    environment: Map<String, Any?>, strict: StrictStart, wrapped: Boolean, agents: () -> JavaAgents.Attached,
+): EnvironmentFingerprint.View = copy(
+    environment = environment.withoutKey().mapValues { it.value?.toString().orEmpty() },
+    plain = (if (strict.names.isEmpty()) emptyMap() else agents().let { strict.components(it.foreign, wrapped, it.reviewed) }) + plain,
+)
 
 internal val DEVELOCITY_REFUSALS = setOf(
     RefusalKind.DEVELOCITY_TEST_DISTRIBUTION,

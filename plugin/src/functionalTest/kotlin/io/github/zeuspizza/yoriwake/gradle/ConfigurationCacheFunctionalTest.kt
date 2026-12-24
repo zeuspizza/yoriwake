@@ -123,6 +123,30 @@ class ConfigurationCacheFunctionalTest : FunctionalTestSupport() {
         assertContains(select("planted-other"), "Configuration cache entry reused")
     }
 
+    @Test
+    fun `the explain, query and doctor tasks store no value of the environment in their entries, and reuse them when one changes`(@TempDir root: File) {
+        // Gradle keeps a property the build script sets on the task.
+        val control = "\ntasks.test { systemProperty(\"control\", \"planted-control\") }\n"
+        for (task in listOf(listOf("yoriwakeExplainTest"), listOf("yoriwakeQuery"), listOf("yoriwakeDoctor"), listOf("test", "yoriwakeExplainTest", "yoriwakeDoctorTest"))) {
+            val dir = File(root, task.joinToString("-")).apply { mkdirs() }
+            capturedWithAlphaChanged(dir, minimalBuild + control, oneTest, secondTest)
+            fun ask(value: String) = runner(
+                dir, *task.toTypedArray(), "-Dorg.gradle.configuration-cache.internal.encryption=false",
+                "-Dorg.gradle.internal.configuration-cache.encryption=false",
+            ).withEnvironment(
+                System.getenv() + mapOf("PLANTED_VALUE" to value, "PLANTED_PATH" to "/planted/$value", "JAVA_TOOL_OPTIONS" to "-Dapi.token=$value"),
+            ).build().output
+
+            assertContains(ask("planted-secret"), "Configuration cache entry stored")
+            // Without the last letter, on which the cache marks where a string ends.
+            val stored = File(dir, ".gradle/configuration-cache").walk().filter(File::isFile)
+                .flatMap { Regex("planted-(contro|secre)").findAll(it.readText(Charsets.ISO_8859_1)) }.map { it.value }.toSet()
+            // The control is the proof that the search sees what the cache holds.
+            assertEquals(setOf("planted-contro"), stored, "$task")
+            assertContains(ask("planted-other"), "Configuration cache entry reused", message = "$task")
+        }
+    }
+
     private val alphaLeftOut = minimalBuild.replace(
         "tasks.test { useJUnitPlatform() }",
         "tasks.test { useJUnitPlatform(); filter { excludeTestsMatching(\"*AlphaTest\") } }",

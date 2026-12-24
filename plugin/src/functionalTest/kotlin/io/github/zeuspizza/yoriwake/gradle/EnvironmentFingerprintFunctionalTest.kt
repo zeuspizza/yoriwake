@@ -565,6 +565,95 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         assertContains(refusalLine(output), "env:DB_MODE")
     }
 
+    /** What explain and query say of the map with DB_MODE set to [mode], by an entry stored before unless [first]; the same for both. */
+    private fun asked(dir: File, mode: String, first: Boolean, vararg arguments: String): String {
+        val answers = listOf("yoriwakeExplainTest", "yoriwakeQuery").map { task ->
+            val output = runner(dir, task, "--configuration-cache", *arguments).withEnvironment(System.getenv() + ("DB_MODE" to mode)).build().output
+            assertContains(output, "Configuration cache entry ${if (first) "stored" else "reused"}", message = task)
+            output
+        }
+        val refusals = answers.map { output -> output.lines().filter { "would run everything" in it } }
+        assertEquals(refusals[0], refusals[1])
+        return refusals[0].joinToString()
+    }
+
+    @Test
+    fun `explain and query answer for a variable as it is now when they reuse an entry, as the selecting run does`(@TempDir root: File) {
+        for (setting in listOf("-Pinclude=DB_MODE", "-Pyoriwake.environmentReadsStrict")) {
+            val dir = File(root, setting.substringAfterLast('.').substringBefore('='))
+            recorded(dir, setting, environment = System.getenv() + ("DB_MODE" to "a"))
+
+            assertEquals("", asked(dir, "a", first = true, setting))
+            assertContains(asked(dir, "b", first = false, setting), "env:DB_MODE")
+            assertEquals("", asked(dir, "a", first = false, setting))
+
+            val output = runner(dir, "test", "-Pyoriwake.select", setting).withEnvironment(System.getenv() + ("DB_MODE" to "b")).build().output
+            assertEquals(both, ranTests(dir), output)
+            assertContains(refusalLine(output), "env:DB_MODE")
+        }
+    }
+
+    @Test
+    fun `explain and query answer for what the build makes of a variable now, as the selecting run does`(@TempDir root: File) {
+        val setting = "-Pinclude=DB_MODE"
+        // Set to what the machine has, and made from it in a read Gradle does not see.
+        for ((name, value, differs) in listOf(Triple("same", "\"a\"", false), Triple("derived", "\"\" + environment[\"DB_MODE\"] + \"-db\"", true))) {
+            val dir = File(root, name).apply { mkdirs() }
+            val build = buildScript + "\ntasks.test { environment(\"DB_MODE\", $value) }\n"
+            build(dir, "build.gradle.kts" to build, oneClass, secondClass, oneTest, secondTest, classOrderByName, modeTest)
+            committed(dir)
+            runner(dir, "test", setting).withEnvironment(System.getenv() + ("DB_MODE" to "a")).build()
+            changeBeta(dir)
+
+            assertEquals("", asked(dir, "a", first = true, setting), name)
+            // The build touches the environment, so another value stores the entry again.
+            assertEquals(differs, "env:DB_MODE" in asked(dir, "b", first = true, setting), name)
+
+            val output = runner(dir, "test", "-Pyoriwake.select", setting).withEnvironment(System.getenv() + ("DB_MODE" to "b")).build().output
+            assertEquals(if (differs) both else narrowed, ranTests(dir), output)
+        }
+    }
+
+    @Test
+    fun `explain beside a test task that holds the environment as it was stored is not answered from that entry once a value changes`(@TempDir dir: File) {
+        val setting = "-Pinclude=DB_MODE"
+        val build = buildScript + "\ntasks.test { environment(\"FEATURE\", \"on\") }\n"
+        build(dir, "build.gradle.kts" to build, oneClass, secondClass, oneTest, secondTest, classOrderByName, modeTest)
+        committed(dir)
+        fun run(mode: String, vararg tasks: String) = runner(dir, *tasks, "--configuration-cache", setting)
+            .withEnvironment(System.getenv() + ("DB_MODE" to mode)).build().output
+        run("a", "test")
+        changeBeta(dir)
+        val together = arrayOf("test", "yoriwakeExplainTest", "-Pyoriwake.select")
+
+        assertContains(run("a", *together), "Configuration cache entry stored")
+        assertContains(run("a", *together), "Configuration cache entry reused")
+        changeBetaAgain(dir)
+        val changed = run("b", *together)
+        assertContains(changed, "Configuration cache entry stored")
+        val refusals = changed.lines().filter { "differs from the one the map was recorded in" in it }
+        assertEquals(2, refusals.size, "the run and the explanation do not both say it: $changed")
+        refusals.forEach { assertContains(it, "env:DB_MODE") }
+        assertEquals(both, ranTests(dir), changed)
+    }
+
+    @Test
+    fun `the doctor answers for the options and the time zone variables give now, by a reused entry too`(@TempDir dir: File) {
+        recorded(dir)
+        fun doctor(environment: Map<String, String>) =
+            runner(dir, "yoriwakeDoctorTest", "--configuration-cache").withEnvironment(environment).build().output
+        val plain = System.getenv() - setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "TZ")
+        val named = "jvmArgumentsStrict closes a gap"
+
+        val without = doctor(plain)
+        assertFalse(named in without, without)
+        assertContains(without, "zoneAndLocaleStrict closes a gap")
+        val with = doctor(plain + mapOf("JAVA_TOOL_OPTIONS" to "-Xshare:auto", "TZ" to "UTC"))
+        assertContains(with, "Configuration cache entry reused")
+        assertContains(with, named)
+        assertFalse("zoneAndLocaleStrict closes a gap" in with, with)
+    }
+
     @Test
     fun `a variable a test reads and nobody listed is not compared, and explain names it`(@TempDir dir: File) {
         recorded(dir, environment = System.getenv() + ("DB_MODE" to "a"))

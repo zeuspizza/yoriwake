@@ -833,7 +833,7 @@ class ChangeSelectionTest {
             ownPath = ":app",
             testOutputs = project.files(),
             classpath = project.files(onClasspath),
-            handed = project.provider { emptySet() },
+            handed = project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths(emptySet()) },
             closure = project.provider { emptySet() },
         )
 

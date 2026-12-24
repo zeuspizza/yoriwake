@@ -150,7 +150,7 @@ class LetterCaseOfReadsTest {
             val facts = ClasspathFacts(
                 rootDir = root, moduleDirs = modules, buildDirs = modules.entries.associate { (dir, module) -> module to File(root, "$dir/build").absolutePath },
                 declared = project.provider { setOf(":lib") }, compileTime = project.files(), ownPath = ":app", testOutputs = project.files(),
-                classpath = project.files(classHolding(literal)), handed = project.provider { emptySet<File>() }, closure = project.provider { emptySet<String>() },
+                classpath = project.files(classHolding(literal)), handed = project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths(emptySet()) }, closure = project.provider { emptySet<String>() },
             )
             return scopedChange(listOf(path), facts, letterCase = letterCase).dropped
         }
@@ -173,7 +173,7 @@ class LetterCaseOfReadsTest {
         return ClasspathFacts(
             rootDir = root, moduleDirs = modules, buildDirs = modules.entries.associate { (dir, module) -> module to File(root, "$dir/build").absolutePath },
             declared = project.provider { declared }, compileTime = project.files(), ownPath = own, testOutputs = project.files(),
-            classpath = project.files(classHolding("x"), classpath), handed = project.provider { handed }, closure = project.provider { emptySet<String>() },
+            classpath = project.files(classHolding("x"), classpath), handed = project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths(handed) }, closure = project.provider { emptySet<String>() },
         )
     }
 
@@ -202,7 +202,7 @@ class LetterCaseOfReadsTest {
             val facts = ClasspathFacts(
                 rootDir = root, moduleDirs = mapOf("app" to ":app", "Lib" to ":lib"), buildDirs = mapOf(":app" to File(root, "app/build").path, ":lib" to File(root, "Lib/build").path),
                 declared = project.provider { emptySet() }, compileTime = project.files(), ownPath = ":app", testOutputs = project.files(),
-                classpath = project.files(classHolding(literal)), handed = project.provider { emptySet<File>() }, closure = project.provider { emptySet<String>() },
+                classpath = project.files(classHolding(literal)), handed = project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths(emptySet()) }, closure = project.provider { emptySet<String>() },
             )
             return scopedChange(listOf(path), facts, letterCase = LetterCase.IGNORED).dropped
         }

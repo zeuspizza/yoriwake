@@ -6,6 +6,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * A sibling module's file that reaches the tested project's tests although the sibling is not on
@@ -93,6 +95,25 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         ) { changeMax(it) }
 
         assertForcedAndFailed(output, dir, "FixtureTest > maxIsThree()")
+    }
+
+    @Test
+    fun `explain counts a sibling's file by the directory a variable names now, not the one it named when its entry was stored`(@TempDir dir: File) {
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to rootBuild(),
+            "beta/build.gradle.kts" to "plugins { java }\n", oneClass, oneTest, maxFixture,
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        changeMax(dir)
+        fun explained(home: File) = runner(dir, "yoriwakeExplainTest", "--configuration-cache", "-Pyoriwake.base=HEAD")
+            .withEnvironment(System.getenv() + ("FIXTURE_HOME" to home.canonicalPath)).build().output
+
+        val elsewhere = explained(File(dir.parentFile, "elsewhere"))
+        assertFalse("would run everything" in elsewhere, elsewhere)
+        val there = explained(File(dir, "beta"))
+        assertContains(there, "Configuration cache entry reused")
+        assertContains(there, "would run everything")
     }
 
     @Test
@@ -308,6 +329,13 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
 
     private fun appendToBeta(dir: File, text: String) = File(dir, "beta/build.gradle.kts").appendText("$text\n")
 
+    private fun assertExplainedByFromBeta(dir: File) {
+        val explained = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build().output
+        assertTrue(explained.lines().any { "FROM_BETA" in it }, explained)
+        val answer = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory).resolve("explain.json").readText()
+        assertContains(answer, "build-edit-inputs-changed")
+    }
+
     /** A `project(":")` block in the sibling's script sets a variable on the tested project's test task. */
     @Test
     fun `a sibling's build script that starts configuring the tested project forces the run`(@TempDir dir: File) {
@@ -316,6 +344,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         }
 
         assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertExplainedByFromBeta(dir)
     }
 
     /** The base revision reaches across, the working tree no longer does. */
@@ -329,6 +358,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         ) { File(it, "beta/build.gradle.kts").writeText("plugins { java }\n") }
 
         assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertExplainedByFromBeta(dir)
     }
 
     @Test

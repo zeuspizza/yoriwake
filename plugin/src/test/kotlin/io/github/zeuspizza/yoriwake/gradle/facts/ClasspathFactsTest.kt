@@ -41,7 +41,7 @@ class ClasspathFactsTest {
             ownPath = ":app",
             testOutputs = project.files(),
             classpath = project.files(classpath),
-            handed = handed?.let { known -> project.provider { known } },
+            handed = handed?.let { known -> project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths(known) } },
             closure = closure?.let { known -> project.provider { known } },
         )
     }
