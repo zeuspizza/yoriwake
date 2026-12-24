@@ -4,7 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
-import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.bytecode.AttributeQueries
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -13,17 +13,15 @@ import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
-import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
+import io.github.zeuspizza.yoriwake.gradle.facts.storedHandedPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
-import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.jvmOptionsOf
 import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreProbe
-import io.github.zeuspizza.yoriwake.gradle.wiring.startOptions
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
@@ -35,9 +33,11 @@ import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
+import io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import io.github.zeuspizza.yoriwake.gradle.wiring.StoredStart
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedActionNamed
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
@@ -119,7 +119,7 @@ internal abstract class DoctorTask : DefaultTask() {
 
     /** What the test task hands its test JVM by path; absent when it could not be read. */
     @get:Internal
-    abstract val handed: ListProperty<File>
+    abstract val handed: Property<HandedPaths>
 
     @get:Internal
     abstract val taskInputs: ListProperty<String>
@@ -141,13 +141,9 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val outsideProcesses: ListProperty<String>
 
-    /** The options the build gives the test JVM besides its system properties, by name. */
+    /** The options the build gives the test JVM besides its system properties, by name, those of a variable apart. */
     @get:Internal
     abstract val jvmOptions: ListProperty<String>
-
-    /** What the test JVM takes from the machine, in words. */
-    @get:Internal
-    abstract val machineDefaults: ListProperty<String>
 
     /** The directories of the build's other projects but the root, relative to the root. */
     @get:Internal
@@ -160,9 +156,9 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal("the same normalization as its own strings, for asking it about a file")
     var normalization: RuntimeNormalization? = null
 
-    /** What the test JVM starts with, as configured; absent when it could not be read. */
+    /** How the test task starts its JVM, as configured; absent when it could not be read. */
     @get:Internal
-    abstract val startOptions: ListProperty<StartOptions.Option>
+    abstract val start: Property<StoredStart>
 
     /** Whether the build wrapped the test task's actions by the time the task graph was ready. */
     @get:Internal
@@ -226,6 +222,8 @@ internal abstract class DoctorTask : DefaultTask() {
         val forcing = if (declined || change.base == null || change.changed == null) null else runCatching {
             Doctor.forcing(rootDir, mapDir, change.changed, sourceDirs, change.base)
         }
+        val started = start.orNull
+        val startOptions = runCatching { started?.options() }.getOrNull().orEmpty()
         val report = Doctor.task(
             Doctor.TaskFacts(
                 taskPath = taskPath.get(),
@@ -248,7 +246,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     !taskInputs.isPresent -> "the test task's inputs could not be read"
                     else -> null
                 },
-                handed = handed.orNull?.toSet(),
+                handed = handed.orNull?.now(),
                 namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files, rootDir),
                 looseSources = looseSources,
                 trackedSources = if (declined) emptyList() else service.tracked?.sources.orEmpty(),
@@ -261,16 +259,17 @@ internal abstract class DoctorTask : DefaultTask() {
                     SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
                     SettingsCatalog.otherModulesStrict.closes!!.token to otherModules,
                     SettingsCatalog.javaAgentStrict.closes!!.token to JavaAgents
-                        .read(startOptions.getOrElse(emptyList())) { classpath.getOrDefault(emptyList()) }.foreign.map { it.toString() },
+                        .read(startOptions) { classpath.getOrDefault(emptyList()) }.foreign.map { it.toString() },
                     SettingsCatalog.wrappedActionsStrict.closes!!.token to
                         listOfNotNull("the test task's actions are wrapped".takeIf { wrappedActions.getOrElse(false) }),
                     SettingsCatalog.nestedLauncherStrict.closes!!.token to listOfNotNull(
                         DeactivatedListener.source(
-                            parallelProperties.getOrElse(emptyMap()), startOptions.getOrElse(emptyList()), classpath.getOrDefault(emptyList()),
+                            parallelProperties.getOrElse(emptyMap()), startOptions, classpath.getOrDefault(emptyList()),
                         ),
                     ),
-                    SettingsCatalog.jvmArgumentsStrict.closes!!.token to jvmOptions.getOrElse(emptyList()),
-                    SettingsCatalog.zoneAndLocaleStrict.closes!!.token to machineDefaults.getOrElse(emptyList()),
+                    SettingsCatalog.jvmArgumentsStrict.closes!!.token to
+                        DoctorGaps.jvmOptionsOf(jvmOptions.getOrElse(emptyList()), started?.environment()?.keys.orEmpty()),
+                    SettingsCatalog.zoneAndLocaleStrict.closes!!.token to started?.let { MachineDefaults().taken(it.view(StrictStart()) { classpath.getOrDefault(emptyList()) }) }.orEmpty(),
                     SettingsCatalog.ideStateStrict.closes!!.token to if (declined) emptyList() else service.tracked?.ideFiles.orEmpty(),
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
@@ -423,7 +422,7 @@ internal abstract class DoctorTask : DefaultTask() {
                         )
                     }.onSuccess { task.pathIgnore = it }.onFailure { task.pathIgnoreUnread = it.message ?: it.toString() }
                     task.looseSources = runCatching { looseSources(project, settings[SettingsCatalog.notReadByTests], memo) }.getOrNull()
-                    task.handed.set(project.provider { runCatching { handedPaths(test, project.rootDir, projectFacts.moduleDirs, project.rootProject.buildTreePath).toList() }.getOrNull() })
+                    task.handed.set(project.provider { runCatching { storedHandedPaths(project, test, projectFacts.moduleDirs) }.getOrNull() })
                     val root = project.rootDir
                     task.taskInputs.set(project.provider {
                         earlyFiles(test.inputs.files)?.let { inputs ->
@@ -432,14 +431,13 @@ internal abstract class DoctorTask : DefaultTask() {
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.jvmOptions.set(project.provider { runCatching { jvmOptionsOf(test) }.getOrNull() })
-                    task.machineDefaults.set(project.provider { runCatching { MachineDefaults().taken(environmentView(test)) }.getOrNull() })
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
                     task.normalization = declaredNormalization(project)
-                    task.startOptions.set(project.provider {
+                    task.start.set(project.provider {
                         runCatching {
-                            startOptions(
-                                test,
+                            StoredStart.of(
+                                project, test,
                                 JacocoSwap.allJvmArgsWithoutAgent(test) {
                                     (project as org.gradle.api.internal.project.ProjectInternal).services
                                         .get(org.gradle.process.internal.JavaForkOptionsFactory::class.java)

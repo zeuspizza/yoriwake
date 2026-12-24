@@ -77,6 +77,19 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `explain counts a variable the build now removes that was not set when its entry was stored`(@TempDir dir: File) {
+        captured(dir)
+        edit(dir, "build.gradle.kts", "tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); environment.remove(\"DB_MODE\") }")
+        fun explained(environment: Map<String, String>): String {
+            runner(dir, "yoriwakeExplainTest", "--configuration-cache", "-Pyoriwake.base=HEAD").withEnvironment(environment).build()
+            return File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory).resolve("explain.json").readText()
+        }
+
+        assertFalse("build-edit-inputs-changed" in explained(System.getenv() - "DB_MODE"))
+        assertContains(explained(System.getenv() + ("DB_MODE" to "b")), "build-edit-inputs-changed")
+    }
+
+    @Test
     fun `an action the build adds to the test task runs every test when a build file changes, and the test it breaks fails`(@TempDir dir: File) {
         // Outside the root, where no read is recorded: only the action's body says what it writes.
         val reader = "src/test/java/dev/sample/FlagTest.java" to """

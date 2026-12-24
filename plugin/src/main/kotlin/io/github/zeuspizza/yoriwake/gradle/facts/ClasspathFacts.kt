@@ -2,9 +2,12 @@ package io.github.zeuspizza.yoriwake.gradle.facts
 
 import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
+import io.github.zeuspizza.yoriwake.gradle.capture.withoutKey
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
+import io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths
+import io.github.zeuspizza.yoriwake.gradle.wiring.TestVariables
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Project
 import org.gradle.api.execution.TaskExecutionGraph
@@ -53,7 +56,7 @@ internal data class ClasspathFacts(
     /** Gradle path to the project's build file, repository-relative. */
     override val buildFiles: Map<String, String> = emptyMap(),
     /** See [ClasspathView.handedPaths]; absent, or null here, when it cannot be told. */
-    val handed: org.gradle.api.provider.Provider<Set<File>>? = null,
+    val handed: org.gradle.api.provider.Provider<HandedPaths>? = null,
     /** Set by [readingAtExecution] in place of [handed]; never stored. */
     private val handedNow: (() -> Set<File>?)? = null,
     /** See [ClasspathView.closureModules]; absent, or null here, when it cannot be told. */
@@ -104,7 +107,7 @@ internal data class ClasspathFacts(
 
     override fun agentCeiling(): String? = agentCeiling.readOrNull()
 
-    override fun handedPaths(): Set<File>? = if (handedNow != null) handedNow.invoke() else handed.readOrNull()
+    override fun handedPaths(): Set<File>? = if (handedNow != null) handedNow.invoke() else handed.readOrNull()?.now()
 
     /**
      * These facts for the action of [test] itself, which reads what the task hands its JVM as it runs,
@@ -221,8 +224,8 @@ internal fun classpathFacts(
     // Read when the change set reaches outside this module, as `declared` is.
     // Absent, never thrown, when an input cannot be resolved: the configuration cache stores it.
     handed = when {
-        !reaches -> project.provider { emptySet<File>() }
-        storesHanded -> project.provider { runCatching { handedPaths(test, project.rootDir, facts.moduleDirs, project.rootProject.buildTreePath) }.getOrNull() }
+        !reaches -> project.provider { HandedPaths(emptySet()) }
+        storesHanded -> project.provider { runCatching { storedHandedPaths(project, test, facts.moduleDirs) }.getOrNull() }
         else -> null
     },
     closure = if (reaches) dependencyClosure(project, test, facts, memo) else project.provider { emptySet<String>() },
@@ -238,11 +241,21 @@ internal fun classpathFacts(
 }
 
 /** What [test] hands its test JVM by path; see [ClasspathView.handedPaths]. */
-internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> {
+internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> =
+    handedPathsButVariables(test, rootDir, moduleDirs, buildPath) + handedPathTokens(
+        // The key names no path.
+        test.environment.withoutKey().values.map { it?.toString().orEmpty() },
+        test.workingDir,
+    )
+
+/** [handedPaths] as another task may keep them: what a variable names is read when it is asked. */
+internal fun storedHandedPaths(project: Project, test: Test, moduleDirs: Map<String, String>) = HandedPaths(
+    handedPathsButVariables(test, project.rootDir, moduleDirs, project.rootProject.buildTreePath), TestVariables.of(project, test), test.workingDir,
+)
+
+private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> {
     val workingDir = test.workingDir
-    val values = io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, workingDir) +
-        // The configuration cache stores the answer, and the key names no path.
-        test.environment.filterKeys { !io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests.isKeyVariable(it) }.values.map { it?.toString().orEmpty() }
+    val values = io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, workingDir)
     val inputs = checkNotNull(earlyFiles(test.inputs.files)) { "the test task's inputs could not be listed" }
     // The classpath's own are told by its resolution; another input's by the project's directory.
     val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath)) { "the test classpath could not be listed" }.projects)

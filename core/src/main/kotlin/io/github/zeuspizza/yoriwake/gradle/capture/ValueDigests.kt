@@ -307,3 +307,6 @@ internal object ValueDigests {
         }
     }
 }
+
+/** An environment without the key's own variable, of which nothing is recorded or stored. */
+internal fun <V> Map<String, V>.withoutKey(): Map<String, V> = filterKeys { !ValueDigests.isKeyVariable(it) }

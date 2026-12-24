@@ -185,7 +185,7 @@ internal object JacocoSwap {
         val copy = runCatching { forkOptions().newJavaForkOptions() }.getOrElse { return test.allJvmArgs }
         val options = OptionsOnly(copy)
         try {
-            test.copyTo(options.proxy)
+            TestVariables.untouched(test) { test.copyTo(options.proxy) }
         } catch (stop: Throwable) {
             // A Gradle that copies in another order: read as Gradle reads it, failure included.
             if (!options.copied) return test.allJvmArgs

@@ -12,6 +12,7 @@ import java.util.zip.ZipOutputStream
 import javax.tools.ToolProvider
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -272,5 +273,26 @@ class JarChangesFunctionalTest : FunctionalTestSupport() {
         assertContains(runner(dir, "test", "-Pyoriwake.disabled", "--rerun-tasks").buildAndFail().output, "AbProbeTest > noFast() FAILED")
         assertTrue("dev.sample.test.AbProbeTest" in selected, selecting)
         assertEquals(modular, "dev.sample.test.AaPlainTest" in selected, selecting)
+    }
+
+    @Test
+    fun `explain takes a library from the module path a variable names now, by a reused entry too`(@TempDir dir: File, @TempDir repo: File) {
+        publish(repo, "tool", "1.0", toolJar(repo, "module dev.tool { exports dev.tool; }", "1.0"))
+        publish(repo, "tool", "1.1", toolJar(repo, "module dev.tool { exports dev.tool; provides java.util.spi.ToolProvider with dev.tool.Tool; }", "1.1"))
+        val url = serve(repo)
+        build(dir, "build.gradle.kts" to script(url, "$group:tool:1.0"), oneClass, oneTest)
+        commitAll(dir)
+        assertContains(runner(dir, "test").build().output, "map updated:")
+        File(dir, "build.gradle.kts").writeText(script(url, "$group:tool:1.1"))
+        commitAll(dir)
+        val plain = System.getenv() - setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+        fun explained(environment: Map<String, String>) = runner(dir, "yoriwakeExplainTest", "--configuration-cache", "-Pyoriwake.base=HEAD~1")
+            .withEnvironment(environment).build().output
+
+        val without = explained(plain)
+        assertFalse("changed its module descriptor" in without, without)
+        val with = explained(plain + ("JAVA_TOOL_OPTIONS" to "--module-path=${File(repo, "none").path}"))
+        assertContains(with, "Configuration cache entry reused")
+        assertContains(with, "changed its module descriptor")
     }
 }

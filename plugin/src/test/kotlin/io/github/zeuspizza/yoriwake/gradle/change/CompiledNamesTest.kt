@@ -284,7 +284,7 @@ class CompiledNamesTest {
             ownPath = ":app",
             testOutputs = project.files(),
             classpath = project.files(classpath),
-            handed = project.provider { emptySet() },
+            handed = project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths(emptySet()) },
             closure = project.provider { emptySet() },
         )
 

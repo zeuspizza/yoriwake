@@ -870,7 +870,8 @@ What a map and `selection.tsv` hold a digest of:
   test task, listed or not. Where the build sets any (`environment("MODE", "x")`), a reused
   configuration cache entry starts the tests with all of the environment as it was when the entry
   was stored: a variable that changed since, such as a rotated secret, is then digested too, with
-  its old value. Name it in `secretNames`;
+  its old value. Name it in `secretNames`. `yoriwakeExplain<Task>` and `yoriwakeQuery` run on their own
+  answer for the environment as it is now;
 - what [build file edits](#build-file-edits) are judged by: the system properties together, those
   `systemPropertyIgnore` leaves out included (**it keeps no secret out of the map**), the JVM
   arguments, the task's inputs (`inputs.property("apiToken", ...)`), and on Maven the configuration
@@ -912,9 +913,14 @@ Not protected, listed or not, and with a key or without:
 - **Names**: of tests, classes, paths and variables, and whether a secret is set.
 
 Cache `.gradle/yoriwake`, never all of `.gradle`: Gradle itself keeps the test tasks' system
-properties as plain text in `.gradle/<version>/executionHistory`, and its configuration cache holds the
-environment of a build that ran `yoriwakeExplain<Task>`, `yoriwakeQuery` or `yoriwakeDoctor`, without
-yoriwake's key; a build that only runs tests, selecting or not, adds no variable to it.
+properties as plain text in `.gradle/<version>/executionHistory`. Its configuration cache holds
+what the build gives the test task, a value made from a variable included. Where the build sets any
+variable on that task, the entry of a build that runs the tests holds the whole environment, with or without
+yoriwake. `yoriwakeExplain<Task>`, `yoriwakeQuery` and `yoriwakeDoctor` store the variables the build
+sets, the system properties, the JVM arguments, the content of the argument files these name and, but for the
+doctor, the task's inputs; of the other variables no value, and where the build sets any, one salted digest
+of them all. A value a script takes from another task's `environment` stays the old one in a reused entry,
+as in Gradle without yoriwake: for the tests, and so for the selection, and for explain and query.
 
 The test JVM inherits `YORIWAKE_FINGERPRINT_KEY`, as it does any variable of the job. The most
 private choice stays to let tests read a secret from a variable of the CI job that no build script

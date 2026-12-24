@@ -384,6 +384,20 @@ class StrictStartFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `explain finds the listeners switched off by a file a variable names from the test's working directory, as the run does`(@TempDir dir: File) {
+        File(dir, "options.txt").writeText("-Djunit.platform.execution.listeners.deactivate=*\n")
+        sample(dir, "if (providers.gradleProperty(\"file\").isPresent) tasks.test { environment(\"JDK_JAVA_OPTIONS\", \"@options.txt\") }")
+        runner(dir, "test", nestedStrict).build()
+        commitChangeToBeta(dir)
+
+        val explained = runner(dir, "yoriwakeExplainTest", BASE, nestedStrict, "-Pfile").build().output
+        assertContains(explained, "would run everything: yoriwake's JUnit Platform listener is switched off")
+        val output = runner(dir, "test", SELECT, BASE, nestedStrict, "-Pfile").build().output
+        assertEquals(everyTest, ranTests(dir), output)
+        assertEquals("listeners-deactivated", refusal(dir), output)
+    }
+
+    @Test
     fun `the doctor offers nestedLauncherStrict where the build switches yoriwake's listener off`(@TempDir dir: File) {
         sample(dir, listenersBuild)
 
