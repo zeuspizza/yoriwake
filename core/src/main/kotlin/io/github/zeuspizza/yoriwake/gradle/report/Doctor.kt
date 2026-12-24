@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
@@ -476,6 +477,7 @@ internal object Doctor {
         SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread,
         SettingsCatalog.looseSourcesUnread,
         SettingsCatalog.secretNames, SettingsCatalog.environmentInclude,
+        SettingsCatalog.systemPropertyIgnore, SettingsCatalog.stampedFiles,
     ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
 
     /** What the task's configuration settled, read once configuration is finished. */
@@ -552,6 +554,8 @@ internal object Doctor {
         val variableReads: () -> List<String>? = { emptyList() },
         /** The names of the system properties the task passes its test JVM. */
         val systemProperties: Collection<String> = emptyList(),
+        /** What tells whether the test JVM is handed the commit id ([CommitStamps]); null outside a git checkout. */
+        val commitStamps: CommitStamps.Facts? = null,
         /** Whether the task has no test class, so that there is nothing to record or select. */
         val noTests: Boolean = false,
         /** The command that runs this task and so records it, where the build's usual test command may not (Gradle only). */
@@ -579,7 +583,7 @@ internal object Doctor {
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
         val strict = "${strictLine(facts.host)} in ${strictPlace(facts.host)}".takeIf { strictCovers(gaps.closes).isNotEmpty() }
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings, unreadWrites(facts, mapDir), looseSources(facts, mapDir)), gaps.closes, strict, gaps.evidence)
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings, unreadWrites(facts, mapDir), looseSources(facts, mapDir)) + commitStamps(facts, mapDir), gaps.closes, strict, gaps.evidence)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */
@@ -935,5 +939,25 @@ internal object Doctor {
                     },
                 )
             }
+    }
+
+    /**
+     * `systemPropertyIgnore` and `stampedFiles` where the build hands its tests the commit id: both
+     * take a list, so each is offered with what it would hold here, and every name or path that leaves out.
+     */
+    private fun commitStamps(facts: TaskFacts, mapDir: File): List<Finding> {
+        val stamps = facts.commitStamps?.takeUnless { facts.declined } ?: return emptyList()
+        fun offer(setting: SettingsCatalog.Entry<List<String>>, element: String, there: List<String>, offer: CommitStamps.Offer?) = offer?.let {
+            Finding(
+                Token.OPT_IN.token, Severity.NARROWS, "${setting.name} narrows: ${setting.cost}",
+                details = it.leftOut, line = CommitStamps.line(setting, element, it.values, there, facts.host),
+            )
+        }
+        val ignored = facts.settings[SettingsCatalog.systemPropertyIgnore]
+        val stamped = facts.settings[SettingsCatalog.stampedFiles]
+        return listOfNotNull(
+            offer(SettingsCatalog.systemPropertyIgnore, "property", ignored, CommitStamps.properties(stamps, ignored, EnvironmentFingerprint.knownPropertyReads(mapDir))),
+            offer(SettingsCatalog.stampedFiles, "path", stamped, CommitStamps.files(stamps, stamped, facts.mapReads)),
+        )
     }
 }

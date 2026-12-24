@@ -72,7 +72,8 @@ internal object SettingsCatalog {
      * [keysMap] one that decides where a task's map is kept (none today).
      *
      * [cost] says what a narrowing setting can skip, in a sentence that stands before its line
-     * wherever it is offered. [bypass] marks a mode that drops the safe rule itself, which is never
+     * wherever it is offered; [stampedFiles] and [systemPropertyIgnore], lists the doctor offers
+     * entries for, have one too. [bypass] marks a mode that drops the safe rule itself, which is never
      * offered. [mavenReplayNote] is why the replay on Maven lists a setting it judges on Gradle.
      * [closes] is the gap the setting closes, which the doctor offers it for where the build shows it.
      * [notOnMaven] is why the Maven plugin has no form of a setting that closes a gap.
@@ -321,13 +322,24 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
-    val stampedFiles = extensionOnly("stampedFiles", Type.Names, emptyList(), Read.SELECTING)
+    val stampedFiles = extensionOnly(
+        "stampedFiles", Type.Names, emptyList(), Read.SELECTING,
+        cost = "a file the build writes onto the test class path holds the commit id, so after a new commit the tests " +
+            "that read it run, and in a shared test JVM every test after them; the line leaves that file's content " +
+            "out of the change, and a test whose result depends on it is skipped when only that changed",
+    )
     val stampedConstants = extensionOnly("stampedConstants", Type.Names, emptyList(), Read.SELECTING)
     /** Deprecated for [pathIgnore]. */
     val notReadByTests = extensionOnly("notReadByTests", Type.Names, emptyList(), Read.SELECTING)
     val dependsOn = extensionOnly("dependsOn", Type.Names, emptyList(), Read.SELECTING)
     val environmentInclude = extensionOnly("environmentInclude", Type.Names, emptyList(), Read.ALWAYS)
-    val systemPropertyIgnore = extensionOnly("systemPropertyIgnore", Type.Names, emptyList(), Read.ALWAYS)
+    val systemPropertyIgnore = extensionOnly(
+        "systemPropertyIgnore", Type.Names, emptyList(), Read.ALWAYS,
+        cost = "a system property of the test JVM holds the commit id, so a selecting run after a new commit runs " +
+            "every test; the line leaves the properties it matches, here those named below, out of the comparison, and a " +
+            "test whose result depends on one of them is skipped when only they changed. Another property that " +
+            "moves with each build still runs every test",
+    )
     val secretNames = extensionOnly("secretNames", Type.Names, emptyList(), Read.ALWAYS)
 
     // The settings that close a known gap and are off by default: each runs more tests than the default.
@@ -630,10 +642,10 @@ internal object SettingsCatalog {
 
     private fun <T> extensionOnly(
         name: String, type: Type<T>, default: T, read: Read, keysDigest: Boolean = false, closes: Gap<T>? = null,
-        replay: Replay? = null,
+        replay: Replay? = null, cost: String? = null,
     ) = Entry(
         name, type, default, property = null, narrowing = false, read, extension = name, mavenElement = name,
-        keysDigest = keysDigest, closes = closes, replay = replay,
+        keysDigest = keysDigest, cost = cost, closes = closes, replay = replay,
     )
 
     // The settings whose names live in the plugin's own `Settings` rather than in [SettingNames].

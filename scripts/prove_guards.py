@@ -372,6 +372,7 @@ TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wirin
 TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
+COMMIT_STAMPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CommitStamps.kt"
 DOCTOR_GAPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorGaps.kt"
 DOCTOR_REPLAY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorReplay.kt"
 # The payback engine moved out of Audit.kt; its mutation anchors moved with it, which is the
@@ -772,6 +773,8 @@ def unit_suite():
          "--tests", "*AgentJarTest*", "--tests", "*McpJarTest*",
          # What the doctor offers as a fix, and what it reads from the audit's computation.
          "--tests", "*DoctorTest*",
+         # Which system properties and generated files it takes for holding the commit id.
+         "--tests", "*DoctorCommitStampsTest*",
          # What the doctor recommends from a replay's table, and what it refuses to.
          "--tests", "*DoctorReplayTest*",
          # Which untracked files testWrittenPathsUnread leaves out, and what the settings catalog holds
@@ -9443,6 +9446,41 @@ MUTATIONS = [
     ("a second task's blocker is only counted", DOCTOR_RENDER,
      "report.findings.partition { it.severity == Doctor.Severity.BLOCKS }", "report.findings.partition { false }",
      unit_suite, "what reads the same for a second task is named, its blockers and its own findings are printed"),
+    # The doctor's lines for a build that hands its tests the commit id: only where a value holds it, and
+    # never one a test is known to read.
+    ("the doctor takes any hex text for the commit id", COMMIT_STAMPS,
+     "HEX.findAll(text).any { head.startsWith(it.value, ignoreCase = true) }", "HEX.containsMatchIn(text)",
+     unit_suite, "a value holds the commit whole, cut to seven digits or inside a version, and no other commit's"),
+    ("the doctor offers a property the build already ignores", COMMIT_STAMPS,
+     ".filter { name -> ignored.none { Glob.matches(it.trim(), name) } }", "",
+     unit_suite, "no property is offered where none compared holds the commit, or a test is known to read one"),
+    ("the doctor offers to ignore a property a test read by name", COMMIT_STAMPS,
+     " || reads.any { read -> globs.any { Glob.matches(it, read) } }", "",
+     unit_suite, "no property is offered where none compared holds the commit, or a test is known to read one"),
+    ("the doctor offers a generated file without the commit id", COMMIT_STAMPS,
+     "given.any { (_, value) -> value.contains(head, ignoreCase = true) } && ", "given.isNotEmpty() || ",
+     unit_suite, "no file is offered that is listed, unread, off the class path, no build output or without the commit"),
+    ("the doctor offers a file that holds the build's own values beside the commit", COMMIT_STAMPS,
+     " && keys.all { key -> globs.any { Glob.matches(it, key) } }", "",
+     unit_suite, "a file that holds a value of the build's own beside the commit is not offered"),
+    ("the doctor takes any commit.id for a Git plugin's", COMMIT_STAMPS,
+     '            if (plugins.count { it.startsWith("$prefix.commit.") } < 2) return null\n', "",
+     unit_suite, "another prefix is offered as the build set it, and any other name alone"),
+    ("the doctor takes a build's own name under a Git plugin's prefix for the plugin's", COMMIT_STAMPS,
+     'if (others.isEmpty()) listOf("$prefix.*") else plugins', 'listOf("$prefix.*")',
+     unit_suite, "a property of the build's own under a plugin's prefix is not left out with the plugin's"),
+    ("the doctor forgets a read where another test JVM's are unknown", DOCTOR,
+     "EnvironmentFingerprint.knownPropertyReads(mapDir)", "EnvironmentFingerprint.propertyReads(mapDir).orEmpty()",
+     unit_suite, "no property is offered where none compared holds the commit, or a test is known to read one"),
+    ("the doctor's Maven line drops what the element holds", COMMIT_STAMPS,
+     "(there + values).distinct()", "values",
+     unit_suite, "on Maven the line repeats what the element holds now, and on Gradle it adds"),
+    ("the doctor offers a generated file no test read", COMMIT_STAMPS,
+     "found.filterKeys { it in read }", "found",
+     unit_suite, "no file is offered that is listed, unread, off the class path, no build output or without the commit"),
+    ("the Maven doctor does not look at the test JVM's properties for the commit id", MAVEN_DOCTOR,
+     "forked?.jvmArgs.orEmpty().mapNotNull(CommitStamps::property)", "emptyList()",
+     maven_suite, "a build that hands its tests the commit is offered both lines, and with them a new commit runs no test"),
     # Tests named on the command line are not the execution's own: such a run neither selects nor dates the map.
     ("tests named with -Dtest are taken for the execution's own", MAVEN_RECORDING,
      "(session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name))?.let { return \"-D$name=$it\" }", "",

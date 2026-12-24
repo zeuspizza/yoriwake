@@ -241,6 +241,71 @@ class DoctorFunctionalTest {
         assertContains(output, "<lineEndingsStrict>true</lineEndingsStrict>")
     }
 
+    /** Reads the generated file as an application's info page does, and never the properties. */
+    private val readsTheStamp = "lib/src/test/java/dev/demo/lib/StampTest.java" to """
+        package dev.demo.lib;
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+        import org.junit.jupiter.api.Test;
+        class StampTest {
+          @Test void reads() throws Exception {
+            try (var in = StampTest.class.getResourceAsStream("/git.properties")) {
+              assertTrue(new String(in.readAllBytes()).contains("commit"));
+            }
+          }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a build that hands its tests the commit is offered both lines, and with them a new commit runs no test`(@TempDir dir: File) {
+        val project = committed(dir, "", readsTheStamp, "README.md" to "x\n")
+        fun doctor() = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        val without = doctor()
+        assertFalse("systemPropertyIgnore narrows" in without || "stampedFiles narrows" in without, without)
+
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "<artifactId>lib</artifactId>",
+                "<artifactId>lib</artifactId>\n  <build><plugins><plugin><groupId>io.github.git-commit-id</groupId>" +
+                    "<artifactId>git-commit-id-maven-plugin</artifactId><version>9.2.0</version><executions><execution>" +
+                    "<goals><goal>revision</goal></goals></execution></executions><configuration>" +
+                    "<generateGitPropertiesFile>true</generateGitPropertiesFile></configuration></plugin></plugins></build>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "the plugin")
+        val offered = doctor()
+        fun line(setting: String) = checkNotNull(Regex("if you accept that: (<$setting>.*</$setting>)").find(offered)) { offered }.groupValues[1]
+        val properties = line("systemPropertyIgnore")
+        val file = line("stampedFiles")
+        assertEquals("<systemPropertyIgnore><property>git.*</property></systemPropertyIgnore>", properties)
+        assertEquals("<stampedFiles><path>lib/target/classes/git.properties</path></stampedFiles>", file)
+        assertContains(offered, "    git.commit.id.abbrev")
+        val head = git(project, "rev-parse", "HEAD")
+        // The base a run diffs against is a commit too, named elsewhere in the report.
+        val report = File(libMap(project), "doctor.json").readText().substringAfter("\"optIns\":")
+        listOf(offered.substringAfter("Opt-ins that run fewer tests"), report).forEach { assertFalse(head.take(7) in it, it) }
+
+        /** The test classes that run in a selecting run after a commit that edits only the README, recorded with [lines]. */
+        fun ran(lines: String): List<String> {
+            File(project, "pom.xml").edit {
+                it.replace(Regex("<extensions>true</extensions>(<configuration>.*</configuration>)?"), "<extensions>true</extensions><configuration>$lines</configuration>")
+            }
+            git(project, "commit", "-q", "-am", "the lines")
+            FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+            File(project, "README.md").appendText("more\n")
+            git(project, "commit", "-q", "-am", "the README")
+            val reports = File(project, "lib/target/surefire-reports")
+            reports.deleteRecursively()
+            val output = FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-pl", "lib").succeeded().output
+            assertFalse("running everything" in output, output)
+            return reports.list().orEmpty().filter { it.startsWith("TEST-") }.map { it.removePrefix("TEST-dev.demo.lib.").removeSuffix(".xml") }
+        }
+        assertContains(ran(properties), "StampTest", "the file moved and its reader did not run")
+        assertEquals(emptyList(), ran(properties + file))
+
+        val added = doctor()
+        assertFalse("systemPropertyIgnore narrows" in added || "stampedFiles narrows" in added, added)
+    }
+
     @Test
     fun `the root doctor json lists every module's gap once, with the executions that showed it`(@TempDir dir: File) {
         val project = committed(dir, "", nodeIdTest, "samples/other/pom.xml" to "<project/>\n", "web-ui/package.json" to "{}\n")

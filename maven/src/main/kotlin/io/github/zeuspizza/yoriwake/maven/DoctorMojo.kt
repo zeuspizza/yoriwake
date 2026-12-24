@@ -16,6 +16,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
+import io.github.zeuspizza.yoriwake.gradle.report.CommitStamps
 import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorConsole
@@ -77,6 +78,7 @@ class DoctorMojo : AbstractMojo() {
         Recording.ensureHome(home)
         val git = ChangeDetection.directRunner(root)
         val gitFacts = Doctor.git(git, session.userProperties.getProperty(SettingNames.BASE)?.let { ChangeDetection.Base(it, "-D${SettingNames.BASE}") })
+        val head = if (gitFacts is Doctor.Git.Checkout) ChangeDetection.head(git) else null
         val fork = Recording.ForkEnvironment(session, root)
         val runDeclines = RunDeclines(session, fork)
         val selection = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java))
@@ -224,6 +226,13 @@ class DoctorMojo : AbstractMojo() {
                         forkSystemProperties(project, session, configuration, each.plugin.artifactId == Recording.FAILSAFE).map { it.name } +
                             splitArguments(fork.argLine(project, configuration)).filter { it.startsWith("-D") }.map { it.removePrefix("-D").substringBefore('=') }
                     }.getOrDefault(emptyList()),
+                    // The properties a recording compares, the user properties a plugin set by now among them.
+                    commitStamps = head?.let {
+                        CommitStamps.Facts(
+                            it, forked?.jvmArgs.orEmpty().mapNotNull(CommitStamps::property), view.classpathFiles(), view.buildDirs.values, root,
+                            view.dependencyHomes.values,
+                        )
+                    },
                     innerAliases = {
                         InnerDirectories.aliases(
                             InnerDirectories.ofClasspath(view.classpathFiles(), view.buildDirs.values, root, view.dependencyHomes), root,

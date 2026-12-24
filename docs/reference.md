@@ -594,7 +594,8 @@ tasks.jar {
 and apply `gradle-git-properties`, or its task, the same way. A test that asserts on such a value
 then needs the release build to see it.
 
-Where the value cannot be made stable, declare the file in `stampedFiles`, as `pathIgnore`'s globs
+Where the value cannot be made stable (for the commit, [the system properties beside the
+file](#the-commit-id) matter too), declare the file in `stampedFiles`, as `pathIgnore`'s globs
 over the root-relative path of a file in an output directory or of an entry in one of your jars:
 
 ```kotlin
@@ -777,6 +778,32 @@ yoriwake {
 List a variable only when tests behave differently by its value, and never one whose value differs
 between the build that saves the map and the builds that restore it, such as `GITHUB_REF`: a pull
 request's capture is never saved, so every pull request build would run everything.
+
+#### The commit id
+
+A build that hands its tests the commit id can do so in two places, and each needs its own line. On
+Maven, git-commit-id-maven-plugin does both: it sets `git.*` user properties, which Surefire hands the
+test JVM, and writes `git.properties` into `target/classes` where the POM asks for the file, as Spring
+Boot's parent does. The properties make every commit run everything; the file runs the tests that read
+it and, in a shared test JVM, every test after them. `gradle-git-properties` writes only the file.
+
+```xml
+<systemPropertyIgnore><property>git.*</property></systemPropertyIgnore>
+<stampedFiles><path>target/classes/git.properties</path></stampedFiles>
+```
+
+```kotlin
+yoriwake {
+    systemPropertyIgnore.add("git.*")
+    stampedFiles.add("build/resources/main/git.properties")
+}
+```
+
+With them, a test whose result depends on one of those properties or on the file is skipped when only
+that changed; a value that holds the id is left out whole, the version in `1.0.<commit>` too. In a POM each element is the whole list: add to the one that is there, and put the paths
+of several modules into one. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run) offers each
+line where the build shows the case, by the value and not by the plugin's name. Record again after adding them: they
+edit a build file, and until the next recording the tests that read the file can still run.
 
 ### Secrets in a map
 
@@ -2853,6 +2880,12 @@ The settings it suggests come in three blocks, never mixed:
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
   (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`,
   `testWrittenPathsUnread`, `looseSourcesUnread`), each offered only where it applies and stated with what it can skip.
+  So are `systemPropertyIgnore` and `stampedFiles` where the build hands its tests
+  [the commit id](#the-commit-id): in a system property, or, whole, in a `.properties` file directly in
+  one of the build's output directories on the test class path. Each names the properties or the file's
+  keys its line would leave out, never a value. The first is not offered where the map shows that a test read such a property by
+  name; the second where the file holds a key no Git plugin writes and no commit is in, where the
+  build's runtime classpath normalization ignores it, or where no test read it.
   They are off by default, and the doctor never turns one on for you or offers turning yoriwake off.
 
 What it cannot see:
