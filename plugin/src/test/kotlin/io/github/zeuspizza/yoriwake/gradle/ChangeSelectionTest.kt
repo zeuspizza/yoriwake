@@ -1126,7 +1126,7 @@ class ChangeSelectionTest {
             setOf("com.acme.Aspect"), aspectWidening(File(dir, "a"), aspectBytes(count, total), aspectBytes(total, count)).changedBytes,
             "the order of written methods is the class digest's to judge",
         )
-        // Reflection returns same-named methods in class-file order, so a bridge's place is observable.
+        // Reflection's order is not specified, so a bridge keeps its place out of caution.
         val bridge = AspectMethod("count", 5, descriptor = "()Ljava/lang/Object;")
         assertEquals(
             setOf("com.acme.Aspect"), aspectWidening(File(dir, "b"), aspectBytes(count, bridge), aspectBytes(bridge, count)).changedBytes,

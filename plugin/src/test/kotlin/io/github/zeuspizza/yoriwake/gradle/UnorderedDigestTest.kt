@@ -84,7 +84,7 @@ class UnorderedDigestTest {
 
     @Test
     fun `a synthetic method that shares its name keeps its place`() {
-        // Reflection returns same-named methods in class-file order, so this order is observable.
+        // Reflection's order is not specified, so a same-named method keeps its place out of caution.
         val bridge = M("count", synthetic = true, descriptor = "()Ljava/lang/Object;", returns = 5)
 
         assertNotEquals(

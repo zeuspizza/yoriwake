@@ -229,9 +229,9 @@ internal class DigestVisitor(
 
     /**
      * Methods are the last members a reader visits, so feeding them here keeps every other record
-     * where the class digest has it. A synthetic method that shares its name keeps its place:
-     * HotSpot returns same-named methods to reflection in class-file order, and methods with
-     * distinct names in the order it first met each name, which the constant pool decides.
+     * where the class digest has it. A synthetic method that shares its name keeps its place, out
+     * of caution: the order reflection lists methods in is not specified and can differ between
+     * two JVMs, so the digest does not rely on it for same-named ones.
      */
     override fun visitEnd() {
         if (!unordered) return
