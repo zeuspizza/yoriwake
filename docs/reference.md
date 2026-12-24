@@ -497,7 +497,8 @@ can be kept for later tests (`shares-jvm-with-change`). A first read between two
 last, also runs the tests of the class before it, whose teardown may have made it.
 A read through `getResource`, a file
 stream, or a jar read whole counts, by whatever name opened the file: a link, another letter
-case, a short name, or a mount or drive alias of the project or of a directory above it. A read
+case, a short name, or a mount or drive alias of the project or of a directory above it. So does a
+database [SQLite JDBC](#native-libraries) opens. A read
 the run cannot place counts as a read of every file. One no test read runs nothing more. The run
 names them. A file that appeared or is gone, one outside the root project, a class file, and one the map records no
 reads for (a map recorded by 0.2.0, a test JVM whose reads were not all observed) run everything,
@@ -1114,9 +1115,14 @@ Notes on the list:
   agent wraps as the class is defined, so a call that turns it on touches every class from there.
   The entry counts only at the exact versions listed, read from the driver jar's own version file,
   and only when the JVM can wrap a native method and the driver's `NativeDB` in the loading class's
-  loader takes the wrap; otherwise the load applies the wide rule. On Linux the driver runs `uname`
-  to find its library unless `org.sqlite.lib.path` names its folder, and that child process runs
-  every later test in the JVM anyway.
+  loader takes the wrap; otherwise the load applies the wide rule. The agent wraps five more of its
+  natives the same way, on the same condition: those that open, restore from or back up to a file and
+  those that take SQL. So a database file the driver opens counts as read from there on, with its
+  `-journal` and `-wal` files: one a connection's address names, one `restore` or `backup` names, and one
+  `ATTACH` or `VACUUM INTO` names as a plain string. Where either names it another way, such as a
+  parameter, the statement counts as a read of every file. A database in memory counts as none. On
+  Linux the driver runs `uname` to find its library unless `org.sqlite.lib.path` names its folder,
+  and that child process runs every later test in the JVM anyway.
 - Gradle's native-platform is listed on a condition. It reads no file's content, but two of its
   calls hide later reads from the agent: a symbolic link it creates gives a class file a name that
   no longer says so, and a working directory it changes makes relative paths resolve elsewhere than
@@ -1502,9 +1508,6 @@ What a default setup can meet comes first. 0.11.0 has these too.
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
-- **A database file the build generates onto the test classpath.** Tests that open it only
-  through a reviewed native driver, such as SQLite's, are not seen to read it, and a change of it alone
-  leaves them out. Pin them with `alwaysRun`.
 - **A file that was missing is added in another letter case than a test asked for it in,** on a file
   system that ignores case, as on macOS and Windows. The two names count as two files. Pin the test
   with `alwaysRun`.
@@ -1609,10 +1612,12 @@ What a default setup can meet comes first. 0.11.0 has these too.
   changed class only through:
   - a [reviewed native library](#native-libraries) given the path of a class file or jar as data,
     such as a database file or directory a test names. The review found no other way for one to
-    read a class file;
-  - a call, made by reflection with `setAccessible`, to the renamed native method the agent leaves
-    behind when it wraps [SQLite JDBC's](#native-libraries) `enable_load_extension`. The renamed
-    method is private and synthetic, so no lookup of public methods reaches it by accident;
+    read a class file. The same goes for a file the build generates onto the test classpath that only
+    such a library opens: a RocksDB database, one Robolectric's native SQLite opens by its path, or a
+    certificate or key file handed to netty-tcnative by path. A database SQLite JDBC opens is seen;
+  - a call, made by reflection with `setAccessible`, to one of the renamed native methods the agent
+    leaves behind when it wraps [SQLite JDBC's](#native-libraries). The renamed
+    methods are private and synthetic, so no lookup of public methods reaches one by accident;
   - an operation written into [Netty's io_uring](#native-libraries) ring without its
     `SubmissionQueue.enqueueSqe`, by reflection into Netty's package-private classes.
     `nativeReviewedStrict` ([Closing the known gaps](#closing-the-known-gaps)) closes this case and
@@ -2869,7 +2874,7 @@ offers gets a history, printed per task after the replay section and written to 
     commit's paths do not show; a changed resource of the sources counts by its own path, ignored
     or not, unless notReadByTests lists it;
   - `nativeReviewedStrict`: a commit's paths do not show whether a reviewed native library reads a
-    changed class;
+    changed class or file;
   - `lineEndingsStrict`: a commit's paths do not show which checkout the map or selection record
     comes from;
   - `javaAgentStrict`: a commit's paths do not show what a Java agent rewrites;
@@ -3000,9 +3005,9 @@ element.
   and such a change counts; `stampedFiles` still leaves out what it lists. The doctor offers it
   when the build declares a normalization it would honour.
 - `nativeReviewedStrict`: a [reviewed native library](#native-libraries) given the path of a class
-  file or jar as data, or reached past what its review covers (SQLite's renamed native method,
-  Netty io_uring's ring by reflection), can depend on a changed class with no load the capture
-  sees ([What is not supported](#what-is-not-supported)). Set, every native library load counts as
+  file, a jar or, unless it is SQLite JDBC, a file the build generates as data, or reached past what
+  its review covers (SQLite's renamed native methods, Netty io_uring's ring by reflection), can
+  depend on a changed class or file with no load or read the capture sees ([What is not supported](#what-is-not-supported)). Set, every native library load counts as
   unreviewed, so each test JVM that loads one runs every test after that load whenever anything
   changes. It takes effect from the next recording. The doctor offers it when the test runtime
   classpath ships a reviewed native library.
@@ -3091,8 +3096,8 @@ element.
   is gone runs every test (`classpath-files-changed`). An archive read whole counts by its
   entries. A file written after the test task started, by a test or by a task running beside it,
   has no known content: the tests that read it run on every selecting run, which names it.
-  Opening a file through `java.nio.file` counts as a read even to write it. So have the tests
-  write outside the build directory, or list a file no test outcome depends on in `stampedFiles`.
+  Opening a file through `java.nio.file` counts as a read even to write it, and so does opening a
+  database with SQLite JDBC. So have the tests write outside the build directory, or list a file no test outcome depends on in `stampedFiles`.
   One a test deletes again counts for nothing while it stays gone; one the build then writes
   again runs its readers. One named as [secret](#secrets-in-a-map) is kept without a digest, as
   these have no salt: the tests that read it run on every selecting run too. A complement run

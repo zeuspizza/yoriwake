@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.breaking
 
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -1891,7 +1890,6 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
     // Track: code reading. Boundary: a reviewed native library's loads touch no file, and its review says
     // it opens the database files a test names. A database the build generates onto the classpath changes
     // with no other sign than the read of it, which only native code makes.
-    @Disabled("Known gap: only native code reads the file, so no read of it is recorded")
     @Test
     fun `a database the build generates onto the classpath runs the test that opens it through SQLite`(@TempDir dir: File) {
         org.junit.jupiter.api.Assumptions.assumeTrue(File("/usr/bin/sqlite3").canExecute(), "the build makes the database with the sqlite3 tool")

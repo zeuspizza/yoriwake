@@ -28,7 +28,7 @@ object GuardSinkStandIn {
 class GuardHooksTest {
 
     private val holder = GuardSinkStandIn::class.java.name.replace('.', '/')
-    private val sqlite = GuardHooks.wrapFor("org/sqlite/core/NativeDB")!!
+    private val sqlite = GuardHooks.wrapsFor("org/sqlite/core/NativeDB").first()
 
     @Test
     fun `a wrapped native reports its argument before the native runs`() {
@@ -51,8 +51,52 @@ class GuardHooksTest {
     }
 
     @Test
+    fun `each native that names a database hands its name or its SQL over before it runs, and passes every argument on`() {
+        val calls = mutableListOf<List<Any?>>()
+        GuardSinkStandIn.GUARD = Consumer { calls.add((it as Array<*>).toList()) }
+        try {
+            val wrapper = GuardHooks(null).Wrapper(holder, Consumer { throw AssertionError(it) })
+            val nativeDb = defined(wrapper.transform(null, sqlite[0], null, null, nativeDb())!!)
+            val instance = nativeDb.getConstructor().newInstance()
+            val main = "main".toByteArray()
+            val given = "x.db".toByteArray()
+            val arguments = mapOf(
+                "_open_utf8" to arrayOf(given, 6), "restore" to arrayOf(main, given, null, 1, 2, 3),
+                "backup" to arrayOf(main, given, null, 1, 2, 3), "prepare_utf8" to arrayOf(given), "_exec_utf8" to arrayOf(given),
+            )
+            for ((name, passed) in arguments) {
+                val method = nativeDb.declaredMethods.single { it.name == name }.apply { isAccessible = true }
+                assertEquals(listOf<Class<*>>(java.sql.SQLException::class.java), method.exceptionTypes.toList(), name)
+                // A wrong slot or stack size fails verification; a right one reaches the unlinked native.
+                val failure = assertFailsWith<InvocationTargetException> { method.invoke(instance, *passed) }
+                assertTrue(failure.targetException is UnsatisfiedLinkError, failure.targetException.toString())
+                assertEquals(listOf<Any?>(databaseCalls.getValue(name), given), calls.single(), name)
+                calls.clear()
+            }
+        } finally {
+            GuardSinkStandIn.GUARD = null
+        }
+    }
+
+    @Test
+    fun `SQLite's guard is armed only with every one of its natives there`(@TempDir dir: File) {
+        val wraps = GuardHooks.wrapsFor(sqlite[0])
+        assertEquals(setOf("enable_load_extension") + databaseCalls.keys, wraps.map { it[1] }.toSet())
+        for (missing in wraps.map { it[1] }) {
+            val lost = mutableListOf<Any>()
+            val hooks = GuardHooks(null)
+            val bytes = nativeDb(without = missing)
+
+            assertNull(hooks.Wrapper(holder, Consumer { lost.add(it) }).transform(StandInLoader(dir), sqlite[0], null, null, bytes), missing)
+            assertContains(lost.single() as String, "declares no native $missing")
+            val caller = jarDir(File(dir, missing), bytes).caller
+            assertContains(wraps.mapNotNull { hooks.unarmed(caller, it) }.single(), "declares no native $missing")
+        }
+    }
+
+    @Test
     fun `a wrapped native without a boolean first argument reports every call and passes each argument on`() {
-        val listed = GuardHooks.wrapFor("net/rubygrapefruit/platform/internal/jni/PosixFileFunctions")!!
+        val listed = GuardHooks.wrapsFor("net/rubygrapefruit/platform/internal/jni/PosixFileFunctions").single()
         // The library's result type stands as Object, so no library class is needed to call it.
         val symlink = arrayOf(listed[0], listed[1], listed[2].replace("Lnet/rubygrapefruit/platform/internal/FunctionResult;",
             "Ljava/lang/Object;"), listed[3])
@@ -124,7 +168,7 @@ class GuardHooksTest {
         val wrapper = hooks.Wrapper(holder, Consumer { lost.add(it) })
         val loader = StandInLoader(dir)
 
-        assertNull(wrapper.transform(loader, "org/sqlite/core/NativeDB", null, null, nativeDb(withNative = false)))
+        assertNull(wrapper.transform(loader, "org/sqlite/core/NativeDB", null, null, nativeDb(without = "enable_load_extension")))
         assertContains(lost.single() as String, "org.sqlite.core.NativeDB was defined without its guard")
     }
 
@@ -137,7 +181,7 @@ class GuardHooksTest {
 
         assertNull(hooks.unarmed(wrapped.caller, sqlite))
         // A loader that has not defined it yet, whose class file would not take the wrap.
-        val unwrappable = jarDir(File(dir, "other"), nativeDb(withNative = false))
+        val unwrappable = jarDir(File(dir, "other"), nativeDb(without = "enable_load_extension"))
         assertContains(hooks.unarmed(unwrappable.caller, sqlite)!!, "declares no native enable_load_extension(Z)I")
     }
 
@@ -217,6 +261,16 @@ class GuardHooksTest {
     private fun defined(bytes: ByteArray, name: String = "org/sqlite/core/NativeDB"): Class<*> =
         object : ClassLoader(javaClass.classLoader) {
             val defined: Class<*> = defineClass(name.replace('/', '.'), bytes, 0, bytes.size)
+
+            // The driver's type two of its natives take, asked for as their class's methods are listed.
+            override fun findClass(name: String): Class<*> {
+                if (name != "org.sqlite.core.DB\$ProgressObserver") throw ClassNotFoundException(name)
+                val writer = ClassWriter(0)
+                writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC or Opcodes.ACC_INTERFACE or Opcodes.ACC_ABSTRACT, name.replace('.', '/'), null,
+                    "java/lang/Object", null)
+                writer.visitEnd()
+                return writer.toByteArray().let { defineClass(name, it, 0, it.size) }
+            }
         }.defined
 
     /** native-platform's PosixFileFunctions as far as the guard needs it: its static native symlink. */
@@ -230,8 +284,17 @@ class GuardHooksTest {
         return writer.toByteArray()
     }
 
-    /** sqlite-jdbc's NativeDB as far as the guard needs it: a public synchronized native (Z)I. */
-    private fun nativeDb(withNative: Boolean = true): ByteArray {
+    /** What each native of sqlite-jdbc's that names a database hands over. */
+    private val databaseCalls = mapOf(
+        "_open_utf8" to GuardHooks.DATABASE_NAME, "restore" to GuardHooks.DATABASE_NAME, "backup" to GuardHooks.DATABASE_NAME,
+        "prepare_utf8" to GuardHooks.DATABASE_SQL, "_exec_utf8" to GuardHooks.DATABASE_SQL,
+    )
+
+    /**
+     * sqlite-jdbc's NativeDB as far as the guard needs it: a public synchronized native (Z)I, and the
+     * package-private ones that name a database, less the one named [without].
+     */
+    private fun nativeDb(without: String? = null): ByteArray {
         val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
         writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC or Opcodes.ACC_SUPER, "org/sqlite/core/NativeDB", null,
             "java/lang/Object", null)
@@ -243,9 +306,17 @@ class GuardHooksTest {
             visitMaxs(0, 0)
             visitEnd()
         }
-        if (withNative) {
+        if (without != "enable_load_extension") {
             writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_SYNCHRONIZED or Opcodes.ACC_NATIVE,
                 "enable_load_extension", "(Z)I", null, null).visitEnd()
+        }
+        val observer = "Lorg/sqlite/core/DB\$ProgressObserver;"
+        for ((name, descriptor) in listOf("_open_utf8" to "([BI)V", "restore" to "([B[B${observer}III)I", "backup" to "([B[B${observer}III)I",
+            "prepare_utf8" to "([B)J", "_exec_utf8" to "([B)I")) {
+            if (without != name) {
+                writer.visitMethod(Opcodes.ACC_SYNCHRONIZED or Opcodes.ACC_NATIVE, name, descriptor, null, arrayOf("java/sql/SQLException"))
+                    .visitEnd()
+            }
         }
         writer.visitEnd()
         return writer.toByteArray()

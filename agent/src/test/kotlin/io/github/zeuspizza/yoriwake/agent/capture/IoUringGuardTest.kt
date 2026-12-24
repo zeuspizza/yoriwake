@@ -20,7 +20,7 @@ import kotlin.test.assertNull
 class IoUringGuardTest {
 
     private val holder = GuardSinkStandIn::class.java.name.replace('.', '/')
-    private val check = GuardHooks.wrapFor("io/netty/channel/uring/SubmissionQueue")!!
+    private val check = GuardHooks.wrapsFor("io/netty/channel/uring/SubmissionQueue").single()
     private val allowed = check[4].split(",").map(String::toInt)
 
     @Test

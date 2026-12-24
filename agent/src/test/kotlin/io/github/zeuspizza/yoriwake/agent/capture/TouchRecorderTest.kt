@@ -43,6 +43,7 @@ class TouchRecorderTest {
             "read" to { it.read(File(root, "absent.txt")) },
             "stack" to { it.stack(StackTraceElement("dev.sample.A", "a", "A.java", 1)) },
             "listing" to { recorder -> recorder.listings.record(); recorder.listings.listed(root) },
+            "database" to { it.guard(arrayOf<Any>(GuardHooks.DATABASE_SQL, "attach '${File(root, "a.db").path}' as a".toByteArray())) },
         )
         // A thread for each, its stack small so that it overflows soon.
         for ((name, sink) in sinks) for (round in 1..20) {
@@ -1302,16 +1303,18 @@ class TouchRecorderTest {
 
     /**
      * sqlite-jdbc's loading class and NativeDB, the guard class, in a loader of their own over [dir],
-     * with the version file the driver's jar carries.
+     * with the version file the driver's jar carries. NativeDB lacks the native named [without].
      */
-    private class SqliteStandIn(dir: File, version: String) :
+    private class SqliteStandIn(dir: File, version: String, without: String? = null) :
         java.net.URLClassLoader(arrayOf(dir.toURI().toURL()), TouchRecorderTest::class.java.classLoader) {
         init {
             val nativeDb = org.objectweb.asm.ClassWriter(0).run {
                 visit(org.objectweb.asm.Opcodes.V1_8, org.objectweb.asm.Opcodes.ACC_PUBLIC, "org/sqlite/core/NativeDB",
                     null, "java/lang/Object", null)
-                visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC or org.objectweb.asm.Opcodes.ACC_NATIVE,
-                    "enable_load_extension", "(Z)I", null, null).visitEnd()
+                for (native in GuardHooks.wrapsFor("org/sqlite/core/NativeDB").filter { it[1] != without }) {
+                    visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC or org.objectweb.asm.Opcodes.ACC_NATIVE,
+                        native[1], native[2], null, null).visitEnd()
+                }
                 visitEnd()
                 toByteArray()
             }
@@ -1347,6 +1350,96 @@ class TouchRecorderTest {
         assertEquals(listOf(AgentContract.TOUCH_ALL to extensions), drained(recorder))
     }
 
+    /** The rows for the database at [path]: the file, its journal and its log. */
+    private fun database(path: String) = listOf("", "-journal", "-wal").map { AgentContract.TOUCH_RESOURCE to path + it }
+
+    private fun TouchRecorder.opens(name: String) = apply { guard(arrayOf<Any>(GuardHooks.DATABASE_NAME, name.toByteArray())) }
+
+    private fun TouchRecorder.runs(sql: String) = apply { guard(arrayOf<Any>(GuardHooks.DATABASE_SQL, sql.toByteArray())) }
+
+    @Test
+    fun `a database SQLite opens or attaches is read with its journal and its log, there or not, and one outside the root is not`(
+        @TempDir root: File, @TempDir elsewhere: File,
+    ) {
+        val real = root.toPath().toRealPath().toFile()
+        val catalog = File(real, "catalog.db").apply { writeText("a") }
+
+        assertEquals(database(catalog.path), drained(TouchRecorder(real.path).opens(catalog.path)))
+        assertEquals(database(catalog.path), drained(TouchRecorder(real.path).runs("attach '${catalog.path}' as c")))
+        assertEquals(database(File(real, "absent.db").path), drained(TouchRecorder(real.path).opens(File(real, "absent.db").path)))
+        assertEquals(emptyList(), drained(TouchRecorder(real.path).opens(File(elsewhere, "x.db").path).opens(":memory:").runs("select 1").runs("select 'attach', 4711, 'as'")))
+    }
+
+    @Test
+    fun `a database opened through a link is read with the journal beside the file it leads to`(@TempDir root: File) {
+        val real = root.toPath().toRealPath().toFile()
+        val catalog = File(real, "data/catalog.db").apply { parentFile.mkdirs(); writeText("a") }
+        val link = File(real, "link.db")
+        assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(link.toPath(), catalog.toPath()) }.isSuccess, "links can be made")
+
+        val rows = drained(TouchRecorder(real.path).opens(link.path))
+
+        assertEquals((database(link.path) + database(catalog.path)).toSet(), rows.toSet())
+    }
+
+    @Test
+    fun `a database that cannot be told is a read of every file, and no SQL is kept`(@TempDir root: File) {
+        val every = listOf(AgentContract.TOUCH_RESOURCE to AgentContract.FIRST_TOUCH_ANY)
+
+        assertEquals(every, drained(TouchRecorder(root.path).runs("attach ? as c key 'hidden'")))
+        assertEquals(every, drained(TouchRecorder(root.path).opens("file:a%zz.db")))
+    }
+
+    @Test
+    fun `recording a database opens no file`(@TempDir root: File) {
+        assumeTrue(!System.getProperty("os.name").startsWith("Windows"), "named pipes are made with mkfifo")
+        val pipe = File(root.toPath().toRealPath().toFile(), "pipe.db")
+        assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor())
+
+        // Opening a pipe nobody writes to does not return.
+        val rows = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(20), org.junit.jupiter.api.function.ThrowingSupplier {
+            drained(TouchRecorder(pipe.parent).opens(pipe.path))
+        })
+
+        assertEquals(database(pipe.path), rows)
+    }
+
+    @Test
+    fun `a query of an open database or its lock file does not look into it`(@TempDir root: File) {
+        val real = root.toPath().toRealPath().toFile()
+        // Archives by their content, which is what such a query looks for, and then records nothing.
+        val files = listOf("a.db", "a.db-shm").map { name ->
+            File(real, name).also { file -> ZipOutputStream(file.outputStream()).use { it.putNextEntry(ZipEntry("a.txt")); it.closeEntry() } }
+        }
+        val recorder = TouchRecorder(real.path).opens(files[0].path)
+        recorder.drain()
+        recorder.planStarted()
+        ask(recorder, files[0], files[1])
+        val spelled = File(real, "x/../a.db").also { File(real, "x").mkdirs() }
+        ask(recorder, spelled)
+
+        assertEquals((files + spelled).map { AgentContract.TOUCH_RESOURCE to it.path }, drained(recorder))
+    }
+
+    @Test
+    fun `a query of a database SQLite created does not look into it, by the project's own name or a link's`(@TempDir dir: File) {
+        val real = File(dir.toPath().toRealPath().toFile(), "real").apply { mkdirs() }
+        val link = File(real.parentFile, "link")
+        assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(link.toPath(), real.toPath()) }.isSuccess, "links can be made")
+        for (opened in listOf(real, link)) for (asked in listOf(real, link)) {
+            val name = "${opened.name}-${asked.name}.db"
+            val recorder = TouchRecorder(link.path).opens(File(opened, name).path)
+            recorder.drain()
+            recorder.planStarted()
+            for (file in listOf(name, "$name-shm")) {
+                ZipOutputStream(File(real, file).outputStream()).use { it.putNextEntry(ZipEntry("a.txt")); it.closeEntry() }
+                ask(recorder, File(asked, file))
+                // An archive by its content, which it is only found to be by a look into it, records nothing.
+                assertTrue(drained(recorder).isNotEmpty(), "$opened $asked $file")
+            }
+        }
+    }
+
     @Test
     fun `SQLite whose guard cannot be armed touches every class from its load`(@TempDir dir: File) {
         val recorder = TouchRecorder().apply { guards = GuardHooks.none("this JVM cannot wrap a native method") }
@@ -1355,6 +1448,18 @@ class TouchRecorderTest {
         assertEquals(
             listOf(AgentContract.TOUCH_ALL to "a reviewed native library was loaded without its condition: "
                 + sqliteFile.substringAfterLast('/') + ", since this JVM cannot wrap a native method"),
+            drained(recorder),
+        )
+    }
+
+    @Test
+    fun `SQLite without one of the natives that name a file touches every class from its load`(@TempDir dir: File) {
+        val recorder = TouchRecorder().apply { guards = GuardHooks(null) }
+        recorder.library(arrayOf<Any>(SqliteStandIn(dir, "3.53.4.0", without = "_exec_utf8").caller, sqliteFile))
+
+        assertEquals(
+            listOf(AgentContract.TOUCH_ALL to "a reviewed native library was loaded without its condition: "
+                + sqliteFile.substringAfterLast('/') + ", since org.sqlite.core.NativeDB declares no native _exec_utf8([B)I"),
             drained(recorder),
         )
     }
@@ -1396,8 +1501,8 @@ class TouchRecorderTest {
                 }
                 File(dir, "$jni$name.class").apply { parentFile.mkdirs() }.writeBytes(bytes)
             }
-            val symlink = GuardHooks.wrapFor(jni + "PosixFileFunctions")!!
-            val workingDirectory = GuardHooks.wrapFor(jni + "PosixProcessFunctions")!!
+            val symlink = GuardHooks.wrapsFor(jni + "PosixFileFunctions").single()
+            val workingDirectory = GuardHooks.wrapsFor(jni + "PosixProcessFunctions").single()
             write("PosixFileFunctions", symlink[1] to symlink[2])
             write("PosixProcessFunctions", if (withWorkingDirectory) workingDirectory[1] to workingDirectory[2] else null)
             write("NativeVersion", null, version)
@@ -1436,7 +1541,7 @@ class TouchRecorderTest {
             listOf(AgentContract.TOUCH_ALL to "a reviewed native library was loaded without its condition: "
                 + "libnative-platform.dylib, since net.rubygrapefruit.platform.internal.jni.PosixProcessFunctions "
                 + "declares no native setWorkingDirectory"
-                + GuardHooks.wrapFor("net/rubygrapefruit/platform/internal/jni/PosixProcessFunctions")!![2]),
+                + GuardHooks.wrapsFor("net/rubygrapefruit/platform/internal/jni/PosixProcessFunctions").single()[2]),
             drained(unarmed),
         )
 

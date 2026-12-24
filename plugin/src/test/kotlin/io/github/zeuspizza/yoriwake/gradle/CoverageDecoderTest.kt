@@ -1359,6 +1359,29 @@ class CoverageDecoderTest {
     }
 
     @Test
+    fun `a file the JVM could not name reads every file from there, whatever the build's own directory`(@TempDir dir: File) {
+        val mapDir = File(dir, "map")
+        records(mapDir, "1", a, b)
+        touches(
+            mapDir, "1",
+            Tsv.join("1", AgentContract.TOUCH_RESOURCES_RECORDED, File("").absolutePath),
+            Tsv.join("2", AgentContract.TOUCH_RESOURCE, AgentContract.FIRST_TOUCH_ANY),
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        // Beneath the working directory a relative path would be keyed as a file of that name.
+        CoverageDecoder.decode(mapDir, listOf("com.acme"), rootDir = File("").absoluteFile.parentFile)
+
+        assertEquals(
+            listOf(
+                listOf("0", AgentContract.RESOURCE_RECORDED, AgentContract.RESOURCE_RECORDED_SOURCES),
+                listOf("2", AgentContract.RESOURCE_READ, AgentContract.FIRST_TOUCH_ANY),
+            ),
+            resourceRows(mapDir),
+        )
+    }
+
+    @Test
     fun `a jar read whole is a read of the jar`(@TempDir dir: File) {
         val root = File(dir, "root").apply { mkdirs() }
         val jar = File(root, "lib.jar")

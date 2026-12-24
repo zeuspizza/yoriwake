@@ -797,7 +797,8 @@ public final class AgentContract {
      * #CAPTURE_ROOT_PROPERTY}, an archive read whole included; its absolute path, or a jar entry
      * that is neither a class nor a source file as {@code <jar>!/<entry>}. One read may give
      * several rows, one per name it went by, or, for a read the agent could not place, its path as
-     * given.
+     * given. A database SQLite was asked to open counts too, as do its journal and its log;
+     * {@link #FIRST_TOUCH_ANY} for one that could not be named, a read of every file.
      */
     public static final String TOUCH_RESOURCE = "resource";
 

@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.gradle.testkit.runner.TaskOutcome
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -204,6 +205,135 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(null, decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
         assertTrue(
             output.lines().any { it.startsWith("[yoriwake] :app:test: ") && "app/build/resources/test/info.properties" in it },
+            output,
+        )
+    }
+
+    /** A database of one table, `catalog(state text)`, whose one row holds 24 letters, `x`: gzip, then Base64. */
+    private val emptyCatalog =
+        "H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGAGYiYGBACxWZD4jAyEATODXlk3L0gx4xEGIBoFNABWjGzi0tKMviWJSTmpyYkliTn56VCKyTnI1THEVSHE0cnHVQEqqFFckgiM85LUihJNSNw8YQCiUTBMgRQjk20FDgAAhhQVagAEAAA="
+
+    /** Makes `catalog.db` a test resource, its row the `state` property. */
+    private val catalogBuild = """
+        dependencies { testImplementation("org.xerial:sqlite-jdbc:3.53.4.0") }
+        val generateCatalog by tasks.registering {
+            val state = providers.gradleProperty("state").orElse("old")
+            val out = layout.buildDirectory.dir("generated/catalog")
+            inputs.property("state", state)
+            outputs.dir(out)
+            doLast {
+                val packed = Base64.getDecoder().decode("$emptyCatalog").inputStream()
+                val empty = String(GZIPInputStream(packed).readBytes(), Charsets.ISO_8859_1)
+                out.get().file("catalog.db").asFile.writeBytes(empty.replace("x".repeat(24), state.get().padEnd(24)).toByteArray(Charsets.ISO_8859_1))
+            }
+        }
+        sourceSets.test { resources.srcDir(generateCatalog) }
+        tasks.test { forkEvery = 1 }
+    """.trimIndent()
+
+    private val catalog = "src/test/java/dev/sample/Catalog.java" to """
+        package dev.sample;
+        import java.io.InputStream;
+        import java.nio.file.*;
+        import java.sql.*;
+        final class Catalog {
+            static String path() throws Exception { return Paths.get(Catalog.class.getResource("/catalog.db").toURI()).toString(); }
+
+            /** The driver's library from a folder it is told of: it finds its own by a child process on Linux. */
+            static Connection connect(String name) throws Exception {
+                String os = System.getProperty("os.name").startsWith("Mac") ? "Mac" : "Linux";
+                String arch = System.getProperty("os.arch").matches("aarch64|arm64") ? "aarch64" : "x86_64";
+                String file = System.mapLibraryName("sqlitejdbc");
+                Path folder = Files.createTempDirectory("sqlite");
+                try (InputStream in = org.sqlite.SQLiteJDBCLoader.class.getResourceAsStream("/org/sqlite/native/" + os + "/" + arch + "/" + file)) {
+                    Files.copy(in, folder.resolve(file));
+                }
+                System.setProperty("org.sqlite.lib.path", folder.toString());
+                return DriverManager.getConnection("jdbc:sqlite:" + name);
+            }
+
+            static void read(Connection connection, String table) throws Exception {
+                try (ResultSet row = connection.createStatement().executeQuery("select state from " + table)) {
+                    if (!row.next() || row.getString(1).length() != 24) throw new AssertionError("not the catalog's row");
+                }
+            }
+        }
+    """.trimIndent()
+
+    /** A test named [name] that runs [body], of statements that may throw, with an open [connection] at hand. */
+    private fun catalogTest(name: String, connection: String, body: String) = "src/test/java/dev/sample/$name.java" to """
+        package dev.sample;
+        import java.nio.file.*;
+        import java.sql.*;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.*;
+        class $name {
+            @Test void uses() throws Exception {
+                try (Connection connection = Catalog.connect($connection); Statement statement = connection.createStatement()) {
+                    $body
+                }
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a generated database that changed runs the tests SQLite opened it for, however it was named, and no other that uses SQLite`(
+        @TempDir dir: File,
+    ) {
+        assumeFalse(System.getProperty("os.name").startsWith("Windows"), "only the Linux and macOS builds were reviewed")
+        val memory = "\":memory:\""
+        fixture(
+            dir, catalogBuild, catalog,
+            catalogTest("OpensTest", "Catalog.path()", "Catalog.read(connection, \"catalog\");"),
+            catalogTest("OpensUriTest", "\"file:\" + Catalog.path() + \"?mode=ro\"", "Catalog.read(connection, \"catalog\");"),
+            catalogTest(
+                "AttachesTest", memory,
+                "statement.execute(\"attach '\" + Catalog.path() + \"' as c\"); Catalog.read(connection, \"c.catalog\");",
+            ),
+            catalogTest(
+                "AttachesParameterTest", memory,
+                "try (PreparedStatement attach = connection.prepareStatement(\"attach ? as c\")) { " +
+                    "attach.setString(1, Catalog.path()); attach.execute(); } Catalog.read(connection, \"c.catalog\");",
+            ),
+            catalogTest(
+                "RestoresTest", memory,
+                "statement.executeUpdate(\"restore from '\" + Catalog.path() + \"'\"); Catalog.read(connection, \"catalog\");",
+            ),
+            // What the driver does and throws is what it does without the agent.
+            catalogTest(
+                "MemoryTest", memory,
+                """
+                statement.executeUpdate("create table catalog(state text)");
+                statement.executeUpdate("insert into catalog values('" + "y".repeat(24) + "')");
+                Path folder = Files.createTempDirectory("copies");
+                statement.executeUpdate("backup to '" + folder.resolve("copy.db") + "'");
+                // From a connection of its own: the driver refuses it after an insert on the same one.
+                try (Connection copied = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("copy.db"))) {
+                    copied.createStatement().execute("vacuum into '" + folder.resolve("vacuumed.db") + "'");
+                }
+                for (String copy : new String[] {"copy.db", "vacuumed.db"}) {
+                    try (Connection copied = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve(copy))) { Catalog.read(copied, "catalog"); }
+                }
+                SQLException refused = assertThrows(SQLException.class, () -> DriverManager.getConnection("jdbc:sqlite:" + folder));
+                assertEquals(14, refused.getErrorCode() & 255, refused.toString());
+                assertEquals(1, assertThrows(SQLException.class, () -> statement.execute("selec")).getErrorCode() & 255);
+                """,
+            ),
+            readsManifests = false, appImports = "import java.util.Base64\nimport java.util.zip.GZIPInputStream\n",
+        )
+        capture(dir, "-Pstate=old")
+        editLegacy(dir)
+
+        val output = select(dir, "-Pstate=new")
+
+        assertEquals(
+            listOf("AttachesParameterTest", "AttachesTest", "LegacyTest", "OpensTest", "OpensUriTest", "RestoresTest"),
+            ranTests(app(dir)).map { it.removePrefix("dev.sample.") }.sorted(), output,
+        )
+        assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+        assertEquals(null, decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        assertTrue(
+            output.lines().any { it.startsWith("[yoriwake] :app:test: ") && "app/build/resources/test/catalog.db" in it },
             output,
         )
     }
