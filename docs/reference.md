@@ -1271,10 +1271,13 @@ same.
     those its sources declare, and, once a test execution starts, those of the classes compiled into
     the output directories of its module and of the reactor modules it depends on. Generated sources
     therefore count, and a change to such a class runs the tests that ran it; over a map
-    recorded before 0.12.0 it runs every test, as it did, until the next complete recording. Where
-    the added packages would make the test JVM's command line too long for Windows, none is added
-    and the run warns: name them in `<includes>`. A reactor whose sources declare no package at all
-    is [declined](#maven) (`no-packages-derived`).
+    recorded before 0.12.0 it runs every test, as it did, until the next complete recording. A new
+    source file in such a package is judged as [any new class](#a-new-class), and a change to one
+    whose class no test loaded as in any other package; over a map recorded before 0.13.0 either
+    runs every test, until the next complete recording. A generated class no test recorded still
+    runs every test when it is new or changes. Where the added packages would make the test JVM's
+    command line too long for Windows, none is added and the run warns: name them in `<includes>`. A
+    reactor whose sources declare no package at all is [declined](#maven) (`no-packages-derived`).
   - That scope reaches the agent alone. `report`, `check` and the other goals an `<execution>` holds
     beside `prepare-agent` read every class the POM gives them, as without yoriwake.
 - **On Maven, a run that leaves tests out** adds only the coverage of the tests it ran, and says so

@@ -278,11 +278,14 @@ class InstrumentationScopeTest {
     private fun classes(root: File, vararg paths: String) =
         root.also { paths.forEach { path -> File(root, path).run { parentFile.mkdirs(); writeBytes(byteArrayOf()) } } }
 
+    private fun widened(patterns: List<String>, outputs: List<File>) =
+        InstrumentationScope.widened(patterns, InstrumentationScope.compiled(outputs))
+
     @Test
     fun `a package only compiled classes are in joins the declared ones`(@TempDir dir: File) {
         val output = classes(dir, "com/acme/Thing.class", "com/acme/inner/Part.class", "org/gen/Made.class", "org/gen/deep/More.class")
 
-        assertEquals(listOf("com.acme.*", "org.gen.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
+        assertEquals(listOf("com.acme.*", "org.gen.*"), widened(listOf("com.acme.*"), listOf(output)))
     }
 
     @Test
@@ -290,9 +293,9 @@ class InstrumentationScopeTest {
         val output = classes(dir, "com/acme/Made.class", "com/acmeter/Read.class")
 
         assertEquals(
-            listOf("com.acme.*", "com.acmeter.*"), InstrumentationScope.widened(listOf("com.acme.api.*"), listOf(output)),
+            listOf("com.acme.*", "com.acmeter.*"), widened(listOf("com.acme.api.*"), listOf(output)),
         )
-        assertEquals(listOf("com.acme.*", "com.acmeter.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
+        assertEquals(listOf("com.acme.*", "com.acmeter.*"), widened(listOf("com.acme.*"), listOf(output)))
     }
 
     @Test
@@ -302,15 +305,15 @@ class InstrumentationScopeTest {
             "META-INF/versions/17/com/acme/Thing.class", "db/migration/V1.sql",
         )
 
-        assertNull(InstrumentationScope.widened(listOf("com.acme.*"), listOf(output, File(dir, "missing"))))
-        assertNull(InstrumentationScope.widened(listOf("*"), listOf(classes(File(dir, "other"), "org/gen/Made.class"))))
+        assertNull(widened(listOf("com.acme.*"), listOf(output, File(dir, "missing"))))
+        assertNull(widened(listOf("*"), listOf(classes(File(dir, "other"), "org/gen/Made.class"))))
     }
 
     @Test
     fun `a compiled class in the default package joins by its own name, its nested ones with it`(@TempDir dir: File) {
         val output = classes(dir, "Made.class", "Made\$Part.class", "com/acme/Thing.class")
 
-        val patterns = InstrumentationScope.widened(listOf("com.acme.*"), listOf(output))
+        val patterns = widened(listOf("com.acme.*"), listOf(output))
 
         assertEquals(listOf("com.acme.*", "Made", "Made?*"), patterns)
         val matcher = org.jacoco.core.runtime.WildcardMatcher(patterns!!.joinToString(":"))
@@ -324,7 +327,7 @@ class InstrumentationScopeTest {
             "META-INF/versions/17/org/gen/\$Made.class",
         )
 
-        assertEquals(listOf("com.acme.*", "org.gen.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
+        assertEquals(listOf("com.acme.*", "org.gen.*"), widened(listOf("com.acme.*"), listOf(output)))
     }
 
     @Test

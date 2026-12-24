@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
+import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
@@ -75,7 +76,7 @@ internal class Recording(
     private val session: MavenSession,
     /** Every execution [YoriwakeLifecycle] left wired, by its key, with the scope the agent records under. */
     private val wired: Map<String, ScopeOutcome>,
-    /** The packages of the whole reactor, which the loaded-class union may speak for. */
+    /** The packages the sources of the whole reactor declare; see [Run.loadedScope]. */
     private val reactorPackages: List<String>,
 ) : ChainedListener.Hooks {
 
@@ -104,6 +105,12 @@ internal class Recording(
         val kind: RunPlan.Kind,
         /** The packages the agent instruments, as JaCoCo's `includes`: what the decode keeps. */
         val patterns: List<String>,
+        /**
+         * The packages the loaded-class union may speak for: those the reactor's sources declare, and
+         * those compiled as the test JVMs start, which only a generated source may declare. The map
+         * keeps them beside the union, so one recorded without a package says nothing about it.
+         */
+        val loadedScope: List<String>,
         /** The JaCoCo agent's scope as the fork is handed it, serialized; null when unreadable. */
         val effectiveScope: String?,
         /**
@@ -273,7 +280,8 @@ internal class Recording(
         val pomConfiguration = ForkEnvironment.canonical(configuration, fork.origins(project), BUILD_CONTROL.keys) { value -> fork.resolved(project, value) ?: value }
         val host = fork.argLine(project, configuration)
         // Before any decline: the build's coverage check reads what a declined execution ran too.
-        val patterns = compiledScope.of(project, outcome, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)
+        val compiledClasses = compiledScope.compiled(project, log::warn)
+        val patterns = compiledScope.of(project, outcome, compiledClasses, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)
         if (!compiledHere(project)) {
             log.warn("[yoriwake] $name: ${notCompiled(project)}")
             return
@@ -499,7 +507,8 @@ internal class Recording(
             configuration.getChild(name)?.value?.trim()?.takeUnless { it.isEmpty() || it == "\${$property}" }?.let { resolved(project, it) ?: it }
                 ?: Declines.property(project, session, property)
         running[key] = Run(
-            mapDir, undated, classpath, reports, isolated && kind != RunPlan.Kind.SELECT, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
+            mapDir, undated, classpath, reports, isolated && kind != RunPlan.Kind.SELECT, kind, patterns,
+            InstrumentationScope.ownedPackages(reactorPackages, compiledClasses.packages), scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
             hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
             reportsNow(project, session, configuration, knownReports),
             Outcomes.Policy(
@@ -629,7 +638,7 @@ internal class Recording(
             asksSelection = selection.asksSelection,
             complementing = run.kind == RunPlan.Kind.COMPLEMENT,
             wholeTask = run.notWholeTask == null,
-            loadedScope = reactorPackages,
+            loadedScope = run.loadedScope,
             datesTheMap = run.undatedReason == null,
             undatedReason = run.undatedReason.orEmpty(),
             effectiveScope = run.effectiveScope,
