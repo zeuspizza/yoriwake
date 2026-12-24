@@ -188,6 +188,64 @@ and the default both measured:
 [the method and what the sample cannot show](docs/benchmarks.md). Earlier releases' figures:
 [history](docs/history.md).
 
+## Most of my tests still run
+
+Starting a Java process takes time. So Gradle and Maven usually run many test classes in one process,
+one after another. It is called a **shared test JVM**.
+
+That makes it harder to skip tests. What one test class loads or sets up stays in the process for the
+classes that run after it: a static field, a cache, a Spring application context. When you change a
+class, every test that ran after that class was loaded could be affected, even one that never uses
+it. yoriwake cannot rule that out, so it runs them. Its summary counts them as
+`shares-jvm-with-change`.
+
+Spring applications are a typical case: the first test that starts the application loads many of its
+classes, and every later test in that process shares them.
+
+**What you can do:** give test classes a Java process of their own in the run that *records*. That is
+the test run without `select`, often a nightly or main-branch job, in which yoriwake notes which
+code each test uses. Only that run gets slower. On a run that skips tests, such as a pull request's,
+these two settings do nothing. If `fullRunBranches` lets one command do both, add them to that one.
+
+```bash
+./gradlew test --rerun -Pyoriwake.isolatedCaptureBudget=2x    # Gradle: start here
+mvn verify -Dyoriwake.isolatedCapture                         # Maven
+```
+
+`--rerun` makes Gradle run the tests even if nothing changed, so that they are recorded.
+
+| Setting | What it does | What it costs | Works on | Use it when | Do not use it when |
+|---|---|---|---|---|---|
+| `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.66 times as long as a normal one; more than twice on 7 of 31 projects | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit |
+| `isolatedCapture` | Gives every test class its own process | Recording took 5.44 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You use Maven, or a nightly job has the time | The run that records has to be quick |
+| `mode=optimistic` | Records nothing new. The run that selects skips most of these tests | No extra time, but **it can miss a failing test**: it missed 47 of 4,053 failures, the default 4 | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
+
+- **How many tests still ran** after a typical edit: 77.6% of the suite with the budget, 45.3% with
+  every class in its own process, 27.9% in optimistic mode. By default it was the whole suite.
+- **Where the figures come from:** edits we generated in open-source projects, at 0.12.0
+  ([Generated edits](#generated-edits)). Shares are the median edit, recording times the median
+  project, and each setting has its own set of edits. The first two settings were measured on Gradle
+  projects only. Your project can gain more, or nothing.
+- **Another test task?** Use its name in place of `test`: `testDebugUnitTest` on Android, `jvmTest` in
+  Kotlin Multiplatform.
+- **The budget needs an earlier recording** to choose the classes from, so a CI job has to restore
+  the last one (`.gradle/yoriwake`) before it runs. Without one, it records as usual.
+- **The budget does nothing** in a build that also makes a GraalVM native image of its tests: use
+  `isolatedCapture` there, or make the image in another build.
+- **More processes at a time** make `isolatedCapture` faster, if your tests can run side by side:
+  add `yoriwake.isolatedCaptureForks=cores`.
+- **Optimistic mode** goes on the run that selects:
+  `./gradlew test -Pyoriwake.select -Pyoriwake.mode=optimistic` (Maven: the same names with `-D`).
+- **Try it on your own commits first:** `./gradlew yoriwakeDoctor --replay`, or
+  `mvn package -DskipTests yoriwake:doctor -Dyoriwake.replay`, runs your last 10 commits with each
+  setting it can compare. That is [more than ten full test runs](docs/reference.md#settings-measured-on-your-history).
+- **Or change the code:** [the audit](docs/reference.md#what-widens-selection) names the classes that
+  keep most tests running.
+- If a test passes or fails depending on which tests ran before it, none of these settings protects it.
+
+How it works in detail:
+[recording each test class in its own JVM](docs/reference.md#recording-each-test-class-in-its-own-jvm).
+
 ## Why
 
 Gradle reruns a test task whenever any of its inputs changed, and Maven's Surefire runs on every
@@ -252,9 +310,8 @@ flowchart LR
   `./gradlew yoriwakeAuditTest -Pyoriwake.audit.measureToll` (`mvn yoriwake:audit
   -Dyoriwake.audit.measureToll`) and the two timings
   [`scripts/measure-toll.sh`](scripts/measure-toll.sh) takes.
-- **Shared setup narrows less.** A suite whose tests share setup in one JVM narrows less;
-  [recording each class in its own JVM](docs/reference.md#recording-each-test-class-in-its-own-jvm)
-  helps, at several times the recording cost.
+- **Tests that share a JVM narrow less.** See
+  [Most of my tests still run](#most-of-my-tests-still-run).
 - **Parallel JUnit** inside one JVM is declined unless it opts in with
   `-Pyoriwake.recordSequentially`: recording then runs its tests one at a time, selecting keeps its
   parallel scheduling, and a failure that shows only in parallel is outside what the map sees

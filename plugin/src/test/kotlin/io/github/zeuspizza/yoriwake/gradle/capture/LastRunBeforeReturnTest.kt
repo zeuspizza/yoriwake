@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
@@ -35,7 +36,7 @@ class LastRunBeforeReturnTest {
                 override fun warn(message: String) { said += message }
                 override fun info(message: String) { said += message }
             },
-            mergesDecisions = true,
+            mergesDecisions = true, host = Doctor.Host.GRADLE, firstToAdvise = { false },
         ).run()
     }
 

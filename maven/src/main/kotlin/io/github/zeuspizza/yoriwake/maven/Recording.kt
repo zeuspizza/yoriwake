@@ -39,6 +39,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
@@ -332,10 +333,8 @@ internal class Recording(
         val ours = "-javaagent:${quoted(agent.path)} -D${AgentContract.HOST_PROPERTY}=${AgentContract.HOST_MAVEN} " +
             quoted("-D${AgentContract.RUN_FILE_PROPERTY}=${ChangeSetFile.runFile(mapDir, "@{$PROCESS_PROPERTY}").path}")
         child(configuration, "argLine").value = listOf(host, ours).filter(String::isNotEmpty).joinToString(" ")
-        // A JVM per test class, as Gradle's forkEvery=1: a static a class built is never seen by the next.
         val isolated = Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)
             ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
-        if (isolated) child(configuration, "reuseForks").value = "false"
         child(configuration, "additionalClasspathElements").addChild(Xpp3Dom("additionalClasspathElement").apply { value = agent.path })
 
         val ownReports = File(project.build.directory, if (execution.artifactId == FAILSAFE) "failsafe-reports" else "surefire-reports")
@@ -447,6 +446,8 @@ internal class Recording(
         // Only once the kind is known: a run that stays selecting or complementing keeps the build's forks,
         // and so does one that keeps its in-JVM parallelism, which captures nothing.
         if (isolated && keepsParallelism == null && (kind == RunPlan.Kind.RECORD || kind == RunPlan.Kind.OBSERVE)) {
+            // A JVM per test class, as Gradle's forkEvery=1: a static a class built is never seen by the next.
+            child(configuration, "reuseForks").value = "false"
             captureForks[project.id]?.let { raiseForks(name, project, configuration, it.resolve()) }
         }
         if (!isolated && budgets[project.id] != null && (kind == RunPlan.Kind.RECORD || kind == RunPlan.Kind.OBSERVE)) {
@@ -478,7 +479,7 @@ internal class Recording(
             configuration.getChild(name)?.value?.trim()?.takeUnless { it.isEmpty() || it == "\${$property}" }?.let { resolved(project, it) ?: it }
                 ?: Declines.property(project, session, property)
         running[key] = Run(
-            mapDir, undated, classpath, reports, isolated, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
+            mapDir, undated, classpath, reports, isolated && kind != RunPlan.Kind.SELECT, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
             hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
             reportsNow(project, session, configuration, knownReports),
             Outcomes.Policy(
@@ -643,6 +644,8 @@ internal class Recording(
                 if (said) "${if (execution.artifactId == FAILSAFE) "Failsafe" else "Surefire"} reports a failure that is no test's, or cannot tell" else null
             },
             failurePolicy = run.failurePolicy,
+            host = Doctor.Host.MAVEN,
+            firstToAdvise = { AdvisedOnce.first(session) },
             noTestRan = {
                 succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
             },

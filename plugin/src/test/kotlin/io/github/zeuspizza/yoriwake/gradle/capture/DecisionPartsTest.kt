@@ -48,6 +48,33 @@ class DecisionPartsTest {
     private fun rows(dir: File) = lines(dir).filter { !it.startsWith("#") }
 
     @Test
+    fun `the tests that ran only because their JVM met the change are counted over the task`(@TempDir dir: File) {
+        val shares = "SHARES_JVM_WITH_CHANGE"
+        part(
+            dir, "20-1", listOf(row("a", shares), row("b", shares), row("c")), "tally\tshares-jvm-with-change=2,reaches-change=1",
+            marked = listOf("#+a\tshares-jvm-changed-class", "#+b\tshares-jvm-unobserved", "#+c\treaches-change,shares-jvm-changed-class"),
+        )
+        // A pinned test is in no tally, and one kept for another is judged twice: both ran.
+        part(
+            dir, "3-1", listOf(row("d", shares), row("e", "SKIPPED"), row("f", "ALWAYS_RUN"), row("g", "SKIPPED"), row("g", "DEPENDED_ON")),
+            "tally\tshares-jvm-with-change=1,skipped=2",
+            marked = listOf("#+d\tshares-jvm-changed-bytes,shares-jvm-unobserved", "#+e\tnone"),
+        )
+
+        val counts = assertNotNull(assertNotNull(merge(dir)).sharedJvm)
+
+        assertEquals(listOf(2, 6, 7), listOf(counts.shared, counts.ran, counts.discovered))
+    }
+
+    @Test
+    fun `a record that does not hold the whole task counts nothing`(@TempDir dir: File) {
+        part(dir, "20-1", listOf(row("a", "SHARES_JVM_WITH_CHANGE")), "tally\tshares-jvm-with-change=1", marked = listOf("#+a\tshares-jvm-changed-class"))
+        part(dir, "3-1", listOf(row("b")), "tally\treaches-change=1", declaredRows = 2)
+
+        assertNull(assertNotNull(merge(dir)).sharedJvm)
+    }
+
+    @Test
     fun `each test JVM's failure to list what it left out is kept`(@TempDir dir: File) {
         val note = AgentContract.NATIVE_TEST_IDS_NOTE
         part(dir, "20-1", listOf(row("a", "SKIPPED")), "$note\t/ids\tfull")

@@ -1732,4 +1732,46 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertContains(output, "Running dev.demo.lib.AaCatalogTest")
         assertContains(output, "lib/target/test-classes/catalog.db")
     }
+
+    private fun advice(output: String) = output.lines().filter { "were not seen to use the code you changed" in it }
+
+    /** Two classes of thirty tests in [module] that run after one that calls the Greeter, and never call it. */
+    private fun sixtyAfterGreeter(project: File, module: String) {
+        intoPom(project, module, "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><runOrder>alphabetical</runOrder></configuration></plugin></plugins></build>")
+        val tests = File(project, "$module/src/test/java/dev/demo/$module")
+        File(tests, "AaGreetsTest.java").writeText(
+            "package dev.demo.$module;\nclass AaGreetsTest { @org.junit.jupiter.api.Test void greets() { new dev.demo.lib.Greeter().greet(\"x\"); } }\n",
+        )
+        for (name in listOf("YManyTest", "ZManyTest")) {
+            val body = (1..30).joinToString("\n") { "@org.junit.jupiter.api.Test void t$it() {}" }
+            File(tests, "$name.java").writeText("package dev.demo.$module;\nclass $name {\n$body\n}\n")
+        }
+    }
+
+    @Test
+    fun `most tests running for their shared JVM is said once, with the setting that works on Maven`(@TempDir dir: File) {
+        val project = committed(dir)
+        listOf("lib", "app").forEach { sixtyAfterGreeter(project, it) }
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "many tests")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib,app").succeeded()
+        editGreeter(project)
+        val select = arrayOf("-pl", "lib,app", "-Dyoriwake.base=HEAD~1")
+
+        val selected = FunctionalMaven.run(maven, project, "verify", *select, "-T2", "-Dyoriwake.select").succeeded().output
+        assertEquals(2, selected.lines().count { Regex("tests discovered: .*shares-jvm-with-change=[67]") in it }, selected)
+        assertEquals(1, advice(selected).size, selected)
+        assertContains(advice(selected).single(), "add -Dyoriwake.isolatedCapture to the test run that records, the one without -Dyoriwake.select")
+
+        val explained = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", *select).succeeded().output
+        assertEquals(1, advice(explained).size, explained)
+        assertContains(advice(explained).single(), "tests that would run were")
+
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib,app", "-Dyoriwake.isolatedCapture").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello,\" + \" \"", "\"Hello\" + \", \"") }
+        git(project, "commit", "-q", "-am", "another edit")
+        val narrowed = selecting(project)
+        assertContains(narrowed, "skipped=6")
+        assertEquals(emptyList(), advice(narrowed), narrowed)
+    }
 }

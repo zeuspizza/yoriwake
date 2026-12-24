@@ -1,0 +1,95 @@
+package io.github.zeuspizza.yoriwake.gradle.report
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.Rule
+import io.github.zeuspizza.yoriwake.agent.select.Selector
+import io.github.zeuspizza.yoriwake.agent.select.Verdict
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
+import java.io.File
+import java.util.EnumSet
+
+/**
+ * Tells a user in plain words that most tests ran only because they share a test JVM with the
+ * change, and which setting of their build tool may narrow that. A report: it decides nothing.
+ */
+internal object SharedJvmAdvice {
+
+    /** Of [discovered] tests, [ran] ran, [shared] of them only because their JVM had met the change. */
+    class Counts(val shared: Int, val ran: Int, val discovered: Int)
+
+    /** Fewer such tests than this are a suite too small to pay for a longer recording. */
+    private const val FEWEST = 50
+
+    /** One in this many of the tests discovered: below it, selection already skips most of the suite. */
+    private const val ONE_IN = 4
+
+    private const val EXPLAINED = "${Doctor.REFERENCE}#recording-each-test-class-in-its-own-jvm"
+
+    /**
+     * The rules by which a test runs because its JVM had met the change. Not those by which it runs
+     * because yoriwake could not tell what its JVM met: such a test may share nothing with the change.
+     */
+    private val MET_THE_CHANGE = EnumSet.of(
+        Rule.SHARES_JVM_CHANGED_CLASS, Rule.SHARES_JVM_CHANGED_BYTES, Rule.SHARES_JVM_MOVED_CLASSPATH_FILE,
+        Rule.SHARES_JVM_IGNORED_PATH, Rule.SHARES_JVM_CHANGED_JAR, Rule.SHARES_JVM_LINES_OBSERVED,
+    ).mapTo(HashSet()) { it.token() }
+
+    /** Whether a test decided `shares-jvm-with-change` under [rules], comma-separated tokens, met the change. */
+    fun metTheChange(rules: String): Boolean = rules.split(',').any(MET_THE_CHANGE::contains)
+
+    /** What [decision] would run, [ids] being the tests its map records; null when it would run everything or named no rule. */
+    fun countsOf(decision: Selector.Decision, ids: Collection<String>): Counts? {
+        val rules = decision.rules()
+        if (decision.isFullRun || rules == null) return null
+        val shared = ids.count {
+            decision.reasonFor(it) == Selector.Decision.Reason.SHARES_JVM_WITH_CHANGE &&
+                metTheChange(rules.tokensFor(it, Verdict.SHARES_JVM_WITH_CHANGE))
+        }
+        return Counts(shared, ran = decision.selectedCount(), discovered = decision.knownTests())
+    }
+
+    /**
+     * The line for the task or execution [name], or null when it would not help: these tests are not
+     * most of what ran, or too few, or the map in [mapDir] is recorded with test classes alone, or
+     * under a budget, already, or cannot be read. [wouldRun] words it for a run explained and not made.
+     */
+    fun line(name: String, counts: Counts?, mapDir: File, host: Doctor.Host, wouldRun: Boolean = false): String? =
+        if (counts == null) null else runCatching { advise(name, counts, mapDir, host, wouldRun) }.getOrNull()
+
+    private fun advise(name: String, counts: Counts, mapDir: File, host: Doctor.Host, wouldRun: Boolean): String? {
+        // The counts first: a run they rule out reads no file of the map.
+        if (counts.shared < FEWEST || counts.shared * 2 <= counts.ran || counts.shared * ONE_IN < counts.discovered) return null
+        if (recordedApart(mapDir) || !classesShareAJvm(mapDir)) return null
+        // Each whole, as the reference quotes the line.
+        val these = if (wouldRun) "${counts.shared} of the ${counts.ran} tests that would run were not seen to use the code you changed. "
+        else "${counts.shared} of the ${counts.ran} tests that ran were not seen to use the code you changed. "
+        val setting = when (host) {
+            Doctor.Host.GRADLE -> "${SettingNames.ISOLATED_CAPTURE_BUDGET}=2x"
+            // A budget has no effect on Maven.
+            Doctor.Host.MAVEN -> SettingNames.ISOLATED_CAPTURE
+        }
+        val cost = if (host == Doctor.Host.GRADLE) "longer" else "several times longer"
+        return "[yoriwake] $name: ${these}They share a Java process (a test JVM) with it, so it may still affect them. " +
+            "You may be able to skip more of them: add ${host.flag}$setting to the test run that records, the one without " +
+            "${host.flag}${SettingNames.SELECT}. That run then takes $cost. Why, and what it costs: $EXPLAINED"
+    }
+
+    /** Whether the map holds a test class recorded alone, or was recorded under a budget that found none to pick. */
+    private fun recordedApart(mapDir: File): Boolean =
+        CoverageDecoder.captureMode(mapDir) != AgentContract.MODE_SHARED ||
+            (IsolatedPick.Stamp.read(File(mapDir, IsolatedPick.STAMP_FILE))?.budget ?: 1.0) > 1.0
+
+    /** Whether a test JVM of the map ran two test classes: one that ran a single class has nothing to separate. */
+    private fun classesShareAJvm(mapDir: File): Boolean {
+        val first = HashMap<String, String>()
+        return File(mapDir, AgentContract.POSITIONS_FILE).takeIf(File::isFile)?.useLines { lines ->
+            lines.filter(String::isNotBlank).map(Tsv::split).filter { it.size >= 3 }.any { row ->
+                val owner = IsolatedPick.classOf(row[2]) ?: return@any false
+                first.putIfAbsent(row[0], owner).let { it != null && it != owner }
+            }
+        } == true
+    }
+}

@@ -3,6 +3,8 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.SelectionSummary
+import io.github.zeuspizza.yoriwake.agent.select.Verdict
+import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import java.io.File
 
 /**
@@ -21,6 +23,8 @@ internal object DecisionParts {
         private val unmatchedPins: List<String>,
         private val plain: Plain?,
         private val uncovered: String?,
+        /** What the task ran and why, for [SharedJvmAdvice]; null when the record does not hold the whole task. */
+        val sharedJvm: SharedJvmAdvice.Counts?,
         internal val text: String,
     ) {
         /** The task's one summary line, or null when no test was counted. */
@@ -206,8 +210,27 @@ internal object DecisionParts {
                 )
             },
             uncovered = of(AgentContract.UNCOVERED_NOTE).firstOrNull()?.firstOrNull()?.takeIf(String::isNotEmpty),
+            sharedJvm = if (partial == null) sharedJvm(rows, counted) else null,
             text = text,
         )
+    }
+
+    /**
+     * What [rows] say ran, and how much of it only because its JVM had met the change, by the rule lines
+     * of [parts]. The rows and not the tally, which leaves out pinned tests and counts one kept for its
+     * class as skipped.
+     */
+    private fun sharedJvm(rows: Set<String>, parts: List<Part>): SharedJvmAdvice.Counts {
+        val included = rows.map { Tsv.split(it) }.filter { it.getOrNull(1) == "included" }
+        // A test judged again once its class or a dependent runs has a row for each verdict.
+        val discovered = rows.mapTo(HashSet()) { it.substringBefore('\t') }.size
+        val shares = included.filter { it.getOrNull(2) == Verdict.SHARES_JVM_WITH_CHANGE.reasonToken() }.mapTo(HashSet()) { it[0] }
+        val met = if (shares.isEmpty()) emptySet() else parts.asSequence().flatMap { it.marked }
+            .filter { it.startsWith(AgentContract.RULES_LINE_PREFIX) }
+            .map { Tsv.split(it.removePrefix(AgentContract.RULES_LINE_PREFIX)) }
+            .filter { it[0] in shares && SharedJvmAdvice.metTheChange(it.getOrElse(1) { "" }) }
+            .mapTo(HashSet()) { it[0] }
+        return SharedJvmAdvice.Counts(shared = met.size, ran = included.distinctBy { it[0] }.size, discovered = discovered)
     }
 
     /**

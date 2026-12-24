@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.noBaseFound
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -54,9 +55,12 @@ import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
 import io.github.zeuspizza.yoriwake.gradle.report.reachedByTests
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
+import io.github.zeuspizza.yoriwake.gradle.report.testIdsOf
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
+import io.github.zeuspizza.yoriwake.gradle.wiring.AdvisedOnce
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
@@ -167,6 +171,10 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @get:Internal("read only when a default entry matched; the task is untracked")
     var testOwned: org.gradle.api.file.FileCollection? = null
+
+    /** Lets one task of the build print the advice on tests that share a JVM. */
+    @get:Internal
+    abstract val advised: Property<AdvisedOnce>
 
     @get:Internal("only names where build logic lies; the task is untracked")
     var buildLogicDirs: List<String> = emptyList()
@@ -889,6 +897,9 @@ internal abstract class ExplainTask : DefaultTask() {
                             "\n[yoriwake]   Every test of a class kept runs, so the run runs more than the count above; " +
                             "runners, new tests and pins are judged when the tests run, so it may keep more classes too."
                     )
+                } else if (strictness == Strictness.SAFE) {
+                    SharedJvmAdvice.line(taskPath, SharedJvmAdvice.countsOf(decision, testIdsOf(map)), copy, Doctor.Host.GRADLE, wouldRun = true)
+                        ?.takeIf { advised.get().first() }?.let(logger::lifecycle)
                 }
             }
         } finally {
@@ -1138,6 +1149,9 @@ internal abstract class ExplainTask : DefaultTask() {
                 // it: stale class files would hide a changed constant and predict a narrower run.
                 task.dependsOn(facts.classpath, facts.testOutputs)
                 task.excluded.set(WorkingTree.excluded(project.rootDir, facts.buildDirs.values))
+                val advised = AdvisedOnce.of(project)
+                task.usesService(advised)
+                task.advised.set(advised)
                 task.sourceDirs = ForcingPaths.sourceDirs(
                     project.rootDir, projectFacts(project, BuildMemo.of(project)).allSourceDirs,
                 )
