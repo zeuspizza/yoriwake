@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.agent.platform
 
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
@@ -21,6 +22,7 @@ import kotlin.concurrent.thread
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** What a test JVM writes of its tests as they happen, line by line. */
 class OutcomeJournalTest {
@@ -30,6 +32,14 @@ class OutcomeJournalTest {
 
     private val file get() = File(dir, "raw/outcomes/1-2.journal")
 
+    private val journals = mutableListOf<OutcomeJournal>()
+
+    private fun journal() = OutcomeJournal(file).also(journals::add)
+
+    /** Before [dir] is deleted, which Windows refuses with a file in it open. */
+    @AfterEach
+    fun close() = journals.forEach(OutcomeJournal::close)
+
     /** Every line but the first and the last, which hold times. */
     private fun lines() = file.readLines().filterNot { it.startsWith("jvm\t") || it.startsWith("exit\t") }
 
@@ -37,7 +47,7 @@ class OutcomeJournalTest {
 
     @Test
     fun `a failing test is written with its throwable's class, every event with the number its start gave`() {
-        val journal = OutcomeJournal(file)
+        val journal = journal()
         journal.planStart()
         journal.start(type, false)
         journal.start("$type/[method:a()]", true)
@@ -63,7 +73,7 @@ class OutcomeJournalTest {
 
     @Test
     fun `nothing of a message is written, and an id with a tab or a line break keeps its line whole`() {
-        val journal = OutcomeJournal(file)
+        val journal = journal()
         journal.start("odd\tid\nof a test", true)
         journal.end("odd\tid\nof a test", "FAILED", AssertionError("expected\thunter2\nbut was hunter3"))
 
@@ -74,7 +84,7 @@ class OutcomeJournalTest {
 
     @Test
     fun `a second plan in the same JVM goes on counting`() {
-        val journal = OutcomeJournal(file)
+        val journal = journal()
         repeat(2) {
             journal.planStart()
             journal.start(type, false)
@@ -90,7 +100,7 @@ class OutcomeJournalTest {
 
     @Test
     fun `tests in several threads write whole lines and numbers of their own`() {
-        val journal = OutcomeJournal(file)
+        val journal = journal()
         val go = CountDownLatch(1)
         val threads = (1..4).map { t ->
             thread {
@@ -118,7 +128,7 @@ class OutcomeJournalTest {
         val before = System.out
         System.setOut(PrintStream(said, true))
         try {
-            val journal = OutcomeJournal(file)
+            val journal = journal()
             journal.planStart()
             journal.start(type, false)
             journal.end(type, "FAILED", Error())
@@ -143,17 +153,19 @@ class JournaledPlanTest {
     private val dir = java.nio.file.Files.createTempDirectory("yoriwake-journal").toFile()
     private val file = File(dir, "own.journal")
     private var before: OutcomeJournal? = null
+    private var own: OutcomeJournal? = null
 
     @AfterAll
     fun restore() {
         if (before != null || file.isFile) OutcomeJournal.use(before)
-        dir.deleteRecursively()
+        own?.close()
+        assertTrue(dir.deleteRecursively(), "$dir is still there")
     }
 
     @Test
     @Order(1)
     fun `takes the journal over`() {
-        before = OutcomeJournal.use(OutcomeJournal(file))
+        before = OutcomeJournal.use(OutcomeJournal(file).also { own = it })
     }
 
     @Test
