@@ -110,6 +110,60 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a selecting run fails as a full one where a library's filter leaves out every test of a JUnit 3 suite`(@TempDir dir: File) {
+        // Yoriwake leaves out such a suite whole, before the launcher asks a filter about its tests.
+        // A quarantine list, say, may change between two runs.
+        val library = "src/test/java/dev/sample/Quarantine.java" to """
+            package dev.sample;
+            import java.io.File;
+            import org.junit.platform.engine.FilterResult;
+            import org.junit.platform.engine.TestDescriptor;
+            import org.junit.platform.launcher.PostDiscoveryFilter;
+            public class Quarantine implements PostDiscoveryFilter {
+                @Override public FilterResult apply(TestDescriptor test) {
+                    return FilterResult.includedIf(!test.isTest() || !new File("build/quarantined").exists());
+                }
+            }
+        """.trimIndent()
+        val registration = "src/test/resources/META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter" to
+            "dev.sample.Quarantine\n"
+        val case = "src/test/java/dev/sample/AlphaCase.java" to """
+            package dev.sample;
+            public class AlphaCase extends junit.framework.TestCase {
+                public void testAlpha() { assertNotNull(new Alpha()); }
+            }
+        """.trimIndent()
+        val suite = "src/test/java/dev/sample/AlphaTest.java" to """
+            package dev.sample;
+            public class AlphaTest {
+                public static junit.framework.Test suite() { return new junit.framework.TestSuite(AlphaCase.class); }
+            }
+        """.trimIndent()
+        build(
+            dir, library, registration, case, suite, oneClass, secondClass,
+            "build.gradle.kts" to minimalBuild.replace(
+                "testRuntimeOnly(\"org.junit.platform",
+                "testImplementation(\"junit:junit:4.13.2\")\ntestRuntimeOnly(\"org.junit.vintage:junit-vintage-engine\")\n" +
+                    "testImplementation(\"org.junit.platform",
+            ) + "\ntasks.test { filter { includeTestsMatching(\"*Alpha*\") } }\n",
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        changeBeta(dir)
+
+        val passed = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        val alpha = decisionReasons(dir).filterKeys { "Alpha" in it }.values.toSet()
+        assertEquals(setOf("SKIPPED"), alpha, passed)
+        File(dir, "build/quarantined").writeText("")
+        for (kind in listOf(arrayOf("-Pyoriwake.select"), emptyArray())) {
+            val output = runner(dir, "test", "--rerun-tasks", *kind).buildAndFail().output
+
+            assertContains(output, "No tests found for given includes", message = kind.joinToString().ifEmpty { "a full run" })
+        }
+    }
+
+    @Test
     fun `a selecting run keeps Gradle's notice on a task whose classes hold no test`(@TempDir dir: File) {
         assumeFalse(FunctionalGradle.atLeast(9, 0), "Gradle 9 has a setting in place of the notice")
         recordedBesideAnUnreachedClass(dir, minimalBuild)
