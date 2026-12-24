@@ -754,7 +754,7 @@ def unit_suite():
          # What a forced run says about its untracked paths: one git call however many there are.
          "--tests", "*ForcingPathsTest*",
          # Which moved classpath files reach the selector, and which force the run.
-         "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*", "--tests", "*LetterCaseOfReadsTest*", "--tests", "*DirectorySpellingTest*", "--tests", "*ClasspathFactsTest*",
+         "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*", "--tests", "*LetterCaseOfReadsTest*", "--tests", "*DirectorySpellingTest*", "--tests", "*ChangedContentInputsTest*", "--tests", "*ClasspathFactsTest*",
          "--tests", "*InnerDirectoriesTest*",
          # pathIgnore's grammar, checked against Gradle's own, and what it may never leave out.
          "--tests", "*PathIgnoreTest*",
@@ -11678,6 +11678,14 @@ MUTATIONS = [
      "anyCase(entry.absolutePath).let { path ->",
      "entry.absolutePath.let { path ->",
      unit_suite, "an output the classpath spells in another letter case than the module's build directory is the module's"),
+    ("a second edit of an own source in a directory spelled otherwise is not a task input", CONTENT_INPUTS,
+     "else ClasspathScope.ownerOf(path, spelled)?.second",
+     "else written",
+     unit_suite, "a class source of the project's own counts when the build spells its directory in another letter case"),
+    ("a path in no module by the build's own spelling is no task input", CONTENT_INPUTS,
+     "if (written == null || written == facts.ownPath) written",
+     "if (written == facts.ownPath) written",
+     unit_suite, "a class source of no module by the build's own spelling counts"),
     ("a class compiled under a build directory in another letter case is not found", TASK_ARTIFACTS,
      "anyCase(file.absolutePath).startsWith(beneath)",
      "file.absolutePath.startsWith(beneath)",
