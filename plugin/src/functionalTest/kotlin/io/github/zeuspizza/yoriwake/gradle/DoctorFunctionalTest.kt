@@ -451,7 +451,7 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
 
         for (output in listOf(first, second)) {
             assertContains(output, "`system-tests/` (a Python project): changed in 3 of 4 commits (last 4 commits; fewer than 50 in history)")
-            assertContains(output, "(`Execute doFirst {} action`)")
+            assertContains(output, "(`Execute doFirst {} action, from class Build_gradle`)")
             assertContains(output, "up to 2 of 4 commits (last 4 commits; fewer than 50 in history) changed one")
         }
         assertContains(second, "Reusing configuration cache")

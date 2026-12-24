@@ -2108,6 +2108,82 @@ class SelectorTest {
         assertFalse(decide(m, changed = listOf("com.acme.Port")).isFullRun)
     }
 
+    /** The one uncovered class of this decision with the check that refused it, as the record spells it. */
+    private fun Selector.Decision.check(name: String): String? {
+        assertEquals(Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED, fullRunKind())
+        assertEquals(setOf(name), uncovered().keys)
+        assertContains(fullRunReason(), "$name (${uncovered().getValue(name).phrase()})")
+        return uncovered().getValue(name).token()
+    }
+
+    @Test
+    fun `a full run for want of coverage names the check that refused each class`(@TempDir dir: File) {
+        val port = "com.acme.Port"
+        val covered = test("com.acme.ATest", "com.acme.Other")
+        fun forced(name: String, map: MapReader.Result, changed: String = port, change: ChangeSet.() -> ChangeSet = { this }) =
+            Selector.decide(map, ChangeSet.of(listOf(changed), emptyList()).withAbsenceProvable(listOf(changed)).change(), emptyList())
+                .check(changed).also { assertTrue(it != null, name) }
+        val loaded = listOf("com.acme.ATest")
+        val whole = map(File(dir, "whole"), covered, loaded = loaded)
+
+        assertFalse(
+            Selector.decide(whole, ChangeSet.of(listOf(port), emptyList()).withAbsenceProvable(listOf(port)), emptyList()).isFullRun,
+            "every check passed",
+        )
+        assertEquals("not-judged", forced("no verdict", whole) { withAbsenceProvable(emptyList()) })
+        assertEquals("kotlin", forced("the build's", whole) { withAbsenceProvable(emptyList()).withAbsenceRefused(mapOf(port to "kotlin")) })
+        for (check in AbsenceCheck.values()) {
+            assertEquals(
+                check.token(),
+                forced(check.name, whole) { withAbsenceProvable(emptyList()).withAbsenceRefused(mapOf(port to check.token())) },
+            )
+        }
+        assertEquals("not-judged", forced("a later release's", whole) { withAbsenceProvable(emptyList()).withAbsenceRefused(mapOf(port to "x")) })
+        assertEquals("loaded-classes-unrecorded", forced("no list", map(File(dir, "none"), covered)))
+        assertEquals("loaded-classes-silent", forced("elsewhere", whole, changed = "org.other.Port"))
+        assertEquals("loaded", forced("listed", map(File(dir, "listed"), covered, loaded = loaded + "$port\$Inner")))
+        assertEquals(
+            "loaded-or-read",
+            forced(
+                "touched by a JVM that could have read anything",
+                map(
+                    File(dir, "touched"), covered, loaded = loaded, positions = listOf("j\t1\t${placed("com.acme.ATest")}"),
+                    firstTouches = listOf("j\t0\t${AgentContract.FIRST_TOUCH_ANY}"),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `a check the build refused a class by decides nothing`(@TempDir dir: File) {
+        val m = map(dir, test("com.acme.ATest", "com.acme.Other"), loaded = listOf("com.acme.ATest"))
+        val change = ChangeSet.of(listOf("com.acme.Port"), emptyList()).withAbsenceProvable(listOf("com.acme.Port"))
+
+        val decision = Selector.decide(m, change.withAbsenceRefused(mapOf("com.acme.Port" to "constant")), emptyList())
+
+        assertFalse(decision.isFullRun, decision.fullRunReason())
+        assertEquals(emptyMap(), decision.uncovered())
+    }
+
+    @Test
+    fun `the change set file hands over the check that refused each class`(@TempDir dir: File) {
+        val mapDir = File(dir, "map")
+        map(mapDir, test("com.acme.ATest", "com.acme.Other"))
+        val properties = mapOf(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Limits,com.acme.Port",
+            AgentContract.ABSENCE_REFUSED_PROPERTY to "com.acme.Limits=constant,com.acme.Port=no-probe",
+        )
+
+        val decision = FilterRule.decisionFrom({ properties[it] }, mapDir)
+
+        assertEquals(
+            listOf("com.acme.Limits" to AbsenceCheck.CONSTANT, "com.acme.Port" to AbsenceCheck.NO_PROBE),
+            decision.uncovered().toList(),
+        )
+        assertTrue(AgentContract.ABSENCE_REFUSED_PROPERTY in FilterRule.INPUTS, "a recorded decision could not be explained again")
+        assertTrue(AgentContract.ABSENCE_REFUSED_PROPERTY in FilterRule.CHANGE_SET_INPUTS, "the change set file is not read for it")
+    }
+
     @Test
     fun `a full run for changed classes no JVM touched names only those`(@TempDir dir: File) {
         val decision = decide(

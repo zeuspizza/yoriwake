@@ -237,6 +237,7 @@ IGNORED_DIRECTORY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/
 CHANGE_SET_FILE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeSetFile.kt"
 JDK_INSTALL = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JdkInstall.kt"
 NATIVE_TEST_IDS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/NativeTestIds.kt"
+ACTION_ORIGIN = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ActionOrigin.kt"
 SELECTING_STEP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectingStep.kt"
 SELECTION_SETUP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectionSetup.kt"
 PATH_GLOB = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/PathGlob.java"
@@ -746,7 +747,7 @@ def unit_suite():
          "--tests", "*ChangedContentTest*",
          # What stampedConstants and Gradle's runtime classpath normalization leave out, and what
          # the last look compares again before the test JVM starts.
-         "--tests", "*StampedConstantsTest*", "--tests", "*RuntimeNormalizationTest*", "--tests", "*LastLookTest*", "--tests", "*ModulePath*Test*",
+         "--tests", "*StampedConstantsTest*", "--tests", "*RuntimeNormalizationTest*", "--tests", "*LastLookTest*", "--tests", "*ActionOriginTest*", "--tests", "*ModulePath*Test*",
          # What the doctor takes as evidence of a gap.
          "--tests", "*DoctorGapsTest*",
          # Which test classes a budgeted recording runs alone, and how many the budget allows.
@@ -11127,6 +11128,29 @@ MUTATIONS = [
      "            runCatching { file.delete() }\n            val lines",
      "            val lines",
      unit_suite, "what the test task's start leaves is read back once"),
+    ("an observing run stops naming the check that refused an uncovered class", SELECTION_RUN,
+     "                decisions.noteFields(OBSERVED_OUTCOME_NOTE, selectedOutcome());\n                noteUncovered();\n",
+     "                decisions.noteFields(OBSERVED_OUTCOME_NOTE, selectedOutcome());\n",
+     agent_suite, "a run forced for want of coverage notes each class's check, an observing one too"),
+    ("the test JVM is not handed the checks the build refused a class by", SELECTING_STEP,
+     "                if (refusedChecks.isEmpty()) emptyMap()\n",
+     "                if (true) emptyMap()\n",
+     functional_suite, "a full run for want of coverage names each class's check, in the record, on the console and in the explanation"),
+    ("a full run for want of coverage stops saying so on the console", DECODE_RUN,
+     "            if (!observing) merged.uncoveredLine(taskPath)?.let(logger::lifecycle)\n", "",
+     functional_suite, "a full run for want of coverage names each class's check, in the record, on the console and in the explanation"),
+    ("a class refused before the inline scan keeps that check after it", SELECTION,
+     "        refusedBy = established.refusedBy - candidates + gated.refusedBy(),\n",
+     "        refusedBy = established.refusedBy + gated.refusedBy(),\n",
+     unit_suite, "after widening, a changed Kotlin class and its inliner are vouched for with the Kotlin refusal waived"),
+    ("a build edit is refused naming JaCoCo's own action", ACTION_ORIGIN,
+     "candidates.firstOrNull { !isJacocoAction(it) } ?: candidates.firstOrNull()",
+     "candidates.lastOrNull()",
+     unit_suite, "with JaCoCo on, the build's unnamed action is named and not JaCoCo's"),
+    ("the last part of an applied script's URL is shown whatever it holds", ACTION_ORIGIN,
+     ".takeIf(SCRIPT_NAME::matches) ?: \"a URL\"\n",
+     "\n",
+     unit_suite, "a script is named by its path in the build, and by its file's name elsewhere"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

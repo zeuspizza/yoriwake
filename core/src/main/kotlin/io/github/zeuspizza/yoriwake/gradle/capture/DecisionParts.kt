@@ -20,6 +20,7 @@ internal object DecisionParts {
         private val pins: Pins?,
         private val unmatchedPins: List<String>,
         private val plain: Plain?,
+        private val uncovered: String?,
         internal val text: String,
     ) {
         /** The task's one summary line, or null when no test was counted. */
@@ -33,6 +34,9 @@ internal object DecisionParts {
         /** What a run that narrowed plain JUnit 4 left out, or null on any other. */
         fun plainLine(taskPath: String): String? =
             plain?.let { SelectionSummary.plain(taskPath, it.leftOut, it.whole, it.first) }
+
+        /** Which changed classes ran every test for want of coverage, and why each was not left out; null when none did. */
+        fun uncoveredLine(taskPath: String): String? = uncovered?.let { SelectionSummary.uncovered(taskPath, it) }
 
         /**
          * The always-run entries no test JVM matched, or null when each matched somewhere, or may have:
@@ -201,6 +205,7 @@ internal object DecisionParts {
                     of(AgentContract.CLASS_RUNS_WHOLE_FIRST_NOTE).associate { it[0] to it.getOrElse(1) { "" } },
                 )
             },
+            uncovered = of(AgentContract.UNCOVERED_NOTE).firstOrNull()?.firstOrNull()?.takeIf(String::isNotEmpty),
             text = text,
         )
     }

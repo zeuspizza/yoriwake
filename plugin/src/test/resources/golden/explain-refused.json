@@ -38,6 +38,7 @@
   "loosened": [],
   "reachedBy": [],
   "unmatchedDeclarations": [],
+  "uncovered": [],
   "refusals": [
     { "class": "com.acme.Other", "reason": "no bytes" },
     { "class": "com.acme.Thing", "reason": "a constant changed" }

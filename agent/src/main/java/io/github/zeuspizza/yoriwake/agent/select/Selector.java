@@ -34,6 +34,7 @@ public final class Selector {
         private final Set<String> runTimeReporters;
         private Set<String> notKnownToPass = Collections.emptySet();
         private Set<String> sharedJvmOnly = Collections.emptySet();
+        private Map<String, AbsenceCheck> uncovered = Collections.emptyMap();
         private volatile Rules rules;
         private volatile Decision safe;
 
@@ -90,6 +91,20 @@ public final class Selector {
             return new Decision(null, reason, kind, knownTestIds);
         }
 
+        /** Runs everything for changed classes the map has no coverage for, each with the check that refused it. */
+        static Decision uncovered(TreeMap<String, AbsenceCheck> classes, Set<String> knownTestIds) {
+            StringBuilder named = new StringBuilder();
+            for (Map.Entry<String, AbsenceCheck> entry : classes.entrySet()) {
+                named.append(named.length() == 0 ? "" : ", ")
+                        .append(entry.getKey()).append(" (").append(entry.getValue().phrase()).append(')');
+            }
+            Decision decision = fullRun(
+                    "the map has no coverage for " + named + "; uncovered and unrecorded are indistinguishable",
+                    FullRunKind.NO_COVERAGE_FOR_CHANGED, knownTestIds);
+            decision.uncovered = Collections.unmodifiableMap(classes);
+            return decision;
+        }
+
         static Decision selecting(Set<String> ids, Set<String> knownTestIds, Set<String> notKnownToPass,
                 Set<String> sharedJvmOnly) {
             Decision decision = new Decision(Collections.unmodifiableSet(ids), null, null, knownTestIds);
@@ -111,6 +126,14 @@ public final class Selector {
         /** {@link #fullRunReason()} as a token, so tools need not parse prose. */
         public FullRunKind fullRunKind() {
             return fullRunKind;
+        }
+
+        /**
+         * The changed classes behind {@link FullRunKind#NO_COVERAGE_FOR_CHANGED}, sorted, each with the
+         * first check that kept it from being left out; empty for any other decision.
+         */
+        public Map<String, AbsenceCheck> uncovered() {
+            return uncovered;
         }
 
         public int knownTests() {
@@ -329,7 +352,6 @@ public final class Selector {
         Collection<String> linesOnly = linesOnlyOf(map, change);
         Collection<String> changedClassPrefixes = changedWithUnjudgedLines(map, change);
         Collection<String> unmappablePaths = change.unmappablePaths();
-        Collection<String> absenceProvable = change.absenceProvable();
         Collection<String> ownTestClasses = change.ownTestClasses();
         boolean changeWasFullyAccountedFor = change.accountedFor();
         String daemonRefusal = change.daemonRefusal();
@@ -413,9 +435,9 @@ public final class Selector {
 
         // A changed class the map has never seen forces: "uncovered" looks the same as "never
         // loaded", "outside the scope" or "from another module". A first touch tells them apart, and
-        // untested() may narrow the rest. Optimistic mode drops the window a first touch opens.
+        // refusingAbsence() may narrow the rest. Optimistic mode drops the window a first touch opens.
         boolean datesByTouch = !loosened.contains(Rule.SHARES_JVM_CHANGED_CLASS);
-        List<String> unknown = new ArrayList<>();
+        TreeMap<String, AbsenceCheck> unknown = new TreeMap<>();
         for (String prefix : changedClassPrefixes) {
             if (knownToMap(map.entries(), prefix, changedClassPrefixes)) {
                 continue;
@@ -428,16 +450,14 @@ public final class Selector {
                 // Its shared-JVM window selects every test that ran from its first touch on.
                 continue;
             }
-            if (untested(map, prefix, absenceProvable, changedClassPrefixes)) {
+            AbsenceCheck refusing = refusingAbsence(map, prefix, change, changedClassPrefixes);
+            if (refusing == null) {
                 continue;
             }
-            unknown.add(prefix);
+            unknown.put(prefix, refusing);
         }
         if (!unknown.isEmpty()) {
-            return Decision.fullRun(
-                    "the map has no coverage for " + join(unknown)
-                            + "; uncovered and unrecorded are indistinguishable",
-                    Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED, knownTestIds);
+            return Decision.uncovered(unknown, knownTestIds);
         }
 
         // No absence rule here: bytes that changed where no test looked are as unknown as a
@@ -627,7 +647,7 @@ public final class Selector {
             if (!knownToMap(entries, prefix, changed)
                     && !change.ownTestClasses().contains(prefix)
                     && !datedByTouch(map, tests, prefix, changed, change.exemptTestClasses())
-                    && !untested(map, prefix, change.absenceProvable(), changed)) {
+                    && refusingAbsence(map, prefix, change, changed) != null) {
                 forcing.add(Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED);
                 break;
             }
@@ -1762,7 +1782,8 @@ public final class Selector {
     }
 
     /**
-     * Whether a changed class can be proven untested rather than merely unrecorded.
+     * Null when a changed class is proven untested rather than merely unrecorded, else the first check
+     * that does not hold.
      *
      * <p>The riskiest rule here: it narrows on the <em>absence</em> of coverage. It fires only when
      * all of the following hold, and forces the moment any of them cannot be established:
@@ -1781,37 +1802,40 @@ public final class Selector {
      * <p>Coverage proves only that nothing <em>executed</em> the class; reflection can still
      * <em>load</em> and inspect it. Absence from the union is never a rule on its own.
      */
-    private static boolean untested(
+    private static AbsenceCheck refusingAbsence(
             MapReader.Result map,
             String prefix,
-            Collection<String> absenceProvable,
+            ChangeSet change,
             Collection<String> changedClassPrefixes) {
-        if (!absenceProvable.contains(prefix) || touched(map, prefix, changedClassPrefixes)) {
-            return false;
+        if (!change.absenceProvable().contains(prefix)) {
+            return AbsenceCheck.of(change.absenceRefused().get(prefix));
+        }
+        if (touched(map, prefix, changedClassPrefixes)) {
+            return AbsenceCheck.LOADED_OR_READ;
         }
         Set<String> loaded = map.loadedClasses();
         if (loaded == null) {
             // No full recording run has ever produced a union, so nothing is known about loading.
-            return false;
+            return AbsenceCheck.LOADED_CLASSES_UNRECORDED;
         }
         if (!map.unionSpeaksFor(prefix)) {
             // Outside a filtered union, absence only means nobody was looking.
-            return false;
+            return AbsenceCheck.LOADED_CLASSES_SILENT;
         }
         for (String name : loaded) {
             // The three-argument form: presence must be matched at least as broadly as coverage,
             // or evidence of loading (e.g. a nested `Outer$Inner`) becomes permission to skip.
             if (matchesSourceFile(name, prefix, changedClassPrefixes)) {
-                return false;
+                return AbsenceCheck.LOADED;
             }
         }
-        return true;
+        return null;
     }
 
     /**
      * Whether a changed class left no trace in the map a test could depend on: no record covers
      * it, no capturing JVM touched it, and a loaded-class union that speaks for it does not hold
-     * it. Unlike {@link #untested}, no union is required: the daemon asks this only of a file of
+     * it. Unlike {@link #refusingAbsence}, no union is required: the daemon asks this only of a file of
      * nothing but {@code inline} functions whose inlining classes it found, which stand in for
      * every use of it but a run of its own class, and it has proved such a run would have fired a
      * probe. False for an unusable map.

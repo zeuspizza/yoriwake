@@ -677,6 +677,40 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         assertContains(forced, "of 1 tests discovered: full-run=1")
         assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], forced)
+        assertEquals("dev.sample.Orphan=loaded-classes-unrecorded", decisionNotes(dir)["uncovered"], forced)
+        assertContains(forced, "no coverage for dev.sample.Orphan (the map holds no list of loaded classes this run can trust)")
+    }
+
+    /** The build's own checks come before those of the test JVM, which names them as the build handed them over. */
+    @Test
+    fun `a full run for want of coverage names each class's check, in the record, on the console and in the explanation`(@TempDir dir: File) {
+        fun limits(value: Int) = "package dev.sample;\npublic class Limits { static final int MOST = $value; int most() { return MOST; } }\n"
+        fun port(method: String) = "package dev.sample;\npublic interface Port { void $method(); }\n"
+        build(
+            dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest,
+            "src/main/java/dev/sample/Limits.java" to limits(1), "src/main/java/dev/sample/Port.java" to port("one"),
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "sample")
+        runner(dir, "test").build()
+        // The constant's value stays, so nothing but its class's body changed.
+        File(dir, "src/main/java/dev/sample/Limits.java").writeText(limits(1).replace("return MOST", "return MOST + 1"))
+        File(dir, "src/main/java/dev/sample/Port.java").writeText(port("two"))
+
+        val explained = runner(dir, "classes", "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build().output
+        val explanation = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory).resolve("explain.json").readText()
+        val forced = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        val named = "dev.sample.Limits (it declares a compile-time constant), dev.sample.Port (it has no code that could be covered)"
+        assertContains(explained, named)
+        assertContains(
+            explanation,
+            """"uncovered": [{ "class": "dev.sample.Limits", "check": "constant" }, { "class": "dev.sample.Port", "check": "no-probe" }]""",
+        )
+        assertContains(forced, named)
+        assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], forced)
+        assertEquals("dev.sample.Limits=constant,dev.sample.Port=no-probe", decisionNotes(dir)["uncovered"], forced)
     }
 
     @Test

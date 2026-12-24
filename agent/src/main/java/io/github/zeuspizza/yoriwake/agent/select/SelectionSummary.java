@@ -76,6 +76,24 @@ public final class SelectionSummary {
                 + "exactly like a suite where nothing needed pinning.";
     }
 
+    /**
+     * The changed classes that ran every test for want of coverage, {@code <class>=<check>} each as
+     * {@link io.github.zeuspizza.yoriwake.agent.contract.AgentContract#UNCOVERED_NOTE} joins them, with what
+     * kept each from being left out; the first {@value #NAMED} by name.
+     */
+    public static String uncovered(String task, String noted) {
+        String[] entries = noted.split(",");
+        StringBuilder line = new StringBuilder(prefix(task)).append("every test ran: the map has no coverage for ");
+        for (int i = 0; i < Math.min(entries.length, NAMED); i++) {
+            int at = entries[i].lastIndexOf('=');
+            line.append(i == 0 ? "" : ", ").append(at < 0 ? entries[i] : entries[i].substring(0, at))
+                    .append(" (").append(AbsenceCheck.of(entries[i].substring(at + 1)).phrase()).append(')');
+        }
+        return entries.length <= NAMED ? line.toString() : line.append(" and ").append(entries.length - NAMED).append(" more").toString();
+    }
+
+    private static final int NAMED = 5;
+
     private static String prefix(String task) {
         return "[yoriwake] " + (task.isEmpty() ? "" : task + " ");
     }

@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.agent.select.Rule
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.agent.select.Verdict
@@ -33,6 +34,7 @@ class PublishedTokensTest {
         fun add(category: String, tokens: Iterable<String>) = tokens.forEach { add("$category\t$it") }
 
         add("full-run-kind", Selector.Decision.FullRunKind.values().map { it.token() })
+        add("uncovered-check", AbsenceCheck.values().map { it.token() })
         add("row-verdict", Verdict.values().map { it.inclusionToken() }.distinct())
         add("row-reason", Verdict.values().map { it.reasonToken() })
         add(

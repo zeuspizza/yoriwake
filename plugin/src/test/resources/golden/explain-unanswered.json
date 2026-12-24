@@ -35,6 +35,7 @@
   "digestAddedSample": [],
   "reachedBy": [],
   "unmatchedDeclarations": [],
+  "uncovered": [],
   "refusals": [
   ]
 }

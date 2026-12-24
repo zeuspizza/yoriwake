@@ -153,6 +153,13 @@ internal fun writeExplanation(
                 }).joinToString(", ")
         )
         append("],").append('\n')
+        append("""  "uncovered": [""")
+        append(
+            decision.uncovered().entries.joinToString(", ") { (name, check) ->
+                """{ "class": ${Json.string(name)}, "check": ${Json.string(check.token())} }"""
+            }
+        )
+        append("],").append('\n')
         append("""  "refusals": [""").append('\n')
         append(
             established.refusals.entries.sortedBy { it.key }.joinToString(",\n") { (prefix, reason) ->
@@ -265,6 +272,7 @@ internal fun writeUnanswered(
         append("""  "digestAddedSample": [],""").append('\n')
         append("""  "reachedBy": [],""").append('\n')
         append("""  "unmatchedDeclarations": [],""").append('\n')
+        append("""  "uncovered": [],""").append('\n')
         append("""  "refusals": [""").append('\n')
         append("  ]\n").append("}\n")
     }

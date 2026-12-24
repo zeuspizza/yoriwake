@@ -107,6 +107,7 @@ class NewClassFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(both + "dev.sample.WalkTest", ranTests(dir), output)
         assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], output)
+        assertEquals("dev.sample.New=new-class", decisionNotes(dir)["uncovered"], output)
     }
 
     @Test

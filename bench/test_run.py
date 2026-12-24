@@ -2853,6 +2853,10 @@ def case_every_selecting_run_names_why_it_narrowed_or_not():
     refused["notes"].update({"refusal-kind": "constant-changed", "full-run-reason": "x" * 400})
     forced = _record(included=tests, outcome="full-run")
     forced["notes"]["full-run-kind"] = "setup"
+    uncovered = _record(included=tests, outcome="full-run")
+    uncovered["notes"].update({"full-run-kind": "no-coverage-for-changed",
+                               "uncovered": "a.A=kotlin,a.B=constant,a.C=kotlin",
+                               "full-run-reason": "the map has no coverage for a.A"})
     wide = _record(included=tests)
     wide["rules"] = {tests[0]: ("covers",), tests[1]: ("shares-jvm:p", "covers"),
                      tests[2]: ("shares-jvm:p",), tests[3]: ("shares-jvm:p",)}
@@ -2861,6 +2865,10 @@ def case_every_selecting_run_names_why_it_narrowed_or_not():
         (cause(None, 3, 4), {"cause": "no-record", "detail": None}),
         (cause(refused, 4, 4), {"cause": "refused:constant-changed", "detail": "x" * 300}),
         (cause(forced, 4, 4), {"cause": "forced:setup", "detail": None}),
+        (cause(uncovered, 4, 4), {"cause": "forced:no-coverage-for-changed",
+                                  "detail": "constant, kotlin: the map has no coverage for a.A"}),
+        (run.forced_cause("no-coverage-for-changed", None, None, "a.A,a.B=kotlin"),
+         {"cause": "forced:no-coverage-for-changed", "detail": "kotlin"}),
         (cause(_record(outcome="selection-not-requested"), 4, 4),
          {"cause": "not-requested", "detail": None}),
         (cause(_record(outcome="not-decided"), 4, 4), {"cause": "not-decided", "detail": None}),

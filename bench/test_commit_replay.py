@@ -699,7 +699,14 @@ def case_a_full_run_keeps_its_reason_capped_and_what_a_build_edit_or_environment
             ({"fullRun": True, "refusalKind": "environment-changed", "reason": "reworded"},
              "refusal:environment-changed", None),
             (dict(UNMAPPABLE, reason="changed paths the coverage map cannot see: README.md"),
-             "full-run:unmappable-paths", None)):
+             "full-run:unmappable-paths", None),
+            ({"fullRun": True, "fullRunKind": "no-coverage-for-changed", "reason": "the map has no "
+              "coverage for a.C, a.A, a.B", "uncovered": [{"class": "a.A", "check": "kotlin"},
+              {"class": "a.B", "check": "constant"}, {"class": "a.C", "check": "kotlin"}]},
+             "full-run:no-coverage-for-changed", "constant, kotlin"),
+            ({"fullRun": True, "fullRunKind": "no-coverage-for-changed",
+              "reason": "the map has no coverage for a.A"},
+             "full-run:no-coverage-for-changed", None)):
         row = commit_replay._asked(explanation)
         kept = row.get("full_run_reason") or ""
         if row.get("cause") != cause or not kept \

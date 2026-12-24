@@ -59,6 +59,28 @@ class DecisionPartsTest {
     }
 
     @Test
+    fun `classes that ran every test for want of coverage are one line, five of them by name`(@TempDir dir: File) {
+        val limits = "com.acme.Limits=constant"
+        part(dir, "20-1", listOf(row("a", "FULL_RUN")), "outcome\tfull-run", "uncovered\t$limits")
+        part(dir, "3-1", listOf(row("b", "FULL_RUN")), "outcome\tfull-run", "uncovered\t$limits")
+        assertEquals(
+            "[yoriwake] :test every test ran: the map has no coverage for com.acme.Limits (it declares a compile-time constant)",
+            merge(dir)?.uncoveredLine(":test"),
+        )
+
+        val many = File(dir, "many").apply { mkdirs() }
+        part(many, "20-1", listOf(row("a", "FULL_RUN")), "outcome\tfull-run", "uncovered\t" + (1..7).joinToString(",") { "com.acme.C$it=kotlin" })
+        val line = assertNotNull(merge(many)?.uncoveredLine(":test"))
+        assertContains(line, "com.acme.C5 (it is Kotlin")
+        assertFalse("C6" in line, line)
+        assertTrue(line.endsWith(" and 2 more"), line)
+
+        val narrowed = File(dir, "narrowed").apply { mkdirs() }
+        part(narrowed, "20-1", listOf(row("a")), "outcome\tnarrowed")
+        assertNull(assertNotNull(merge(narrowed)).uncoveredLine(":test"))
+    }
+
+    @Test
     fun `every test JVM's rows, lines and counts are one record`(@TempDir dir: File) {
         part(dir, "20-1", listOf(row("a"), row("b", "SKIPPED")), "outcome\tnarrowed", "tally\treaches-change=1,skipped=1",
             marked = listOf("#+a\treaches-change", "#+b\tnone", "#=a\tSUCCESSFUL"))

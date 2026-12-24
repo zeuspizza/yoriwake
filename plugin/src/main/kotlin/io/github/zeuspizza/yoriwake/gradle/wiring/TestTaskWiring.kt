@@ -1705,7 +1705,10 @@ internal fun markFailureOfNoTest(suite: TestDescriptor, result: TestResult, mark
 }
 
 /** How Gradle names an action added with `doFirst` and no name of its own, as JaCoCo's is. */
-private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
+internal const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
+
+/** What stands for the name of an action that gives none. */
+internal const val NAMELESS_ACTION = "an action Gradle names no way"
 
 /**
  * The first action of [test] whose code no record shows, or null when there is none: anything but
@@ -1718,7 +1721,7 @@ private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
 internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
     var jacoco = if (jacocoOn) 1 else 0
     for (action in test.actions) {
-        val name = (action as? org.gradle.api.Describable)?.displayName ?: return "an action Gradle names no way"
+        val name = (action as? org.gradle.api.Describable)?.displayName ?: return NAMELESS_ACTION
         when {
             name == "Execute executeTests" || name == "Execute $YORIWAKE_ACTION" || name == "Execute ${LastLook.NAME}" -> Unit
             isTrustedPluginAction(action) -> Unit
@@ -1728,6 +1731,13 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
     }
     return null
 }
+
+/** [untrustedAction] with what added it, when Gradle gives every such action the same name ([ActionOrigin]). */
+internal fun untrustedActionNamed(test: Test, jacocoOn: Boolean, rootDir: File): String? =
+    untrustedAction(test, jacocoOn)?.let { name ->
+        // Whatever goes wrong here costs the name and never the refusal.
+        runCatching { ActionOrigin.named(test, name, rootDir, ::isTrustedPluginAction) }.getOrDefault(name)
+    }
 
 /**
  * Whether [test]'s own options, with [jvmArguments], hand its JVM a module path, or an action no

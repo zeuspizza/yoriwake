@@ -15,7 +15,7 @@ tokens not listed here are internal and can change in any release.
 
 All set by the plugin on the test task and read by the agent in the test JVM. Under Maven the test
 JVM gets only `yoriwake.host` and `yoriwake.run.file` as system properties, and every other one
-below from `RUN_FILE`. List values are comma-separated. The fourteen list-valued `yoriwake.change.*`
+below from `RUN_FILE`. List values are comma-separated. The fifteen list-valued `yoriwake.change.*`
 properties below and `yoriwake.change.baseFlag` are not passed as system properties: a change set
 can name more paths than a command line carries, so the plugin writes them to `CHANGE_SET_FILE` and
 sets `yoriwake.change.file`. The agent reads them from there, and a file it cannot read whole
@@ -45,6 +45,7 @@ refuses the run as `change-set-unreadable`.
 | `PROJECT_DIR_PROPERTY` | `yoriwake.project.dir` | plugin → agent | The test task's project directory relative to the root project, against which a tag's glob resolves |
 | `ACCOUNTED_PROPERTY` | `yoriwake.change.accountedFor` | plugin → agent | `true` when every changed path was accounted for, so an empty change set means "nothing changed" |
 | `ABSENCE_PROVABLE_PROPERTY` | `yoriwake.change.absenceProvable` | plugin → agent | Changed classes whose absence from the map proves them untested |
+| `ABSENCE_REFUSED_PROPERTY` | `yoriwake.change.absenceRefused` | plugin → agent | For each changed class the plugin could not prove that of, `<class>=<check>`: the check that refused it first, an uncovered-check [token](#published-tokens). It names the cause of a full run and changes no decision; unset when no class was refused. A class whose source file has a comma in its name reads `not-judged`, as commas join these lists |
 | `OWN_TEST_CLASSES_PROPERTY` | `yoriwake.change.ownTestClasses` | plugin → agent | Changed classes that are this task's own tests, and test classes of it whose bytes alone moved (see `yoriwake.change.bytes`) |
 | `EXEMPT_TEST_CLASSES_PROPERTY` | `yoriwake.change.exemptTestClasses` | plugin → agent | Of those, the ones that declare a test and that no other compiled class or resource names. Their loading at discovery opens no window; see [First touches](#first-touches) |
 | `CHANGED_BYTES_PROPERTY` | `yoriwake.change.bytes` | plugin → agent | Classes whose compiled bytes changed with no changed source behind them. Tests that recorded one run; one no test recorded forces, unless it is one of `yoriwake.change.ownTestClasses` or `yoriwake.change.metadataAbsenceProvable` |
@@ -333,7 +334,8 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `ALWAYS_RUN_NOTE` | `always-run` | `entry \t 1\|0`: an always-run entry, and whether it matched a test here. One per entry, from a writer that counted or pinned a test |
 | `OUTCOME_NOTE` | `outcome` | One of the five values below |
 | `FULL_RUN_KIND_NOTE` | `full-run-kind` | Which side forced, as a token |
-| `FULL_RUN_REASON_NOTE` | `full-run-reason` | Why, as prose |
+| `FULL_RUN_REASON_NOTE` | `full-run-reason` | Why, as prose: for a person to read, and worded anew in any release. The tokens of the notes beside it are what a tool may rely on |
+| `UNCOVERED_NOTE` | `uncovered` | `<class>=<check>`, comma-separated and sorted by class: when the full-run kind is `no-coverage-for-changed`, each changed class behind it, with the first check that kept it from being left out as one no test depends on, an uncovered-check [token](#published-tokens). A later check may refuse the same class. On an observing run, what a selecting run would have noted. Absent for any other outcome |
 | `MODE_NOTE` | `mode` | `optimistic` on a selecting run in optimistic mode; absent on a safe run. A test the safe rule runs and that run left out is a `LOOSENED` row |
 | `REFUSAL_KIND_NOTE` | `refusal-kind` | The plugin's refusal token, when it refused |
 | `DECLINES_NOTE` | `declines` | Every decline that held, as `yoriwake.declines` carried it. Absent when none did |
@@ -567,6 +569,7 @@ different things in two categories. A test checks this table against the code, b
 | run-outcome | `complemented`, `full-run`, `narrowed`, `not-decided`, `selection-not-requested` | `decisions.tsv` (`outcome`) |
 | trial-reason | `no-coverage`, `no-doctor`, `no-map`, `not-run`, `not-wired`, `stale-stamp` | `trial.json` (each task's `reason` when its `state` is `not-recorded`) and the trial's console table: the first piece of evidence the task lacks. A declined task's reason is the doctor's decline token or the Develocity refusal-kind token |
 | trial-state | `declined`, `no-tests`, `not-recorded`, `recorded` | `trial.json` (each task's `state`), written by `yoriwakeTrialReport` under the root's `build/yoriwake-trial/` beside `trial.md`. Each task's counts are read from `trial-run` beside its map (`tests=N`, `failures=N`), written by the trial's own test-task listener, and from `trial-classes` beside it, the test class files the task's doctor counted. `trial-tests` beside the map holds the last trial run's result per test, `<SUCCESS|FAILURE|SKIPPED> \t <class> \t <name>` per line, which the replay reads for its re-runs. `trial.json` names its `host`, `gradle` or `maven`. Maven's trial goal writes it under the reactor root's `target/yoriwake-trial/`, each task key a Maven execution key (`group:artifact:plugin:execution`), read from what its worktree build left there: `executions.tsv` (a decline's token makes the task `declined`; an execution it does not list is `not-wired`), each execution's `.tests` (its tests and failures), and its map with `trial-classes`, the test class files the doctor counted |
+| uncovered-check | `annotated`, `classes-unrecorded`, `constant`, `kotlin`, `loaded`, `loaded-classes-silent`, `loaded-classes-unrecorded`, `loaded-or-read`, `named-in-resource`, `new-class`, `no-compiled-class`, `no-probe`, `not-instrumented`, `not-judged`, `scope-unrecorded`, `unobserved-jvms`, `unreadable` | `decisions.tsv` (`uncovered`) and `explain.json` (`uncovered`): the first check that kept a changed class with no coverage from being left out. [What each one says](reference.md#why-a-class-with-no-coverage-runs-everything) |
 
 ## The replay's files
 

@@ -32,7 +32,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
-import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
+import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedActionNamed
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
@@ -429,7 +429,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
-                        runCatching { untrustedAction(test, jacoco?.isEnabled == true) }.getOrNull()
+                        runCatching { untrustedActionNamed(test, jacoco?.isEnabled == true, project.rootDir) }.getOrNull()
                     })
                 }
             }
