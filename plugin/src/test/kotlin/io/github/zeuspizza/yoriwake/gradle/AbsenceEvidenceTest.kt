@@ -265,6 +265,20 @@ class AbsenceEvidenceTest {
         assertTrue(verdicts.getValue(logic).provable)
     }
 
+    @Test
+    fun `the caller says whether a class annotated in its class file only is refused, and is asked of no other`() {
+        fun judged(prefix: String, testOutput: AbsenceEvidence.TestOutput = nothingInTestOutput, why: (String) -> String?) =
+            AbsenceEvidence.unannotated(mapOf(prefix to AbsenceEvidence.Verdict(true, null)), compiled, testOutput) { name, _ -> why(name) }
+                .getValue(prefix)
+
+        assertTrue(judged(invisible) { null }.provable)
+        val refused = judged(invisible) { "$it was read" }
+        assertFalse(refused.provable)
+        assertContains(refused.reason!!, "Tagged, kept in the class file only, and $invisible was read")
+        assertFalse(judged(visible) { null }.provable)
+        assertFalse(judged(invisible, { true }) { null }.provable, "the test JVM asks nobody who loaded a class of the test output")
+    }
+
     // The waiver is for Kotlin alone: the constant gate still refuses with every inlined copy accounted for.
     @Test
     fun `with inlined copies accounted for, a Kotlin class is provable and a Kotlin constant holder is not`() {

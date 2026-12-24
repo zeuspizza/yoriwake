@@ -297,8 +297,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   test JVM loaded or read as a class or source file, and that JaCoCo was instrumenting under the
   scope in force now is one no test depended on. A class that did not exist at the capture is judged the
   same way when [no test could have found it](#a-new-class). It still forces when the class has no line a probe could fire on (a plain interface), is outside the packages the
-  build's sources declare, declares a constant, carries a class annotation, is named in a resource
-  the task can read, or is a Kotlin class (except a file of nothing but `inline` functions, read
+  build's sources declare, declares a constant, carries a class annotation (one
+  [kept in the class file only](#an-annotation-kept-in-the-class-file) counts only where a test could have
+  learned of it), is named in a resource the task can read, or is a Kotlin class (except a file of nothing but `inline` functions, read
   through the classes that inlined it); when the capture left tests out for that run only
   (`--tests`, an IDE), or one of its test JVMs listed nothing or did not finish; and after
   `loadedClassesStrict` ([Closing the known gaps](#closing-the-known-gaps)), which trusts no list
@@ -435,7 +436,7 @@ so lifting the one named need not be enough.
 |---|---|
 | `kotlin` | It is Kotlin, whose inline code is copied into its callers |
 | `constant` | It declares a compile-time constant, which the compiler copies |
-| `annotated` | It carries a class-level annotation a framework can act on |
+| `annotated` | It carries a class-level annotation a framework can act on, or [one kept in the class file only](#an-annotation-kept-in-the-class-file) that a test could have learned of |
 | `named-in-resource` | A resource the task can read names it |
 | `no-probe` | It has no code that could be covered, as a plain interface |
 | `not-instrumented` | JaCoCo's includes or excludes left it out |
@@ -1001,11 +1002,45 @@ What the rule cannot see, each closed by [`loadedClassesStrict`](#closing-the-kn
 - a server, container or compiler daemon outside the test JVMs that scans the compiled classes;
 - a test that checks whether a directory exists, or a directory's or jar's time or size, which
   `attributeReadsStrict` does not see either;
-- a list of classes in an encoded form, in a cache outside the root project, or written by the build just before the tests start to a place that is no module's build directory;
+- a list of classes in an encoded form, in a cache outside the root project, or written by the build just before the tests start to a place that is no module's build directory (an included Gradle build's is none);
 - a copy of the classes outside the root project;
 - a directory listed through a mount or drive that shows it, but not the whole root project, from outside;
 - a file only probed for on disk under a name put together at run time, or by a class loader that is not
   the JDK's and probes for files on its own.
+
+### An annotation kept in the class file
+
+An annotation with `RetentionPolicy.CLASS`, Java's default (`@Contract`, `@Internal`, many
+`@Experimental`), or Kotlin's `BINARY` is in the class file, and reflection never returns it. An edited
+class whose class-level annotations are all of that kind runs no test when no test JVM loaded it or read
+its class or source file, as one without annotations does. A test that opened the class file, itself or
+through a library, runs, and so do the tests that ran after it in the same JVM. Which kind an
+annotation is comes from the edited class's own file, so its type is not looked up. Such a class still
+runs every test, and `yoriwakeExplain<Task>` says why, when:
+
+- its annotations, or those of its members, are not the capture's: one was added, removed, given another
+  value or another retention. An annotation processor or another tool of the build can then write what it
+  did not write before. In a Kotlin class this includes `kotlin.Metadata`, which changes with its
+  declarations. So does an annotated nested class that is gone or changed. A class left with no class-level
+  annotation is judged as any other without one;
+- a test JVM read a file, other than a class file, or listed a directory or a jar in a module's build
+  directory that is not on the test classpath, or one whose place could not be told, or its reads and
+  listings were not all recorded, as before 0.12.0: the build can write there what it found in the
+  annotations, just before the tests start. What it writes on the classpath is compared. Where Maven runs
+  in one module's directory over the root's map, anything a test read or listed below the root and outside
+  that module counts so;
+- a module builds outside the root project, where such a read is not recorded;
+- it is in the task's own test output and declares no test;
+- the map records no annotations, or was recorded without the class.
+
+The gaps are those of a class with no annotation, each closed by
+[`loadedClassesStrict`](#closing-the-known-gaps): a server, container or compiler daemon outside the test
+JVMs that scans the compiled classes, a copy of the class outside the root project, a file the build
+writes just before the tests start outside its modules' build directories (in an included Gradle build's,
+for one), and a class the build generates from
+the edited one off the test classpath (an index class, a shrunk jar) that a test loads or reads under
+another name. A test that only asks whether a file the build writes exists, or its size or time, without
+opening it is not seen either, unless [`attributeReadsStrict`](#closing-the-known-gaps) is set.
 
 ## What coverage does not record
 
@@ -3153,7 +3188,8 @@ element.
 - `loadedClassesStrict`: a class of the build that only a process outside the test JVMs loads, such
   as a server the tests start and call, is in no test JVM's loaded classes, so a change to it runs
   no test ([State kept outside the test JVM](#what-is-not-supported)). Nor does a new class one of them
-  finds ([a new class](#a-new-class) lists what else that rule cannot see). Set, no list of the classes
+  finds ([a new class](#a-new-class) lists what else that rule cannot see, and [an annotation kept in
+  the class file](#an-annotation-kept-in-the-class-file) what a class no test loaded can hide). Set, no list of the classes
   the test JVMs loaded is trusted or recorded, so a change to any class no test executes runs every
   test instead of none, from the run that sets it. The doctor offers it when Testcontainers is on
   the test runtime classpath or, on Gradle, when the test task depends on a task that starts a

@@ -467,6 +467,55 @@ class HostCoverageFunctionalTest {
         assertContains(output, "lib surefire:test (default-test) of 3 tests discovered: skipped=3")
     }
 
+    /** The list of loaded classes speaks for such a package, so an annotation no program can read is judged there too. */
+    @Test
+    fun `an edited class annotated in its class file only, in a package only an added source directory declares, runs only a test that read it`(@TempDir dir: File) {
+        val project = generating(dir)
+        val added = File(project, "lib/src/added/java/org/added").apply { mkdirs() }
+        fun write(name: String, body: String) =
+            File(added, "$name.java").writeText(mainClass("org.added", name, body).replace("public class", "@Marker public class"))
+        File(added, "Marker.java").writeText("package org.added;\npublic @interface Marker { }\n")
+        write("Idle", "return n * 2;")
+        write("Seen", "return n * 2;")
+        File(project, "lib/pom.xml").run {
+            writeText(readText().replace("<sources>", "<sources><source>src/added/java</source>"))
+        }
+        writeFinder(project, "ReadsTest", "try (var file = getClass().getResourceAsStream(\"/org/added/Seen.class\")) { file.readAllBytes(); }")
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        fun selecting() =
+            FunctionalMaven.run(maven, project, "test", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+
+        write("Idle", "return n * 3;")
+        assertContains(selecting(), "lib surefire:test (default-test) of 4 tests discovered: skipped=4")
+
+        write("Seen", "return n * 3;")
+        assertContains(selecting(), "Running dev.sample.lib.ReadsTest")
+    }
+
+    /** Started in a module's directory, Maven knows that module alone, and the map stays the root's. */
+    @Test
+    fun `an edited class annotated in its class file only runs the test that reads the root's build directory, from the module's directory too`(@TempDir dir: File) {
+        val project = generating(dir)
+        File(project, ".mvn").mkdirs()
+        File(project, ".mvn/maven.config").writeText("")
+        val marked = File(project, "lib/src/main/java/dev/sample/lib/Marked.java")
+        fun write(body: String) = marked.writeText(mainClass("dev.sample.lib", "Marked", body).replace("public class", "@Marker public class"))
+        File(marked.parentFile, "Marker.java").writeText("package dev.sample.lib;\npublic @interface Marker { }\n")
+        write("return n * 2;")
+        writeFinder(project, "ReadsTest", "try { java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(\"../target/contracts.txt\")); } catch (java.nio.file.NoSuchFileException none) { }")
+        // Stands for what a goal of the build lists of the annotated classes.
+        val list = File(project, "target/contracts.txt").apply { parentFile.mkdirs(); writeText("Marked 1\n") }
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+
+        // Gone as after a `clean`: one that is there runs every test as an untracked file does.
+        assertTrue(list.delete())
+        write("return n * 3;")
+        val output = FunctionalMaven.run(maven, project, "test", "-f", "lib/pom.xml", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+
+        assertContains(output, "Running dev.sample.lib.ReadsTest")
+        assertContains(output, "the map has no coverage for dev.sample.lib.Marked (it carries a class-level annotation)")
+    }
+
     private fun writeFinder(project: File, name: String, body: String, module: String = "lib") {
         File(project, "$module/src/test/java/dev/sample/$module/$name.java")
             .writeText("package dev.sample.$module;\nclass $name {\n    @org.junit.jupiter.api.Test void finds() throws Exception { $body }\n}\n")

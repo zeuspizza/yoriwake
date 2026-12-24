@@ -936,6 +936,24 @@ class RecordabilityTest {
         assertNull(Recordability.classAnnotations(byteArrayOf(1, 2, 3)))
     }
 
+    @Test
+    fun `asked for run time only, class-level annotations are those reflection returns`() {
+        fun runtime(fixture: String) =
+            Recordability.classAnnotations(bytesOf("io.github.zeuspizza.yoriwake.gradle.fixtures.$fixture"), runtimeOnly = true)
+        assertEquals(listOf("Ljava/lang/Deprecated;"), runtime("HasVisibleAnnotation"))
+        assertEquals(emptyList(), runtime("HasInvisibleAnnotation"))
+        assertNull(Recordability.classAnnotations(byteArrayOf(1, 2, 3), runtimeOnly = true))
+
+        val typeUse = org.objectweb.asm.ClassWriter(0).apply {
+            visit(org.objectweb.asm.Opcodes.V11, 0, "a/B", null, "java/lang/Object", null)
+            visitTypeAnnotation(0x10000000, null, "Lorg/x/Seen;", true).visitEnd()
+            visitTypeAnnotation(0x10000000, null, "Lorg/x/Kept;", false).visitEnd()
+            visitEnd()
+        }.toByteArray()
+        assertEquals(listOf("Lorg/x/Seen;"), Recordability.classAnnotations(typeUse, runtimeOnly = true))
+        assertEquals(setOf("Lorg/x/Seen;", "Lorg/x/Kept;"), Recordability.classAnnotations(typeUse)?.toSet())
+    }
+
     // kotlinc writes kotlin.Metadata on every class, and the Kotlin rule already decides Kotlin.
     @Test
     fun `kotlin Metadata is not counted as a class-level annotation`() {

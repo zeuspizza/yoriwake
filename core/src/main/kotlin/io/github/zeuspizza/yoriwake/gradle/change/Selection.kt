@@ -142,6 +142,45 @@ internal fun establish(
     )
 }
 
+/**
+ * Why a class annotated in its class file only is not judged by its absence, by name and bytes, or null.
+ * Asked once, after the widening, which judges every class refused before it again.
+ * The test JVM knows who loaded the class or read its file. Left are the annotation processors and other
+ * tools of the build: what they write on the class path is compared, so this asks that they saw the
+ * same annotations as at the capture, and that no test read a file they could have written elsewhere.
+ */
+private fun classFileOnlyRule(
+    mapDir: File,
+    artifacts: TaskArtifacts,
+    facts: ClasspathView,
+    unionFilter: String?,
+    recordedAs: (String) -> String,
+): (String, ByteArray) -> String? {
+    val recorded by lazy { CoverageDecoder.readAnnotationDigests(mapDir) }
+    val buildCouldTell by lazy {
+        UnfoundClasses.whatTheBuildCouldTell(mapDir, runCatching { MapReader.read(mapDir, unionFilter) }.getOrNull(), artifacts, facts)
+    }
+    /** A nested class of the source file of [name] that carried an annotation and is gone, or carries another now. */
+    fun goneBeside(name: String): String? {
+        val outer = name.substringBefore('$')
+        // One whose annotations moved counts as gone.
+        val now = artifacts.classesFor(outer).orEmpty().map { (nested, bytes) -> recordedAs(nested) to bytes }
+            .filter { (nested, bytes) -> recorded?.get(nested) == Recordability.annotationDigest(bytes).value }.mapTo(HashSet()) { it.first }
+        return recorded.orEmpty().entries.filter { it.key.startsWith(recordedAs(outer) + "$") && it.value != Recordability.NO_ANNOTATIONS }
+            .map { it.key }.filterNot { it in now }.minOrNull()
+    }
+    return { name, bytes ->
+        val before = recorded?.get(recordedAs(name))
+        when {
+            recorded == null -> "the map records no annotations to compare"
+            before == null -> "the map was recorded without this class"
+            // It holds whether each can be read at run time, so a changed retention differs too.
+            before != Recordability.annotationDigest(bytes).value -> "its annotations, or those of its members, differ from the capture's"
+            else -> goneBeside(name)?.let { "$it, which carried an annotation, is gone or carries another" } ?: buildCouldTell
+        }
+    }
+}
+
 /** [UnfoundClasses.judge] over the files [absent] vouches for that are not this task's own test output. */
 private fun unfoundOf(
     absent: Map<String, AbsenceEvidence.Verdict>,
@@ -198,6 +237,7 @@ internal fun establishAfterWidening(
     val unfound = unfoundOf(absent, mapDir, artifacts, change, facts, unionFilter, established.unfound)
     val verdicts = AbsenceEvidence.unannotated(
         absent, artifacts::classesFor, { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }, unfound.newClasses,
+        classFileOnlyRule(mapDir, artifacts, facts, unionFilter, recordedAs),
     )
     val gated = verdicts + unheldAtCapture(mapDir, verdicts.filterValues { it.provable }.keys, artifacts, recordedAs, unfound)
     return established.copy(

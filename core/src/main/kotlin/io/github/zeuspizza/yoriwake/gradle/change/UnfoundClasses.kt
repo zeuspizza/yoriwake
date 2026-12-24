@@ -73,6 +73,24 @@ internal object UnfoundClasses {
 
     /** What could have found any class whatever its name, or null. */
     private fun whatCouldFindAnything(mapDir: File, map: MapReader.Result?, artifacts: TaskArtifacts, facts: ClasspathView): String? {
+        whatTheBuildCouldTell(mapDir, map, artifacts, facts)?.let { return it }
+        val listings = map!!.listings()
+        val touches = map.firstTouches().asSequence() + map.namedTouches().asSequence()
+        if (touches.any { it.className() == ANY }) return "a test JVM could have seen every class"
+        if (map.loadedClasses() == null) return "no loaded-class list this run can trust was recorded"
+        // Whatever the directory is, there now or not: a copy of the classes, or one generated file for
+        // each, is named in no way that can be told, and the build or a test can make it after this.
+        listings.values(AgentContract.LISTING_DIRECTORY).firstOrNull()?.let { return "a test JVM listed the directory $it" }
+        return listings.values(AgentContract.LISTING_ARCHIVE).firstOrNull { !File(it).isAbsolute || File(it).exists() }
+            ?.let { "a test JVM listed the entries of $it" }
+    }
+
+    /**
+     * What a test JVM read or listed, or could have, that the build writes off the class path, or null.
+     * The build can write there what it found in the classes, their names or their annotations, in a file
+     * or as one file for each, and do so again after this run was decided, whether or not it is there now.
+     */
+    fun whatTheBuildCouldTell(mapDir: File, map: MapReader.Result?, artifacts: TaskArtifacts, facts: ClasspathView): String? {
         if (map == null || !map.isUsable) return "the map could not be read"
         val listings = map.listings() ?: return "the map does not record what the test JVMs listed"
         val reads = map.resourceReads() ?: return "the map does not record what the test JVMs read"
@@ -80,37 +98,36 @@ internal object UnfoundClasses {
         if (jvms.any { !listings.recorded(it) || !reads.recorded(it) }) {
             return "a test JVM's listings or reads were not recorded"
         }
-        val touches = map.firstTouches().asSequence() + map.namedTouches().asSequence() + reads.reads().asSequence()
-        if (touches.any { it.className() == ANY } || KINDS.any { ANY in listings.values(it) }) {
+        if (reads.reads().any { it.className() == ANY } || KINDS.any { ANY in listings.values(it) }) {
             return "a test JVM could have seen every class"
         }
-        if (map.loadedClasses() == null) return "no loaded-class list this run can trust was recorded"
-        // A listing outside the root leaves no row, so none there says nothing.
+        // A listing or a read outside the root leaves no row, so none there says nothing.
         facts.buildDirs.values.firstOrNull { !beneath(facts.rootDir, File(it)) }
             ?.let { return "the build directory $it lies outside the root project" }
-        // Whatever the directory is, there now or not: a copy of the classes, or one generated file for
-        // each, is named in no way that can be told, and the build or a test can make it after this.
-        listings.values(AgentContract.LISTING_DIRECTORY).firstOrNull()?.let { return "a test JVM listed the directory $it" }
-        listings.values(AgentContract.LISTING_ARCHIVE).firstOrNull { !File(it).isAbsolute || File(it).exists() }
-            ?.let { return "a test JVM listed the entries of $it" }
-        // As a listed directory: the build can write a list of its classes after this, there now or not.
-        return reads.reads().map { it.className() }
-            .firstOrNull { readFrom(facts.rootDir, it).let { file -> isBuildState(file, facts) && !artifacts.onClasspath(file) } }
-            ?.let { "a test JVM read $it, which the build writes" }
+        fun written(path: String) = readFrom(facts.rootDir, path).let { file -> isBuildState(file, facts) && !artifacts.onClasspath(file) }
+        reads.reads().map { it.className() }.firstOrNull(::written)?.let { return "a test JVM read $it, which the build writes" }
+        return (listings.values(AgentContract.LISTING_DIRECTORY) + listings.values(AgentContract.LISTING_ARCHIVE)).firstOrNull(::written)
+            ?.let { "a test JVM listed $it, which the build writes" }
     }
 
     /**
      * Whether [file] lies in a module's build directory, but for what the build tool itself puts there
      * and every test JVM reads: the files of Surefire's own directory, and the JaCoCo agent Gradle
-     * unpacks. A path this system cannot name does.
+     * unpacks. A path this system cannot name does, and so does one below the root in no module this run
+     * knows: Maven started in a module's directory keeps the root's map, and knows no build directory but
+     * that module's.
      */
     private fun isBuildState(file: File, facts: ClasspathView): Boolean = runCatching {
         file.toPath()
-        file.name != JACOCO_AGENT && facts.buildDirs.values.any { beneath(File(it), file) && !beneath(File(it, "surefire"), file) }
+        file.name != JACOCO_AGENT && (
+            facts.buildDirs.values.any { beneath(File(it), file) && !beneath(File(it, "surefire"), file) } ||
+                beneath(facts.rootDir, file) && facts.moduleDirs.keys.none { beneath(File(facts.rootDir, it), file) }
+            )
     }.getOrDefault(true)
 
-    /** The file a recorded read names: a path below the root, or `<archive>!/<entry>` for one in an archive. */
-    private fun readFrom(rootDir: File, read: String): File = File(rootDir, read.substringBefore("!/"))
+    /** The file a recorded read or listing names: a path below the root, an absolute one outside it, or `<archive>!/<entry>`. */
+    private fun readFrom(rootDir: File, read: String): File =
+        read.substringBefore("!/").let { path -> File(path).takeIf(File::isAbsolute) ?: File(rootDir, path) }
 
     /** What could have found one of [classes], the new classes of [prefix], or null. */
     private fun whatCouldFind(

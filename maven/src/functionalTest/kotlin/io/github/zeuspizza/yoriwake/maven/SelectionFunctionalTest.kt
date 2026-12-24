@@ -1552,6 +1552,24 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `an edited class annotated in its class file only, that nothing loads, runs no test`(@TempDir dir: File) {
+        fun marked(answer: Int) = orphan(answer).replace("public class Orphan", "@Marker public class Marked")
+        val project = withOrphan(
+            dir,
+            "lib/src/main/java/dev/demo/lib/Marker.java" to "package dev.demo.lib;\npublic @interface Marker { }\n",
+            "lib/src/main/java/dev/demo/lib/Marked.java" to marked(1),
+        )
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Marked.java").writeText(marked(2))
+        git(project, "commit", "-q", "-am", "an edit to Marked")
+
+        val output = selectLib(project)
+
+        assertTrue(Regex("""of (\d+) tests discovered: skipped=\1\b""") in output, output)
+        assertFalse("Running dev.demo.lib." in output, output)
+    }
+
+    @Test
     fun `a capture with the union switched off records no union`(@TempDir dir: File) {
         val project = withOrphan(dir)
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.internal.loaded=false").succeeded()
