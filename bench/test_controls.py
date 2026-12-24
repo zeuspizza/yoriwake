@@ -32,22 +32,27 @@ def _control(*missed_per_row):
 
 
 def case_each_control_project_prints_a_counted_line():
-    """A leg runs one guest build per project, each minutes long: each ends with its count."""
+    """A leg runs one guest build per project, each minutes long: each ends with its count, and
+    starts without the daemon the project before it built in."""
     import contextlib  # noqa: PLC0415
     import io  # noqa: PLC0415
     import types  # noqa: PLC0415
     shapes, control = next((k, c) for k, c in controls.SET_CONTROLS.items()
                            if len(c["projects"]) >= 2)
     saved = {name: getattr(controls, name) for name in
-             ("yoriwake_checkout", "SCRATCH", "plant", "subprocess", "read_control_results", "report")}
+             ("yoriwake_checkout", "SCRATCH", "plant", "subprocess", "read_control_results", "report",
+              "reap")}
     printed = io.StringIO()
+    ran = []
     with tempfile.TemporaryDirectory() as root:
         try:
             controls.yoriwake_checkout = types.SimpleNamespace(
                 root=lambda: root, require_clean=lambda _: None, SETTING="X")
             controls.SCRATCH = os.path.join(root, "scratch")
             controls.plant = lambda real, clone, plants: clone
-            controls.subprocess = types.SimpleNamespace(run=lambda *a, **k: None, STDOUT=None)
+            controls.subprocess = types.SimpleNamespace(
+                run=lambda command, **k: ran.append(command[1]), STDOUT=None)
+            controls.reap = lambda: ran.append("reap")
             controls.read_control_results = lambda name, shapes: None
             controls.report = lambda args, results: 0
             with contextlib.redirect_stdout(printed):
@@ -59,7 +64,11 @@ def case_each_control_project_prints_a_counted_line():
     counts = [line.split("] ")[1].split(",")[0] for line in printed.getvalue().splitlines()
               if line.startswith(f"progress: control {shapes}: ")]
     expected = [f"{k}/{total} projects" for k in range(1, total + 1)]
-    return 0 if counts == expected else fail(f"the leg printed {counts}, not {expected}")
+    failures = 0 if counts == expected else fail(f"the leg printed {counts}, not {expected}")
+    builds = ["reap" if step == "reap" else "run" for step in ran if step == "reap" or str(step).endswith("run.py")]
+    if builds != ["reap", "run"] * total:
+        failures += fail(f"a project did not get a daemon of its own: {builds}")
+    return failures
 
 def case_every_control_project_must_report_a_miss():
     failures = 0

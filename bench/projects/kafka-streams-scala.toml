@@ -8,7 +8,9 @@
 # The default set reads Java and Kotlin and finds no target here, so this project is not in
 # `qualification.txt`: a full sweep takes every project listed there, and would ask it nothing.
 #
-# The suite's stability and time are not measured yet.
+# STABLE AND SMALL, measured on a Mac: three unmutated runs of the 64 tests, none failed,
+# 14 seconds each once compiled. The run above took 6 minutes: it stopped at 7 rows, 4 of which
+# broke a test. Its planted-miss control took 41, most of it re-running each missed test alone.
 name = "kafka-streams-scala"
 
 # Per family, and only `scala-body` has targets here. It stops earlier, at four rows that narrowed

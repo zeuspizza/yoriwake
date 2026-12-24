@@ -44,6 +44,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from collections import Counter
 
@@ -54,6 +55,7 @@ sys.path.insert(0, HERE)
 import assert_recall  # noqa: E402
 import checkout as yoriwake_checkout  # noqa: E402
 import forcing_mutations  # noqa: E402
+import own_processes  # noqa: E402
 import pool_mutations  # noqa: E402
 import run  # noqa: E402
 from progress import Progress  # noqa: E402
@@ -456,6 +458,14 @@ def read_control_results(name, shapes=run.DEFAULT_SHAPES):
         return None
 
 
+def reap():
+    """Ends the harness's own Gradle daemons, so each project builds in a fresh one. A build can
+    change a daemon for every build after it: grails-core's settings script takes patterns out of
+    Ant's default excludes, and Kafka's build then failed in the same daemon."""
+    own_processes.reap_own()
+    time.sleep(3)
+
+
 def republish_tasks(projects):
     """What the real checkout publishes after a planted leg: every plugin the leg's projects
     resolved, the Maven plugin when one of them is a Maven build (`run.py` published its planted
@@ -513,6 +523,7 @@ def main(argv=None):
                 os.remove(stale)
             log = os.path.join(SCRATCH, f"{name}.{run.shape_folder(args.shapes)}.log")
             print(f"control {args.shapes} {name} -> {log}", flush=True)
+            reap()
             with open(log, "w", encoding="utf-8") as handle:
                 # RECALL-ONLY: a timed row never takes a complement, so a control that timed its
                 # rows would leave the complement unexercised in complement mode.
