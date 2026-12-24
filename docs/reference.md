@@ -1015,12 +1015,11 @@ these are the rules that keep them selected:
   touching its source. Such a class selects every test that executed it; one no test executed
   forces a full run. One exception: a class whose only difference is where its synthetic methods
   sit, as the AspectJ weaver writes them in another order from build to build, is no change. That
-  order is not visible to a test: HotSpot's reflection lists methods in the order the JVM first met
-  their names, not by their place in the class file. A synthetic method that shares its name with
-  another method (a bridge) keeps its place, since reflection lists same-named methods in
-  class-file order. Any other difference counts: the order of the methods you wrote, of fields, or
-  anything inside a synthetic method. A map recorded before 0.8.0 compares as before until the
-  next recording.
+  order is not visible to a test: reflection does not list methods by their place in the class
+  file, and the order it uses is not specified and can differ between two JVMs. A synthetic method
+  that shares its name with another method (a bridge) keeps its place, out of caution. Any other
+  difference counts: the order of the methods you wrote, of fields, or anything inside a synthetic
+  method. A map recorded before 0.8.0 compares as before until the next recording.
 
   Anvil's `@MergeComponent` and `@MergeSubcomponent` can merge contributions in the order the build
   lists files on disk, and the Dagger components generated from them follow that order: fields,
@@ -1606,7 +1605,9 @@ What a default setup can meet comes first. 0.11.0 has these too.
   `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`, or every
   test class carrying an annotation, `alwaysRun.add("@com.acme.OrderDependent")`
   ([Properties and tasks](commands.md#properties-and-tasks)). A pin only ever adds tests, and a
-  pattern that matches nothing is reported.
+  pattern that matches nothing is reported. A test that relies on the order of same-named members
+  (`getDeclaredConstructors()[0]`) is flaky by itself: reflection's order is not specified, and
+  JaCoCo's added method can move it.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM
   writes and a later one reads. The agent sees only its own JVM, and a socket or a database
   connection says nothing about which classes the other side depends on; forcing on them would run
