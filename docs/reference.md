@@ -1539,10 +1539,12 @@ What a default setup can meet comes first. 0.11.0 has these too.
 
 **Costs time, leaves out nothing:**
 
-- **Gradle, with the configuration cache on:** a change to a main source makes Gradle store a new entry
-  where it alone reuses the one it has, a recording run included: yoriwake reads the packages the
-  sources declare while the build is configured. What configuring the build does comes back with it: the
-  tasks of an included build that holds build logic, and a notice of deprecated Gradle features.
+- **Gradle, with the configuration cache on:** some edits make Gradle store a new entry where it alone
+  reuses the one it has, and so configure the build again. Any build does so when an edit adds or
+  removes a package the sources declare, and a run of the tests after a commit or a change of branch. A
+  selecting, observing or complement run also stores one after an edit to a source. What configuring
+  the build does comes back with it: the tasks of an included build that holds build logic, and a notice
+  of deprecated Gradle features.
 
 ### Other limits
 

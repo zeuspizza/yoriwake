@@ -602,9 +602,9 @@ without = "reused"
 with = "stored"
 projects = ["android-on-jvm", "cached-parallel", "generated-sources", "jar-rewriting", "multiplatform", "spring-boot"]
 caches = ["on"]
-modes = ["recording", "observing", "selecting"]
+modes = ["observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "a change to a main source makes Gradle store a new entry where it alone reuses the one it has"
+reference = "A selecting, observing or complement run also stores one after an edit to a source"
 
 [[differs]]
 kind = "configuration-cache"
@@ -613,9 +613,9 @@ without = "reused"
 with = "stored"
 projects = ["shaded-library"]
 caches = ["on"]
-modes = ["recording", "observing", "selecting"]
+modes = ["observing", "selecting"]
 builds = ["S4 broken", "S4 restored"]
-reference = "a change to a main source makes Gradle store a new entry where it alone reuses the one it has"
+reference = "A selecting, observing or complement run also stores one after an edit to a source"
 
 [[differs]]
 kind = "console"
@@ -625,7 +625,7 @@ with = "printed"
 projects = ["android-on-jvm", "generated-sources", "jar-rewriting", "multiplatform"]
 versions = ["9.8.0"]
 caches = ["on"]
-modes = ["recording", "observing", "selecting"]
+modes = ["observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
 
@@ -636,7 +636,7 @@ without = "absent"
 with = "NO-SOURCE"
 projects = ["generated-sources"]
 caches = ["on"]
-modes = ["recording", "observing", "selecting"]
+modes = ["observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
 
@@ -656,7 +656,7 @@ without = "absent"
 with = "UP-TO-DATE"
 projects = ["generated-sources"]
 caches = ["on"]
-modes = ["recording", "observing", "selecting"]
+modes = ["observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
 

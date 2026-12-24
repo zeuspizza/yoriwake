@@ -83,17 +83,16 @@ internal fun ChangeDetection.cachedRawGit(
     val output = runCatching {
         memo?.time("git.${arguments.first()}", ask) ?: ask()
     }.getOrNull() ?: return null
-    if (output == FAILED || output == TIMED_OUT) {
-        if (recordFailures) memo?.recordFailure(
-            if (output == TIMED_OUT) {
-                "git ${arguments.first()} did not answer within ${TIMEOUT_SECONDS}s"
-            } else {
-                "git ${arguments.joinToString(" ")} could not answer"
-            }
-        )
-        return null
-    }
-    return output
+    val failure = failureOf(output, arguments) ?: return output
+    if (recordFailures) memo?.recordFailure(failure)
+    return null
+}
+
+/** Why git did not answer [arguments], for the run to name; null when [output] is an answer. */
+internal fun ChangeDetection.failureOf(output: String, arguments: List<String>): String? = when (output) {
+    TIMED_OUT -> "git ${arguments.first()} did not answer within ${TIMEOUT_SECONDS}s"
+    FAILED -> "git ${arguments.joinToString(" ")} could not answer"
+    else -> null
 }
 
 /** Runs git in a [ValueSource]; `providers.exec` offers no timeout for a hung git. */

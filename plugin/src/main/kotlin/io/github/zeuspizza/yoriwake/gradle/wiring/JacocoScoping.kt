@@ -38,10 +38,15 @@ internal object JacocoScoping {
         // Resolved before the memo below, never inside it: both are `computeIfAbsent` on the same
         // map, and a reentrant mapping function throws `Recursive update`.
         val facts = projectFacts(project, buildMemo)
+        val sourceDirs = facts.sourceDirs.map(File::getPath)
         val derive = {
-            deriveRoots(facts.sourceDirs, facts.compiledSourceDirs, facts.buildDirs.values.map(::File)) { opened ->
-                buildMemo?.count(SOURCE_FILES_OPENED_COUNTER, opened.toLong())
-            }
+            val roots = project.providers.of(PackageRootsSource::class.java) {
+                it.parameters.sourceDirs.set(sourceDirs)
+                it.parameters.compiled.set(facts.compiledSourceDirs.map(File::getPath))
+                it.parameters.buildDirs.set(facts.buildDirs.values)
+            }.get()
+            buildMemo?.count(SOURCE_FILES_OPENED_COUNTER, PackageRootsSource.takeOpened(sourceDirs).toLong())
+            PackageRootsSource.decode(roots)
         }
         val compute = { buildMemo?.time(DERIVE_SCOPE_COUNTER, derive) ?: derive() }
         return if (buildMemo == null) compute() else buildMemo.value(SCOPE_KEY + project.rootDir.path, compute)

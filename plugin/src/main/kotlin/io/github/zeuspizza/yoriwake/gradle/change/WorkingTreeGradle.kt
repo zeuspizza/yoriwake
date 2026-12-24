@@ -36,9 +36,8 @@ internal fun WorkingTree.configuredListing(
  * Writes a capture's start reading of the tree beside the maps at configuration time, before the
  * build compiles anything: [WorkingTree.startSnapshot]. Once per build for all its maps, as
  * [WorkingTreeStatsSource]. A reusing build re-obtains it before any task runs, which is the point;
- * its value is constant, so the files a build writes into the tree never cost it its stored entry.
- * The paths are a parameter, listed once per build by the caller through git answers the
- * configuration cache already re-checks.
+ * its value is constant, so neither an edit nor the files a build writes into the tree cost it its
+ * stored entry. When git could not list the tree the value is that failure, for the caller to record.
  */
 internal abstract class WorkingTreeStartSource : ValueSource<String, WorkingTreeStartSource.Parameters> {
 
@@ -46,6 +45,13 @@ internal abstract class WorkingTreeStartSource : ValueSource<String, WorkingTree
         val rootDir: Property<String>
         /** Where the snapshot is written. */
         val file: Property<String>
+        /**
+         * Whether the source lists the tree itself, so that git's answers are no input of the entry.
+         * Otherwise it takes [listed], which a selecting run's entry holds for the change set anyway.
+         */
+        val asksGit: Property<Boolean>
+        /** NUL-joined. */
+        val excluded: Property<String>
         /** NUL-joined; unset when git could not list the tree. */
         val listed: Property<String>
     }
@@ -56,9 +62,14 @@ internal abstract class WorkingTreeStartSource : ValueSource<String, WorkingTree
         // reading startSnapshot wrote will do: it trusts a stat only well before its own time.
         // Gone unless written below: a missing file makes the decode drop the snapshot.
         val previous = WorkingTree.takePreviousStart(file)
-        val listed = parameters.listed.orNull?.split('\u0000')?.filter(String::isNotEmpty) ?: return WRITTEN
+        val rootDir = File(parameters.rootDir.get())
+        val git = AskedGit(rootDir)
+        val listed = when {
+            parameters.asksGit.get() -> WorkingTree.listing(rootDir, splitNul(parameters.excluded.orNull).orEmpty(), git::ask)
+            else -> splitNul(parameters.listed.orNull)
+        } ?: return git.failure ?: WRITTEN
         runCatching {
-            WorkingTree.writeStart(file, WorkingTree.startSnapshot(File(parameters.rootDir.get()), listed, previous))
+            WorkingTree.writeStart(file, WorkingTree.startSnapshot(rootDir, listed, previous))
         }.onFailure { logger.warn("[yoriwake] could not read the working tree where a capture starts ($it); its map will not be dated") }
         return WRITTEN
     }
@@ -71,6 +82,8 @@ internal abstract class WorkingTreeStatsSource : ValueSource<String, WorkingTree
         val rootDir: Property<String>
         /** Where the stats are written. */
         val file: Property<String>
+        /** As [WorkingTreeStartSource.Parameters.asksGit], for the tracked paths. */
+        val asksGit: Property<Boolean>
         /** NUL-joined tracked paths; unset when git could not list them. */
         val tracked: Property<String>
         /** NUL-joined. */
@@ -80,10 +93,12 @@ internal abstract class WorkingTreeStatsSource : ValueSource<String, WorkingTree
     override fun obtain(): String {
         val file = File(parameters.file.get())
         WorkingTree.takePreviousStart(file)
-        val split = { joined: String? -> joined?.split('\u0000')?.filter(String::isNotEmpty) }
-        val tracked = split(parameters.tracked.orNull) ?: return WRITTEN
+        val rootDir = File(parameters.rootDir.get())
+        val git = AskedGit(rootDir)
+        val said = if (parameters.asksGit.get()) git.ask(TRACKED_PATHS) else parameters.tracked.orNull
+        val tracked = splitNul(said) ?: return git.failure ?: WRITTEN
         runCatching {
-            WorkingTree.writeStart(file, WorkingTree.startStats(File(parameters.rootDir.get()), tracked, split(parameters.excluded.orNull).orEmpty()))
+            WorkingTree.writeStart(file, WorkingTree.startStats(rootDir, tracked, splitNul(parameters.excluded.orNull).orEmpty()))
         }.onFailure { logger.warn("[yoriwake] could not read the tracked files where a capture starts ($it); its map will not be dated") }
         return WRITTEN
     }
@@ -113,6 +128,25 @@ internal abstract class WorkingTreeDriftSource : ValueSource<String, WorkingTree
     )
 }
 
-private const val WRITTEN = "written"
+/** What the two start sources answer when git could answer them, whether or not their file was written. */
+internal const val WRITTEN = "written"
+
+/** The git question whose answer is every tracked path, NUL-joined. */
+internal val TRACKED_PATHS = listOf("ls-files", "-z")
+
+private fun splitNul(joined: String?): List<String>? = joined?.split('\u0000')?.filter(String::isNotEmpty)
+
+/** git as a value source asks it, directly, with the first question it could not answer kept to name. */
+private class AskedGit(private val rootDir: File) {
+    var failure: String? = null
+        private set
+
+    fun ask(arguments: List<String>): String? {
+        val output = runCatching { ChangeDetection.exec(rootDir, arguments) }.getOrDefault(ChangeDetection.FAILED)
+        val failed = ChangeDetection.failureOf(output, arguments) ?: return output
+        failure = failure ?: failed
+        return null
+    }
+}
 
 private val logger = Logging.getLogger(WorkingTree::class.java)

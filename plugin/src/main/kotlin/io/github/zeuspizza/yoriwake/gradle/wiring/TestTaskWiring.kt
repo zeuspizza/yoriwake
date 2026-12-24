@@ -63,7 +63,9 @@ import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
+import io.github.zeuspizza.yoriwake.gradle.change.TRACKED_PATHS
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
+import io.github.zeuspizza.yoriwake.gradle.change.WRITTEN
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTreeStartSource
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTreeStatsSource
@@ -404,7 +406,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // First, so its action runs last: after the selecting action has decided whether this run
         // captures, and with nothing between it and the test JVM.
         recordClasspathFiles(project, test, mapDir, selecting, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart.aliasReads)
-        observeWorkingTree(project, test, mapDir, selecting, buildMemo, startReading(project, buildMemo))
+        observeWorkingTree(
+            project, test, mapDir, selecting, buildMemo, startReading(project, buildMemo),
+            recording = runPlan.asked == RunPlan.Kind.RECORD,
+        )
         discardPreviousRecords(test, recordsDir)
         recordWhetherTheRunDates(test, recordsDir, fromBuildScript)
         val afterTest = AfterTest(
@@ -760,6 +765,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         selecting: Boolean,
         buildMemo: BuildMemo?,
         startReading: String?,
+        recording: Boolean,
     ) {
         val dated = pendingSnapshot(mapDir)
         val stats = pendingStats(mapDir)
@@ -767,7 +773,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // The tree, like HEAD, is read before compilation, at configuration: an edit between the two
         // would otherwise be in the snapshot while the compiled classes predate it.
         if (startReading != null) {
-            startTree(project, mapDir, buildMemo)
+            startTree(project, mapDir, buildMemo, recording)
         }
         test.doFirst(YORIWAKE_ACTION) {
             // One left by an earlier build describes its tree; the undated one only 0.1 wrote, the
@@ -788,29 +794,37 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
     }
 
-    private fun startTree(project: Project, mapDir: File, memo: BuildMemo?) {
+    /**
+     * Writes the two start files. A run that neither selects nor observes has its sources ask git, so
+     * its configuration cache entry outlives an edit; any other needs the listing for its change set,
+     * and hands it over rather than ask git twice.
+     */
+    private fun startTree(project: Project, mapDir: File, memo: BuildMemo?, recording: Boolean) {
         val rootDir = project.rootDir
         val excluded = projectFacts(project, memo).excludedPaths
         val git = { arguments: List<String> -> ChangeDetection.cachedRawGit(project.providers, rootDir, memo, arguments) }
-        val listed = WorkingTree.configuredListing(rootDir, excluded, memo, git)
+        val listed = if (recording) null else WorkingTree.configuredListing(rootDir, excluded, memo, git)
         // Asked outside the memo's compute below: git memoises through the same map.
-        val tracked = git(listOf("ls-files", "-z"))
+        val tracked = if (recording) null else git(TRACKED_PATHS)
         val stats = {
             project.providers.of(WorkingTreeStatsSource::class.java) {
                 it.parameters.rootDir.set(rootDir.absolutePath)
                 it.parameters.file.set(pendingStats(mapDir).absolutePath)
+                it.parameters.asksGit.set(recording)
                 // Unset when git could not answer, which the source reads as exactly that.
                 tracked?.let { said -> it.parameters.tracked.set(said) }
                 it.parameters.excluded.set(excluded.joinToString("\u0000"))
             }
         }
         // One provider per build, so its stat of every tracked file runs once, not once per task.
-        runCatching { (memo?.provider(YoriwakePlugin.CAPTURE_STATS_KEY + rootDir.path, stats) ?: stats()).get() }
+        val statsRead = runCatching { (memo?.provider(YoriwakePlugin.CAPTURE_STATS_KEY + rootDir.path, stats) ?: stats()).get() }
         val start = pendingSnapshot(mapDir)
         val snapshot = {
             project.providers.of(WorkingTreeStartSource::class.java) {
                 it.parameters.rootDir.set(rootDir.absolutePath)
                 it.parameters.file.set(start.absolutePath)
+                it.parameters.asksGit.set(recording)
+                it.parameters.excluded.set(excluded.joinToString("\u0000"))
                 listed?.let { joined -> it.parameters.listed.set(joined) }
             }
         }
@@ -822,7 +836,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 snapshot()
             }
         }
-        runCatching { (shared ?: snapshot()).get() }
+        val snapshotRead = runCatching { (shared ?: snapshot()).get() }
+        listOf(snapshotRead, statsRead).forEach { read ->
+            read.getOrNull()?.takeIf { it != WRITTEN }?.let { memo?.recordFailure(it) }
+        }
     }
 
     private fun startReading(project: Project, memo: BuildMemo?): String? {

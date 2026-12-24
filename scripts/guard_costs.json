@@ -5,6 +5,8 @@
  ],
  "estimated": [
   "functional/InJvmParallelismCharacterizationTest",
+  "functional/AgentInPlaceFunctionalTest",
+  "functional/ConfigurationCacheAfterEditFunctionalTest",
   "functional/KoverFunctionalTest"
  ],
  "suites": {
@@ -78,6 +80,7 @@
   "functional/ChangedDependenciesFunctionalTest": {"baseline": 36, "guard": 36},
   "functional/ClassFileCeilingFunctionalTest": {"baseline": 42, "guard": 33},
   "functional/ComplementFunctionalTest": {"baseline": 34, "guard": 29},
+  "functional/ConfigurationCacheAfterEditFunctionalTest": {"baseline": 45, "guard": 45},
   "functional/ConfigurationCacheFunctionalTest": {"baseline": 26, "guard": 22},
   "functional/DecisionRulesFunctionalTest": {"baseline": 33, "guard": 37},
   "functional/DeclaredDependenciesFunctionalTest": {"baseline": 42, "guard": 28},
