@@ -110,7 +110,8 @@ class LetterCaseOfReadsTest {
             reads.toList(), emptyMap(), listOf(File(root, "build").path), listOf(File(root, "build/classes")), root, letterCase,
         )
         assertEquals(listOf("Build/late.txt"), kept(LetterCase.IGNORED, "Build/late.txt", "build/CLASSES/late.txt", "src/late.txt"))
-        assertEquals(emptyList(), kept(LetterCase.TOLD_APART, "Build/late.txt"))
+        // Java's own File takes the two for one on Windows, whatever file system is handed in.
+        if (File("a") != File("A")) assertEquals(emptyList(), kept(LetterCase.TOLD_APART, "Build/late.txt"))
     }
 
     @Test
