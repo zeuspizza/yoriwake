@@ -22,10 +22,12 @@ import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.deleteLeftHandOff
@@ -127,6 +129,10 @@ internal class DecodeRun(
     private val unaccounted: () -> String? = { null },
     /** What the build does with a failure. */
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
+    /** The build tool, whose settings [SharedJvmAdvice] names. */
+    private val host: Doctor.Host,
+    /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
+    private val firstToAdvise: () -> Boolean,
 ) {
 
     /** The host's console, at its three levels. */
@@ -746,6 +752,9 @@ internal class DecodeRun(
             val line = merged.line(taskPath) ?: return
             // An observing run's own line joins these verdicts with outcomes.
             if (!observing) logger.lifecycle(line)
+            if (selecting && !observing && !optimistic) {
+                SharedJvmAdvice.line(taskPath, merged.sharedJvm, mapDir, host)?.takeIf { firstToAdvise() }?.let(logger::lifecycle)
+            }
             merged.pinnedLine(taskPath)?.let(logger::lifecycle)
             merged.unmatchedPinsLine(taskPath)?.let(if (warnsOfUnmatchedPins) logger::warn else logger::lifecycle)
         }.onFailure { logger.warn("[yoriwake] $taskPath could not merge its test JVMs' decision records ($it)") }

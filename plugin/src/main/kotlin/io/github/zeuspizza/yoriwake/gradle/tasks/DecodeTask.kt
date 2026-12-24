@@ -9,7 +9,9 @@ import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.wiring.AdvisedOnce
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
 import io.github.zeuspizza.yoriwake.gradle.wiring.failureOfNoTestMarker
@@ -171,6 +173,10 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Internal("Gradle's JUnit XML for the run, read for failures a stopped test JVM never recorded")
     var junitXml: File? = null
 
+    /** Lets one task of the build print the advice on tests that share a JVM. */
+    @get:Internal
+    abstract val advised: Property<AdvisedOnce>
+
     @get:Internal("whether the build excludes the isolated task by name")
     var companionExcluded: Boolean = false
 
@@ -267,6 +273,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 retries = retries.getOrElse(false), failsOnRetryPass = failsOnRetryPass.getOrElse(false),
                 retriesAllBelow = retriesAllBelow.getOrElse(0), everyJvmRuns = true,
             ),
+            host = Doctor.Host.GRADLE,
+            firstToAdvise = { advised.get().first() },
         ).run()
     }
 
@@ -381,6 +389,9 @@ internal abstract class DecodeTask : DefaultTask() {
                     task.testEnvironment.set(environment)
                 }
                 project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
+                val advised = AdvisedOnce.of(project)
+                task.usesService(advised)
+                task.advised.set(advised)
                 val failures = TaskFailures.of(project)
                 task.usesService(failures)
                 task.failures.set(failures)

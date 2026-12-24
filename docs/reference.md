@@ -144,6 +144,7 @@ yoriwake adds nothing to a result file.
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
+| `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran only because they share a test JVM with the change, and which setting can leave more of them out; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
@@ -166,7 +167,7 @@ Reasons, one per test:
 | Reason | Meaning |
 |---|---|
 | `reaches-change` | its recorded coverage touches a changed class, or its own test class changed |
-| `shares-jvm-with-change` | it ran at or after the point its test JVM first loaded or executed a changed class, or read its class or source file, or read a build-produced classpath file that changed, or reached a jar a dependency bump moved, could see a line-only change's line numbers, read a path `pathIgnore` left out, or stopped being fully observed; see [what coverage does not record](#what-coverage-does-not-record) and [generated files on the test classpath](#generated-files-on-the-test-classpath) |
+| `shares-jvm-with-change` | it ran at or after the point its test JVM first loaded or executed a changed class, or read its class or source file, or read a build-produced classpath file that changed, or reached a jar a dependency bump moved, could see a line-only change's line numbers, read a path `pathIgnore` left out, or stopped being fully observed; [why, and what to do](#recording-each-test-class-in-its-own-jvm); see [what coverage does not record](#what-coverage-does-not-record) and [generated files on the test classpath](#generated-files-on-the-test-classpath) |
 | `not-known-to-pass` | the map does not record it as having passed, so it runs whatever changed; this includes a test recorded `FLAKY`, see [retrying failed tests](#retrying-failed-tests) |
 | `not-in-map` | the map has never seen it, so no change could be shown not to reach it |
 | `engine-runs-everything` | its engine runs every test it discovered or none, so it is never left out; see [Kotlin](#kotlin) |
@@ -2235,10 +2236,24 @@ the widest is named and the others are counted.
 
 ### Recording each test class in its own JVM
 
-A test JVM runs some code once, such as a static initialiser or a context it builds and caches, and
-coverage credits that work to the first test that triggers it. So in a normal map, a change selects
-every test that ran after the changed class arrived in the same JVM (`shares-jvm-with-change`).
-On a suite whose classes share setup, that can be most of the suite.
+Gradle and Maven usually run many test classes one after another in the same Java process, a shared
+test JVM. What one class loads or sets up stays there for the classes that run after it: a static
+field, a cache, a Spring application context. The coverage record shows that work only for the test
+that caused it. So when a class changes, yoriwake also runs every test that ran after the class
+arrived in the same process, because it may still affect them. The summary counts them as
+`shares-jvm-with-change`; on a suite whose classes share setup, that can be most of the suite.
+
+**What to do:** add a setting to the test run that records the map, the one without `select`. On
+Gradle, `-Pyoriwake.isolatedCaptureBudget=2x`
+([within a budget](#isolating-only-the-widest-classes-within-a-budget)); on Maven, where the budget
+has no effect, `-Dyoriwake.isolatedCapture`. On a run that skips tests both do nothing. Where
+[`fullRunBranches`](#forcing-a-full-run) lets one command do both, add the setting to that command.
+What each costs, and when not to use it: [Most of my tests still run](../README.md#most-of-my-tests-still-run).
+
+- **A GraalVM native image made from the tests** in the same Gradle build switches the budget off,
+  and the run says so: use `-Pyoriwake.isolatedCapture`, or make the image in another build.
+- **Classes run through one JUnit `@Suite`** share its JVM under both settings: have the build run
+  the classes themselves.
 
 `-Pyoriwake.isolatedCapture` records the map with a fresh test JVM for each test class
 (`forkEvery = 1`). Each class then triggers everything it depends on itself, so that rule stays
@@ -2284,9 +2299,10 @@ tests whose context loads the class, and not every test whose context only scann
 nothing but a scan read and no test loaded, such as a `__TestContext` class Spring's AOT processing
 writes anew on each build, forces no full run while the scan's view of it is unchanged.
 
-In a shared JVM the first context's scan still reads every class before the first test, so a
-Spring application narrows with isolated capture: each test class then builds and scans its own
-context. Recorded this way, slice tests (`@WebMvcTest`, `@DataJpaTest`) select by the beans they use.
+In a shared JVM ([what that is](#recording-each-test-class-in-its-own-jvm)) the first context's scan
+still reads every class before the first test, so a Spring application narrows with isolated capture:
+each test class then builds and scans its own context. Recorded this way, slice tests
+(`@WebMvcTest`, `@DataJpaTest`) select by the beans they use.
 
 - **The reviewed readers** are spring-core's `SimpleMetadataReader`, releases 6.0.0 to 7.0.11 and
   7.1.0, and, on Java 24 and later, its `ClassFileMetadataReader`, releases 7.0.0 to 7.1.1, each

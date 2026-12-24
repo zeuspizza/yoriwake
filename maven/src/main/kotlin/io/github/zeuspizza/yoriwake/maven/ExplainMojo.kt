@@ -11,7 +11,10 @@ import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
+import io.github.zeuspizza.yoriwake.gradle.report.testIdsOf
 import io.github.zeuspizza.yoriwake.gradle.report.reachedByTests
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
@@ -304,6 +307,9 @@ internal class Explaining(private val session: MavenSession, private val project
                         "[yoriwake] $name runs plain JUnit 4, which leaves out whole classes: every test of a class kept " +
                             "runs, so the run runs more than the count above"
                     )
+                } else if (strictness == Strictness.SAFE) {
+                    SharedJvmAdvice.line(name, SharedJvmAdvice.countsOf(decision, testIdsOf(map)), copy, Doctor.Host.MAVEN, wouldRun = true)
+                        ?.takeIf { AdvisedOnce.first(session) }?.let(consoleLog::info)
                 }
                 if (strictness != Strictness.SAFE) {
                     consoleLog.info(

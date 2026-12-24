@@ -204,7 +204,7 @@ internal fun reachedByTests(
 }
 
 /** The map's test ids, sorted: its records of whole-JVM and class-scoped coverage left out. */
-private fun testIdsOf(map: io.github.zeuspizza.yoriwake.agent.select.MapReader.Result): List<String> =
+internal fun testIdsOf(map: io.github.zeuspizza.yoriwake.agent.select.MapReader.Result): List<String> =
     map.entries().map { it.testId() }
         .filter {
             it != io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNATTRIBUTED_RECORD_ID &&

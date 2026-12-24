@@ -150,6 +150,23 @@ class FullRunRequestFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a declined run within a budget records again over the map the budget recorded`(@TempDir dir: File) {
+        captured(dir)
+        val within = arrayOf("-Pyoriwake.fullRun", "-Pyoriwake.isolatedCaptureBudget=100x")
+        changeBeta(dir)
+        commit(dir, "change beta")
+        select(dir, *within)
+        val modes = File(mapDir(dir), "jvm-mode.tsv").readText()
+        assertContains(modes, "isolated", message = "the budget recorded no class alone, so this proves nothing")
+        File(dir, "src/main/java/dev/sample/Beta.java").let { it.writeText(it.readText().replace("n + n + n", "3 * n")) }
+        commit(dir, "change beta again")
+
+        val output = select(dir, *within).output
+
+        assertEquals(head(dir), stamp(dir), output)
+    }
+
+    @Test
     fun `a declined run leaves a map recorded in isolation alone without isolated capture`(@TempDir dir: File) {
         captured(dir, "-Pyoriwake.isolatedCapture")
         val coverage = File(mapDir(dir), "coverage.tsv").readBytes()

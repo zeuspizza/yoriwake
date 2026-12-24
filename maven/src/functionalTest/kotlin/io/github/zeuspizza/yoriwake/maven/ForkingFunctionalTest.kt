@@ -287,6 +287,17 @@ class ForkingFunctionalTest {
         assertContains(output, "[yoriwake] lib surefire:test (default-test) selecting against ")
         assertContains(output, "(f) forkCount = 1")
         assertFalse("up to 3 at a time" in output, output)
+        assertFalse("(f) reuseForks = false" in output, output)
+    }
+
+    @Test
+    fun `a selecting run that falls back to capturing labels its map shared`(@TempDir dir: File) {
+        val project = committed(dir, "<forkCount>1</forkCount><reuseForks>false</reuseForks>")
+
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.isolatedCapture").succeeded()
+
+        val modes = File(libMap(project), "jvm-mode.tsv").readLines().filter(String::isNotBlank)
+        assertTrue(modes.isNotEmpty() && modes.all { "shared" in it }, modes.joinToString("\n"))
     }
 
     @Test

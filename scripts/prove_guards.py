@@ -4005,6 +4005,21 @@ MUTATIONS = [
      "        if (isolated && keepsParallelism == null && (kind == RunPlan.Kind.RECORD || kind == RunPlan.Kind.OBSERVE)) {",
      "        if (isolated && keepsParallelism == null) {",
      maven_suite, "a selecting run keeps the build's forkCount under the forks setting"),
+    ("a declined run within a budget leaves the budget's own map alone", SELECTION_WIRING,
+     "    val isolatedCapture = settings.isolatedCapture || settings.isolatedWithinBudget != null",
+     "    val isolatedCapture = settings.isolatedCapture",
+     functional_suite, "a declined run within a budget records again over the map the budget recorded"),
+    ("the isolation flag gives a Maven selecting run a JVM per test class", MAVEN_RECORDING,
+     "        val isolated = Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)\n"
+     "            ?.let { it.isEmpty() || it.equals(\"true\", ignoreCase = true) } == true\n",
+     "        val isolated = Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)\n"
+     "            ?.let { it.isEmpty() || it.equals(\"true\", ignoreCase = true) } == true\n"
+     "        if (isolated) child(configuration, \"reuseForks\").value = \"false\"\n",
+     maven_suite, "a selecting run keeps the build's forkCount under the forks setting"),
+    ("a Maven selecting run that captures labels its JVMs isolated", MAVEN_RECORDING,
+     "isolated && kind != RunPlan.Kind.SELECT, kind,",
+     "isolated, kind,",
+     maven_suite, "a selecting run that falls back to capturing labels its map shared"),
     ("a run whose capture a refusal switched off is still isolated", TEST_TASK_WIRING,
      "            if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) {",
      "            if (false) {",

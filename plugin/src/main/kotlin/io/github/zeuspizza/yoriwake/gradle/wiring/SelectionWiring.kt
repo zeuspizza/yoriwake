@@ -470,7 +470,7 @@ internal fun selectionWidening(
 /**
  * Turns a run asked to select into a recording run, for each decline that held: it runs every
  * test, captures and dates the map. A map recorded with a JVM per test class is left as it is
- * unless this invocation passes `-Pyoriwake.isolatedCapture`, as on every other fallback. Registered
+ * unless this invocation records in isolation too, as on every other fallback. Registered
  * where the selection actions would be, so the named-tests and Develocity declines still run first.
  *
  * An observing run already records; only the selection it observes is declined.
@@ -497,7 +497,8 @@ internal fun TestTaskWiring.declineSelection(test: Test, mapDir: File, runPlan: 
     // configuration cache.
     val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
     val reasons = runPlan.declines.map { it.reason }
-    val isolatedCapture = settings.isolatedCapture
+    // A budgeted recording holds classes recorded alone too, and replaces such a map with one of its own.
+    val isolatedCapture = settings.isolatedCapture || settings.isolatedWithinBudget != null
     val leftAlone = declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir))
     test.doFirst(YORIWAKE_ACTION) {
         leftAlone.delete()

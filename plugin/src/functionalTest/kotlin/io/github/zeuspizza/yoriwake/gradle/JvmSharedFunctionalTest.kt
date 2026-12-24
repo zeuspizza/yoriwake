@@ -1739,4 +1739,81 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(names("E1AdderTest", "E2LaterTest"), ran)
     }
+
+    /** One test that calls Rates, and sixty after it, in two classes of the same JVM, that never do. */
+    private val sixtyAfter = arrayOf(
+        main("Rates", "public class Rates { public int rate() { return 1; } }"),
+        test("L0RatesTest", "@Test void rates() { assertTrue(new Rates().rate() > 0); }"),
+        *listOf("L1ManyTest", "L2ManyTest").map { name ->
+            test(name, (1..30).joinToString("\n") { "@Test void t$it() { assertEquals(1, 1); }" })
+        }.toTypedArray(),
+    )
+
+    private fun advice(output: String) = output.lines().filter { "were not seen to use the code you changed" in it }
+
+    /** Changes Rates and commits, then runs [tasks] against the commit before. */
+    private fun afterChange(dir: File, answer: Int, vararg tasks: String): String {
+        val rates = File(dir, "src/main/java/dev/sample/Rates.java")
+        rates.writeText(rates.readText().replace(Regex("return \\d+"), "return $answer"))
+        commit(dir, "rates $answer")
+        return runner(dir, *tasks, "-Pyoriwake.base=HEAD~1").build().output
+    }
+
+    @Test
+    fun `most tests running for their shared JVM is said once, until the map is recorded with the setting`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to orderedBuild, *sixtyAfter)
+        committed(dir)
+        runner(dir, "test").build()
+
+        val selected = afterChange(dir, 2, "test", "-Pyoriwake.select")
+        assertContains(selected, "[yoriwake] :test of 61 tests discovered: reaches-change=1 shares-jvm-with-change=60")
+        assertEquals(1, advice(selected).size, selected)
+        assertContains(advice(selected).single(), "[yoriwake] :test: 60 of the 61 tests that ran were")
+        assertContains(advice(selected).single(), "add -Pyoriwake.isolatedCaptureBudget=2x to the test run that records")
+
+        // A second build of the same configuration says it again; the setting on a selecting run changes nothing.
+        val again = runner(dir, "test", "--rerun", "-Pyoriwake.select", "-Pyoriwake.base=HEAD~1").build().output
+        assertEquals(1, advice(again).size, again)
+        val flagged = runner(dir, "test", "--rerun", "-Pyoriwake.select", "-Pyoriwake.base=HEAD~1", "-Pyoriwake.isolatedCaptureBudget=2x")
+            .build().output
+        assertEquals(1, advice(flagged).size, flagged)
+
+        val explained = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD~1").build().output
+        assertContains(advice(explained).single(), "[yoriwake] :test: 60 of the 61 tests that would run were")
+
+        val optimistic = runner(dir, "test", "--rerun", "-Pyoriwake.select", "-Pyoriwake.mode=optimistic", "-Pyoriwake.base=HEAD~1").build().output
+        assertContains(optimistic, "optimistic mode: 60 tests the safe rule runs were left out")
+        assertEquals(emptyList(), advice(optimistic), optimistic)
+
+        val queried = runner(dir, "yoriwakeQuery", "-Pyoriwake.base=HEAD~1").build().output
+        assertEquals(emptyList(), advice(queried), queried)
+
+        val observed = runner(dir, "test", "--rerun", "-Pyoriwake.observe", "-Pyoriwake.base=HEAD~1").build().output
+        assertEquals(emptyList(), advice(observed), observed)
+
+        runner(dir, "test", "--rerun", "-Pyoriwake.isolatedCaptureBudget=100x").build()
+        val narrowed = afterChange(dir, 3, "test", "-Pyoriwake.select")
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], narrowed)
+        assertEquals(emptyList(), advice(narrowed), narrowed)
+    }
+
+    @Test
+    fun `two modules whose tests share a JVM with the change say it once in a build`(@TempDir dir: File) {
+        val modules = listOf("one", "two")
+        val sources = arrayOf("build.gradle.kts" to orderedBuild, *sixtyAfter)
+        build(dir, *modules.flatMap { module -> sources.map { (path, text) -> "$module/$path" to text } }.toTypedArray())
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(${modules.joinToString { "\"$it\"" }})\n")
+        committed(dir)
+        runner(dir, "test", "--parallel").build()
+        modules.forEach { module ->
+            File(dir, "$module/src/main/java/dev/sample/Rates.java").let { it.writeText(it.readText().replace("return 1", "return 2")) }
+        }
+
+        val selected = runner(dir, "test", "--parallel", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        assertEquals(2, selected.lines().count { "shares-jvm-with-change=60" in it }, selected)
+        assertEquals(1, advice(selected).size, selected)
+
+        val explained = runner(dir, "yoriwakeExplainTest", "--parallel", "-Pyoriwake.base=HEAD").build().output
+        assertEquals(1, advice(explained).size, explained)
+    }
 }
