@@ -139,7 +139,7 @@ UTF-8, one entry per line unless stated.
 | `CHANGE_SET_FILE` | `change-set` | plugin | agent | The start of the name: each build process writes its own `change-set-<machine>-<pid>`, so two builds at once never read each other's. The list-valued change-set properties of its last selecting run, in `java.util.Properties` format, ending with `CHANGE_SET_END` |
 | `CHANGE_SET_END` | `#end` | plugin | agent | The last line of a whole `change-set`. Without it the file is refused |
 | `RAW_DIR` | `raw` | agent | plugin, agent | Raw records, one directory per worker. Cleared before every run |
-| `LAST_RUN_FILE` | `last-run.json` | plugin | people, tools | In `raw/`: what each failing test of the last executed run did. See [After a run with failing tests](reference.md#after-a-run-with-failing-tests) |
+| `LAST_RUN_FILE` | `last-run.json` | plugin | people, tools | In `raw/`: what each failing test of the last executed run did, and what of its link to the change could not be judged. See [After a run with failing tests](reference.md#after-a-run-with-failing-tests) |
 | `RUN_FILE` | `run.properties` | plugin (Maven) | agent | Each Maven process writes its own, `run-<machine>-<pid>.properties`. Every contract property for the execution's test JVMs, `java.util.Properties` form, ending with `RUN_FILE_END` |
 | `RUN_FILE_END` | `#end` | plugin (Maven) | agent | The run file's last line |
 
