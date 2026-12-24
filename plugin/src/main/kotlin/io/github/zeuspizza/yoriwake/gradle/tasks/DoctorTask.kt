@@ -18,6 +18,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
+import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.jvmOptionsOf
@@ -27,6 +28,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.CommitStamps
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
@@ -154,6 +156,9 @@ internal abstract class DoctorTask : DefaultTask() {
     /** What the build's runtime classpath normalization ignores, one line each. */
     @get:Internal
     var normalizationIgnores: List<String> = emptyList()
+
+    @get:Internal("the same normalization as its own strings, for asking it about a file")
+    var normalization: RuntimeNormalization? = null
 
     /** What the test JVM starts with, as configured; absent when it could not be read. */
     @get:Internal
@@ -286,6 +291,15 @@ internal abstract class DoctorTask : DefaultTask() {
                 variableReads = { EnvironmentFingerprint.variableReads(mapDir) },
                 systemProperties = parallelProperties.getOrElse(emptyMap()).keys +
                     parallelJvmArgs.getOrElse(emptyList()).filter { it.startsWith("-D") }.map { it.removePrefix("-D").substringBefore('=') },
+                commitStamps = service.head?.let { head ->
+                    CommitStamps.Facts(
+                        head,
+                        parallelProperties.getOrElse(emptyMap()).toList() +
+                            parallelJvmArgs.getOrElse(emptyList()).mapNotNull(CommitStamps::property),
+                        classpath.getOrDefault(emptyList()), buildDirs, rootDir, homes.values,
+                        normalization.takeUnless { settingValues.getOrElse(SettingSnapshot.DEFAULTS)[SettingsCatalog.normalizationStrict] }?.filters(),
+                    )
+                },
                 noTests = noTests,
                 ownCommand = ownCommand,
             ),
@@ -421,6 +435,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.machineDefaults.set(project.provider { runCatching { MachineDefaults().taken(environmentView(test)) }.getOrNull() })
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
+                    task.normalization = declaredNormalization(project)
                     task.startOptions.set(project.provider {
                         runCatching {
                             startOptions(
@@ -542,10 +557,12 @@ internal fun outsideProcessTasks(test: Test): List<String> {
     }.map { "${test.path} depends on ${it.path}, which starts a process of its own" }.sorted()
 }
 
+private fun declaredNormalization(project: Project): RuntimeNormalization? =
+    (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization
+
 /** What [project]'s runtime classpath normalization ignores, as far as it is declared by now, one line each. */
 internal fun normalizationIgnores(project: Project): List<String> =
-    (io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization.read(project)
-        as? io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization.Read.Declared)?.normalization?.let { declared ->
+    declaredNormalization(project)?.let { declared ->
         declared.resources.map { "the build's runtime classpath normalization ignores $it" } +
             declared.attributes.map { "the build's runtime classpath normalization ignores the manifest attribute $it" }
     }.orEmpty()

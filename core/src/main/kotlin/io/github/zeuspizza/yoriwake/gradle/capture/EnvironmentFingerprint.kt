@@ -576,6 +576,11 @@ internal object EnvironmentFingerprint {
         return byJvm.filterKeys { it in jvms }.values.flatten().toSortedSet()
     }
 
+    /** Every system property some JVM of the map is known to have read, though another's reads may be unknown ([propertyReads]). */
+    fun knownPropertyReads(mapDir: File): Set<String> =
+        runCatching { File(mapDir, PROPERTY_READS_FILE).takeIf(File::isFile)?.readLines() }.getOrNull().orEmpty()
+            .filter(String::isNotBlank).flatMapTo(HashSet()) { Tsv.split(it).drop(1) }
+
     /** Whether a JVM of the map ran with the system property [name]; false for a map that cannot be read. */
     fun recordsProperty(mapDir: File, name: String): Boolean = runCatching {
         readRecorded(mapDir, jvmsWithPositions(mapDir)).orEmpty().any { "$PROPERTY$name" in it }

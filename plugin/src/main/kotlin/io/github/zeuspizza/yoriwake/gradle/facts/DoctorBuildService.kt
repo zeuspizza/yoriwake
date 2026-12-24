@@ -74,6 +74,9 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     /** Whether the root is a git checkout, so that an unlisted tracked tree is worth reporting. */
     val checkout: Boolean get() = gitFacts is Doctor.Git.Checkout
 
+    /** The checked-out commit's id, read as the doctor runs and never stored with the configuration; null outside a checkout. */
+    val head: String? by lazy { if (checkout) ChangeDetection.head(git) else null }
+
     private val gitFacts: Doctor.Git by lazy {
         Doctor.git(git, parameters.explicitBase.orNull?.let { ChangeDetection.Base(it, "-P${Settings.BASE}") })
     }

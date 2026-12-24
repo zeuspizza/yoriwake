@@ -294,6 +294,59 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     /** Its test JVM is told a time zone: taken from the machine, it is a gap of its own. */
     private val zonedBuild = minimalBuild + "\ntasks.test { environment(\"TZ\", \"UTC\") }\n"
 
+    /** Writes the checked-out commit into `git.properties` among the resources, as a plugin for it does. */
+    private val stamping = """
+
+        abstract class Stamp : DefaultTask() {
+            @get:Internal abstract val root: DirectoryProperty
+            @get:OutputDirectory abstract val into: DirectoryProperty
+            @TaskAction fun write() {
+                val git = ProcessBuilder("git", "rev-parse", "HEAD").directory(root.get().asFile).start()
+                into.file("git.properties").get().asFile.writeText("git.commit.id=" + git.inputStream.bufferedReader().readText().trim() + "\n")
+            }
+        }
+        val stamp = tasks.register<Stamp>("stamp") {
+            root.set(layout.projectDirectory)
+            into.set(layout.buildDirectory.dir("stamp"))
+            outputs.upToDateWhen { false }
+        }
+        sourceSets.main { resources.srcDir(stamp) }
+    """.trimIndent()
+
+    @Test
+    fun `a file and a system property that hold the commit are each offered with their line, the file after a new commit too`(@TempDir dir: File) {
+        val given = "\nproviders.gradleProperty(\"given\").orNull?.let { id -> tasks.test { systemProperty(\"git.commit.id\", id) } }\n"
+        committed(dir, "build.gradle.kts" to minimalBuild + stamping + given, oneClass, oneTest)
+        val fileLine = "yoriwake { stampedFiles.add(\"build/resources/main/git.properties\") }"
+
+        val file = runner(dir, "yoriwakeDoctor").build().output
+        assertContains(file, fileLine)
+        assertFalse("systemPropertyIgnore narrows" in file, file)
+
+        File(dir, "README.md").writeText("x\n")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "next")
+        val next = runner(dir, "yoriwakeDoctor").build().output
+        assertContains(next, fileLine)
+
+        val id = head(dir)
+        val both = runner(dir, "yoriwakeDoctor", "-Pgiven=$id").build().output
+        assertContains(both, fileLine)
+        // Set by hand and alone, it stands for no plugin's prefix.
+        assertContains(both, "yoriwake { systemPropertyIgnore.add(\"git.commit.id\") }")
+        assertFalse(id in doctorJson(dir).substringAfter("\"optIns\":"), "the report holds the commit id")
+
+        val script = File(dir, "build.gradle.kts")
+        val asWritten = script.readText()
+        script.appendText("\nnormalization { runtimeClasspath { ignore(\"git.properties\") } }\n")
+        val normalized = runner(dir, "yoriwakeDoctor").build().output
+        assertFalse("stampedFiles narrows" in normalized, normalized)
+
+        script.writeText(asWritten + "\n$fileLine\nyoriwake { systemPropertyIgnore.add(\"git.commit.id\") }\n")
+        val added = runner(dir, "yoriwakeDoctor", "-Pgiven=$id").build().output
+        assertFalse("systemPropertyIgnore narrows" in added || "stampedFiles narrows" in added, added)
+    }
+
     @Test
     fun `a build that shows no gap gets no block`(@TempDir dir: File) {
         committed(dir, "build.gradle.kts" to zonedBuild, oneClass, oneTest, "web-ui/package.json" to "{}\n", "README.md" to "x\n")
