@@ -588,6 +588,12 @@ class ClasspathScopeTest {
             "an entry holds its output" to { b -> b.entries = b.entries + File(b.coreBuild, "classes"); b.names() },
             "an entry lies under its output" to { b -> b.entries = b.entries + File(b.testOutput, "io/kestra"); b.names() },
             "its output is an entry, by another spelling" to { b -> b.entries = b.entries + File(b.coreBuild, "classes/java/../java/test/"); b.names() },
+            "its output is an entry, in another letter case" to { b -> b.entries = b.entries + File(b.dir, "Core/build/classes/java/test"); b.names() },
+            "a class compiled from it under a build directory an entry spells in another letter case" to { b ->
+                b.entries = listOf(File(b.dir, "Webserver/build/classes/java/main"))
+                b.compiledFrom = { buildDir, _, _ -> if (buildDir == b.webBuild.path) listOf("io.kestra.core.Renamed") else emptyList() }
+                b.names()
+            },
             "a class compiled from it under another module's build" to { b ->
                 b.compiledFrom = { buildDir, _, _ -> if (buildDir == b.webBuild.path) listOf("io.kestra.core.Renamed") else emptyList() }
                 b.names()

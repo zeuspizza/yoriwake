@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import java.io.File
@@ -1300,9 +1301,9 @@ private fun runtimeModules(facts: ClasspathView): Set<String> = runCatching {
  * The build directory of the module whose directory holds [path] (the longest match; the root
  * module only for a path under its own `src`), or null when none does.
  */
-internal fun compiledOutputOf(path: String, facts: ClasspathView): String? {
-    val module = ClasspathScope.ownerOf(path, facts.moduleDirs)?.second
-        ?: facts.moduleDirs[""]?.takeIf { path.startsWith("src/") }
+internal fun compiledOutputOf(path: String, facts: ClasspathView, moduleDirs: Map<String, String> = facts.moduleDirs): String? {
+    val module = ClasspathScope.ownerOf(path, moduleDirs)?.second
+        ?: moduleDirs[""]?.takeIf { path.startsWith("src/") }
         ?: return null
     return facts.buildDirs[module]
 }
@@ -1413,6 +1414,10 @@ internal fun scopedChange(
     /** How the project's file system tells names apart, which decides whether a read is one of a changed path. */
     letterCase: LetterCase = LetterCase.of(facts.rootDir),
 ): ScopedChange {
+    // The build may name a module's directory in another letter case than the changed paths, which would then lie in no module of it.
+    val spelling = DirectorySpelling(changed, letterCase)
+    @Suppress("NAME_SHADOWING") val facts = spelling.of(facts)
+    @Suppress("NAME_SHADOWING") val ignore = ignore?.spelledAs(spelling)
     // The same artifacts `establish` builds, so a path this task's classes name is kept. Lazy: most
     // change sets have no path to ask about.
     val artifacts by lazy {
@@ -1470,7 +1475,7 @@ internal fun scopedChange(
         refusal = { path, module, buildFile ->
             BuildFileReach.refusal(
                 path, module, buildFile, facts, BuildFileReach.reader(rootDir), { File(rootDir, it).isFile },
-                BuildFileReach.bases(rootDir, bases, moved),
+                BuildFileReach.bases(rootDir, bases, moved), letterCase,
             )
         },
         ownBuild = { dir -> BuildFileReach.SETTINGS.any { File(rootDir, "$dir/$it").exists() } },

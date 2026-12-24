@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -162,6 +163,91 @@ class LetterCaseOfReadsTest {
         }
         // A class of a package named as the module is no path to the module's build directory.
         assertEquals(1, dropped("acme/nested/Building", source, LetterCase.IGNORED))
+    }
+
+    /** `:app` is tested, on `:libs:beta`, whose directory the settings spell `Libs/Beta`; `libs` is a module of its own. */
+    private fun misspelled(own: String = ":app", classpath: List<File> = emptyList(), declared: Set<String> = setOf(":libs:beta"), handed: Set<File> = emptySet()): ClasspathFacts {
+        File(root, "settings.gradle.kts").writeText("include(\"app\", \"libs\", \"libs:beta\")\n")
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        val modules = mapOf("app" to ":app", "libs" to ":libs", "Libs/Beta" to ":libs:beta")
+        return ClasspathFacts(
+            rootDir = root, moduleDirs = modules, buildDirs = modules.entries.associate { (dir, module) -> module to File(root, "$dir/build").absolutePath },
+            declared = project.provider { declared }, compileTime = project.files(), ownPath = own, testOutputs = project.files(),
+            classpath = project.files(classHolding("x"), classpath), handed = project.provider { handed }, closure = project.provider { emptySet<String>() },
+        )
+    }
+
+    @Test
+    fun `a module whose directory the build spells in another letter case than git still holds its files`() {
+        val source = "libs/beta/src/main/java/dev/Rates.java"
+        fun dropped(facts: ClasspathFacts, letterCase: LetterCase) = scopedChange(listOf(source), facts, letterCase = letterCase).dropped
+        assertEquals(0, dropped(misspelled(), LetterCase.IGNORED), "on the classpath")
+        assertEquals(1, dropped(misspelled(declared = emptySet()), LetterCase.IGNORED), "absent, and known to be")
+        assertEquals(0, dropped(misspelled(declared = emptySet()), LetterCase.TOLD_APART), "in no module there")
+    }
+
+    @Test
+    fun `an entry of the classpath, or a path the task hands over, in another letter case is the module's`() {
+        val source = "libs/beta/src/main/java/dev/Rates.java"
+        fun dropped(facts: ClasspathFacts) = scopedChange(listOf(source), facts, letterCase = LetterCase.IGNORED).dropped
+        assertEquals(0, dropped(misspelled(declared = emptySet(), classpath = listOf(File(root, "LIBS/beta/build/classes/java/main")))))
+        assertEquals(0, dropped(misspelled(declared = emptySet(), handed = setOf(File(root, "LIBS/beta/src")))))
+        assertEquals(1, dropped(misspelled(declared = emptySet(), handed = setOf(File(root, "LIBS/betas/src")))))
+    }
+
+    @Test
+    fun `a class that names a module's output or directory in another letter case than the changed file's keeps the file`() {
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        fun dropped(literal: String, path: String): Int {
+            val facts = ClasspathFacts(
+                rootDir = root, moduleDirs = mapOf("app" to ":app", "Lib" to ":lib"), buildDirs = mapOf(":app" to File(root, "app/build").path, ":lib" to File(root, "Lib/build").path),
+                declared = project.provider { emptySet() }, compileTime = project.files(), ownPath = ":app", testOutputs = project.files(),
+                classpath = project.files(classHolding(literal)), handed = project.provider { emptySet<File>() }, closure = project.provider { emptySet<String>() },
+            )
+            return scopedChange(listOf(path), facts, letterCase = LetterCase.IGNORED).dropped
+        }
+        val source = "lib/src/main/java/dev/Rates.java"
+        for (literal in listOf("../Lib/build/libs/lib.jar", "../Lib/target/classes", "../Lib/build")) assertEquals(0, dropped(literal, source), literal)
+        for (literal in listOf("dev/Lib/Building", "Library/build")) assertEquals(1, dropped(literal, source), literal)
+    }
+
+    @Test
+    fun `a module's build directory keeps the way it is written but for its letters`() {
+        fun buildDir(written: String) = DirectorySpelling(listOf("lib/src/A.java"), LetterCase.IGNORED)
+            .of(misspelled().copy(moduleDirs = mapOf("Lib" to ":lib"), buildDirs = mapOf(":lib" to written))).buildDirs[":lib"]
+        val up = listOf("..", "build", "lib").joinToString(File.separator)
+        assertEquals(root.path + File.separator + "lib" + File.separator + up, buildDir(root.path + File.separator + "lib" + File.separator + up))
+        assertEquals(File(root, "lib/out").path, buildDir(File(root, "Lib/out").path))
+        assertEquals(File("elsewhere/Lib").absolutePath, buildDir(File("elsewhere/Lib").absolutePath))
+    }
+
+    @Test
+    fun `a change in a module the build spells in another letter case is not left out as another project's`() {
+        val facts = misspelled().copy(moduleDirs = mapOf("app" to ":app", "Lib" to ":libs:beta"))
+        File(root, "lib").mkdirs()
+        File(root, "lib/package.json").writeText("{}")
+        map()
+        val declared = PathIgnore.Declaration(
+            emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS, moduleDirs = listOf("", "Lib"), includedBuildDirs = emptyList(),
+        )
+        fun left(letterCase: LetterCase) = scopedChange(listOf("lib/data/x.txt"), facts, ignore = declared, mapDir = map, letterCase = letterCase).ignore.ignored.map { it.path }
+        assertEquals(emptyList(), left(LetterCase.IGNORED))
+        assertEquals(listOf("lib/data/x.txt"), left(LetterCase.TOLD_APART))
+    }
+
+    @Test
+    fun `a module's files are no Node project's and no other build's under another letter case`() {
+        File(root, "lib").mkdirs()
+        listOf("package.json", "pom.xml").forEach { File(root, "lib/$it").writeText("") }
+        for (maven in listOf(false, true)) {
+            val declared = PathIgnore.Declaration(
+                emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS, maven, listOf("", "Lib"), includedBuildDirs = emptyList(),
+            )
+            fun other(letterCase: LetterCase) = declared.spelledAs(DirectorySpelling(listOf("lib/data/x.txt"), letterCase))
+                .let { PathIgnore.nestedBuildRoot("lib/data/x.txt", it) ?: PathIgnore.nodeProjectRoot("lib/data/x.txt", it) }
+            assertEquals(null, other(LetterCase.IGNORED))
+            assertEquals("lib", other(LetterCase.TOLD_APART))
+        }
     }
 
     @Test

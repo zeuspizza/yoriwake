@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.maven
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
@@ -35,6 +36,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import org.apache.maven.MavenExecutionException
 import org.apache.maven.execution.MavenSession
@@ -421,12 +423,13 @@ internal class Selection(
      */
     private fun resourceFiles(paths: List<String>): Set<String> {
         val absoluteRoot = root.absoluteFile.normalize()
+        val spelling = DirectorySpelling(paths, LetterCase.of(root))
         val whole = session.allProjects.flatMap { module ->
             val dir = module.basedir?.absoluteFile?.normalize() ?: return@flatMap emptyList()
             (module.resources + module.testResources)
                 .filter { resource -> resource.directory?.let { File(it).absoluteFile.normalize() } == dir }
                 .mapNotNull { resource -> dir.relativeToOrNull(absoluteRoot)?.invariantSeparatorsPath?.let { it to resource.includes.orEmpty() } }
-        }
+        }.flatMap { (dir, includes) -> spelling.of(dir).map { it to includes } }
         if (whole.isEmpty()) return emptySet()
         return paths.filter { path ->
             whole.any { (dir, includes) ->

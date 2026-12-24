@@ -4,6 +4,8 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
+import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
+import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import java.io.File
 import java.nio.file.FileVisitResult
@@ -225,6 +227,12 @@ internal object PathIgnore {
 
         /** This declaration with [outside] as [outsideRoot]. */
         fun withOutsideRoot(outside: Set<String>) = copy(outsideRoot = outside)
+
+        /** This declaration with the build's directories as [spelling] spells them. */
+        internal fun spelledAs(spelling: DirectorySpelling) = Declaration(
+            entries, rootDir, spelling.of(sourceDirs), spelling.of(buildLogicDirs), outsideRoot, defaults, maven, spelling.of(moduleDirs), sourceFiles,
+            includedBuildDirs?.let(spelling::of), spelling.of(sourceSetNames), nodeStrict, untrackedUnread, looseSources,
+        )
 
         /** This declaration with [strict] as [nodeStrict]. */
         fun withNodeStrict(strict: Boolean) = copy(nodeStrict = strict)
@@ -536,10 +544,10 @@ internal object PathIgnore {
      * as [io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding] reads a handed path.
      */
     private fun handsOver(handed: Collection<File>, rootDir: File, nestedRoot: String): Boolean {
-        val root = rootDir.absoluteFile.toPath().normalize()
-        val dir = root.resolve(nestedRoot).normalize()
+        val root = anyCase(rootDir.absoluteFile.toPath().normalize())
+        val dir = anyCase(rootDir.absoluteFile.toPath().resolve(nestedRoot).normalize())
         return handed.any { file ->
-            val path = pathOf(file) ?: return@any false
+            val path = pathOf(file)?.let(::anyCase) ?: return@any false
             path.startsWith(dir) || (dir.startsWith(path) && path.startsWith(root) && path != root)
         }
     }

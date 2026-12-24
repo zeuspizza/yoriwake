@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.bytecode
 
 import io.github.zeuspizza.yoriwake.gradle.change.RealPlace
+import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Opcodes
@@ -128,12 +129,13 @@ internal class TaskArtifacts(
 
     private val directories = classpath.filter(File::isDirectory)
 
+    /** What the path of each module's output starts with, in any letter case ([anyCase]). */
+    private val ownPrefixes = moduleBuildDirs.map { anyCase(it + File.separator) }
+
     private val jars = classpath.filter { it.isFile && it.name.endsWith(".jar") }
 
     /** The jars of this build's own modules on the classpath. */
-    val ownJars = jars.filter { file ->
-        moduleBuildDirs.any { file.absolutePath.startsWith(it + File.separator) }
-    }
+    val ownJars = jars.filter(::isOwnOutput)
 
     // Dependencies can name an application class too (a service file, a Jackson registration).
     // They are read under MAX_SCAN_BYTES, and anything not found when it runs out counts as named.
@@ -199,7 +201,8 @@ internal class TaskArtifacts(
      * no source is one too: nothing else would name the file's class.
      */
     fun classesCompiledFrom(buildDir: String, packageName: String, fileName: String): List<String>? = runCatching {
-        val below = { file: File -> file.absolutePath.startsWith(buildDir.trimEnd(File.separatorChar) + File.separator) }
+        val beneath = anyCase(buildDir.trimEnd(File.separatorChar) + File.separator)
+        val below = { file: File -> anyCase(file.absolutePath).startsWith(beneath) }
         val roots = (directories + testOutputs).filter { it.isDirectory && below(it) }.distinct()
         val jars = ownJars.filter(below)
         if (roots.isEmpty() && jars.isEmpty()) return null
@@ -334,6 +337,8 @@ internal class TaskArtifacts(
      * gives the module directory of a path outside that module's `src`; see [needles]. With [ignoringCase]
      * the file's name, alone or with directories before it, counts in any letter case; one without a
      * dot, such as `VERSION`, only as a string constant or the end of one, since `getVersion` holds it.
+     * So does a directory of two or more names that names the path, such as its module's `lib/build`,
+     * before a `/` or as that end.
      */
     fun pathsNamedInClasses(
         paths: Collection<String>,
@@ -352,10 +357,11 @@ internal class TaskArtifacts(
         val unsearchable = paths.filterTo(mutableSetOf()) { path -> path.any { it.code > 127 } }
         val textsByPath = (paths - unsearchable).associateWith { path -> needles(path, naming, looseIn(path)).filter { it.isNotEmpty() } }
         val needlesByPath = textsByPath.mapValues { (_, texts) -> texts.map { it.toByteArray(Charsets.ISO_8859_1) } }
-        // The file's name and what leads to it: `core/build` in any case is in every class `BuildX` of a package `core`.
+        fun small(texts: List<String>) = texts.map { text -> text.toByteArray(Charsets.ISO_8859_1).also(::lowerCase) }
+        // The file's name and what leads to it anywhere: `core/build` in any case is in every class `BuildX` of a package `core`.
         val inAnyCase = if (!ignoringCase) emptyMap() else textsByPath.mapValues { (path, texts) ->
-            texts.filter { it.endsWith(path.substringAfterLast('/')) || "/src" in it }
-                .map { text -> text.toByteArray(Charsets.ISO_8859_1).also(::lowerCase) }
+            val (anywhere, directories) = texts.partition { it.endsWith(path.substringAfterLast('/')) || "/src" in it }
+            AnyCase(small(anywhere), small(directories.filter { '/' in it }))
         }
         if (needlesByPath.isEmpty()) {
             return unsearchable
@@ -414,12 +420,15 @@ internal class TaskArtifacts(
         return forms
     }
 
+    /** What names a path in any letter case, in small letters: [anywhere], or as the [directories] of a longer path. */
+    private class AnyCase(val anywhere: List<ByteArray>, val directories: List<ByteArray>)
+
     private fun searchClasses(
         root: File,
         needlesByPath: Map<String, List<ByteArray>>,
         found: MutableSet<String>,
         /** What names each path in any letter case, in small letters; none where case is told apart. */
-        inAnyCase: Map<String, List<ByteArray>>,
+        inAnyCase: Map<String, AnyCase>,
     ) {
         val stack = ArrayDeque(listOf(root))
         var visited = 0
@@ -820,7 +829,7 @@ internal class TaskArtifacts(
         needlesByPath: Map<String, List<ByteArray>>,
         found: MutableSet<String>,
         /** What names each path in any letter case, in small letters; none where case is told apart. */
-        inAnyCase: Map<String, List<ByteArray>>,
+        inAnyCase: Map<String, AnyCase>,
     ) {
         if (bytes == null) {
             found += needlesByPath.keys
@@ -833,9 +842,17 @@ internal class TaskArtifacts(
         }
         if (inAnyCase.isEmpty()) return
         val small = bytes.copyOf().also(::lowerCase)
+        // Reads the class through; the paths of one module share what names its directories.
+        val ends = mutableMapOf<String, Boolean>()
         inAnyCase.forEach { (path, needles) ->
             val bare = '.' !in path.substringAfterLast('/')
-            if (path !in found && needles.any { contains(small, it) && (!bare || endsAConstant(bytes, String(it, Charsets.ISO_8859_1))) }) found += path
+            fun ends(needle: ByteArray) = String(needle, Charsets.ISO_8859_1).let { ends.getOrPut(it) { endsAConstant(bytes, it) } }
+            if (path !in found &&
+                (needles.anywhere.any { contains(small, it) && (!bare || ends(it)) } ||
+                    needles.directories.any { contains(small, it) && (contains(small, it + '/'.code.toByte()) || ends(it)) })
+            ) {
+                found += path
+            }
         }
     }
 
@@ -1338,8 +1355,7 @@ internal class TaskArtifacts(
         return false
     }
 
-    private fun isOwnOutput(directory: File): Boolean =
-        moduleBuildDirs.any { directory.absolutePath.startsWith(it + File.separator) }
+    private fun isOwnOutput(entry: File): Boolean = anyCase(entry.absolutePath).let { path -> ownPrefixes.any(path::startsWith) }
 
     private fun matches(inlined: Set<String>, prefixes: Collection<String>, exact: Boolean): Boolean =
         // Prefix, so `pkg.Inlined` matches `pkg.InlinedKt`; over-selecting is the safe direction.

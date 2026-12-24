@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.junit.jupiter.api.Test
@@ -50,6 +51,11 @@ class CompiledScopeTest {
         assertEquals(listOf(true, false, false), listOf("c:/repo/lib/BUILD/libs/lib.jar", "D:/Repo/Lib/build/libs/lib.jar", "C:/Repo/Lib2/build").map(::holds))
     }
 
+    @Test
+    fun `a file under a module's build directory in another letter case is the module's`() {
+        assertEquals(listOf(":off"), onClasspath("/repo/Off/build/libs/off.jar"))
+    }
+
     /** The rule as it was before it was looked up: each file compared with every module's build directory. */
     @Test
     fun `it answers as comparing with every build directory does`() {
@@ -59,7 +65,7 @@ class CompiledScopeTest {
             val all = List(random.nextInt(0, 5)) { CompiledScope.Module(":$it", some(1), emptyList()) }
             val files = List(random.nextInt(0, 4)) { some(0) }
             val held = files.flatMap { file ->
-                val holders = all.filter { file.startsWith(it.buildDir) }
+                val holders = all.filter { File(anyCase(file.path)).startsWith(File(anyCase(it.buildDir.path))) }
                 holders.filter { module -> module.buildDir.path.length == holders.maxOf { it.buildDir.path.length } }
             }
             assertEquals(all.filter { it in held }, CompiledScope.onClasspath(all, files), "$files in ${all.map { it.buildDir }}")

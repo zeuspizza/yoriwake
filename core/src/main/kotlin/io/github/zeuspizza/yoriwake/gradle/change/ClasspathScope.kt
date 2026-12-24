@@ -1,5 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
+import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
+
 /**
  * Drops changed files of modules that are not in this task's JVM, unless a test can reach them.
  *
@@ -273,12 +275,12 @@ internal object ClasspathScope {
         }
         val (dir, set) = holding.singleOrNull() ?: return null
         if (dir != ownDir || set.name == "main" || set.outputDirs.isEmpty()) return null
-        val held = entries.map { it.absoluteFile.toPath().normalize() }
-        val outputs = set.outputDirs.map { it.absoluteFile.toPath().normalize() }
+        val held = entries.map { anyCase(it.absoluteFile.toPath().normalize()) }
+        val outputs = set.outputDirs.map { anyCase(it.absoluteFile.toPath().normalize()) }
         if (held.any { entry -> outputs.any { it.startsWith(entry) || entry.startsWith(it) } }) return null
         val fileName = path.substringAfterLast('/')
         for (buildDir in buildDirs) {
-            val base = java.io.File(buildDir).absoluteFile.toPath().normalize()
+            val base = anyCase(java.io.File(buildDir).absoluteFile.toPath().normalize())
             if (held.none { it.startsWith(base) }) continue
             val found = compiledFrom(buildDir, packageName, fileName) ?: return null
             if (found.isNotEmpty()) return null

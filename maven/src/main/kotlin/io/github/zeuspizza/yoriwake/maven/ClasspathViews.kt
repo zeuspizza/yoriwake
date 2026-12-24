@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
@@ -201,14 +202,16 @@ internal fun reactorModulesNamed(
             .map { session.userProperties.getProperty(it) }
     // yoriwake's own agent and run file, which wiring adds under the reactor root.
     val ours = File(root, Recording.MAPS_HOME).toPath().normalize()
-    val dirs = session.allProjects.map { it to it.basedir.toPath().normalize() }
+    // In any letter case, as macOS and Windows find them.
+    val dirs = session.allProjects.map { it to anyCase(it.basedir.toPath().normalize()) }
     for ((value, literal) in values.map { it to false } + forked.filterNot { it.fromPom }.map { it.value to true }) {
         val text = if (literal) value else resolveForFork(project, session, value) ?: return null
         PATH.findAll(text).forEach { piece ->
             val path = File(piece.value).let { if (it.isAbsolute) it else File(project.basedir, piece.value) }.toPath().normalize()
             // A directory above a module, such as the reactor root, hands over every module under it.
             if (!path.startsWith(ours)) {
-                dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) }.forEach { (module, _) -> named += module }
+                val reached = anyCase(path)
+                dirs.filter { (_, dir) -> reached.startsWith(dir) || dir.startsWith(reached) }.forEach { (module, _) -> named += module }
             }
         }
     }
@@ -221,7 +224,7 @@ internal fun reactorModulesNamed(
         if (!read.add(module)) continue
         // Another module's lists may be growing in a parallel build (-T); a failed read is unknown.
         for ((root, includes) in runCatching { rootsOf(module, session) }.getOrNull() ?: return null) {
-            val path = File(root).let { if (it.isAbsolute) it else File(module.basedir, root) }.toPath().normalize()
+            val path = anyCase(File(root).let { if (it.isAbsolute) it else File(module.basedir, root) }.toPath().normalize())
             // A root above a module copies its files only when an include can select one of them.
             val copies = { dir: Path -> includes?.any { includeReaches(it, path.relativize(dir).invariantSeparatorsPathString) } ?: true }
             dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) && copies(dir) }.forEach { (holder, _) -> named += holder }
@@ -268,14 +271,14 @@ internal fun includeReaches(pattern: String, dir: String): Boolean {
     for ((index, segment) in dir.split('/').filter { it.isNotEmpty() }.withIndex()) {
         val part = parts.getOrNull(index) ?: return false
         if (part == "**") return true
-        if (!glob(part).matches(segment)) return false
+        if (!glob(part).matches(anyCase(segment))) return false
     }
     return true
 }
 
-/** An Ant pattern's segment as a regular expression for one path segment, in any case. */
+/** An Ant pattern's segment as a regular expression for one path segment as [anyCase] gives it, where an accented letter is two. */
 private fun glob(part: String): Regex = Regex(
-    part.split('*').joinToString("[^/]*") { piece -> piece.split('?').joinToString("[^/]") { Regex.escape(it) } },
+    part.split('*').joinToString("[^/]*") { piece -> piece.split('?').joinToString("[^/]+") { Regex.escape(anyCase(it)) } },
     RegexOption.IGNORE_CASE,
 )
 

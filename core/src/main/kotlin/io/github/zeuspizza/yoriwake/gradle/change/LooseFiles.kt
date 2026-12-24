@@ -27,7 +27,7 @@ internal class LooseFiles(
 ) {
     private val exists: (String) -> Boolean = { File(view.rootDir, it).isFile }
 
-    private val scripts by lazy { BuildFileReach.scriptsConfiguring(present, view, read, exists) }
+    private val scripts by lazy { BuildFileReach.scriptsConfiguring(present, view, read, exists, letterCase) }
 
     private val reads: List<String>? by lazy { recordedReads()?.map(letterCase::fold) }
 

@@ -670,6 +670,8 @@ class PathIgnoreTest {
         assertEquals(Protection.NAMED_IN_CLASSES, above.notIgnored.single().protection)
         val handed = PathIgnore.apply(paths, nested(root), { listOf(File(root, "forge/samples")) }, namesNothing)
         assertEquals(Protection.HANDED_TO_TESTS, handed.notIgnored.single().protection)
+        val spelled = PathIgnore.apply(paths, nested(root), { listOf(File(root, "Forge/samples")) }, namesNothing)
+        assertEquals(Protection.HANDED_TO_TESTS, spelled.notIgnored.single().protection)
         val unknown = PathIgnore.apply(paths, nested(root), { null }, namesNothing)
         assertEquals(Protection.HANDED_TO_TESTS, unknown.notIgnored.single().protection)
         assertEquals(paths, PathIgnore.apply(paths, nested(root), { listOf(root, File(root, "lib")) }, namesNothing).ignored.map { it.path })

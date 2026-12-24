@@ -1,10 +1,12 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach
 import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach.Base
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import org.junit.jupiter.api.Test
 import java.io.File
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -167,6 +169,39 @@ class BuildFileReachTest {
             "beta/build.gradle.kts", ":beta", true, view,
             { files[it] }, { path -> path in files && (path != "settings.gradle.kts" || settings != null) }, { bases },
         )
+    }
+
+    @Test
+    fun `a script that spells the module's directory or the file in another letter case names it, where case is ignored`() {
+        val view = view(mapOf("" to ":", "alpha" to ":alpha", "beta" to ":beta"), ":alpha")
+        fun kept(root: String, letterCase: LetterCase): List<Boolean> {
+            val files = mapOf("settings.gradle.kts" to "include(\"alpha\", \"beta\")", "build.gradle.kts" to root)
+            return listOf(
+                BuildFileReach.refusal("beta/src/x.json", ":beta", false, view, files::get, files::containsKey, { emptyList() }, letterCase),
+                BuildFileReach.scriptsConfiguring(setOf(":alpha"), view, files::get, files::containsKey, letterCase).refusal("beta/x.json", ":beta", "beta"),
+            ).map { it != null }
+        }
+        for (named in listOf("file(\"Beta/src\")", "file('../BETA')", "\"\$rootDir/Beta\"", "\"-Dx=Beta/src\"", "file(\"..\\\\Beta\\\\src\")")) {
+            assertEquals(listOf(true, true), kept(named, LetterCase.IGNORED), named)
+            assertEquals(listOf(false, false), kept(named, LetterCase.TOLD_APART), named)
+        }
+        // The change spells it `beta`, the build and its script `Beta`; no quote or separator follows.
+        val respelled = view(mapOf("" to ":", "alpha" to ":alpha", "beta" to ":beta", "Beta" to ":beta"), ":alpha")
+        for (named in listOf("\"cd ../Beta && cat x\"", "\"cat Beta && x\"")) {
+            val files = mapOf("settings.gradle.kts" to "include(\"alpha\")", "build.gradle.kts" to named)
+            assertNotNull(BuildFileReach.refusal("beta/src/x.json", ":beta", false, respelled, files::get, files::containsKey, { emptyList() }, LetterCase.IGNORED), named)
+        }
+        // From the nested module's own name on, and a directory above it, listed whole.
+        val nested = view(mapOf("" to ":", "alpha" to ":alpha", "libs/beta" to ":libs:beta"), ":alpha")
+        for (named in listOf("\"\$shared/Beta\"", "file(\"Libs\")", "file(\"..\\\\Libs\\\\Beta\")")) {
+            val files = mapOf("settings.gradle.kts" to "include(\"alpha\", \"libs:beta\")", "build.gradle.kts" to named)
+            fun refusal(letterCase: LetterCase) = BuildFileReach.scriptsConfiguring(setOf(":alpha"), nested, files::get, files::containsKey, letterCase)
+                .refusal("libs/beta/x.json", ":libs:beta", "libs/beta")
+            assertNotNull(refusal(LetterCase.IGNORED), named)
+            assertNull(refusal(LetterCase.TOLD_APART), named)
+        }
+        assertEquals(listOf(false, true), kept("read(\"X.JSON\")", LetterCase.IGNORED))
+        assertEquals(listOf(false, false), kept("class Beta", LetterCase.IGNORED), "no path")
     }
 
     /** What keeps `libs/beta/data/x.json`, `:libs:beta` absent, by [files]; `:libs:alpha` is tested and reaches `:core`. */

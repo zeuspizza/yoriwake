@@ -209,6 +209,16 @@ class ClasspathFactsTest {
     }
 
     @Test
+    fun `a source directory in another letter case than the module's names the module`(@TempDir dir: File) {
+        val root = ProjectBuilder.builder().withProjectDir(dir).build()
+        val app = ProjectBuilder.builder().withName("app").withParent(root).withProjectDir(File(root.projectDir, "app")).build()
+        app.pluginManager.apply("java")
+        app.extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java).getByName("main").java.srcDir("../Lib/src/main/java")
+
+        assertEquals(setOf(":lib"), withSourceRootModules(app, mapOf("app" to ":app", "lib" to ":lib", "libs" to ":libs"), emptySet())?.minus(":app"))
+    }
+
+    @Test
     fun `a task the test task depends on puts its module in the closure`(@TempDir dir: File) {
         val root = ProjectBuilder.builder().withProjectDir(dir).build()
         val app = ProjectBuilder.builder().withName("app").withParent(root).build()
