@@ -48,6 +48,8 @@ dependencies {
     testRuntimeOnly("org.ow2.asm:asm:9.10.1")
     // The real RunNotifier to rewrite, and ASM's verifier to check the rewrite.
     testImplementation("junit:junit:4.13.2")
+    // How JUnit 3 and 4 classes run on the Platform: the engine's own answer, not a stand-in's.
+    testImplementation("org.junit.vintage:junit-vintage-engine")
     testImplementation("org.ow2.asm:asm-util:9.10.1")
     // Surefire's JUnit 4 provider, whose per-class method the narrowing rewrites. Its method is the
     // same in every release from 3.0.0 to 3.5.6, the last with a JUnit 4 provider.
@@ -208,7 +210,8 @@ val captureScriptCoverage = layout.buildDirectory.file("jacoco/captureScript.exe
 val premainRecords = layout.buildDirectory.dir("jacoco/premainRecords")
 
 tasks.test {
-    useJUnitPlatform()
+    // Not vintage: the JUnit 3 and 4 classes here are fixtures, run only by the tests that ask for them.
+    useJUnitPlatform { includeEngines("junit-jupiter") }
     withBootFixture()
     // JaCoCo appends to its file, so a rerun starts from none.
     val captureCoverage = captureScriptCoverage
