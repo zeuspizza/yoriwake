@@ -84,6 +84,9 @@ plugins {
 
 ### Maven
 
+In the build plugins of the POM every module inherits from, usually the root POM (in a build whose
+root only aggregates, the shared parent):
+
 ```xml
 <plugin>
   <groupId>io.github.zeuspizza</groupId>

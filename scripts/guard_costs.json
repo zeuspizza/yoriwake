@@ -10,7 +10,8 @@
   "functional/BuildsAtOnceFunctionalTest",
   "functional/KoverFunctionalTest",
   "functional/LooseSourcesFunctionalTest",
-  "maven/BuildsAtOnceFunctionalTest"
+  "maven/BuildsAtOnceFunctionalTest",
+  "maven/MavenAttachFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -163,6 +164,7 @@
   "maven/LineOnlyChangeFunctionalTest": {"baseline": 33, "guard": 32},
   "maven/MapProvenanceFunctionalTest": {"baseline": 49, "guard": 48},
   "maven/MapReplacedFunctionalTest": {"baseline": 22, "guard": 17},
+  "maven/MavenAttachFunctionalTest": {"baseline": 70, "guard": 70},
   "maven/MavenTrialFunctionalTest": {"baseline": 34, "guard": 20},
   "maven/ModulePathFunctionalTest": {"baseline": 51, "guard": 50},
   "maven/NativeTestIdsFunctionalTest": {"baseline": 44, "guard": 41},

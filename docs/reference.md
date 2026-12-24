@@ -4395,11 +4395,12 @@ build naming the place. The rules are the same there; the figures above include 
 ## Maven
 
 yoriwake also runs in Maven builds, for Surefire's `test` and Failsafe's `integration-test`. It is a
-build extension: one entry in the root POM turns it on, and it needs JaCoCo's `prepare-agent` (and
-`prepare-agent-integration` for Failsafe, whose JVMs otherwise take `prepare-agent`'s agent) as
-Gradle needs the JaCoCo plugin. It needs Maven 3.9.0 or newer and Surefire or Failsafe 3.0.0 or
-newer on the JUnit Platform or plain JUnit 4. The plugin is on Maven Central from 0.4.0, signed with the same key as
-the Gradle plugin.
+build extension: one entry turns it on, in the POM every module inherits its build from, usually the
+root POM (in a build whose root only aggregates, the shared parent). It needs JaCoCo's
+`prepare-agent` (and `prepare-agent-integration` for Failsafe, whose JVMs otherwise take
+`prepare-agent`'s agent) as Gradle needs the JaCoCo plugin. It needs Maven 3.9.0 or newer and
+Surefire or Failsafe 3.0.0 or newer on the JUnit Platform or plain JUnit 4. The
+plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle plugin.
 
 ```xml
 <plugin>
@@ -4557,7 +4558,9 @@ the Gradle plugin.
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
   ([For coding agents](../llms.txt)), and `mvn yoriwake:replay` is `yoriwakeReplay`
-  ([Replaying on Maven](#replaying-on-maven)). `package` gives `explain`, `query` and `doctor` the
+  ([Replaying on Maven](#replaying-on-maven)). They resolve, to the version the build declares, also in
+  modules that do not inherit the plugin's entry; with `-pl` or `-f`, one of the modules built must
+  declare or inherit it, or yoriwake is not loaded. `package` gives `explain`, `query` and `doctor` the
   classpath `mvn verify` has, with the sibling modules' jars on it: before it, `explain` can answer
   that everything would run where the selecting run narrows, or Maven finds no jar to resolve, and
   the build warns. With `-DskipTests` (or `-Dmaven.test.skip.exec=true`) such a command runs and
