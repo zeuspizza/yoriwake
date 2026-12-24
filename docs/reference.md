@@ -132,8 +132,11 @@ guess.
 ## What it prints
 
 Every line carries the `[yoriwake]` prefix.
-On Maven the test JVM prints some of them itself, so Surefire and Failsafe write them into the
-`<system-out>` of the result file of the test class that ran first.
+On Maven the test JVM prints `running everything: <reason>` itself where it is the one to find that no
+test may be left out, as when nothing changed, so Surefire and Failsafe write it into the
+`<system-out>` of the result file of the test class that ran first. A failure it has to report, such
+as a capture that lost records, lands in the result file of the class that runs then. Otherwise
+yoriwake adds nothing to a result file.
 
 | Line | Meaning |
 |---|---|

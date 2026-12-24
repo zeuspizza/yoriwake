@@ -144,6 +144,20 @@ class SeveralPlansFunctionalTest {
     }
 
     @Test
+    fun `no plan of a test JVM prints into the result file of its own class or the next one`(@TempDir dir: File) {
+        val project = planPerClass(dir)
+        listOf("A", "B", "C").forEach { junit4(project, "Use${it}Test", calls(it)) }
+        recorded(project)
+
+        val recorded = FunctionalMaven.printedByTests(File(project, "down"))
+        assertEquals(setOf("acme.UseATest", "acme.UseBTest", "acme.UseCTest"), recorded.keys)
+        assertEquals(emptyMap(), recorded.filterValues { it.isNotEmpty() })
+
+        assertRan(setOf("UseBTest", "UseCTest"), project, source("B"), otherValue)
+        assertEquals(emptyMap(), FunctionalMaven.printedByTests(File(project, "down")).filterValues { it.isNotEmpty() })
+    }
+
+    @Test
     fun `reused forks leave no JVM unobserved and run what an edit reaches`(@TempDir dir: File) {
         val project = reactor(
             dir, "<groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.13.3</version>", "3.5.6",

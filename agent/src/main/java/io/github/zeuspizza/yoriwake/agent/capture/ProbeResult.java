@@ -41,6 +41,11 @@ public final class ProbeResult {
         return diagnostic == null && !isCapture();
     }
 
+    /** Whether capture is unavailable, or ended with records missing: what the user has to be told. */
+    public boolean isFailure() {
+        return diagnostic != null || failures > 0;
+    }
+
     public String version() {
         return version;
     }

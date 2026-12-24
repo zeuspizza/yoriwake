@@ -34,6 +34,23 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertFalse("in dev.demo.lib.CounterTest" in selecting, output)
     }
 
+    @Test
+    fun `a recording run and a selecting run that leaves tests out print nothing into the result files`(@TempDir dir: File) {
+        val project = captured(dir)
+
+        val recorded = FunctionalMaven.printedByTests(project)
+        assertTrue("dev.demo.lib.CounterTest" in recorded, "$recorded")
+        assertEquals(emptyMap(), recorded.filterValues { it.isNotEmpty() })
+
+        editGreeter(project)
+        File(project, "lib/target/surefire-reports").deleteRecursively()
+        val output = selecting(project)
+
+        val selected = FunctionalMaven.printedByTests(File(project, "lib"))
+        assertEquals(setOf("dev.demo.lib.GreeterTest"), selected.keys, output)
+        assertEquals(emptyMap(), selected.filterValues { it.isNotEmpty() })
+    }
+
     /** Changes Greeter and adds a test class with a `@TempDir` field and a constant declared [access]. */
     private fun addPeekTest(project: File, access: String) {
         File(project, "lib/src/test/java/dev/demo/lib/PeekTest.java").writeText(

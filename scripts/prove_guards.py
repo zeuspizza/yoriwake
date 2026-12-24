@@ -285,6 +285,7 @@ JAR_IDENTITY = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/J
 LIBRARY_DIGEST = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/LibraryDigest.java"
 ATTACHED_LOADER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/host/AttachedLoader.java"
 CAPTURE_CLAIM = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/CaptureClaim.java"
+PROBE_REPORTER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ProbeReporter.java"
 PLATFORM_EVENTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/PlatformEvents.java"
 PARALLEL_READ_BACK = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/ParallelReadBack.java"
 MAVEN_HOST = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/host/MavenHost.java"
@@ -4701,6 +4702,14 @@ MUTATIONS = [
      "        if (concurrent != null) {",
      "        if (false && concurrent != null) {",
      agent_suite, "a test JVM whose tests may run concurrently captures nothing and says why"),
+    ("a capture that could not start or lost records goes unsaid", PROBE_REPORTER,
+     "            if (capturing && result.isFailure()) {",
+     "            if (false) {",
+     agent_suite, "prints what went wrong and nothing else, and the probe file holds both"),
+    ("a test JVM whose agent the build turned off says capture failed", PROBE_REPORTER,
+     "            if (capturing && result.isFailure()) {",
+     "            if (result.isFailure()) {",
+     agent_suite, "an agent that is not there is printed only where the build asked for a capture"),
     ("a worker that captured nothing over parallelism lets the decode go on", DECODE_RUN,
      "        if (unconfirmed.isNotEmpty()) {",
      "        if (false) {",

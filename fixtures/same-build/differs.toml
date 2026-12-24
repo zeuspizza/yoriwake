@@ -782,19 +782,19 @@ names = ["app/target/failsafe-reports app.CoreIT system-out"]
 without = "absent"
 with = "something"
 projects = ["maven-reactor"]
-modes = ["recording", "observing", "selecting"]
+modes = ["observing", "selecting"]
 builds = ["S1", "S2", "S3 restored", "S4 restored"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]
 kind = "test"
-names = ["app/target/surefire-reports app.CoreTest system-out"]
+names = ["core/target/surefire-reports core.OtherTest system-out"]
 without = "absent"
 with = "something"
 projects = ["maven-reactor"]
-modes = ["selecting"]
-builds = ["S4 broken"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+modes = ["observing"]
+builds = ["S1", "S2"]
+reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]
 kind = "test"
@@ -804,17 +804,17 @@ with = "something"
 projects = ["maven-reactor"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 restored", "S4 restored"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]
 kind = "test"
-names = ["core/target/surefire-reports core.OtherTest system-out"]
+names = ["app/target/surefire-reports app.AloneTest system-out"]
 without = "absent"
 with = "something"
-projects = ["maven-reactor"]
-modes = ["recording", "observing"]
-builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+projects = ["maven-reactor", "maven-strict"]
+modes = ["observing"]
+builds = ["S1", "S2"]
+reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]
 kind = "test"
@@ -824,34 +824,4 @@ with = "something"
 projects = ["maven-reactor", "maven-strict"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 restored", "S4 restored"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
-
-[[differs]]
-kind = "test"
-names = ["app/target/surefire-reports app.AloneTest system-out"]
-without = "absent"
-with = "something"
-projects = ["maven-reactor", "maven-strict"]
-modes = ["recording", "observing"]
-builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
-
-[[differs]]
-kind = "test"
-names = ["app/target/surefire-reports app.AppTest system-out"]
-without = "absent"
-with = "something"
-projects = ["maven-reactor", "maven-strict"]
-modes = ["selecting"]
-builds = ["S3 broken"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
-
-[[differs]]
-kind = "test"
-names = ["app/target/surefire-reports app.LibTest system-out"]
-without = "absent"
-with = "something"
-projects = ["maven-strict"]
-modes = ["selecting"]
-builds = ["S4 broken"]
-reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"

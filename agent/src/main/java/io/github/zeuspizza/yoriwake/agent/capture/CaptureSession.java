@@ -473,7 +473,7 @@ public final class CaptureSession implements TestEvents {
     }
 
     /** What capture cost this worker, as one line. */
-    public synchronized String overhead() {
+    private String overhead() {
         return meter.render(writer.recordCount(), windows, failures) + jvmUptime();
     }
 
