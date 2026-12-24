@@ -3140,7 +3140,7 @@ element.
   new test class still runs its own tests only. The doctor offers it when a jar on the test runtime classpath registers a JUnit Platform launcher
   session or discovery listener or a post-discovery filter, or its `junit-platform.properties`
   sets a class orderer.
-- `otherModulesStrict`: a module's source, build script or other file (on Maven, one under `src/`)
+- `otherModulesStrict`: a module's source, build script or other file (on Maven, its POM or a file under `src/`)
   that a test of another module reaches without naming its path (by joined names, a tree walk, the
   repository root, a convention plugin, `subprojects.map {}`, or a build script or settings helper
   that hands on a value it read from the file) is no change for that test's task when the task can

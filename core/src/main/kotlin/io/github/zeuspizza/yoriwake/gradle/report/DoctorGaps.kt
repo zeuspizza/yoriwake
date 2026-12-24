@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.LetterCase
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
@@ -33,8 +34,11 @@ internal object DoctorGaps {
     /** The facts a detector needs could not be read: [what] could not be checked, because of [cause]. */
     data class Unread(val what: String, val cause: String) : Outcome
 
-    /** What a build-level detector reads: the CI files at the root, null when they could not be listed. */
-    class BuildGapFacts(val ci: List<Doctor.CiFile>?, val host: Doctor.Host)
+    /**
+     * What a build-level detector reads: the CI files at the root, null when they could not be listed, and
+     * the settings of the first task or module the doctor looks at, null when it looks at none.
+     */
+    class BuildGapFacts(val ci: List<Doctor.CiFile>?, val host: Doctor.Host, val settings: SettingValues? = null)
 
     /** One gap's detector, at the level its gap is read at. */
     sealed interface Detector {
@@ -84,7 +88,7 @@ internal object DoctorGaps {
     }
 
     private val UNDER_A_ROOT = Condition { evidence, changed ->
-        changed.filter { path -> evidence.roots.any { root -> path.startsWith("${root.trimEnd('/')}/") } }
+        changed.filter { path -> evidence.roots.any { root -> path == root || path.startsWith("${root.trimEnd('/')}/") } }
     }
 
     /**
@@ -150,16 +154,16 @@ internal object DoctorGaps {
     fun task(facts: Doctor.TaskFacts): Found {
         if (facts.declined) return Found(emptyList(), emptyList())
         return collect(SettingsCatalog.Level.TASK, facts.host) { entry, detector ->
-            if (closed(entry, facts)) null else (detector as Detector.Task).detect(facts)
+            if (closed(entry, facts.settings)) null else (detector as Detector.Task).detect(facts)
         }
     }
 
-    fun build(facts: BuildGapFacts): Found = collect(SettingsCatalog.Level.BUILD, facts.host) { _, detector ->
-        (detector as Detector.Build).detect(facts)
+    fun build(facts: BuildGapFacts): Found = collect(SettingsCatalog.Level.BUILD, facts.host) { entry, detector ->
+        if (facts.settings?.let { closed(entry, it) } == true) null else (detector as Detector.Build).detect(facts)
     }
 
-    private fun <T> closed(entry: SettingsCatalog.Entry<T>, facts: Doctor.TaskFacts): Boolean =
-        entry.closes?.closed(facts.settings[entry]) == true
+    private fun <T> closed(entry: SettingsCatalog.Entry<T>, settings: SettingValues): Boolean =
+        entry.closes?.closed(settings[entry]) == true
 
     private fun collect(
         level: SettingsCatalog.Level,
@@ -178,7 +182,7 @@ internal object DoctorGaps {
                 is Unread -> unread += Doctor.notChecked(outcome.what, outcome.cause)
                 is Evidence -> closes += Finding(
                     Doctor.Token.CLOSES_GAP.token, Doctor.Severity.INFO,
-                    "${entry.name} closes a gap: ${gap.why}",
+                    "${entry.name} closes a gap: ${if (host == Doctor.Host.MAVEN) gap.whyOnMaven else gap.why}",
                     remedy = gap.cost,
                     details = listOf(outcome.sentence) + outcome.details,
                     line = if (level == SettingsCatalog.Level.TASK) Doctor.settingLine(entry, gap.shown, host) else null,
@@ -332,7 +336,7 @@ internal object DoctorGaps {
         return if (files.isEmpty()) null else Evidence(
             "${files.joinToString(", ") { it.path }} ${if (files.size == 1) "runs" else "run"} a complement, which compares " +
                 "neither the working directory, the variables tests read nor the untracked files they read by path with the " +
-                "selecting run's, unless your build sets the setting",
+                "selecting run's",
             listOf("pass ${facts.host.flag}${SettingsCatalog.complementStampStrict.property} to both the selecting and the complement run"),
         )
     }
@@ -395,7 +399,9 @@ internal object DoctorGaps {
 
     /** What the map's test JVMs were let into of the JDK's loading internals; none without a map. */
     private fun jdkInternals(facts: Doctor.TaskFacts): Outcome? {
-        val reached = facts.hostEvidence[SettingsCatalog.jdkInternalsStrict.closes!!.token].orEmpty()
+        val reached = facts.jdkInternals() ?: return Unread(
+            "Whether a test reaches a class through the JDK's class- or library-loading internals", "the map holds no record of it, as one an older yoriwake wrote; run the tests once without selecting, then the doctor again",
+        )
         return if (reached.isEmpty()) null else Evidence(
             "a test JVM of the last recording was let into the JDK's class- or library-loading internals, which reach a " +
                 "class by calls the capture does not see",
@@ -406,18 +412,25 @@ internal object DoctorGaps {
     /**
      * Other modules whose directory a compiled class of the task names, as a test does that joins a
      * module's path from single names: their changed files a selecting run leaves out where the
-     * task can neither load nor name the file itself.
+     * task can neither load nor name the file itself. On Maven those are its POM and the files under
+     * its `src/`; any other counts.
      */
     private fun otherModules(facts: Doctor.TaskFacts): Outcome? {
         val modules = facts.hostEvidence[SettingsCatalog.otherModulesStrict.closes!!.token].orEmpty()
         if (modules.isEmpty()) return null
         val named = facts.namedInClasses(modules)?.sorted()
             ?: return Unread("Whether a class names another module's directory", "the task's classes could not be read")
+        val maven = facts.host == Doctor.Host.MAVEN
         return if (named.isEmpty()) null else Evidence(
-            "a compiled class of this task names the directory of another module, whose changed files, in and " +
-                "outside its `src/`, a selecting run leaves out where the task can neither load nor name the file itself",
+            if (maven) {
+                "a class of these tests names the directory of another module: a selecting run leaves out a change to that " +
+                    "module's POM, or to a file under its `src/`, where these tests can neither load nor name the file itself"
+            } else {
+                "a compiled class of this task names the directory of another module, whose changed files, in and " +
+                    "outside its `src/`, a selecting run leaves out where the task can neither load nor name the file itself"
+            },
             listOf(firstOf(named)),
-            roots = named,
+            roots = if (maven) named.flatMap { listOf("$it/src", "$it/pom.xml") } else named,
         )
     }
 

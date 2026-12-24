@@ -5,10 +5,12 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
+import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.UntrackedUnread
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
@@ -322,6 +324,8 @@ internal object Doctor {
         notAttached: Finding? = null,
         /** What the recent commits tell of the repository ([DoctorFeatures.build]). */
         features: List<Finding> = emptyList(),
+        /** The settings of the first task or module looked at, which a build-wide setting is read from; null when none was. */
+        settings: SettingValues? = null,
     ): Build {
         val cacheDir = host.cacheDir
         val baseFlag = "${host.flag}${SettingNames.BASE}"
@@ -414,7 +418,7 @@ internal object Doctor {
         }
         findings += cacheSize(mapRoot, cacheDir)
         findings += features
-        val gaps = DoctorGaps.build(DoctorGaps.BuildGapFacts(ci, host))
+        val gaps = DoctorGaps.build(DoctorGaps.BuildGapFacts(ci, host, settings))
         return Build(findings + gaps.notChecked, recommended, gaps.closes)
     }
 
@@ -469,16 +473,15 @@ internal object Doctor {
 
     /**
      * The settings [task] reads, which a host that reads its settings per module reads before asking:
-     * the ones its blocks name, and every setting that closes a task-level gap, read to tell whether
-     * it is already set.
+     * the ones its blocks name, and every setting that closes a gap, read to tell whether it is already set.
      */
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
         SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread,
         SettingsCatalog.looseSourcesUnread,
         SettingsCatalog.secretNames, SettingsCatalog.environmentInclude,
-        SettingsCatalog.systemPropertyIgnore, SettingsCatalog.stampedFiles,
-    ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
+        SettingsCatalog.systemPropertyIgnore, SettingsCatalog.stampedFiles, SettingsCatalog.notReadByTests,
+    ) + SettingsCatalog.ENTRIES.filter { it.closes != null }
 
     /** What the task's configuration settled, read once configuration is finished. */
     data class TaskFacts(
@@ -552,6 +555,10 @@ internal object Doctor {
         val innerAliases: () -> List<String> = { emptyList() },
         /** The variables the task's map records its tests read ([EnvironmentFingerprint.variableReads]); null when it does not say. */
         val variableReads: () -> List<String>? = { emptyList() },
+        /** Whether the test classes are there to search for the names a path is kept by; on Maven the doctor compiles nothing. */
+        val testsCompiled: Boolean = true,
+        /** What the map's test JVMs were let into of the JDK's loading internals ([CoverageDecoder.jdkInternalsReached]); null when it does not say. */
+        val jdkInternals: () -> List<String>? = { emptyList() },
         /** The names of the system properties the task passes its test JVM. */
         val systemProperties: Collection<String> = emptyList(),
         /** What tells whether the test JVM is handed the commit id ([CommitStamps]); null outside a git checkout. */
@@ -576,7 +583,7 @@ internal object Doctor {
         findings += support(facts)
         findings += engines(facts)
         findings += natives(facts)
-        findings += forcing(facts)
+        findings += forcing(facts, mapDir)
         findings += recorded(facts, recorded)
         findings += map(facts, mapDir, recorded)
         findings += DoctorFeatures.task(facts)
@@ -729,16 +736,47 @@ internal object Doctor {
         )
     }
 
-    /** The changed paths a selecting run would see now that git does not track, with their origins. */
-    private fun forcing(facts: TaskFacts): List<Finding> = buildList {
+    /** The changed paths git does not track that would make a selecting run run everything now, with their origins. */
+    private fun forcing(facts: TaskFacts, mapDir: File): List<Finding> = buildList {
         facts.forcingFailure?.let { add(notChecked("The change set", it)); return@buildList }
-        val classified = facts.forcing ?: return@buildList
+        val classified = facts.forcing?.let { it.without(leftOut(facts, mapDir, it.origins.keys)) } ?: return@buildList
         val lines = ForcingPaths.lines(facts.taskPath, classified)
         lines.forEach { add(Finding(Token.FORCING_PATH.token, Severity.WIDENS, it)) }
         facts.trackedEdits?.takeIf { it > 0 }?.let {
             add(Finding(Token.TRACKED_EDITS.token, Severity.INFO, "$it tracked ${if (it == 1) "path differs" else "paths differ"} from the base"))
         }
     }
+
+    /**
+     * Which of [untracked], changed paths git does not track, a selecting run of this task leaves out as no
+     * change: an IDE's own state, and what the build's settings leave out. None by a setting that could not be read.
+     */
+    private fun leftOut(facts: TaskFacts, mapDir: File, untracked: Set<String>): Set<String> {
+        if (untracked.isEmpty()) return emptySet()
+        val declared = NotRead.declared(facts.settings[SettingsCatalog.notReadByTests])
+        // These two need nothing of what may not have been read.
+        val unread = untracked.filterTo(mutableSetOf()) { NotRead.isIdeState(it) || declared(it) }
+        val declaration = facts.pathIgnore?.takeIf { facts.pathIgnoreUnread == null && facts.testsCompiled } ?: return unread
+        val asRun = if (facts.settings[SettingsCatalog.testWrittenPathsUnread]) declaration.withUntrackedUnread() else declaration
+        val ignored = runCatching { ignored(facts, mapDir, facts.change?.second ?: untracked.toList(), asRun) }.getOrDefault(emptyList())
+        return unread + ignored.map { it.path }.filter(untracked::contains)
+    }
+
+    /** What of the changed [paths] a selecting run of this task leaves out by [declaration], judged as the run judges it. */
+    private fun ignored(facts: TaskFacts, mapDir: File, paths: List<String>, declaration: PathIgnore.Declaration): List<PathIgnore.Ignored> =
+        PathIgnore.gated(
+            PathIgnore.apply(
+                paths, declaration, { facts.handed },
+                // Without a base or a map's commit nothing is judged, so nothing is left out.
+                judged = { candidates ->
+                    val stamp = File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).readText().trim()
+                    facts.change?.let { (base, _) -> UntrackedUnread.judge(declaration.rootDir, mapDir, listOf(base, stamp), paths, candidates) }
+                },
+                namedInClasses = facts.namedInClasses,
+            ),
+            { PathIgnore.recordsEveryJvm(mapDir) },
+            { facts.taskInputs },
+        ).ignored
 
     /** A recorded fact that disagrees with the static reading: both printed, the run's trusted. */
     private fun recorded(facts: TaskFacts, recorded: Audit.TaskFacts): List<Finding> = buildList {
@@ -845,23 +883,14 @@ internal object Doctor {
      */
     private fun unreadWrites(facts: TaskFacts, mapDir: File): List<String> = runCatching {
         val declaration = facts.pathIgnore
-        val (base, changed) = facts.change ?: return emptyList()
+        val changed = facts.change?.second ?: return emptyList()
         if (facts.declined || declaration == null || facts.pathIgnoreUnread != null || facts.settings[SettingsCatalog.testWrittenPathsUnread]) {
             return emptyList()
         }
         val snapshot = WorkingTree.parse(File(mapDir, WorkingTree.SNAPSHOT_FILE).readText()) ?: return emptyList()
-        val stamp = File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).readText().trim()
         // As a run takes them: the diff, and what moved since the capture.
         val paths = (changed + WorkingTree.moved(declaration.rootDir, snapshot, emptyList())).distinct()
-        PathIgnore.gated(
-            PathIgnore.apply(
-                paths, declaration.withUntrackedUnread(), { facts.handed },
-                judged = { UntrackedUnread.judge(declaration.rootDir, mapDir, listOf(base, stamp), paths, it) },
-                namedInClasses = facts.namedInClasses,
-            ),
-            { PathIgnore.recordsEveryJvm(mapDir) },
-            { facts.taskInputs },
-        ).ignored.filter { it.default && it.entry == PathIgnore.UNTRACKED_UNREAD }.map { it.path }
+        ignored(facts, mapDir, paths, declaration.withUntrackedUnread()).filter { it.default && it.entry == PathIgnore.UNTRACKED_UNREAD }.map { it.path }
     }.getOrDefault(emptyList())
 
     /**

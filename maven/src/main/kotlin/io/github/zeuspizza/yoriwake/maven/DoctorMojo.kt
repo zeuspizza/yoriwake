@@ -85,6 +85,7 @@ class DoctorMojo : AbstractMojo() {
         val sourceDirs = selection.sourceDirs()
         fun declaration(tracked: List<String>) =
             runCatching { selection.declaration(Settings.pathIgnoreOf(project, session, Settings.strictOf(project, session) ?: false), emptySet(), tracked) }
+        val module = ModuleSettings.of(project, session)
         // Worked out and printed once per invocation, however many modules the goal runs in.
         // Keyed by the request, which every module's session shares however the build is threaded.
         val memo = memos.computeIfAbsent(session.request) {
@@ -105,6 +106,7 @@ class DoctorMojo : AbstractMojo() {
                 notAttached = notAttached(),
                 // The first module's declaration, as on Gradle the first task's: entries a module adds are its own.
                 features = DoctorFeatures.build(window?.first, window?.second, tracked?.let { declaration(it.dirs).getOrNull() }, Doctor.Host.MAVEN),
+                settings = module,
             )
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
@@ -128,7 +130,6 @@ class DoctorMojo : AbstractMojo() {
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
         val uncompiled = !hasPhase(session.goals) && !File(project.build.testOutputDirectory).isDirectory
-        val module = ModuleSettings.of(project, session)
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
             val mapDir = MapLocation.forTask(home, each.key)
             // Declined as a run would decline it, in the same order.
@@ -211,7 +212,6 @@ class DoctorMojo : AbstractMojo() {
                         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
                             forked?.let { DoctorGaps.jvmOptionsOf(it.arguments, it.environment.keys) }.orEmpty(),
                         SettingsCatalog.zoneAndLocaleStrict.closes!!.token to forked?.let(MachineDefaults()::taken).orEmpty(),
-                        SettingsCatalog.jdkInternalsStrict.closes!!.token to CoverageDecoder.jdkInternalsReached(mapDir),
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
@@ -220,6 +220,8 @@ class DoctorMojo : AbstractMojo() {
                     change = base?.let { ref -> changed?.let { ref to it } },
                     mapReads = { PathIgnore.recordedReads(mapDir) },
                     variableReads = { EnvironmentFingerprint.variableReads(mapDir) },
+                    testsCompiled = view.testOutputFiles().any(File::isDirectory),
+                    jdkInternals = { CoverageDecoder.jdkInternalsReached(mapDir) },
                     noTests = noTestsWritten(project, session, configuration),
                     systemProperties = runCatching {
                         val fork = Recording.ForkEnvironment(session, root)

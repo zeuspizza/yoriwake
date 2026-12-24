@@ -23,28 +23,30 @@ internal const val CLOSES_LEAD =
     "Off by default; each makes a run keep a test the default can skip, at the cost it names. Add one " +
         "where the evidence matches your tests."
 
-/** What `strict`, set by [line], turns on: the [covers] settings offered among the rest. */
-internal fun strictSentence(line: String, covers: List<String>): String =
-    "Or set $line: it turns on ${covers.dropLast(1).joinToString { "`$it`" }} and `${covers.last()}` where the build " +
+/** What `strict`, set by [line], turns on: the [covers] settings offered, [among] others printed with it or before. */
+internal fun strictSentence(line: String, covers: List<String>, among: Boolean = true): String =
+    "${if (among) "Or set" else "Set"} $line: it turns on ${covers.dropLast(1).joinToString { "`$it`" }} and `${covers.last()}` where the build " +
         "does not set them itself, and every other setting that closes a known gap, each at its cost, later " +
         "releases' included."
 
 /**
  * A closing setting's lines under [CLOSES_HEADING], each indented by [indent], with [strict] (the
- * line that turns on `strict`) named once after the lead when given.
+ * line that turns on `strict`) named once after the lead when given. [offered] are the closes of the task,
+ * those another task printed among them: they decide what `strict` is said to turn on.
  */
 private fun closesLines(
     closes: List<Finding>,
     indent: String,
     heading: String = CLOSES_HEADING,
     strict: String? = null,
+    offered: List<Finding> = closes,
 ): List<String> = buildList {
-    if (closes.isEmpty()) return@buildList
+    if (closes.isEmpty() && strict == null) return@buildList
     add("$indent$heading")
-    add("$indent  $CLOSES_LEAD")
+    if (closes.isNotEmpty()) add("$indent  $CLOSES_LEAD")
     strict?.let {
-        add("$indent  ${strictSentence(it, Doctor.strictCovers(closes))}")
-        DoctorHistory.strictLine(closes)?.let { h -> add("$indent    $h") }
+        add("$indent  ${strictSentence(it, Doctor.strictCovers(offered), among = closes.isNotEmpty())}")
+        DoctorHistory.strictLine(offered)?.let { h -> add("$indent    $h") }
     }
     closes.forEach { c ->
         add("$indent  ${c.sentence}")
@@ -81,7 +83,8 @@ internal fun Doctor.buildLines(build: Doctor.Build): List<String> = buildList {
     addAll(closesLines(build.closes, "", "$CLOSES_HEADING (build)"))
 }
 
-internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
+/** [offered] are the task's closes, where [report] holds only those no other task printed. */
+internal fun Doctor.lines(report: Doctor.Report, offered: List<Finding> = report.closes): List<String> = buildList {
     add(report.task)
     report.findings.forEach { addAll(findingLines(it).map { "  $it" }) }
     if (report.recommended.isNotEmpty()) {
@@ -91,7 +94,7 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
             r.line?.let { add("      $it") }
         }
     }
-    addAll(closesLines(report.closes, "  ", strict = report.strict))
+    addAll(closesLines(report.closes, "  ", strict = report.strict, offered = offered))
     if (report.optIns.isNotEmpty()) {
         add("  $OPT_INS_HEADING")
         add("    $OPT_INS_LEAD")
@@ -120,7 +123,8 @@ internal class DoctorConsole {
         val (known, closes) = report.closes.partition { !said.add(it) }
         val (knownRecommended, recommended) = report.recommended.partition { !said.add(it) }
         val (knownOptIns, optIns) = report.optIns.partition { !said.add(it) }
-        val strict = report.strict?.takeIf { Doctor.strictCovers(closes).isNotEmpty() && said.add(it) }
+        // The task's own closes decide, not those left to print: what `strict` turns on may be printed already.
+        val strict = report.strict?.takeIf(said::add)
         addAll(
             Doctor.lines(
                 report.copy(
@@ -128,6 +132,7 @@ internal class DoctorConsole {
                     recommended = recommended,
                     closes = closes, optIns = optIns, strict = strict,
                 ),
+                offered = report.closes,
             ),
         )
         if (repeated.isEmpty() && known.isEmpty() && knownOptIns.isEmpty() && knownRecommended.isEmpty()) return@buildList

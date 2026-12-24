@@ -68,6 +68,8 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.attributeReadsStrict to { m: ModuleSettings -> Settings.attributeReadsStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.attributeReadsStrict, m.strict) },
             SettingsCatalog.jdkInternalsStrict to { m: ModuleSettings -> Settings.jdkInternalsStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.jdkInternalsStrict, m.strict) },
             SettingsCatalog.strict to { m: ModuleSettings -> m.strict },
+            // The file as given; Selection reads what it lists.
+            SettingsCatalog.trustedMaps to { m: ModuleSettings -> m.session.userProperties.getProperty(SettingNames.TRUSTED_MAPS) },
         )
 
         /** The entries Maven reads that have no per-module reader here, each with where it is read instead. */
@@ -75,7 +77,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             val invocation = "a switch of the invocation, read by Selection, RunPlan or the goal that takes it"
             listOf(
                 SettingsCatalog.select, SettingsCatalog.observe, SettingsCatalog.complement, SettingsCatalog.fullRun,
-                SettingsCatalog.base, SettingsCatalog.mode, SettingsCatalog.trustedMaps, SettingsCatalog.measureToll,
+                SettingsCatalog.base, SettingsCatalog.mode, SettingsCatalog.measureToll,
                 SettingsCatalog.instrumentedSeconds, SettingsCatalog.uninstrumentedSeconds, SettingsCatalog.replay,
             ).forEach { put(it, invocation) }
             val reactor = "read once for the reactor by Settings.of, from its first module that declares the plugin"

@@ -848,12 +848,16 @@ internal object CoverageDecoder {
      */
     const val JDK_INTERNALS_FILE = "jdk-internals.tsv"
 
-    /** [JDK_INTERNALS_FILE] as the doctor names it: one line per test class, with the first of its ways. */
-    fun jdkInternalsReached(mapDir: File): List<String> = runCatching {
-        File(mapDir, JDK_INTERNALS_FILE).takeIf(File::isFile)?.readLines()
-    }.getOrNull().orEmpty().filter(String::isNotBlank).map(Tsv::split).filter { it.size == 3 }
-        .groupBy({ it[1] }, { it[2] }).toSortedMap()
-        .map { (test, ways) -> "${ways.min()} (${if (test.isEmpty()) "after the last test" else "in $test, or before it"})" }
+    /**
+     * [JDK_INTERNALS_FILE] as the doctor names it: one line per test class, with the first of its ways. Null
+     * when the map does not say: a release before the file wrote it, or it cannot be read. None without a map.
+     */
+    fun jdkInternalsReached(mapDir: File): List<String>? = runCatching {
+        val file = File(mapDir, JDK_INTERNALS_FILE)
+        if (!file.isFile && !File(mapDir, AgentContract.COVERAGE_FILE).isFile) emptyList() else file.readLines()
+    }.getOrNull()?.filter(String::isNotBlank)?.map(Tsv::split)?.filter { it.size == 3 }
+        ?.groupBy({ it[1] }, { it[2] })?.toSortedMap()
+        ?.map { (test, ways) -> "${ways.min()} (${if (test.isEmpty()) "after the last test" else "in $test, or before it"})" }
 
     /** An [UNOBSERVED_CAUSE_FILE] table: the first touches, which date every class but a test class. */
     const val UNOBSERVED_FIRST = "first"
