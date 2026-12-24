@@ -119,8 +119,9 @@ def without_union(map_dir, view):
     return view
 
 
-def decide(rows, jar=AGENT_JAR, root=ROOT, strip_union=False):
-    """Runs every row's decision through the current selector in one JVM.
+def decide(rows, jar=AGENT_JAR, root=ROOT, strip_union=False, inputs=None):
+    """Runs every row's decision through the current selector in one JVM, `inputs` in place of the
+    recorded ones of the same name.
 
     Returns, per row, `(project, row, recorded ids and verdicts, replayed verdict by id, refusal)`;
     the last is why the row was not replayed, with nothing replayed, or None.
@@ -129,12 +130,12 @@ def decide(rows, jar=AGENT_JAR, root=ROOT, strip_union=False):
         raise SystemExit(f"no agent jar at {jar}; run ./gradlew :agent:jar in {run.SOURCE} first")
     work = tempfile.mkdtemp(prefix="yoriwake-replay-")
     try:
-        return _decide(rows, jar, root, strip_union, work)
+        return _decide(rows, jar, root, strip_union, work, inputs or {})
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _decide(rows, jar, root, strip_union, work):
+def _decide(rows, jar, root, strip_union, work, overrides):
     manifest, prepared = [], []
     for index, (project, row) in enumerate(rows):
         record = load_record(row["replay"]["decisions"], root)
@@ -146,10 +147,12 @@ def _decide(rows, jar, root, strip_union, work):
         if not inputs:
             prepared.append((project, row, None, "the record carries no inputs"))
             continue
-        ids = [(test, verdict) for test, verdict in record["decided"] if "\t" not in test and "\n" not in test]
+        # Replay.java reads a line per id, and a carriage return ends one too.
+        ids = [(test, verdict) for test, verdict in record["decided"]
+               if not any(c in test for c in "\t\n\r")]
         base = os.path.join(work, str(index))
         with open(base + ".inputs", "w", encoding="utf-8") as handle:
-            handle.writelines(f"{k}\t{v}\n" for k, v in sorted(inputs.items()))
+            handle.writelines(f"{k}\t{v}\n" for k, v in sorted({**inputs, **overrides}.items()))
         with open(base + ".ids", "w", encoding="utf-8") as handle:
             handle.writelines(
                 f"{test}\t{'container' if CONTAINER_SEGMENT.search(test) else 'test'}\n"
