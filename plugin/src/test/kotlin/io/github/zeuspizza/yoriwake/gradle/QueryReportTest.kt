@@ -72,6 +72,18 @@ class QueryReportTest {
     }
 
     @Test
+    fun `an answer that lists a TestNG test on the Platform says the tests it depends on run too`() {
+        fun open(platform: Boolean, engine: String) = QueryReport.openBecause(
+            platform, classGranularity = false,
+            listOf(QueryAnswer.Test("[engine:$engine]/[class:a.T]/[method:m()]", "a.T", Verdict.REACHES_CHANGE, "reaches-change")),
+        )
+
+        assertContains(open(platform = true, "testng").single(), "TestNG tests a listed one depends on")
+        assertEquals(emptyList(), open(platform = true, "junit-jupiter"))
+        assertContains(open(platform = false, "testng").single(), "does not run on the JUnit Platform")
+    }
+
+    @Test
     fun `classes resolve to their sources in any project, and an unknown one is named`() {
         File(dir, "lib/src/main/java/a").mkdirs()
         File(dir, "lib/src/main/java/a/Foo.java").writeText("")

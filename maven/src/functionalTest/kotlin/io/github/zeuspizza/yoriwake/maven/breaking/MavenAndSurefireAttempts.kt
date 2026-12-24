@@ -1727,18 +1727,17 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         )
         .replace("<artifactId>maven-surefire-plugin</artifactId><version>3.5.6</version>", "<artifactId>maven-surefire-plugin</artifactId><version>$surefire</version>")
 
+    private fun ng(name: String, body: String) = source(
+        "src/test/java/dev/sample/$name.java",
+        "package dev.sample;\nimport org.testng.annotations.Test;\nimport static org.testng.Assert.assertEquals;\npublic class $name { $body }",
+    )
+
     // Track: code reading. Boundary: Surefire 3.5 runs TestNG alone on its own provider, never narrowed;
     // from 3.6 on it runs it on the JUnit Platform, where each test is judged alone. The change reaches
     // a method that depends on another of its class, and the target beside that class.
     @ParameterizedTest
     @ValueSource(strings = ["3.5.6", "3.6.1"])
     fun `a TestNG test on Surefire runs with the one it depends on left unreached`(surefire: String, @TempDir dir: File) {
-        // On 3.6 TestNG fails the run when a test it depends on is left out.
-        org.junit.jupiter.api.Assumptions.assumeTrue(surefire == "3.5.6", "Known gap: TestNG on the JUnit Platform")
-        fun ng(name: String, body: String) = source(
-            "src/test/java/dev/sample/$name.java",
-            "package dev.sample;\nimport org.testng.annotations.Test;\nimport static org.testng.Assert.assertEquals;\npublic class $name { $body }",
-        )
         val result = attempt(
             dir, "dev.sample.C3TargetTest", Aim.Row("reaches-change"),
             listOf(
@@ -1755,6 +1754,32 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
 
         assertTrue(result.outcome != Outcome.GAP, "$result\n$selectingOutput")
         assertTrue(selectingOutput.lines().any { "Tests run: 2" in it && "B2StepsTest" in it }, "$result\n$selectingOutput")
+    }
+
+    // Track: code reading. Boundary: as above on the JUnit Platform, across classes in one test JVM: the
+    // change reaches a method that depends on a group, whose test depends on one of a third class. The
+    // class nothing needs runs first, before any test loads the change.
+    @Test
+    fun `a TestNG test at the end of a chain across classes on Surefire runs`(@TempDir dir: File) {
+        val unreached = "assertEquals(new Alpha().twice(1), 2);"
+        val result = attempt(
+            dir, "dev.sample.C3TargetTest", Aim.Row("reaches-change"),
+            listOf(
+                oneClass, secondClass, ng("A1OtherTest", "@Test(priority = -1) public void passes() { $unreached }"),
+                ng("A2SeedTest", "@Test public void seeds() { $unreached }"),
+                ng(
+                    "A3LoginTest",
+                    "@Test(groups = \"login\", dependsOnMethods = \"dev.sample.A2SeedTest.seeds\") public void logsIn() { $unreached }",
+                ),
+                ng("B2OrderTest", "@Test(dependsOnGroups = \"login\") public void orders() { assertEquals(new Beta().thrice(0) * 0, 0); }"),
+                ng("C3TargetTest", "@Test public void breaks() { assertEquals(new Beta().thrice(1), 3); }"),
+            ),
+            pom = changeToNg(minimalPom, "3.6.1").replacing("<reuseForks>false</reuseForks>", "<reuseForks>true</reuseForks>"),
+        ) { breakBeta(it) }
+
+        assertTrue(result.outcome != Outcome.GAP, "$result\n$selectingOutput")
+        fun ran(name: String) = selectingOutput.lines().any { "Tests run: 1" in it && name in it }
+        assertTrue(ran("A2SeedTest") && ran("A3LoginTest") && ran("B2OrderTest") && !ran("A1OtherTest"), "$result\n$selectingOutput")
     }
 
     // Track: code reading. Boundary: a run of the last failures alone must not date the map, nor hide a

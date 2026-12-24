@@ -89,6 +89,7 @@ public final class SelectionRun {
     // Apart from the tally, which counts the selector's reasons: the selector never judged these.
     private final AtomicInteger engineRunsEverything = new AtomicInteger();
     private final AtomicInteger classRunsWhole = new AtomicInteger();
+    private final AtomicInteger dependedOn = new AtomicInteger();
 
     // A complement run's record, read once; and what it left out and ran, for its note.
     private volatile Complement complement;
@@ -328,6 +329,11 @@ public final class SelectionRun {
         classRunsWhole.incrementAndGet();
     }
 
+    /** Counts one test that runs because another that runs depends on it. */
+    public void countDependedOn() {
+        dependedOn.incrementAndGet();
+    }
+
     /** The configured always-run patterns, each remembering whether it matched. */
     public AlwaysRun alwaysRun() {
         return alwaysRun;
@@ -497,6 +503,7 @@ public final class SelectionRun {
         }
         counts.put(AgentContract.RULE_ENGINE_RUNS_EVERYTHING, engineRunsEverything.get());
         counts.put(AgentContract.RULE_CLASS_RUNS_WHOLE, classRunsWhole.get());
+        counts.put(AgentContract.RULE_DEPENDED_ON, dependedOn.get());
         counts.values().removeIf(count -> count == 0);
         return counts;
     }

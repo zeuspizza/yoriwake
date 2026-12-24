@@ -523,6 +523,9 @@ TAGGED = ("ALWAYS_RUN", "DECLARES_CHANGED_PATH")
 # Rounding to whole classes is announced only in the answer's `incompleteReasons`.
 WHOLE_CLASS = ("CLASS_GRANULARITY", "CLASS_RUNS_WHOLE")
 WHOLE_CLASS_REASON = "whole classes"
+# So are the TestNG tests others depend on.
+DEPENDED_ON = "DEPENDED_ON"
+DEPENDED_ON_REASON = "TestNG tests a listed one depends on"
 # A class template a Platform Suite hides the tests of is decided whole, by its class's own id. The
 # query lists the tests the map holds, so it can neither list that id nor announce it.
 HIDDEN_TEMPLATE = re.compile(r"/\[((fq-)?nested-)?class-template:[^/]*\]$")
@@ -579,6 +582,7 @@ def compare_query(answer, record, declined=False):
     also = answer.get("alsoRuns") or {}
     new_classes = {cls for key in NOT_IN_MAP_BY for cls in also.get(key) or []}
     whole = any(WHOLE_CLASS_REASON in why for why in answer.get("incompleteReasons") or [])
+    depended_on = any(DEPENDED_ON_REASON in why for why in answer.get("incompleteReasons") or [])
     extra = [test for test, why in included.items() if test not in listed
              and not (why == "CLASS_RUNS_WHOLE" and HIDDEN_TEMPLATE.search(test))]
     found = {"unannounced": [], "unannounced-tagged": []}
@@ -588,6 +592,8 @@ def compare_query(answer, record, declined=False):
             announced = class_of(test) in new_classes
         elif reason in WHOLE_CLASS:
             announced = whole
+        elif reason == DEPENDED_ON:
+            announced = depended_on
         else:
             announced = any(also.get(k) for k in ANNOUNCED_BY.get(reason, ()))
         if announced:

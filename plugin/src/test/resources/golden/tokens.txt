@@ -31,6 +31,7 @@ class-runs-whole	junit4-not-filterable
 class-runs-whole	junit4-runner
 class-runs-whole	junit4-shape
 console-tally	class-runs-whole
+console-tally	depended-on
 console-tally	engine-runs-everything
 console-tally	full-run
 console-tally	not-in-map
@@ -248,6 +249,7 @@ row-reason	CLASS_GRANULARITY
 row-reason	CLASS_RUNS_WHOLE
 row-reason	DAEMON_REFUSED
 row-reason	DECLARES_CHANGED_PATH
+row-reason	DEPENDED_ON
 row-reason	ENGINE_RUNS_EVERYTHING
 row-reason	FULL_RUN
 row-reason	LOOSENED
@@ -266,6 +268,7 @@ row-rule	class-granularity
 row-rule	class-runs-whole
 row-rule	class-setup
 row-rule	declares-changed-path
+row-rule	depended-on
 row-rule	engine-runs-everything
 row-rule	none
 row-rule	not-in-map

@@ -105,6 +105,9 @@ public final class Rules {
         if (verdict == Verdict.CLASS_RUNS_WHOLE) {
             found.add(Rule.CLASS_RUNS_WHOLE);
         }
+        if (verdict == Verdict.DEPENDED_ON) {
+            found.add(Rule.DEPENDED_ON);
+        }
         return found;
     }
 

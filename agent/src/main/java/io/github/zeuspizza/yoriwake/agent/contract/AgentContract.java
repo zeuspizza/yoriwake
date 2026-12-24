@@ -1292,4 +1292,10 @@ public final class AgentContract {
 
     /** Its class uses a runner or construct selection does not leave out, so the whole class runs. */
     public static final String RULE_CLASS_RUNS_WHOLE = "class-runs-whole";
+
+    /**
+     * A TestNG test that runs depends on it, and TestNG runs none without it. Also the console tally's
+     * spelling for such tests.
+     */
+    public static final String RULE_DEPENDED_ON = "depended-on";
 }

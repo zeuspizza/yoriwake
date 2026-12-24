@@ -24,6 +24,7 @@ public final class SelectionSummary {
         }
         keys.add(AgentContract.RULE_ENGINE_RUNS_EVERYTHING);
         keys.add(AgentContract.RULE_CLASS_RUNS_WHOLE);
+        keys.add(AgentContract.RULE_DEPENDED_ON);
         return keys;
     }
 

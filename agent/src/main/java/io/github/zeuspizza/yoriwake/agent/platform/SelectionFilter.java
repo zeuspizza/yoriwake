@@ -84,6 +84,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
     /** Which vintage tests their runner runs whatever this filter answers. */
     private final VintageRunners vintageRunners = new VintageRunners();
 
+    /** Which TestNG tests run because another depends on them. */
+    private final TestNgTests testNgTests = new TestNgTests();
+
     /** The tests of the runner {@link #noneOfItsRunnerRuns} last judged, and whether one of them runs. */
     private List<TestDescriptor> judgedRunner;
     private boolean judgedRunnerRuns;
@@ -168,6 +171,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             id = descriptor.getUniqueId().toString();
             FilterResult earlier = judged.get(id);
             if (earlier != null && (earlier.included() || !judgedThroughChildren(descriptor))
+                    && (earlier.included() || !isDependedOn(descriptor))
                     && !nowRunsWithItsClass(descriptor, earlier)) {
                 return earlier;
             }
@@ -582,6 +586,11 @@ public class SelectionFilter implements PostDiscoveryFilter {
             record(descriptor, verdict);
             return FilterResult.included(verdict.reasonToken());
         }
+        if (!verdict.included() && isDependedOn(descriptor)) {
+            run.countDependedOn();
+            record(descriptor, Verdict.DEPENDED_ON);
+            return FilterResult.included("a TestNG test that runs depends on it");
+        }
         run.count(FilterRule.reasonOf(current, id, descriptor.isTest()));
 
         if (current.isFullRun()) {
@@ -629,6 +638,36 @@ public class SelectionFilter implements PostDiscoveryFilter {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a test of the Platform's TestNG engine must run though nothing selects it, because one that
+     * runs depends on it.
+     */
+    private boolean isDependedOn(TestDescriptor descriptor) {
+        boolean dependedOn = testNgTests.needed(
+                descriptor, run.complementing() ? this::complementRuns : this::runsItself);
+        if (dependedOn && testNgTests.unknown()) {
+            run.reportOnce("what TestNG's tests depend on could not be read, so all of them run");
+        }
+        return dependedOn;
+    }
+
+    /** Whether a selecting run runs {@code test} whatever depends on it. */
+    private boolean runsItself(TestDescriptor test) {
+        FilterResult earlier = judged.get(test.getUniqueId().toString());
+        if (earlier != null && earlier.included()) {
+            return true;
+        }
+        Selector.Decision current = run.decide();
+        return anyRuns(Collections.singletonList(test), current)
+                || run.classGranularity() && anySiblingSelects(test, current);
+    }
+
+    /** Whether a complement run has {@code test} to run: its record does not list it, or it is no single test. */
+    private boolean complementRuns(TestDescriptor test) {
+        return test.getType() != TestDescriptor.Type.TEST
+                || !run.complementRecord().ran.containsKey(test.getUniqueId().toString());
     }
 
     private Verdict verdictOn(TestDescriptor test, Selector.Decision current) {
@@ -772,6 +811,11 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 run.countComplementRan();
                 record(descriptor, Verdict.NOT_ALREADY_RAN);
                 return FilterResult.included("the selecting run did not run a test equal to it");
+            }
+            if (isDependedOn(descriptor)) {
+                run.countComplementRan();
+                record(descriptor, Verdict.DEPENDED_ON);
+                return FilterResult.included("a TestNG test that runs depends on it");
             }
             run.countLeftOut();
             record(descriptor, Verdict.ALREADY_RAN);

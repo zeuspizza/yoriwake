@@ -901,12 +901,29 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         """,
     )
 
+    /** A TestNG test the change does not reach and none depends on, run before any that loads the change. */
+    private val aside = source(
+        "src/test/java/dev/sample/A0AsideTest.java",
+        """
+        package dev.sample;
+        import org.testng.annotations.Test;
+        import static org.testng.Assert.assertEquals;
+        public class A0AsideTest { @Test(priority = -1) public void standsAside() { assertEquals(new Other().one(), 1); } }
+        """,
+    )
+
     /** Codec written another way: a change that reaches its tests and fails none. */
     private fun rewriteCodec(dir: File) =
         File(dir, codec.first).writeText(codec.second.replace("new StringBuilder(s)", "new StringBuilder(\"\" + s)"))
 
-    /** A harmless change reaches only the test [dependsOn] is put on, in a class beside [login]'s. */
-    private fun dependent(dir: File, dependsOn: String, earlier: String = "") {
+    /**
+     * A harmless change reaches only the test [dependsOn] is put on, in a class beside [login]'s: it runs
+     * with the tests [kept] for it, `Class.method` each.
+     */
+    private fun dependent(
+        dir: File, dependsOn: String, earlier: String = "", kept: Set<String> = setOf("A1LoginTest.logsIn"),
+        others: List<Pair<String, String>> = listOf(login), build: String = testNgBuild,
+    ) {
         val order = source(
             "src/test/java/dev/sample/B2OrderTest.java",
             """
@@ -919,33 +936,61 @@ class EnginesAndContainersAttempts : BreakAttempt() {
             }
             """,
         )
-        val runs = selectingAndFull(dir, testNgBuild, listOf(codec, other, login, order)) { rewriteCodec(it) }
+        val runs = selectingAndFull(dir, build, listOf(codec, other, aside, order) + others) { rewriteCodec(it) }
 
         assertTrue(!runs.fullFails, "the change fails a test")
-        assertTrue("dev.sample.A1LoginTest" !in runs.ran, "nothing was left out: ${runs.ran}")
+        assertTrue("dev.sample.A0AsideTest" !in runs.ran, "nothing was left out: ${runs.ran}")
         assertTrue(!runs.selectingFails && "dev.sample.B2OrderTest" in runs.ran, "the dependent test did not run: ${runs.ran}\n${runs.output}")
+        val dependedOn = runs.reasons.filterValues { it == "DEPENDED_ON:depended-on" }.keys
+            .map { it.substringAfter("[class:dev.sample.").replace("]/[method:", ".").removeSuffix("()]") }.toSet()
+        assertTrue(dependedOn == kept, "kept for the dependent test: ${runs.reasons}")
+        assertTrue("depended-on=${kept.size}" in runs.output, runs.output)
     }
 
     // Track: code reading. Boundary: each TestNG test is judged alone, and TestNG refuses to run any
     // when one it runs depends on a group no test it holds is in.
-    @Disabled("Known gap: TestNG fails the run when a test it depends on is left out")
     @Test
     fun `a TestNG test that depends on a group whose test is left out still runs`(@TempDir dir: File) {
         dependent(dir, "dependsOnGroups = \"login\"")
     }
 
     // Track: code reading. Boundary: as above, for a test that names a method of another class.
-    @Disabled("Known gap: TestNG fails the run when a test it depends on is left out")
     @Test
     fun `a TestNG test that depends on another class's method that is left out still runs`(@TempDir dir: File) {
         dependent(dir, "dependsOnMethods = \"dev.sample.A1LoginTest.logsIn\"")
     }
 
     // Track: code reading. Boundary: as above within one class, by the name of the method it depends on.
-    @Disabled("Known gap: TestNG fails the run when a test it depends on is left out")
     @Test
     fun `a TestNG test that depends on a method that is left out still runs`(@TempDir dir: File) {
-        dependent(dir, "dependsOnMethods = \"opens\"", "@Test public void opens() { assertEquals(new Other().one(), 1); }")
+        // A test JVM for each class: TestNG may run this one first, and the change would reach what follows.
+        dependent(
+            dir, "dependsOnMethods = \"opens\"", "@Test public void opens() { assertEquals(new Other().one(), 1); }",
+            kept = setOf("B2OrderTest.opens"), build = "$testNgBuild\ntasks.test { setForkEvery(1) }",
+        )
+    }
+
+    // Track: code reading. Boundary: what a kept test depends on may depend on a third, here by a group
+    // whose test needs one of another class, itself one of its superclass's.
+    @Test
+    fun `a TestNG test at the end of a chain across classes that is left out still runs`(@TempDir dir: File) {
+        fun ng(name: String, body: String, of: String = "") = source(
+            "src/test/java/dev/sample/$name.java",
+            """
+            package dev.sample;
+            import org.testng.annotations.Test;
+            import static org.testng.Assert.assertEquals;
+            public class $name $of { $body }
+            """,
+        )
+        dependent(
+            dir, "dependsOnGroups = \"log.*\"", kept = setOf("A1LoginTest.logsIn", "A2SeedTest.seeds", "A2SeedTest.creates"),
+            others = listOf(
+                ng("A1LoginTest", "@Test(groups = \"login\", dependsOnMethods = \"dev.sample.A2SeedTest.seeds\") public void logsIn() { assertEquals(new Other().one(), 1); }"),
+                ng("SeedBase", "@Test public void creates() { assertEquals(new Other().one(), 1); }"),
+                ng("A2SeedTest", "@Test(dependsOnMethods = \"creates\") public void seeds() { assertEquals(new Other().one(), 1); }", "extends SeedBase"),
+            ),
+        )
     }
 
     // Track: code reading. Boundary: TestNG calls a data provider before the invocation it feeds, and

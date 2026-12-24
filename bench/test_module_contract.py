@@ -133,6 +133,7 @@ def case_the_rule_names_run_py_reads_are_the_ones_the_agent_writes():
         ("MODE_NOTE", run.DECISION_MODE_NOTE),
         ("RULE_CLASS_GRANULARITY", run.CLASS_GRANULARITY_RULE),
         ("RULE_CLASS_RUNS_WHOLE", run.CLASS_RUNS_WHOLE_RULE),
+        ("RULE_DEPENDED_ON", run.DEPENDED_ON_RULE),
         ("RULE_NONE", run.RULE_NONE),
         ("RULE_UNKNOWN", run.RULE_UNKNOWN),
         ("RULE_SHARES_JVM_CHANGED_JAR", run.SHARES_JVM_CHANGED_JAR_RULE),

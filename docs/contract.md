@@ -324,7 +324,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `RUN_FULL` | `full-run` | Outcome: everything ran |
 | `RUN_NOT_REQUESTED` | `selection-not-requested` | Outcome: the run did not ask to select |
 | `RUN_NOT_DECIDED` | `not-decided` | Outcome: discovery never asked |
-| `RUN_COMPLEMENTED` | `complemented` | Outcome: a complement run left out the tests the selection record lists as ran. Its rows read `ALREADY_RAN` (excluded) or `NOT_ALREADY_RAN` (included) |
+| `RUN_COMPLEMENTED` | `complemented` | Outcome: a complement run left out the tests the selection record lists as ran. Its rows read `ALREADY_RAN` (excluded) or `NOT_ALREADY_RAN` (included); a TestNG test run again for one that depends on it reads `DEPENDED_ON` |
 | `COMPLEMENT_NOTE` | `complement` | On a complement run, `leftOut \t ran`: how many tests this writer left out as already run, and how many it ran |
 | `PLAIN_FILTER_NOTE` | `plain-filter` | On a run that narrows a plain framework, whether its executor took the hook that leaves a class out: one of the three values below |
 | `PLAIN_FILTER_HOOKED` | `hooked` | Plain filter: the executor took the hook |
@@ -382,8 +382,8 @@ recorded, never read back: the selector decides first and computes these apart f
 Each rule is evaluated on its own, beneath a full run or a refusal too, so the line under a
 full-run row says what the selection would have been without whatever forced it. The selection
 coverage alone makes, with the known tests of an edited test class (`own-class-changed`), is every
-row whose line names a rule outside the `shares-jvm-*` family, `class-granularity` and
-`class-runs-whole`.
+row whose line names a rule outside the `shares-jvm-*` family, `class-granularity`,
+`class-runs-whole` and `depended-on`.
 
 | Constant | Rule | The test runs because |
 |---|---|---|
@@ -407,6 +407,7 @@ row whose line names a rule outside the `shares-jvm-*` family, `class-granularit
 | `RULE_ENGINE_RUNS_EVERYTHING` | `engine-runs-everything` | Its engine runs every test it discovered or none (Kotest), so selection never leaves it out |
 | `RULE_CLASS_GRANULARITY` | `class-granularity` | Another test in its class is selected, and selection rounds up to classes |
 | `RULE_CLASS_RUNS_WHOLE` | `class-runs-whole` | Its class uses a runner or construct selection does not leave out, so the whole class runs |
+| `RULE_DEPENDED_ON` | `depended-on` | A TestNG test that runs depends on it, by `dependsOnMethods` or `dependsOnGroups`, directly or through others |
 | `RULE_NONE` | `none` | Nothing would run it |
 | `RULE_UNKNOWN` | `unknown` | Its rules could not be computed |
 
@@ -511,7 +512,7 @@ different things in two categories. A test checks this table against the code, b
 | audit-state | `DO NOT ENABLE`, `NARROWING ONLY`, `NO CONCLUSION`, `NO TESTS`, `WORTH IT` | `audit.json` (`state`) and the audit's console report: the payback verdict, or that the task has no tests |
 | capture-mode | `isolated`, `mixed`, `shared` | `jvm-mode.tsv` (`isolated`, `shared`); `yoriwakeExplain<Task>`, for the whole map |
 | class-runs-whole | `junit4-not-filterable`, `junit4-runner`, `junit4-shape` | `decisions.tsv` (`class-runs-whole`), as its keys |
-| console-tally | `class-runs-whole`, `engine-runs-everything`, `full-run`, `not-in-map`, `not-known-to-pass`, `reaches-change`, `shares-jvm-with-change`, `skipped` | the `of N tests discovered` console line, as its keys |
+| console-tally | `class-runs-whole`, `depended-on`, `engine-runs-everything`, `full-run`, `not-in-map`, `not-known-to-pass`, `reaches-change`, `shares-jvm-with-change`, `skipped` | the `of N tests discovered` console line, as its keys |
 | decline-kind | `develocity-test-distribution`, `develocity-test-selection`, `develocity-undetermined`, `gradle-too-old`, `includes-rejected`, `isolated-projects`, `jacoco-disabled`, `kotlin-multiplatform`, `maven-android-packaging`, `maven-build-cache`, `maven-version`, `no-host-plugin`, `no-jacoco-extension`, `no-jacoco-plugin`, `no-packages-derived`, `surefire-in-process`, `surefire-legacy-provider`, `surefire-version` | the console line of a task the plugin declines |
 | digest-silence | `digest-table-absent`, `digest-walk-budget-spent`, `digest-walk-nothing-to-scan`, `digest-walk-unaccounted-output`, `digest-walk-unreadable` | `explain.json` (`digestSilence`): why the compiled-bytes rule compared nothing |
 | doctor-finding | `always-run`, `base`, `cache-size`, `cache-step`, `ci-no-cache`, `ci-recipe`, `closes-gap`, `commits-outside-classpath`, `engine`, `engine-runs-every-spec`, `engine-unknown`, `forcing-path`, `framework`, `git`, `gradle-version`, `maven-version`, `native-left-off`, `native-reviewed`, `native-scan-limits`, `native-unreviewed`, `no-base`, `no-map`, `no-tests`, `not-attached`, `not-checked`, `one-class-width`, `opt-in`, `outside-build-paths`, `parallelism`, `recorded-differs`, `replay-cannot-tell`, `replay-measured`, `replay-no-set`, `replay-none`, `replay-optimistic`, `replay-recording`, `replay-stale`, `secret-digested`, `shallow-clone`, `shared-jvms`, `supported`, `test-jvm-java`, `tracked-edits`, `untrusted-test-action`, `widening` | `doctor.json` (`findings`, `build`, `recommended`, `closes`, `buildCloses`, `optIns`, each entry's `token`; in the map root's, `replay`'s `findings`, `recommended` and each question's `token`, and `closes`, beside `strict`, null or the `line` that turns on `strict` and the settings it `covers`; with `--gap-history`, each `closes-gap` entry's last key `history`, whose `advice` is `enable`, `optional` or `cannot tell`, and `strict`'s `history` line): what `yoriwakeDoctor` checked. A finding that is an audit blocker carries the audit-blocker token instead, and a run's own decline its refusal-kind token |
@@ -530,8 +531,8 @@ different things in two categories. A test checks this table against the code, b
 | plain-filter | `hooked`, `unhooked`, `unsupported` | `decisions.tsv` (`plain-filter`) |
 | refusal-kind | `annotations-changed`, `annotations-unrecorded`, `build-edit-dependency-outputs`, `build-edit-inputs-changed`, `build-edit-inputs-unrecorded`, `build-edit-task-actions`, `bytes-unrecorded`, `change-set-stale`, `change-set-unreadable`, `class-file-unsupported`, `classpath-files-changed`, `classpath-files-unrecorded`, `classpath-reordered`, `classpath-unrecorded`, `complement-no-record`, `complement-record-mismatch`, `constant-changed`, `constant-unrecorded`, `declared-path-changed`, `decline-undetermined`, `dependencies-changed`, `dependency-added`, `dependency-in-jvm-arguments`, `dependency-shadows`, `dependency-unlocated`, `develocity-test-distribution`, `develocity-test-selection`, `develocity-undetermined`, `environment-changed`, `environment-unrecorded`, `full-run-branch`, `full-run-commit`, `full-run-requested`, `full-run-scheduled`, `in-jvm-parallelism`, `java-agent`, `large-change`, `late-task-action`, `listeners-deactivated`, `map-records-incomplete`, `map-untrusted`, `map-unverified`, `no-change-set`, `reactor-module-from-repository`, `scan-exhausted`, `scan-refused`, `scan-threw`, `smap-absent`, `snapshot-absent`, `stamp-absent`, `stamp-unrelatable`, `test-jvm-unsupported`, `tests-named`, `unnamed`, `wrapped-task-actions` | `decisions.tsv` (`refusal-kind`), `explain.json` (`refusalKind`) and the console |
 | refusals-key | `(inline widening)` | `explain.json` (`refusals`) |
-| row-reason | `ALREADY_RAN`, `ALWAYS_RUN`, `CLASS_GRANULARITY`, `CLASS_RUNS_WHOLE`, `DAEMON_REFUSED`, `DECLARES_CHANGED_PATH`, `ENGINE_RUNS_EVERYTHING`, `FULL_RUN`, `LOOSENED`, `NOT_ALREADY_RAN`, `NOT_IN_MAP`, `NOT_KNOWN_TO_PASS`, `OBSERVING`, `REACHES_CHANGE`, `SELECTION_FAILED`, `SELECTION_NOT_REQUESTED`, `SHARES_JVM_WITH_CHANGE`, `SKIPPED` | `decisions.tsv`, as a row's reason |
-| row-rule | `always-run`, `changed-bytes`, `class-granularity`, `class-runs-whole`, `class-setup`, `declares-changed-path`, `engine-runs-everything`, `none`, `not-in-map`, `not-known-to-pass`, `own-class-changed`, `reaches-change`, `shares-jvm-changed-bytes`, `shares-jvm-changed-class`, `shares-jvm-changed-jar`, `shares-jvm-ignored-path`, `shares-jvm-lines-observed`, `shares-jvm-moved-classpath-file`, `shares-jvm-unobserved`, `shares-jvm-unpositioned`, `unknown` | `decisions.tsv`, in its `#+` rule lines |
+| row-reason | `ALREADY_RAN`, `ALWAYS_RUN`, `CLASS_GRANULARITY`, `CLASS_RUNS_WHOLE`, `DAEMON_REFUSED`, `DECLARES_CHANGED_PATH`, `DEPENDED_ON`, `ENGINE_RUNS_EVERYTHING`, `FULL_RUN`, `LOOSENED`, `NOT_ALREADY_RAN`, `NOT_IN_MAP`, `NOT_KNOWN_TO_PASS`, `OBSERVING`, `REACHES_CHANGE`, `SELECTION_FAILED`, `SELECTION_NOT_REQUESTED`, `SHARES_JVM_WITH_CHANGE`, `SKIPPED` | `decisions.tsv`, as a row's reason |
+| row-rule | `always-run`, `changed-bytes`, `class-granularity`, `class-runs-whole`, `class-setup`, `declares-changed-path`, `depended-on`, `engine-runs-everything`, `none`, `not-in-map`, `not-known-to-pass`, `own-class-changed`, `reaches-change`, `shares-jvm-changed-bytes`, `shares-jvm-changed-class`, `shares-jvm-changed-jar`, `shares-jvm-ignored-path`, `shares-jvm-lines-observed`, `shares-jvm-moved-classpath-file`, `shares-jvm-unobserved`, `shares-jvm-unpositioned`, `unknown` | `decisions.tsv`, in its `#+` rule lines |
 | row-verdict | `excluded`, `included` | `decisions.tsv`, as a row's verdict |
 | rules-basis | `complete`, `failed`, `from-refused-inputs`, `no-change-set`, `no-map` | `decisions.tsv` (`rules`) |
 | run-outcome | `complemented`, `full-run`, `narrowed`, `not-decided`, `selection-not-requested` | `decisions.tsv` (`outcome`) |

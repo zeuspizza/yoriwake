@@ -50,6 +50,12 @@ public final class RequestFilters implements LauncherDiscoveryListener {
         }
     }
 
+    /** The configuration parameter {@code name} of the discovery running on this thread, or null. */
+    static String parameter(String name) {
+        LauncherDiscoveryRequest request = RUNNING.get().peek();
+        return request == null ? null : request.getConfigurationParameters().get(name).orElse(null);
+    }
+
     /** Whether the build leaves {@code test} out itself; false when that cannot be told. */
     static boolean exclude(TestDescriptor test) {
         LauncherDiscoveryRequest request = RUNNING.get().peek();
