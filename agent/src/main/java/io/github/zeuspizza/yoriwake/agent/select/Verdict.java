@@ -28,6 +28,8 @@ public enum Verdict {
     CLASS_GRANULARITY,
     /** Its class uses a runner or construct selection does not leave out, so the whole class runs. */
     CLASS_RUNS_WHOLE,
+    /** Excluded on its own, included because a TestNG test that runs depends on it. */
+    DEPENDED_ON,
     /** See {@link Selector.Decision.Reason#FULL_RUN}. */
     FULL_RUN,
     /** See {@link Selector.Decision.Reason#REACHES_CHANGE}. */

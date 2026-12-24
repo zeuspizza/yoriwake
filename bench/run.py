@@ -2910,6 +2910,8 @@ SHARES_JVM_RULE_PREFIX = "shares-jvm-"
 SHARES_JVM_CHANGED_JAR_RULE = "shares-jvm-changed-jar"
 CLASS_GRANULARITY_RULE = "class-granularity"
 CLASS_RUNS_WHOLE_RULE = "class-runs-whole"
+# A TestNG test another one that runs depends on: derived from that one's selection, as rounding is.
+DEPENDED_ON_RULE = "depended-on"
 # The `rules` note values under which rule lines are written, AgentContract's RULES_COMPLETE and
 # RULES_FROM_REFUSED_INPUTS. Any other value says why there are none.
 RULES_COMPUTED = ("complete", "from-refused-inputs")
@@ -3549,9 +3551,11 @@ def cause_fields(cause):
 
 
 def coverage_only(tokens):
-    """Whether a row's rules include one coverage alone applies: not a shared JVM, not a whole class."""
+    """Whether a row's rules include one coverage alone applies: not a shared JVM, not a whole class,
+    not another test's dependency."""
     return any(not token.startswith(SHARES_JVM_RULE_PREFIX)
-               and token not in (CLASS_GRANULARITY_RULE, CLASS_RUNS_WHOLE_RULE, RULE_NONE, RULE_UNKNOWN)
+               and token not in (CLASS_GRANULARITY_RULE, CLASS_RUNS_WHOLE_RULE, DEPENDED_ON_RULE, RULE_NONE,
+                             RULE_UNKNOWN)
                for token in tokens)
 
 

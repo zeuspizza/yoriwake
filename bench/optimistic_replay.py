@@ -6,8 +6,8 @@ narrowed row's kept decision record, and re-derives the optimistic selection wit
 
 - A test stays under a loosened set L when its rule line holds a rule outside L and outside the
   class rounding rules; a test holding `class-runs-whole` always stays (its class runs whole,
-  whatever the selection), and one kept only by `class-granularity` stays when a test of its
-  class stays.
+  whatever the selection), so does one holding `depended-on` (no record names the test that needs
+  it), and one kept only by `class-granularity` stays when a test of its class stays.
 - An induced failure is at risk under L when a decided test it joins to holds a rule in L, and
   missed when one of those tests would not stay. A failure that joins to no decided test is at
   risk and missed: evidence that cannot be read does not clear a miss.
@@ -62,7 +62,8 @@ SETS = {"pair": PAIR, "four": FOUR, CHANGED_CLASS: frozenset({CHANGED_CLASS}),
 
 CLASS_GRANULARITY = "class-granularity"
 CLASS_RUNS_WHOLE = "class-runs-whole"
-ROUNDING = frozenset({CLASS_GRANULARITY, CLASS_RUNS_WHOLE})
+ALWAYS_STAY = frozenset({CLASS_RUNS_WHOLE, run.DEPENDED_ON_RULE})
+ROUNDING = ALWAYS_STAY | {CLASS_GRANULARITY}
 NO_RULE = frozenset({"none", "unknown"})
 
 # The bar, fixed before any sweep was evaluated against it.
@@ -110,9 +111,10 @@ def kept(rules, loosened, rounding=True):
         return stays
     classes = {rounding_class(test) for test in stays}
     # A class the plugin cannot filter runs whole on every selecting run, so no loosened set
-    # reaches its tests; a class-granularity test only follows a sibling that stays.
+    # reaches its tests; nor may one drop a test whose dependent is not named; a class-granularity
+    # test only follows a sibling that stays.
     return stays | {test for test, tokens in rules.items()
-                    if CLASS_RUNS_WHOLE in tokens
+                    if not ALWAYS_STAY.isdisjoint(tokens)
                     or (CLASS_GRANULARITY in tokens and rounding_class(test) in classes)}
 
 

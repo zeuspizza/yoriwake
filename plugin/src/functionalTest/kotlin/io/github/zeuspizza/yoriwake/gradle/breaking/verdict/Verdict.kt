@@ -195,4 +195,5 @@ private val REASON_OF_RULE = mapOf(
     "always-run" to "ALWAYS_RUN",
     "engine-runs-everything" to "ENGINE_RUNS_EVERYTHING",
     "class-granularity" to "CLASS_GRANULARITY",
+    "depended-on" to "DEPENDED_ON",
 )

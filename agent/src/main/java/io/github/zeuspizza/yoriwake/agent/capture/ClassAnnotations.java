@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.agent.capture;
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -222,6 +223,47 @@ public final class ClassAnnotations {
                 return this;
             }
         };
+    }
+
+    /**
+     * Whether the class file of {@code className}, or of a class above it, may hold {@code text}: it
+     * does, or one of them cannot be read. The JDK's own are not asked.
+     */
+    public boolean mayHold(String className, String text) {
+        return TouchRecorder.JVM.unobserved(() -> {
+            byte[] sought = text.getBytes(StandardCharsets.UTF_8);
+            Set<String> visited = new HashSet<>();
+            Deque<String> types = new ArrayDeque<>();
+            types.add(className);
+            while (!types.isEmpty()) {
+                String type = types.poll();
+                if (type.startsWith("java.") || !visited.add(type)) {
+                    continue;
+                }
+                Shape shape = shapeOf(type);
+                byte[] bytes = shape == UNREADABLE ? null : classFiles.apply(type);
+                if (bytes == null || holds(bytes, sought)) {
+                    return true;
+                }
+                for (String above : shape.supertypes) {
+                    types.add(above);
+                }
+            }
+            return false;
+        });
+    }
+
+    private static boolean holds(byte[] bytes, byte[] sought) {
+        for (int at = 0; at + sought.length <= bytes.length; at++) {
+            int length = 0;
+            while (length < sought.length && bytes[at + length] == sought[length]) {
+                length++;
+            }
+            if (length == sought.length) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String binary(String internalName) {

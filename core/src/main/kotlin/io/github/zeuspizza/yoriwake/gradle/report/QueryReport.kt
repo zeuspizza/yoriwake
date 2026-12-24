@@ -322,15 +322,21 @@ internal object QueryReport {
                 tagScanIncomplete = tags.incomplete,
                 scopedDependsOn = scopedDependsOn,
             ),
-            openBecause = listOfNotNull(
-                "the task does not run on the JUnit Platform, so its runner decides whole classes when the tests run"
-                    .takeUnless { platform },
-                "selection is rounded up to whole classes when the tests run".takeIf { classGranularity },
-            ),
+            openBecause = openBecause(platform, classGranularity, answer.tests),
             limit = limit,
             variants = common.variants,
         )
     }
+
+    /** Why the run may run tests beside [tests], the listed ones, that no other field of the answer tells. */
+    fun openBecause(platform: Boolean, classGranularity: Boolean, tests: List<QueryAnswer.Test>): List<String> = listOfNotNull(
+        "the task does not run on the JUnit Platform, so its runner decides whole classes when the tests run"
+            .takeUnless { platform },
+        "selection is rounded up to whole classes when the tests run".takeIf { classGranularity },
+        // A map holds no test's dependencies: TestNG's own discovery tells them.
+        "the TestNG tests a listed one depends on (dependsOnMethods, dependsOnGroups) run too"
+            .takeIf { platform && tests.any { "[engine:testng]/" in it.id } },
+    )
 
     /** The console's line for [answer]. */
     fun summary(answer: Answer): String =

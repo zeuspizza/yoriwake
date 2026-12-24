@@ -169,6 +169,7 @@ Reasons, one per test:
 | `not-in-map` | the map has never seen it, so no change could be shown not to reach it |
 | `engine-runs-everything` | its engine runs every test it discovered or none, so it is never left out; see [Kotlin](#kotlin) |
 | `class-runs-whole` | its class's runner runs it whatever selection leaves out, so it is never left out; see [The vintage engine](#the-vintage-engine) |
+| `depended-on` | nothing selected it, but a TestNG test that runs depends on it; see [TestNG on the JUnit Platform](#testng-on-the-junit-platform) |
 | `full-run` | nothing may be skipped this run |
 | `skipped` | nothing selected it |
 
@@ -1498,13 +1499,6 @@ What a default setup can meet comes first. 0.11.0 has these too.
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
 
-**Can fail a build; no test is lost:**
-
-- **TestNG on the JUnit Platform, on Gradle and Maven** (on Maven, Surefire 3.6.1 runs TestNG there by
-  itself). When selection keeps a test with `dependsOnMethods` or `dependsOnGroups` and leaves out a
-  test it depends on, TestNG stops with a `TestNGException`, no test runs and the build fails. Name
-  the tests that others depend on in `alwaysRun`, with those they depend on themselves.
-
 **Costs time, leaves out nothing:**
 
 - **Gradle, with the configuration cache on:** a change to a main source makes Gradle store a new entry
@@ -1869,6 +1863,25 @@ A `@ParameterizedClass` or other class template that a JUnit Platform `@Suite` r
 out: the suite hides its tests from selection, so a pin or a tag on one of them cannot be seen. One
 that no other rule selects is recorded `CLASS_RUNS_WHOLE`. Outside a suite each of its tests runs as
 well, recorded `NOT_IN_MAP` unless it is pinned or declares a changed path.
+
+## TestNG on the JUnit Platform
+
+The JUnit Platform's TestNG engine (`org.junit.support:testng-engine`, which Surefire 3.6.1 adds by
+itself) narrows test by test. TestNG stops the run when a test depends on one it was not given, so a
+test that runs brings those it depends on:
+
+- `dependsOnMethods` and `dependsOnGroups`, on the test or on its class, in any class, by pattern too,
+  and what those tests depend on in turn. `ignoreMissingDependencies` and `alwaysRun = true` change
+  nothing: the test may still rely on what ran before it.
+- Such a test reads `DEPENDED_ON` in `decisions.tsv`, and the console counts it as `depended-on`.
+- A test the build's own filters leave out stays out, with or without selection.
+- The dependencies are those TestNG reports to yoriwake's listener while the engine discovers the
+  tests. Where the listener did not hear of a test and some test declares a dependency, or a listener
+  in `testng.listeners` (Surefire's `listener` property) sets dependencies, or the groups they name,
+  itself, one selected test runs all of the engine's, and the console says so. Such a listener that a
+  `@Suite` names in a `@ConfigurationParameter` is not seen.
+- A [query](../llms.txt) does not list these tests; its
+  `incompleteReasons` say that they run too.
 
 ## Kotlin
 
@@ -3842,7 +3855,8 @@ leaves the map and `selection.tsv` as they are:
 
 `decisions.tsv` gives each test `ALREADY_RAN` (left out) or `NOT_ALREADY_RAN`. A parameterised
 test, a test factory and a Kotest spec always run again, whatever the record lists, and so does a
-test whose id the record does not hold exactly. Tests named with `--tests` run as named
+test whose id the record does not hold exactly and a TestNG test that one of those running depends on
+(recorded `DEPENDED_ON`). Tests named with `--tests` run as named
 (`tests-named`), and a [requested full run](#forcing-a-full-run) records as it does on a selecting
 run. Passing the flag beside `-Pyoriwake.select` or `-Pyoriwake.observe` fails the build.
 

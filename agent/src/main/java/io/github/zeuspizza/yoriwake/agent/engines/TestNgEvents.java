@@ -2,7 +2,9 @@ package io.github.zeuspizza.yoriwake.agent.engines;
 
 import io.github.zeuspizza.yoriwake.agent.capture.JvmSession;
 import org.testng.IExecutionListener;
+import org.testng.ITestContext;
 import org.testng.ITestListener;
+import org.testng.ITestNGMethod;
 import org.testng.ITestResult;
 
 /**
@@ -34,6 +36,30 @@ public final class TestNgEvents implements ITestListener, IExecutionListener {
         }
         JvmSession.EVENTS.runFinished();
     }
+
+    /**
+     * Before the first test, with every test of the run: during the Platform engine's discovery, notes
+     * what each depends on, for the filter that leaves tests out.
+     */
+    @Override
+    public void onStart(ITestContext context) {
+        if (!dryRun()) {
+            return;
+        }
+        try {
+            for (ITestNGMethod method : context.getAllTestMethods()) {
+                TestNgDependencies.heard(method.getTestClass().getRealClass().getName(),
+                        method.getRealClass().getName(), method.getMethodName(),
+                        method.getGroups(), method.getMethodsDependedUpon(), method.getGroupsDependedUpon());
+            }
+        } catch (Throwable unread) {
+            // The filter runs every test of a run it heard too little of, if one declares a dependency.
+        }
+    }
+
+    /** Declared, as {@link #onExecutionStart} is, for an older TestNG. */
+    @Override
+    public void onFinish(ITestContext context) {}
 
     @Override
     public void onTestStart(ITestResult result) {

@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun
 import org.junit.jupiter.api.Test
 import java.net.URLClassLoader
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -138,6 +139,15 @@ class ClassAnnotationsTest {
             else Fixtures::class.java.classLoader.getResourceAsStream(name.replace('.', '/') + ".class")?.use { it.readBytes() }
         }
         repeat(2) { assertNull(withoutBase.tagsOf(Fixtures.InheritingSuite::class.java.name)) }
+    }
+
+    @Test
+    fun `a class file that cannot be read may hold any text`() {
+        val absent = ClassAnnotations(java.util.function.Function { null })
+
+        assertTrue(absent.mayHold("com.acme.Absent", "dependsOn"))
+        assertTrue(ClassAnnotations.JVM.mayHold("testngtrees.UnheardDeclaring", "dependsOn"))
+        assertFalse(ClassAnnotations.JVM.mayHold("testngtrees.Unheard", "dependsOn"))
     }
 
     @Test

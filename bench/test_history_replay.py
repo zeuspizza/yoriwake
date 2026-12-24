@@ -751,6 +751,13 @@ def case_a_query_answer_is_compared_with_what_its_selecting_run_included():
         ("class rounding announced", answer([A], reasons=[
             "selection is rounded up to whole classes when the tests run"]),
          record(**{A: "REACHES_CHANGE", C: "CLASS_GRANULARITY"}), False, {}),
+        ("a TestNG dependency announced", answer([A], reasons=[
+            "the TestNG tests a listed one depends on (dependsOnMethods, dependsOnGroups) run too"]),
+         record(**{A: "REACHES_CHANGE", C: "DEPENDED_ON"}), False, {}),
+        ("a TestNG dependency unannounced", answer([A], reasons=[
+            "selection is rounded up to whole classes when the tests run"]),
+         record(**{A: "REACHES_CHANGE", C: "DEPENDED_ON"}), False,
+         {"unannounced": {"count": 1, "tests": [C]}}),
         ("a test the rules reach yet the answer left out", answer([A]),
          record(**{A: "REACHES_CHANGE", C: "SHARES_JVM_WITH_CHANGE"}), False,
          {"unannounced": {"count": 1, "tests": [C]}}),

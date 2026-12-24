@@ -91,6 +91,17 @@ def case_a_class_that_runs_whole_stays_with_no_sibling_selected_and_under_any_lo
     return failures
 
 
+def case_a_test_another_depends_on_stays_but_brings_no_sibling_and_is_no_coverage_rule():
+    failures = 0
+    rules = {A: ("depended-on",), B: ("class-granularity", "shares-jvm-changed-class")}
+    for loosened in (frozenset(), opt.PAIR):
+        if opt.kept(rules, loosened) != {A}:
+            failures += fail(f"only the test depended on stays under {loosened}: {opt.kept(rules, loosened)}")
+    if opt.kept(rules, opt.PAIR, rounding=False) != set() or opt.run.coverage_only(("depended-on",)):
+        failures += fail("a dependency is not a rule coverage alone applies")
+    return failures
+
+
 def case_an_xml_key_of_a_nested_class_joins_every_class_that_may_have_run_it():
     """`p.Sub` inherits `p.Base$N`; an XML key names `p.Base$N` for both, and the older id of
     `Sub`'s run does not say so. Dropping `Sub`'s only rule may lose the failure."""

@@ -142,6 +142,16 @@ class RulesTest {
     }
 
     @Test
+    fun `a test another one that runs depends on records that it does`(@TempDir dir: File) {
+        val decision = decide(
+            map(dir, listOf(id("AlphaTest") to "dev.Alpha", id("BetaTest") to "dev.Beta")),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "dev.Beta",
+        )
+
+        assertEquals("depended-on", decision.tokens(id("AlphaTest"), Verdict.DEPENDED_ON))
+    }
+
+    @Test
     fun `each full-run kind is named when its condition holds`(@TempDir dir: File) {
         fun kinds(sub: String, vararg properties: Pair<String, String>, startup: Boolean = false): String {
             val tests = listOf(id("AlphaTest") to "dev.Alpha") +
