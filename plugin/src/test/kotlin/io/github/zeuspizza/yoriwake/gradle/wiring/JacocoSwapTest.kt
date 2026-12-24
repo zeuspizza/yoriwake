@@ -7,8 +7,6 @@ import org.gradle.process.internal.JavaForkOptionsFactory
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testing.jacoco.plugins.JacocoPlugin
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -58,8 +56,9 @@ class JacocoSwapTest {
     }
 
     @Test
-    fun `reading the arguments past an agent that cannot answer yet gives the task no environment of its own`(@TempDir dir: File) {
-        val project = ProjectBuilder.builder().withProjectDir(dir).build() as ProjectInternal
+    fun `reading the arguments past an agent that cannot answer yet gives the task no environment of its own`() {
+        // In a directory of Gradle's own: it keeps a file open there, which Windows does not let a @TempDir delete.
+        val project = ProjectBuilder.builder().build() as ProjectInternal
         project.pluginManager.apply("java")
         project.pluginManager.apply(JacocoPlugin::class.java)
         val test = project.tasks.getByName("test") as TestTask
