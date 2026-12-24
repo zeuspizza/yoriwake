@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.TestClassIds
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import java.io.File
+import kotlin.math.ceil
 
 /**
  * `yoriwake.isolatedCaptureBudget`: which test classes a recording run gives a JVM of their own,
@@ -53,6 +54,19 @@ internal object IsolatedPick {
      */
     fun withoutDebugger(arguments: List<String>): List<String> =
         arguments.filterNot { it.startsWith("-agentlib:jdwp") || it.startsWith("-Xrunjdwp") }
+
+    /**
+     * [arguments] with JaCoCo's agent writing to a file named for [task] beside the test task's. That one
+     * is an output of the test task, which Gradle has read by now: written again, it would never let the
+     * task be up to date.
+     */
+    fun ownCoverageFile(arguments: List<String>, task: String): List<String> = arguments.map { argument ->
+        if (!argument.startsWith("-javaagent:")) argument
+        else JACOCO_FILE.replace(argument) { "${it.groupValues[1]}${it.groupValues[2].dropLastWhile { c -> c != '/' && c != '\\' }}$task.exec" }
+    }
+
+    /** The file JaCoCo's agent options name. A path may hold a comma: an option ends where the next one's name begins. */
+    private val JACOCO_FILE = Regex("""([=,]destfile=)(.*?)(?=,[A-Za-z0-9_-]+=|$)""")
 
     /** The test class [testId] belongs to, outermost, or null when it names none. */
     fun classOf(testId: String): String? = testClassOf(testId)?.substringBefore('$')?.takeIf(String::isNotEmpty)
@@ -241,6 +255,8 @@ internal object IsolatedPick {
         val nested: Set<String> = emptySet(),
         /** How many isolated JVMs of the recording before ran no test. */
         val idleJvms: Int? = null,
+        /** Whether the pick was made from scratch, at estimated costs. */
+        val fromScratch: Boolean = false,
         /** The stamp's format; null for one written before its picks ran one JVM per test class. */
         val version: Int? = STAMP_VERSION,
     ) {
@@ -260,6 +276,7 @@ internal object IsolatedPick {
             warmTotalSeconds?.let { append(Tsv.join("factor-warm-seconds", it.toString())).append('\n') }
             beyondSeconds?.let { append(Tsv.join("beyond-seconds", it.toString())).append('\n') }
             idleJvms?.let { append(Tsv.join("idle-jvms", it.toString())).append('\n') }
+            if (fromScratch) append(Tsv.join("from-scratch", "1")).append('\n')
             classes.forEach { (name, score) ->
                 val seconds = classSeconds[name]
                 val warm = warmSeconds[name]
@@ -301,6 +318,7 @@ internal object IsolatedPick {
                     measuredSeconds = rows.filter { it[0] == "measured" && it.size >= 3 }.associate { it[1] to it[2].toDouble() },
                     nested = rows.filter { it[0] == "nested" && it.size >= 2 }.mapTo(HashSet()) { it[1] },
                     idleJvms = value("idle-jvms")?.toInt(),
+                    fromScratch = value("from-scratch") != null,
                     version = value("stamp-version")?.toInt(),
                 )
             }.getOrNull()
@@ -367,13 +385,15 @@ internal object IsolatedPick {
      * unless the task's test classes changed by more than [REPICK] since the pick was made from
      * scratch, or [REPICK] of the picked ones are gone, or [last] picked classes whose isolated
      * run was never measured:
-     * - when [last]'s recording (its [wall] record) took more than the budget, it drops the
+     * - when [last]'s recording (its [wall] record) took more than the budget, or, where [last] was
+     *   picked from scratch, more than the budget less [HEADROOM], it drops the
      *   classes that free the fewest changes per second of their own JVM's time first, skipping one
      *   whose drop would not shorten the recording while another's would, until what it keeps is
      *   predicted under the budget less [HEADROOM]: its test task as measured, with the dropped
      *   classes' tests back in it at their shared seconds over [hostForks], plus the kept classes'
-     *   costs shared out over the isolated JVMs and what else the isolated task took; nothing kept
-     *   is predicted at the shared recording;
+     *   costs, and as many of the JVMs that ran no test as they are of the pick, shared out over the
+     *   isolated JVMs, and what else the isolated task took; nothing kept is predicted at the shared
+     *   recording;
      * - when it took less than the budget less [ADD_MARGIN], it adds up to a tenth more classes (at
      *   least one), by score, each costing what it adds to the busiest isolated JVM less what its
      *   tests took in the test task, the time outside the JVMs included when the pick was empty,
@@ -492,6 +512,9 @@ internal object IsolatedPick {
             (previous.classes.isEmpty() || previous.isolatedWallSeconds != null)
         if (sticky) {
             val ceiling = budget * shared
+            // What a drop and an add stay under; halfway up to a budget so small that the headroom would
+            // leave it nothing.
+            val aim = maxOf(ceiling * (1 - HEADROOM), (shared + ceiling) / 2)
             // What the previous recording took: a fully shared one (an empty pick) its test task, a
             // budgeted one both tasks, when the wall record is its own.
             val measured = when {
@@ -501,7 +524,9 @@ internal object IsolatedPick {
             }
             val picked = LinkedHashMap(kept)
             var took = measured ?: ceiling
-            val over = measured != null && previous.isolatedWallSeconds != null && measured > ceiling
+            // The recording after a pick from scratch settles it: estimated costs can land just under the
+            // budget, where the next recording of the same pick crosses it.
+            val over = measured != null && previous.isolatedWallSeconds != null && measured > (if (previous.fromScratch) aim else ceiling)
             val dropOrder = kept.keys.sortedWith(compareBy<String> { kept.getValue(it) / maxOf(own(it), 1e-9) }.thenBy { it })
             if (over) {
                 // Its tests go back to the test task at their shared seconds; an older stamp did not keep
@@ -509,17 +534,21 @@ internal object IsolatedPick {
                 val returned = { name: String -> sharedPart(previous.warmSeconds[name] ?: ((ranking.seconds[name] ?: 0.0) / COLD)) }
                 val testTask = measured!! - previous.isolatedWallSeconds!!
                 val shareOf = { name: String -> own(name) + (beyond ?: 0.0) }
-                // What else the isolated task took, once its classes' shares are shared out over its JVMs.
-                val outside = maxOf(overhead, previous.isolatedWallSeconds - makespan(previous.classes.keys.map(shareOf), parallel))
+                // The JVMs that ran no test come once per picked class, as a test retry's round hands every
+                // class file over again: a smaller pick brings as many fewer.
+                val idle = ranking.idleJvmSeconds.sortedDescending()
+                val idleBeside = { classes: Int -> idle.take(ceil(idle.size.toDouble() * classes / previous.classes.size).toInt()) }
+                // What else the isolated task took, once all of these are shared out over its JVMs.
+                val outside = maxOf(overhead, previous.isolatedWallSeconds - makespan(idle + previous.classes.keys.map(shareOf), parallel))
                 val predict = { keep: Set<String> ->
                     if (keep.isEmpty()) shared else testTask + previous.classes.keys.filter { it !in keep }.sumOf(returned) +
-                        outside + makespan(keep.map(shareOf), parallel)
+                        outside + makespan(idleBeside(keep.size) + keep.map(shareOf), parallel)
                 }
                 // Where the test task alone, every class back in it, would still be over, the overrun
                 // is not the pick's: only a drop that shortens the recording is made.
-                val testTaskOver = testTask + previous.classes.keys.sumOf(returned) > ceiling * (1 - HEADROOM)
+                val testTaskOver = testTask + previous.classes.keys.sumOf(returned) > aim
                 took = predict(picked.keys)
-                while (picked.isNotEmpty() && took > ceiling * (1 - HEADROOM)) {
+                while (picked.isNotEmpty() && took > aim) {
                     val live = dropOrder.filter { it in picked }
                     val drop = live.firstOrNull { predict(picked.keys - it) < took } ?: live.first().takeUnless { testTaskOver } ?: break
                     picked.remove(drop)
@@ -533,14 +562,16 @@ internal object IsolatedPick {
                 }
             } else if (!over && measured != null && measured <= ceiling * (1 - ADD_MARGIN)) {
                 val cap = maxOf(1, picked.size / 10)
+                // As a drop does, an add takes each class to bring its share of the JVMs that ran no test.
+                val idleShare = if (previous.classes.isEmpty()) 0.0 else ranking.idleJvmSeconds.sum() / previous.classes.size
                 var added = 0
                 for ((name, score) in scores.entries.sortedWith(order)) {
                     if (added >= cap || picked.size + 1 >= left) break
                     if (name in picked || score <= 0 || !runnable(name)) continue
                     val slots = picked.keys.map(slotOf)
-                    val cost = makespan(slots + slotOf(name), parallel) - makespan(slots, parallel) -
+                    val cost = makespan(slots + (slotOf(name) + idleShare), parallel) - makespan(slots, parallel) -
                         sharedPart(ranking.seconds[name] ?: 0.0) + (if (picked.isEmpty()) overhead else 0.0)
-                    if (took + cost > ceiling * (1 - HEADROOM)) break
+                    if (took + cost > aim) break
                     took += cost
                     picked[name] = score
                     added++
@@ -560,14 +591,18 @@ internal object IsolatedPick {
             picked[name] = score
             costs[name] = slotOf(name)
         }
-        return stamp(picked, costs, makespan(costs.values, parallel)).copy(candidateClasses = left)
+        return stamp(picked, costs, makespan(costs.values, parallel)).copy(candidateClasses = left, fromScratch = true)
     }
 
     /** How far the task's test classes, or the picked ones still there, may move before a pick starts over. */
     private const val REPICK = 0.25
 
-    /** Below the budget by this much of it, a recording that broke the budget drops classes to. */
-    private const val HEADROOM = 0.05
+    /**
+     * Below the budget by this much of it, a recording that broke the budget drops classes to, and one
+     * with room adds up to. Two recordings of one pick differ by up to about 5%; twice that keeps a pick
+     * settled there within the budget, so that it is not dropped again.
+     */
+    private const val HEADROOM = 0.10
 
     /** Below the budget by this much of it, a recording leaves room to add classes. */
     private const val ADD_MARGIN = 0.15

@@ -251,26 +251,28 @@ class TestTaskWiringCharacterizationTest {
               +file .gradle/yoriwake/test-7f007aca/test-inputs.pending
             #8 Execute yoriwake
             #9 Execute yoriwake
-              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #10 Execute yoriwake
+              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #11 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #12 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #13 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/ran.marker
             #14 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/capture-head.pending
+              +file .gradle/yoriwake/test-7f007aca/ran.marker
             #15 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/capture-head.pending
+            #16 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/classpath-dirs.tsv.pending
               +file .gradle/yoriwake/test-7f007aca/classpath.tsv.pending
               +file .gradle/yoriwake/test-7f007aca/jar-modules.tsv
               +file .gradle/yoriwake/test-7f007aca/resource-digests.pending
-            #16 Execute yoriwake
-            #17 Execute doFirst {} action
-            #18 Execute yoriwake last look
-            #19 Execute executeTests
-            #20 Execute yoriwake
+            #17 Execute yoriwake
+            #18 Execute doFirst {} action
+            #19 Execute yoriwake last look
+            #20 Execute executeTests
+            #21 Execute yoriwake
               -file .gradle/yoriwake/test-7f007aca/after-test.pending
+            #22 Execute yoriwake
         """.trimIndent()
         assertEquals(expected, captureActions.trimEnd())
     }
@@ -320,12 +322,13 @@ class TestTaskWiringCharacterizationTest {
             #12 Execute yoriwake
             #13 Execute yoriwake
             #14 Execute yoriwake
-              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #15 Execute yoriwake
+              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #16 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #17 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #18 Execute yoriwake
+            #19 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/ran.marker
               -file .gradle/yoriwake/test-7f007aca/decisions.tsv
               -file .gradle/yoriwake/test-7f007aca/decisions.tsv.<pid>-<n>.part
@@ -343,17 +346,18 @@ class TestTaskWiringCharacterizationTest {
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/property-reads.tsv
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/raw-schema-version
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/touches.tsv
-            #19 Execute yoriwake
             #20 Execute yoriwake
             #21 Execute yoriwake
             #22 Execute yoriwake
-            #23 Execute doFirst {} action
+            #23 Execute yoriwake
+            #24 Execute doFirst {} action
               -file build/jacoco/test.exec
-            #24 Execute yoriwake last look
+            #25 Execute yoriwake last look
               -file .gradle/yoriwake/test-7f007aca/classpath-files.compared
-            #25 Execute executeTests
-            #26 Execute yoriwake
+            #26 Execute executeTests
+            #27 Execute yoriwake
               -file .gradle/yoriwake/test-7f007aca/after-test.pending
+            #28 Execute yoriwake
         """.trimIndent()
         assertEquals(expected, selectActions.trimEnd())
     }

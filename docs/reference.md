@@ -2303,15 +2303,16 @@ test classes whose tests the shared JVMs hold most. `1x`, the default, records a
 `-Pyoriwake.isolatedCapture` still isolates every class and wins when both are set, with one line
 saying the budget was ignored. On Maven, `-Dyoriwake.isolatedCaptureBudget` is accepted and the run
 records shared, with one line saying the budget is Gradle-only for now. With the budget set, a
-recording's test task is never up to date and never from the build cache; a selecting run's still
-can be.
+recording's test task is never from the build cache; a selecting run's still can be.
 
 - **The pick comes from the previous map.** Each test class is scored by its tests in shared
   JVMs: the classes of your project that JVM had first loaded at or before a test, less those the
   test covers itself. That counts the changes that would select the test only because of its JVM.
   The first recording of a task has no map, records shared and says so; the next one picks.
-- **It always runs.** Under a budget the test task is never `UP-TO-DATE` or from the build cache:
-  which classes it leaves to the isolated part is decided as it runs.
+- **It is `UP-TO-DATE` only once both parts have run.** Until the isolated part has run the classes
+  your task left to it, your task runs again, as it does under another budget. It is never from the
+  build cache: which classes it leaves out is decided as it runs. A build in which the isolated part
+  never started, as when the build script switches it off, fails; one that excludes it with `-x` passes.
 - **The budget is wall clock.** The first budgeted recording, and one whose task's test classes
   changed by more than a quarter, picks from scratch: a class costs what its own JVM took when
   recorded alone, else a shared JVM's start overhead (its time less its tests') plus its tests'
@@ -2328,11 +2329,15 @@ can be.
   none included (a pick whose isolated part never finished starts over). When the last recording
   took more than n times the shared recording, it drops the classes that free the fewest changes
   per second of their own JVM's time first, skipping one whose drop would not shorten the
-  recording while another's would, until what it keeps is predicted 5% under: your task as it
-  took, with the dropped classes' tests back in it, and the kept classes on the isolated JVMs.
+  recording while another's would, until what it keeps is predicted 10% under: your task as it
+  took, with the dropped classes' tests back in it, and the kept classes on the isolated JVMs. Two
+  recordings of one pick differ by up to about 5%, so a pick settled there stays within the budget.
+  The recording after a pick from scratch settles it there even when it was within the budget.
+  Isolated JVMs that ran no test, as a test retry's round starts for each picked class without a
+  failure, are taken to come back in proportion to the classes kept.
   When it took 15% or more under, it adds a few classes, by score: a tenth of those picked, at
   least one, each costing what it adds to the busiest isolated JVM less its tests' time in your
-  task, while it stays 5% under. In between, nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
+  task, while it stays 10% under. In between, nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
   score it was picked with, stamped beside the map in `isolated-pick` with the budget, its cost and
   the shared recording it was picked against.
 - **The picked classes run in `<task>YoriwakeIsolated`**, a test task the plugin registers beside
@@ -3413,7 +3418,7 @@ an engine's or a Cucumber scenario's, and every failure when the map could not b
 | `jvm-did-not-finish` | A test JVM ended within its tests, or before it was handed any. What it was running is listed |
 | `stopped-early` | The build stops after a number of failures (`--fail-fast`, `skipAfterFailureCount`) and did. A test Gradle cut off for it is not listed |
 | `reported-class-missing` | The build tool's own XML report names a failed class that no listed failure does: the class is the `detail`, null when the report gives a display name instead |
-| `task-failed` | The build tool reports a failure the listed ones do not explain: a test process that could not start or crashed, a failed build step of the task, no failure listed at all, or only ones a retry passed. Also when it cannot tell. The `detail` says which tool |
+| `task-failed` | The build tool reports a failure the listed ones do not explain: a test process that could not start or crashed, a failed build step of the task, an isolated part of a budgeted recording that never ran, no failure listed at all, or only ones a retry passed. Also when it cannot tell. The `detail` says which tool |
 | `runner-not-journaled` | The tests ran on plain JUnit 4 or TestNG, whose failures are not listed yet |
 | `develocity` | Develocity ran or chose the tests |
 | `journal-unreadable` | What a test JVM wrote could not be read whole, or is an earlier run's or another build's |

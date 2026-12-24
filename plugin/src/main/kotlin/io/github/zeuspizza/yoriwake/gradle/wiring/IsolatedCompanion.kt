@@ -35,6 +35,13 @@ internal object IsolatedCompanion {
     /** The path of the test task whose map the task at [path] records into: its own but for a companion. */
     fun sourceOf(path: String) = path.removeSuffix(SUFFIX)
 
+    /**
+     * There from when [testTask] leaves classes to its companion until the companion has run them.
+     * Among the task's own temporary files, so that it goes with the outputs it speaks for and no other
+     * machine's map brings one.
+     */
+    fun leftToRun(testTask: Test) = File(testTask.temporaryDir, "yoriwake-left-to-run")
+
     /** Registers the companion of [testName]; [mapDir] answers null for a task the plugin declined. */
     fun register(project: Project, testName: String, forks: IsolatedCaptureForks?, mapDir: (Test) -> File?) {
         val name = nameFor(testName)
@@ -76,7 +83,11 @@ internal object IsolatedCompanion {
             val environment = IsolatedEnvironment.of(project)
             task.usesService(environment)
             val ran = ranMarker(CoverageDecoder.recordsDir(map))
-            task.onlyIf("the test task recorded and the budget picked test classes") {
+            val left = leftToRun(source)
+            // Set, not added to, and enabled again: a build that switches off every test task but its own
+            // would leave the picked classes to a task that never runs, and pass without them.
+            task.enabled = true
+            task.setOnlyIf("the test task recorded and the budget picked test classes") {
                 pending.isFile && arguments.get().has(map) && ran.isFile
             }
             val running = isolatedRunMarker(CoverageDecoder.recordsDir(map))
@@ -111,6 +122,8 @@ internal object IsolatedCompanion {
             }
             // Skipped when the task failed, as the test task's own is.
             task.doLast(YORIWAKE_ACTION) { running.delete() }
+            // Reached only when the tests passed, or the build ignores their failures.
+            task.doLast(YORIWAKE_ACTION) { left.delete() }
         }
         // After Gradle's JaCoCo plugin has given it an agent of its own: the test task's arguments
         // already carry one.
