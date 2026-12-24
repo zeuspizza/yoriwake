@@ -239,20 +239,21 @@ public final class MapReader {
     /**
      * What each JVM listed, and the class files it asked for as resources, from {@link
      * AgentContract#LISTING_TOUCH_FILE}: which JVMs recorded it, and the values of each kind over all
-     * of them. When each was listed is kept for the directories and the names asked for: of an
-     * archive, any one that could show a class is reason enough.
+     * of them. When each was listed or asked for is kept too.
      */
     public static final class Listings {
         private final Set<String> recorded;
         private final Map<String, Set<String>> values;
         private final List<FirstTouch> directories;
+        private final List<FirstTouch> archives;
         private final List<FirstTouch> names;
 
         Listings(Set<String> recorded, Map<String, Set<String>> values, List<FirstTouch> directories,
-                List<FirstTouch> names) {
+                List<FirstTouch> archives, List<FirstTouch> names) {
             this.recorded = recorded;
             this.values = values;
             this.directories = directories;
+            this.archives = archives;
             this.names = names;
         }
 
@@ -270,6 +271,11 @@ public final class MapReader {
         /** Each {@link AgentContract#LISTING_DIRECTORY} row, the directory as a touch's class. */
         public List<FirstTouch> directories() {
             return directories;
+        }
+
+        /** Each {@link AgentContract#LISTING_ARCHIVE} row, the archive as a touch's class. */
+        public List<FirstTouch> archives() {
+            return archives;
         }
 
         /** Each {@link AgentContract#LISTING_NAME} row, the name asked for as a touch's class. */
@@ -823,6 +829,7 @@ public final class MapReader {
         Set<String> recorded = new HashSet<>();
         Map<String, Set<String>> values = new HashMap<>();
         List<FirstTouch> directories = new ArrayList<>();
+        List<FirstTouch> archives = new ArrayList<>();
         List<FirstTouch> names = new ArrayList<>();
         for (String kind : Arrays.asList(AgentContract.LISTING_DIRECTORY, AgentContract.LISTING_ARCHIVE, AgentContract.LISTING_NAME)) {
             values.put(kind, new java.util.TreeSet<>());
@@ -843,6 +850,8 @@ public final class MapReader {
                     values.get(parts[2]).add(parts[3]);
                     if (AgentContract.LISTING_DIRECTORY.equals(parts[2])) {
                         directories.add(new FirstTouch(parts[0], parseSequence(parts[1]), parts[3]));
+                    } else if (AgentContract.LISTING_ARCHIVE.equals(parts[2])) {
+                        archives.add(new FirstTouch(parts[0], parseSequence(parts[1]), parts[3]));
                     } else if (AgentContract.LISTING_NAME.equals(parts[2])) {
                         names.add(new FirstTouch(parts[0], parseSequence(parts[1]), parts[3]));
                     }
@@ -853,7 +862,7 @@ public final class MapReader {
         } catch (IOException e) {
             return null;
         }
-        return new Listings(recorded, values, directories, names);
+        return new Listings(recorded, values, directories, archives, names);
     }
 
     /**

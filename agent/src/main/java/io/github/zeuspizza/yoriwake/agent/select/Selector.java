@@ -1390,7 +1390,8 @@ public final class Selector {
      * Where each JVM's window for the moved classpath files opens: at its first read of one of them,
      * of an archive holding one, or of every file; at its first record when its reads were not
      * recorded, or the map records no reads at all. A file that moved no JVM read opens none. A
-     * directory, which ends in a {@code /}, opens one likewise where the JVM first listed it, and a
+     * directory, which ends in a {@code /}, or an archive, which ends in {@code !/}, opens one likewise
+     * where the JVM first listed it, and a
      * file name, which starts with one, where it first asked for a resource so named. Every read or
      * listing that opens one is added to {@code opening}.
      */
@@ -1431,6 +1432,13 @@ public final class Selector {
             for (MapReader.FirstTouch listing : listings.directories()) {
                 if (AgentContract.FIRST_TOUCH_ANY.equals(listing.className())
                         || moved.contains(letterCase.fold(listing.className()) + "/")) {
+                    opens.merge(listing.jvm(), listing.sequence(), Math::min);
+                    opening.add(listing);
+                }
+            }
+            for (MapReader.FirstTouch listing : listings.archives()) {
+                if (AgentContract.FIRST_TOUCH_ANY.equals(listing.className())
+                        || moved.contains(letterCase.fold(listing.className()) + "!/")) {
                     opens.merge(listing.jvm(), listing.sequence(), Math::min);
                     opening.add(listing);
                 }

@@ -68,6 +68,27 @@ class WorkingTreeTest {
     }
 
     @Test
+    fun `a file was there at the capture when its commit or its snapshot says so`(@TempDir dir: File) {
+        val root = repo(dir, File(dir, "nested").also { it.mkdirs() })
+        val sources = File(root, "src/main/java")
+        File(sources, "Untracked.java").writeText("class Untracked {}")
+        File(sources, "A.java").delete()
+        val deleted = captured(root)
+        File(sources, "New.java").writeText("class New {}")
+        var padding = emptyList<String>()
+        fun there(snapshot: String?, stamp: String = "HEAD") =
+            WorkingTree.atCapture(root, mapDir(root, snapshot), stamp, listOf("A", "Untracked", "New").map { "src/main/java/$it.java" } + padding)
+                .let { was -> listOf("A", "Untracked", "New").map { was("src/main/java/$it.java") } }
+
+        assertEquals(listOf(false, true, false), there(deleted))
+        File(dir, "nested/.gradle").deleteRecursively()
+        assertEquals(listOf(true, false, false), there(null))
+        padding = List(200) { "src/main/java/Other$it.java" }
+        assertEquals(listOf(true, false, false), there(null), "more than the command line takes")
+        assertEquals(listOf(null, null, null), there(null, stamp = "no-such-commit"))
+    }
+
+    @Test
     fun `an ignored file edited, added or removed is reported, and one left alone is not`(
         @TempDir dir: File,
     ) {
