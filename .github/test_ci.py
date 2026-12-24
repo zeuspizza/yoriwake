@@ -7600,17 +7600,23 @@ def case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up():
     return problems
 
 
-def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds():
+def case_the_merge_runs_both_replays_over_the_shared_recordings_whatever_they_find():
     """The shared recordings' decision records are whole on the merge's disk alone, so the
-    optimistic replay runs there, over this run's and a completed run's evidence, and its report
-    rides in the tarball; a report naming problems, or none at all, leaves the sweep as it was."""
+    optimistic and the link replay run there, over this run's and a completed run's evidence, and
+    their reports ride in the tarball; a report naming problems, or none at all, leaves the sweep
+    as it was."""
+    return sum(_merge_runs_the_replay(f"{name}_replay.py", f"{name}-replay.json")
+               for name in ("optimistic", "link"))
+
+
+def _merge_runs_the_replay(script, report):
     problems = 0
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
         merge = _sweep_step(handle.read(), "\n      - name: merge, and attach to a draft release")
     marks = [merge.find(mark) for mark in ("declared=()", 'cp "previous/evidence/$kept"',
-                                           "bench/optimistic_replay.py", "tar -cf - evidence")]
+                                           f"bench/{script}", "tar -cf - evidence")]
     if min(marks) < 0 or marks != sorted(marks):
-        problems += fail("the optimistic replay does not run after the completion's evidence "
+        problems += fail(f"{script} does not run after the completion's evidence "
                          "joins and before the evidence is split, nor apart from replay_only")
     for exits, writes in ((0, True), (1, True), (2, False)):
         with tempfile.TemporaryDirectory() as root:
@@ -7625,7 +7631,7 @@ def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whateve
             with open(os.path.join(evidence, "kafka-shared.tar.gz"), "w") as handle:
                 handle.write("not a tarball")
             os.makedirs(os.path.join(root, "bench"))
-            with open(os.path.join(root, "bench", "optimistic_replay.py"), "w") as handle:
+            with open(os.path.join(root, "bench", script), "w") as handle:
                 handle.write("import json, os, sys\nargs = sys.argv[1:]\n"
                              "archive = args[args.index('--archive') + 1]\n"
                              "json.dump([args, sorted(os.path.join(d, f) for d, _, fs in "
@@ -7634,20 +7640,20 @@ def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whateve
                                 if writes else "") + f"sys.exit({exits})\n")
             done = _sweep_merge(root, ("okio",))
             if not os.path.exists(os.path.join(root, "replayed")):
-                return problems + fail("the merge did not run the optimistic replay")
+                return problems + fail(f"the merge did not run {script}")
             args, read = json.load(open(os.path.join(root, "replayed")))
             listed, _, _ = _published(root, 7)
             left = os.path.exists(os.path.join(root, "optimistic-archive"))
         if done.returncode:
-            problems += fail(f"exit {exits} of the replay ended the merge red: {done.stdout[-300:]}")
+            problems += fail(f"exit {exits} of {script} ended the merge red: {done.stdout[-300:]}")
         if "::warning::evidence/shard-okio-1-of-1-kafka-shared.tar.gz did not unpack" not in done.stdout:
             problems += fail(f"a shared recording that does not unpack is not named: {done.stdout[-300:]}")
         # The path a row's `replay.decisions` names, from the checkout's root.
         if args[args.index("--results") + 1] != "merged" \
                 or read != ["optimistic-archive/bench/logs/okio/decisions.parts"]:
             problems += fail(f"the replay did not read merged/ over the unpacked shared records: {args} {read}")
-        if ("optimistic-replay.json" in listed) is not writes or left:
-            problems += fail(f"report written {writes}: the tarball holds {listed}, scratch left {left}")
+        if (report in listed) is not writes or left:
+            problems += fail(f"{report} written {writes}: the tarball holds {listed}, scratch left {left}")
     return problems
 
 
@@ -9207,7 +9213,7 @@ CASES = (
     case_the_doctor_is_asked_after_the_record_s_upload_and_never_decides_the_sweep,
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
     case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
-    case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds,
+    case_the_merge_runs_both_replays_over_the_shared_recordings_whatever_they_find,
     case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up,
     case_the_replay_reads_a_sweep_s_evidence_from_its_tarball_or_its_parts,
     case_a_missing_or_short_evidence_part_fails_its_reader_before_it_extracts,
