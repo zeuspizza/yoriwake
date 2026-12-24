@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.CLOSES_HEADING
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorConsole
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
@@ -166,6 +167,21 @@ class DoctorGapsTest {
             assertTrue(workflow(complement.replace("=saved", "=saved $flag=false")).closes.isNotEmpty(), "$flag=false")
         }
         assertTrue(workflow(complement.replace("-Pyoriwake.complement=saved", "")).closes.isEmpty(), "no complement")
+    }
+
+    @Test
+    fun `a build-wide setting the build has on is not offered`() {
+        file(".github/workflows/ci.yml", "on: [push]\njobs:\n  t:\n    steps:\n      - run: ./gradlew test -Pyoriwake.complement=saved\n")
+        fun offered(settings: SettingValues?) = Doctor.build(
+            Doctor.Host.GRADLE, "9.1.0", "8.14", Doctor.Git.NotACheckout, Doctor.ciFiles(root, Doctor.Host.GRADLE), File(root, "none"),
+            settings = settings,
+        ).closes.map { it.setting }
+        fun on(entry: SettingsCatalog.Entry<Boolean>) = SettingSnapshot(mapOf(entry.name to SettingsCatalog.unset(entry, strict = true)))
+
+        assertEquals(listOf<String?>("complementStampStrict"), offered(null))
+        assertEquals(listOf<String?>("complementStampStrict"), offered(SettingSnapshot.DEFAULTS))
+        assertEquals(emptyList(), offered(on(SettingsCatalog.complementStampStrict)), "as strict turns it on")
+        assertTrue(SettingsCatalog.complementStampStrict in Doctor.SETTINGS && SettingsCatalog.trustedMaps in Doctor.SETTINGS)
     }
 
     @Test
@@ -512,6 +528,24 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `on Maven only another module's POM and the files under its src are said to be left out`() {
+        val token = SettingsCatalog.otherModulesStrict.closes!!.token
+        fun found(host: Doctor.Host) =
+            Doctor.task(facts(emptyList(), named = setOf("lib"), host = host).copy(hostEvidence = mapOf(token to listOf("lib"))), File(root, "map"))
+        fun counted(host: Doctor.Host) = DoctorGaps.CONDITIONS.getValue(token)
+            .matched(found(host).evidence.getValue(token), listOf("lib/README.md", "lib/pom.xml", "lib/src/main/java/A.java", "library/src/B.java"))
+
+        val maven = found(Doctor.Host.MAVEN).closes.single()
+        assertTrue("a change to that module's POM, or to a file under its `src/`, where" in maven.details.first(), maven.details.first())
+        assertTrue("another module's POM, or a file under its `src/`, without naming" in maven.sentence, maven.sentence)
+        assertEquals(listOf("lib/pom.xml", "lib/src/main/java/A.java"), counted(Doctor.Host.MAVEN))
+
+        val gradle = found(Doctor.Host.GRADLE).closes.single()
+        assertTrue("in and outside its `src/`" in gradle.details.first(), gradle.details.first())
+        assertEquals(listOf("lib/README.md", "lib/pom.xml", "lib/src/main/java/A.java"), counted(Doctor.Host.GRADLE))
+    }
+
+    @Test
     fun `a committed IDE file the map records a read of is offered ideStateStrict, one no test read is not`() {
         val token = SettingsCatalog.ideStateStrict.closes!!.token
         val style = ".idea/codeStyles/Project.xml"
@@ -746,13 +780,49 @@ class DoctorGapsTest {
                 (1..5).joinToString("") { "run/worker-2\tdev.acme.C${it}Test\tjava.lang.Class.forName0\n" },
         )
         val reached = io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.jdkInternalsReached(map)
-        val task = facts(emptyList()).copy(hostEvidence = mapOf(SettingsCatalog.jdkInternalsStrict.closes!!.token to reached))
+        val task = facts(emptyList()).copy(jdkInternals = { reached })
         val offered = closes(task).single()
         assertEquals("yoriwake { jdkInternalsStrict = true }", offered.line)
         assertTrue("java.lang.Class.forName0 (in dev.acme.BTest, or before it)" in offered.details, offered.details.toString())
         assertTrue("and 1 more test classes" in offered.details, offered.details.toString())
-        assertTrue(io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.jdkInternalsReached(File(root, "none")).isEmpty())
+        assertTrue(io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.jdkInternalsReached(File(root, "none"))!!.isEmpty())
         assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.jdkInternalsStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `a map recorded before the JDK's internals were is said not to tell`() {
+        val map = File(root, "map").apply { mkdirs() }
+        File(map, io.github.zeuspizza.yoriwake.agent.contract.AgentContract.COVERAGE_FILE).writeText("")
+        fun reached() = io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.jdkInternalsReached(map)
+        fun unread() = Doctor.task(facts(emptyList()).copy(jdkInternals = ::reached), File(root, "none")).findings
+            .filter { "library-loading internals could not be checked" in it.sentence }
+
+        assertNull(reached())
+        assertEquals(Doctor.Token.NOT_CHECKED.token, unread().single().token)
+        File(map, io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.JDK_INTERNALS_FILE).writeText("")
+        assertEquals(emptyList(), reached())
+        assertTrue(unread().isEmpty(), "none was let in")
+    }
+
+    @Test
+    fun `strict is named by the first task that offers two settings it covers, whatever another task printed`() {
+        val both = nodeProject() + nestedBuild()
+        fun task(name: String, tracked: List<String>) =
+            Doctor.task(facts(tracked, named = setOf("node")).copy(taskPath = name), File(root, "map"))
+        fun strict(lines: List<String>) = lines.filter { "yoriwake.strict=true" in it }.joinToString("\n")
+
+        val console = DoctorConsole()
+        assertEquals("", strict(console.lines(task(":a:test", nodeProject()))), "one setting")
+        val said = strict(console.lines(task(":b:test", both)))
+        assertTrue("Or set yoriwake.strict=true" in said && "it turns on `pathIgnoreDefaults` and `pathIgnoreNodeStrict`" in said, said)
+        assertEquals("", strict(console.lines(task(":c:test", both))), "named already")
+
+        val apart = DoctorConsole()
+        apart.lines(task(":a:test", nodeProject()))
+        apart.lines(task(":b:test", nestedBuild()))
+        val alone = apart.lines(task(":c:test", both))
+        assertTrue("    Set yoriwake.strict=true" in strict(alone), strict(alone))
+        assertTrue(alone.none { "closes a gap: " in it }, alone.toString())
     }
 
     @Test

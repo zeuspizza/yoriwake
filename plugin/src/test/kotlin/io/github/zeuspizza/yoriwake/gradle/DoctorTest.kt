@@ -501,7 +501,7 @@ class DoctorTest {
         val finding = assertNotNull(GuessableDigests.finding(facts().copy(systemProperties = listOf("db.password", "mode")), exposed))
         assertEquals("secret-digested", finding.token)
         assertContains(finding.sentence, "2 values whose names are a secret's (API_TOKEN, db.password)")
-        assertContains(finding.remedy.orEmpty(), "secretNames.add(\"API_TOKEN\")")
+        assertTrue(finding.remedy.orEmpty().startsWith("yoriwake { secretNames.add(\"API_TOKEN\") }, and so for each: the next recording"), finding.remedy)
 
         val listed = facts().copy(settings = SettingSnapshot(mapOf(SettingsCatalog.secretNames.name to listOf("API_TOKEN"))))
         assertContains(assertNotNull(GuessableDigests.finding(listed, exposed)).remedy.orEmpty(), "lists it already")

@@ -370,6 +370,8 @@ DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
 TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TrialWiring.kt"
 TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
+DOCTOR_BUILD_SERVICE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/DoctorBuildService.kt"
+GUESSABLE_DIGESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/GuessableDigests.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
 COMMIT_STAMPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CommitStamps.kt"
@@ -775,6 +777,8 @@ def unit_suite():
          "--tests", "*DoctorTest*",
          # Which system properties and generated files it takes for holding the commit id.
          "--tests", "*DoctorCommitStampsTest*",
+         # Which untracked files it says force a run.
+         "--tests", "*DoctorForcingTest*",
          # What the doctor recommends from a replay's table, and what it refuses to.
          "--tests", "*DoctorReplayTest*",
          # Which untracked files testWrittenPathsUnread leaves out, and what the settings catalog holds
@@ -9481,6 +9485,37 @@ MUTATIONS = [
     ("the Maven doctor does not look at the test JVM's properties for the commit id", MAVEN_DOCTOR,
      "forked?.jvmArgs.orEmpty().mapNotNull(CommitStamps::property)", "emptyList()",
      maven_suite, "a build that hands its tests the commit is offered both lines, and with them a new commit runs no test"),
+    # The doctor's statements about what a run leaves out, compares and knows already.
+    ("the doctor says a file the build ignores forces a run", DOCTOR,
+     '.filter(untracked::contains)', '.filter { false }',
+     unit_suite, 'a file pathIgnore lists forces nothing, and one beside it still does'),
+    ("the doctor says an IDE's own file forces a run", DOCTOR,
+     'NotRead.isIdeState(it) || declared(it)', 'declared(it)',
+     unit_suite, "an IDE's own files force nothing, nor do those notReadByTests lists"),
+    ("the doctor says a file testWrittenPathsUnread leaves out forces a run", DOCTOR,
+     'if (facts.settings[SettingsCatalog.testWrittenPathsUnread]) declaration.withUntrackedUnread() else declaration', 'declaration',
+     unit_suite, 'with testWrittenPathsUnread on, a file no test read forces nothing, and one a test read does'),
+    ("the doctor offers a build-wide setting that is on", DOCTOR_GAPS,
+     'facts.settings?.let { closed(entry, it) } == true', 'false',
+     unit_suite, 'a build-wide setting the build has on is not offered'),
+    ("the Gradle doctor does not read the build's settings for a build-wide one", DOCTOR_BUILD_SERVICE,
+     '            settings = settings,\n', '',
+     functional_suite, 'what the build ignores is not said to force a run, and strict set for the build is not offered again'),
+    ("the doctor counts every file of another module as left out on Maven", DOCTOR_GAPS,
+     'val maven = facts.host == Doctor.Host.MAVEN', 'val maven = false',
+     unit_suite, "on Maven only another module's POM and the files under its src are said to be left out"),
+    ("the doctor names strict by the settings left to print", DOCTOR_RENDER,
+     'report.strict?.takeIf(said::add)', 'report.strict?.takeIf { Doctor.strictCovers(closes).isNotEmpty() && said.add(it) }',
+     unit_suite, 'strict is named by the first task that offers two settings it covers, whatever another task printed'),
+    ("the doctor takes a map without the JDK internals' file for one that let nothing in", COVERAGE_DECODER,
+     'if (!file.isFile && !File(mapDir, AgentContract.COVERAGE_FILE).isFile) emptyList()', 'if (!file.isFile) emptyList()',
+     unit_suite, "a map recorded before the JDK's internals were is said not to tell"),
+    ("the Maven doctor does not read the build's settings for a build-wide one", MAVEN_DOCTOR,
+     '                settings = module,\n', '',
+     maven_suite, 'what the build ignores is not said to force a run, and strict set for the build is not offered again'),
+    ("the doctor's line for a secret does not compile in a build script", GUESSABLE_DIGESTS,
+     'yoriwake { secretNames.add(\\"$name\\") }', 'secretNames.add(\\"$name\\")',
+     unit_suite, 'a digest a guess can be tested against is named with the line that ends it'),
     # Tests named on the command line are not the execution's own: such a run neither selects nor dates the map.
     ("tests named with -Dtest are taken for the execution's own", MAVEN_RECORDING,
      "(session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name))?.let { return \"-D$name=$it\" }", "",

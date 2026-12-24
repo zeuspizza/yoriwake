@@ -42,6 +42,11 @@ internal object ForcingPaths {
         /** Those of [tracked] that may lie outside the build's root, which pathIgnore never leaves out. */
         val outsideRoot: Set<String> = emptySet(),
     ) {
+        /** This without the origins of [paths], which force nothing. */
+        fun without(paths: Set<String>): Classified = if (paths.isEmpty()) this else Classified(
+            origins - paths, moves - paths, sourceDirOf - paths, unnamed, names - paths, untold, holdingSources, underSources, tracked, outsideRoot,
+        )
+
         companion object {
             fun unnamed(count: Int) = Classified(emptyMap(), emptyMap(), emptyMap(), count, untold = true)
 

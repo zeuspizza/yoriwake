@@ -66,15 +66,15 @@ internal object GuessableDigests {
                 "secretNames lists ${if (one) "it" else "them"} already; the next recording of the whole task replaces the digest"
             } else {
                 line(unlisted.first(), facts.host) + (if (unlisted.size > 1) ", and so for each" else "") +
-                    ", keeps the value out of the next recording, and a change to it then runs no test; set " +
-                    "${ValueDigests.KEY_VARIABLE} (openssl rand -hex 32) as a CI secret to compare it still"
+                    ": the next recording then keeps the value out of the map, and a new value then runs no test. To have " +
+                    "a new value still run tests, set ${ValueDigests.KEY_VARIABLE} (openssl rand -hex 32) as a CI secret"
             },
             source = Doctor.Source.MAP,
         )
     }
 
     private fun line(name: String, host: Doctor.Host) = when (host) {
-        Doctor.Host.GRADLE -> "secretNames.add(\"$name\")"
+        Doctor.Host.GRADLE -> "yoriwake { secretNames.add(\"$name\") }"
         Doctor.Host.MAVEN -> "<secretNames><name>$name</name></secretNames>"
     }
 }

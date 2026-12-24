@@ -208,7 +208,7 @@ internal abstract class DoctorTask : DefaultTask() {
     @TaskAction
     fun doctor() {
         val service = service.get()
-        service.printOnce(logger, pathIgnore)
+        service.printOnce(logger, pathIgnore, settingValues.getOrElse(SettingSnapshot.DEFAULTS))
         val declined = scopeRefusal != null
         val classpath = runCatching { testClasspath.files.toList() }
         // Compiled by now only where they are on the classpath this task depends on.
@@ -272,7 +272,6 @@ internal abstract class DoctorTask : DefaultTask() {
                     SettingsCatalog.jvmArgumentsStrict.closes!!.token to jvmOptions.getOrElse(emptyList()),
                     SettingsCatalog.zoneAndLocaleStrict.closes!!.token to machineDefaults.getOrElse(emptyList()),
                     SettingsCatalog.ideStateStrict.closes!!.token to if (declined) emptyList() else service.tracked?.ideFiles.orEmpty(),
-                    SettingsCatalog.jdkInternalsStrict.closes!!.token to CoverageDecoder.jdkInternalsReached(mapDir),
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
                 moduleDirs = moduleDirs,
@@ -289,6 +288,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 },
                 buildOutputReads = { ReadByPath.readsNow(mapDir, buildDirs, classpath.getOrDefault(emptyList()), rootDir) },
                 variableReads = { EnvironmentFingerprint.variableReads(mapDir) },
+                jdkInternals = { CoverageDecoder.jdkInternalsReached(mapDir) },
                 systemProperties = parallelProperties.getOrElse(emptyMap()).keys +
                     parallelJvmArgs.getOrElse(emptyList()).filter { it.startsWith("-D") }.map { it.removePrefix("-D").substringBefore('=') },
                 commitStamps = service.head?.let { head ->

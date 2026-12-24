@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -104,6 +105,10 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     @Volatile
     private var declaration: PathIgnore.Declaration? = null
 
+    /** That task's settings, which tell whether a build-wide setting is on already. */
+    @Volatile
+    private var settings: SettingValues? = null
+
     /** The tracked paths, listed once per build, for every task's gap detectors. */
     val tracked: DoctorGaps.Tracked? by lazy { DoctorGaps.tracked(git) }
 
@@ -143,15 +148,19 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             ci = Doctor.ciFiles(root, Doctor.Host.GRADLE),
             mapRoot = parameters.mapRoot.get().asFile,
             features = DoctorFeatures.build(window.first, window.second, declaration),
+            settings = settings,
         ).also { rootFile.add(null, it.closes) }
     }
 
     /**
      * Prints the build section the first time any task asks, judging recent commits by that task's
-     * [pathIgnore]; later calls print nothing.
+     * [pathIgnore] and the build-wide settings by its [values]; later calls print nothing.
      */
-    fun printOnce(logger: Logger, pathIgnore: PathIgnore.Declaration?) {
-        synchronized(this) { if (declaration == null) declaration = pathIgnore }
+    fun printOnce(logger: Logger, pathIgnore: PathIgnore.Declaration?, values: SettingValues) {
+        synchronized(this) {
+            if (declaration == null) declaration = pathIgnore
+            if (settings == null) settings = values
+        }
         if (printed.compareAndSet(false, true)) {
             Doctor.buildLines(build).forEach { logger.lifecycle("[yoriwake] $it") }
         }

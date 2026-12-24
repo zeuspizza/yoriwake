@@ -153,6 +153,26 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "zeuspizza/yoriwake-action")
     }
 
+    @Test
+    fun `what the build ignores is not said to force a run, and strict set for the build is not offered again`(@TempDir dir: File) {
+        committed(
+            dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest,
+            ".github/workflows/ci.yml" to "on: push\njobs:\n  test:\n    steps:\n      - run: ./gradlew test -Pyoriwake.complement=saved\n",
+        )
+        File(dir, "fixture-data.txt").writeText("read by no one\n")
+        val before = runner(dir, "yoriwakeDoctor").build().output
+        assertContains(before, "fixture-data.txt")
+        assertContains(before, "complementStampStrict closes a gap")
+
+        File(dir, "build.gradle.kts").appendText("\nyoriwake { pathIgnore.add(\"fixture-data.txt\") }\n")
+        File(dir, "gradle.properties").appendText("\nyoriwake.strict=true\n")
+        val after = runner(dir, "yoriwakeDoctor").build().output
+
+        assertFalse("fixture-data.txt" in after, after)
+        assertFalse("complementStampStrict closes a gap" in after, after)
+        assertContains(after, "yoriwake configures :test")
+    }
+
     private val nodeIdTest = "src/test/java/dev/sample/NodeTest.java" to """
         package dev.sample;
         import org.junit.jupiter.api.Test;

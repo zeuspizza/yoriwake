@@ -45,6 +45,8 @@ internal object SettingsCatalog {
         val shown: String,
         val cost: String,
         val level: Level,
+        /** [why] on Maven, where the default leaves out less than on Gradle. */
+        val whyOnMaven: String = why,
     ) {
         /** Whether [current], the setting's resolved value, already closes the gap. */
         fun closed(current: @UnsafeVariance T): Boolean = if (value == null) current != null else current == value
@@ -410,6 +412,8 @@ internal object SettingsCatalog {
             "a change to another module's file counts for this task's tests even where none of them can load or name " +
                 "it, so a change in one module runs the tests of every module that judges it",
             Level.TASK,
+            whyOnMaven = "a test that reaches another module's POM, or a file under its `src/`, without naming its path " +
+                "(by joined names, a tree walk or the repository root) is skipped when only that file changed",
         ),
     )
     val ideStateStrict = Entry(

@@ -110,6 +110,32 @@ class DoctorFunctionalTest {
     }
 
     @Test
+    fun `what the build ignores is not said to force a run, and strict set for the build is not offered again`(@TempDir dir: File) {
+        val project = committed(
+            dir, "",
+            ".github/workflows/ci.yml" to "on: push\njobs:\n  test:\n    steps:\n      - run: ./mvnw verify -Dyoriwake.complement=saved\n",
+        )
+        File(project, "fixture-data.txt").writeText("read by no one\n")
+        val before = FunctionalMaven.run(maven, project, "yoriwake:doctor", "-pl", "lib").succeeded().output
+        assertContains(before, "fixture-data.txt")
+        assertContains(before, "complementStampStrict closes a gap")
+
+        File(project, "pom.xml").edit {
+            it.replace(
+                "<extensions>true</extensions>",
+                "<extensions>true</extensions>\n        <configuration><strict>true</strict>" +
+                    "<pathIgnore><path>fixture-data.txt</path></pathIgnore></configuration>",
+            )
+        }
+        // Compiled, as a test class can name the file, and a run then keeps it.
+        val after = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertFalse("fixture-data.txt" in after, after)
+        assertFalse("complementStampStrict closes a gap" in after, after)
+        assertContains(after, "yoriwake configures lib surefire:test (default-test)")
+    }
+
+    @Test
     fun `the build section prints once, and a workflow that runs Maven without caching the map is named`(@TempDir dir: File) {
         val project = committed(
             dir, "",
@@ -178,8 +204,11 @@ class DoctorFunctionalTest {
                 "<extensions>true</extensions>\n        <configuration><pathIgnoreNodeStrict>true</pathIgnoreNodeStrict></configuration>",
             )
         }
-        val set = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        File(project, "trusted.txt").writeText("")
+        val set = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Dyoriwake.trustedMaps=trusted.txt")
+            .succeeded().output
         assertFalse("pathIgnoreNodeStrict closes a gap" in set, set)
+        assertFalse("trustedMaps closes a gap" in set, set)
     }
 
     @Test
