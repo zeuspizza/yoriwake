@@ -77,6 +77,11 @@ internal object Declines {
         value.toIntOrNull()
     }
 
+    /** How many test JVMs an execution runs at once: its `forkCount`, else Surefire's own default. */
+    fun forksOf(project: MavenProject, session: MavenSession, configuration: Xpp3Dom): Int =
+        (configuration.getChild("forkCount")?.value?.trim()?.takeUnless { it.isEmpty() || it.startsWith("\${") }
+            ?: property(project, session, "forkCount"))?.let(::forks) ?: 1
+
     /**
      * A property as Maven resolves a plugin parameter's default: the command line's `-D`, then the
      * JVM's system properties (`MAVEN_OPTS`), then the project's own, inherited ones included.

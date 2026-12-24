@@ -194,7 +194,7 @@ class DoctorGapsTest {
         val mapDir = File(root, "map")
         Doctor.write(mapDir, build, report)
         val text = File(mapDir, Doctor.DOCTOR_FILE).readText()
-        val keys = listOf("\"version\": 2", "\"build\":", "\"buildRecommended\":", "\"buildCloses\":", "\"findings\":", "\"recommended\":", "\"closes\":", "\"optIns\":")
+        val keys = listOf("\"version\": 3", "\"build\":", "\"buildRecommended\":", "\"buildCloses\":", "\"findings\":", "\"recommended\":", "\"closes\":", "\"optIns\":")
         assertEquals(keys.map { text.indexOf(it) }.sorted(), keys.map { text.indexOf(it) }, text)
         assertTrue("\"line\": \"yoriwake { pathIgnoreNodeStrict = true }\", \"setting\": \"pathIgnoreNodeStrict\", \"gap\": \"node-script-reads\"}" in text, text)
         Doctor.write(mapDir, build, report.copy(closes = emptyList()))

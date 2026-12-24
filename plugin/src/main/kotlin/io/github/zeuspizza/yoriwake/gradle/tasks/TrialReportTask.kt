@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.facts.TrialPreconditions
+import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
@@ -37,6 +38,10 @@ internal abstract class TrialReportTask : DefaultTask() {
 
     @get:Internal
     abstract val outputDir: Property<String>
+
+    /** Prints what each setting would change, above the verdict, which stays last. */
+    @get:Internal
+    abstract val settingsTable: Property<SettingsTableService>
 
     @TaskAction
     fun report() {
@@ -85,6 +90,7 @@ internal abstract class TrialReportTask : DefaultTask() {
             ?: listOf("(git could not list the working tree's status)")
         val verdict = TrialReport.Verdict(rows, changed)
         TrialReport.write(File(outputDir.get()), verdict)
+        runCatching { settingsTable.get().printForTrial() }
         TrialReport.lines(verdict).forEach { logger.lifecycle("[yoriwake] $it") }
         verdict.failure?.let { throw GradleException("[yoriwake] ${verdict.lastLine}") }
     }

@@ -28,7 +28,7 @@ public final class Wizard implements Entry {
     }
 
     /** The root {@code doctor.json}'s version this wizard reads; the doctor's {@code PAYLOAD_VERSION}. */
-    static final int PAYLOAD_VERSION = 2;
+    static final int PAYLOAD_VERSION = 3;
 
     private final Console console;
 

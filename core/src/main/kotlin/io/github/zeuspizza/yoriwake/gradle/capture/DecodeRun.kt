@@ -27,6 +27,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
@@ -133,6 +134,8 @@ internal class DecodeRun(
     private val host: Doctor.Host,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
     private val firstToAdvise: () -> Boolean,
+    /** Told that this run wrote a dated map, and whether there was none of the current schema before. */
+    private val recorded: (first: Boolean) -> Unit = {},
 ) {
 
     /** The host's console, at its three levels. */
@@ -199,6 +202,7 @@ internal class DecodeRun(
     }
 
     private fun decodeRun() {
+        val hadMap = SettingsTable.currentSchema(mapDir)
         if (selecting) Audit.TaskFacts.recordPlainNarrowed(mapDir)
         val marker = ranMarker(CoverageDecoder.recordsDir(mapDir))
         val fullRunMarker = fullRunMarker(CoverageDecoder.recordsDir(mapDir))
@@ -650,6 +654,7 @@ internal class DecodeRun(
                 // map's.
                 if (datesMap) {
                     Audit.TaskFacts.recordWorkers(mapDir, decoded.workers)
+                    recorded(!hadMap)
                 }
                 logger.lifecycle(
                     "[yoriwake] $taskPath map updated: ${decoded.captured} records captured, " +

@@ -297,6 +297,12 @@ run-outcome	full-run
 run-outcome	narrowed
 run-outcome	not-decided
 run-outcome	selection-not-requested
+settings-basis	at-least
+settings-basis	number
+settings-basis	words
+settings-can-skip	no
+settings-can-skip	order-dependent
+settings-can-skip	yes
 trial-reason	no-coverage
 trial-reason	no-doctor
 trial-reason	no-map

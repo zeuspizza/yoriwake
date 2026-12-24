@@ -99,7 +99,8 @@ class PlainRunnerLastRunFunctionalTest : SelectionFunctionalFixture() {
         git(project, "init", "-q")
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "a module")
-        FunctionalMaven.run(maven, project, "test").succeeded()
+        // What the settings would change is said of a plain runner's first recording too.
+        FunctionalMaven.run(maven, project, "test").succeeded().output.let { assertTrue("First recording done: " in it, it) }
     }
 
     private fun arm(dir: File, vararg names: String) {

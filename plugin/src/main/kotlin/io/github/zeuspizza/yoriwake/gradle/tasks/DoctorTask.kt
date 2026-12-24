@@ -25,9 +25,11 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreProbe
 import io.github.zeuspizza.yoriwake.gradle.wiring.startOptions
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService
+import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
@@ -190,6 +192,14 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val service: Property<DoctorBuildService>
 
+    /** The settings the project already has on, which the table of settings leaves out. */
+    @get:Internal
+    var settingsOn: SettingsTable.On = SettingsTable.On()
+
+    /** Prints what each setting would change as the build ends. */
+    @get:Internal
+    abstract val settingsTable: Property<SettingsTableService>
+
     @TaskAction
     fun doctor() {
         val service = service.get()
@@ -286,6 +296,7 @@ internal abstract class DoctorTask : DefaultTask() {
         service.console.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
         service.addCloses(logger, report.task, report.closes)
         service.offer(report, mapDir)
+        if (!noTests) settingsTable.get().board.looked(SettingsTable.Task(taskPath.get(), mapDir, settingsOn))
     }
 
     /**
@@ -353,6 +364,10 @@ internal abstract class DoctorTask : DefaultTask() {
                 task.description = "Reports whether yoriwake can help this test task and how to set it up, without running tests"
                 task.usesService(service)
                 task.service.set(service)
+                val table = SettingsTableService.of(project)
+                task.usesService(table)
+                task.settingsTable.set(table)
+                task.settingsOn = SettingsTable.On.of(settings, optimistic = settings[SettingsCatalog.mode] == SettingsCatalog.OPTIMISTIC)
                 DoctorBuildService.startWithBuild(project, service)
                 val test = project.tasks.named(testName, Test::class.java).get()
                 val (mapDir, refusal) = outcome(test)
@@ -449,6 +464,9 @@ internal abstract class DoctorTask : DefaultTask() {
                     "and what a replay of its history recommends; runs no tests without --replay"
                 it.usesService(service)
                 it.service.set(service)
+                val table = SettingsTableService.of(project)
+                it.usesService(table)
+                it.settingsTable.set(table)
             }
             aggregate.configure { it.dependsOn(task) }
         }
@@ -489,12 +507,17 @@ internal abstract class DoctorAggregateTask : DefaultTask() {
     @get:Internal
     abstract val service: Property<DoctorBuildService>
 
+    /** Prints what each setting would change as the build ends, unless a replay measured it. */
+    @get:Internal
+    abstract val settingsTable: Property<SettingsTableService>
+
     @TaskAction
     fun doctor() {
         service.get().replayOnce(
             logger, replay.getOrElse(false), commits.orNull, yes.getOrElse(false), resume.getOrElse(false),
             gapHistory.getOrElse(false),
         )
+        settingsTable.get().board.aggregated(service.get().measured)
     }
 }
 

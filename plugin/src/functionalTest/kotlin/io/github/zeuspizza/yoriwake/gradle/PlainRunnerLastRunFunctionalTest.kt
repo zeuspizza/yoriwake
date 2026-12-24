@@ -7,6 +7,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** `raw/last-run.json` of runs on plain JUnit 4 and TestNG: the failures that `useJUnit()` and `useTestNG()` tasks leave. */
 class PlainRunnerLastRunFunctionalTest : FunctionalTestSupport() {
@@ -83,7 +84,8 @@ class PlainRunnerLastRunFunctionalTest : FunctionalTestSupport() {
             *(if (runner == Runner.TESTNG) arrayOf(rows) else emptyArray()),
         )
         committed(dir)
-        runner(dir, "test").build()
+        // What the settings would change is said of a plain runner's first recording too.
+        runner(dir, "test").build().output.let { assertTrue("First recording done: " in it, it) }
     }
 
     private val rows = "src/test/java/dev/sample/RowsTest.java" to """

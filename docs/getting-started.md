@@ -129,6 +129,10 @@ records no class could be matched to adds `, N of them unattributable`: those te
 build, which costs speed, not safety, and a warning follows when they are most of the map
 ([What a recording counts](reference.md#what-a-recording-counts)).
 
+That build ends with a table of
+[what each setting would change](reference.md#what-each-setting-would-change) on your project, or
+with one line where the tests take under 30 seconds.
+
 The map is local state, not source: keep `.gradle/yoriwake/` out of git (most projects already
 ignore `.gradle/`); Maven's `.yoriwake/` carries its own `.gitignore`. Run the doctor again now: it
 adds what the map shows.

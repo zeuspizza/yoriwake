@@ -59,7 +59,8 @@ Four steps; nothing is skipped until the last. [Getting started](docs/getting-st
 through each on Gradle and Maven, with what each prints.
 
 1. **Doctor:** what yoriwake will make of this build, before any test runs.
-2. **Record:** one plain test run, which records which code each test executes.
+2. **Record:** one plain test run, which records which code each test executes. The first ends with a
+   table of what each setting would change on your project, what it can miss and what it costs.
 3. **Observe:** run the next few changes with `observe`: every test still runs, and it reports what
    selection would have skipped and any failure it would have missed.
 4. **Select:** once observing shows no miss.

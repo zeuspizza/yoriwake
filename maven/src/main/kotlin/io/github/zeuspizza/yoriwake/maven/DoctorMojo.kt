@@ -24,12 +24,17 @@ import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorHistory
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
+import io.github.zeuspizza.yoriwake.gradle.report.NO_SETTINGS_TABLE
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.report.addTo
+import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.report.historyLines
 import io.github.zeuspizza.yoriwake.gradle.report.write
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
@@ -101,7 +106,8 @@ class DoctorMojo : AbstractMojo() {
             )
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
-            val replayDir = replaySection(root, home, git, rootFile)
+            val looked = ConcurrentLinkedQueue<SettingsTable.Task>()
+            val replayDir = replaySection(root, home, git, rootFile) { measured -> if (!measured) tableAtTheEnd(looked, File(home, Doctor.DOCTOR_FILE)) }
             // Read after the replay of this invocation ran, which the history reads.
             val history = if (session.userProperties.getProperty(DoctorHistory.MAVEN_PROPERTY) == null) null else historyInputs(root, git, gitFacts, replayDir)
             val withHistory = if (history == null) build else build.copy(closes = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), history))
@@ -109,7 +115,7 @@ class DoctorMojo : AbstractMojo() {
                 withHistory.closes.forEach { close -> close.history?.let { runCatching { rootFile.history(close, it) } } }
                 historyLines("Build", withHistory.closes, strict = false).forEach { line -> log.info("[yoriwake] $line") }
             }
-            Memo(withHistory, rootFile, tracked, window?.first, history)
+            Memo(withHistory, rootFile, tracked, window?.first, history, looked)
         }
         val build = memo.build
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
@@ -230,6 +236,12 @@ class DoctorMojo : AbstractMojo() {
                 ),
                 mapDir,
             )
+            if (!noTestsWritten(project, session, configuration)) {
+                memo.looked += SettingsTable.Task(
+                    each.name, mapDir, SettingsTable.On.of(module, selection.optimistic), facts?.judgesPlainRunners == true,
+                    Declines.forksOf(project, session, configuration),
+                )
+            }
             val history = memo.history
             val report = if (history == null) found else found.copy(
                 closes = DoctorHistory.closes(found.closes, found.evidence, setOf(each.key), history),
@@ -260,9 +272,10 @@ class DoctorMojo : AbstractMojo() {
      * The replay section, once per invocation: with `-Dyoriwake.replay`, the replay of the last
      * commits runs first with every setting decided (`mvn yoriwake:replay -Dyoriwake.replay.perSetting`);
      * then the recommendation is read from its table and written to the root `doctor.json`.
-     * Answers the directory the replay was read from.
+     * Answers the directory the replay was read from, and tells [measured] whether its table says
+     * what each setting did.
      */
-    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile): File {
+    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile, measured: (Boolean) -> Unit): File {
         val asked = ReplayMojo.Asked.of(session)
         val replay = session.userProperties.getProperty(SettingNames.REPLAY) != null
         val dir = ReplayMojo.output(root, asked)
@@ -295,6 +308,7 @@ class DoctorMojo : AbstractMojo() {
             defaultOutput = dir.absoluteFile == ReplayMojo.defaultOutput(root).absoluteFile,
             host = Doctor.Host.MAVEN,
         )
+        measured(section.state.measured)
         val file = File(home, Doctor.DOCTOR_FILE)
         val named = runCatching { rootFile.write(section) }.getOrElse {
             log.info("[yoriwake] could not write $file: $it")
@@ -303,6 +317,26 @@ class DoctorMojo : AbstractMojo() {
         val wizard = if (named) wizardCommand(home) else null
         DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { log.info("[yoriwake] $it") }
         return dir
+    }
+
+    /**
+     * What each setting would change, over every execution [looked] at by the end of the invocation:
+     * written to the root [file], and printed unless the invocation's own first recording printed it.
+     */
+    private fun tableAtTheEnd(looked: Collection<SettingsTable.Task>, file: File) {
+        // A replayed build's doctor speaks to the trial, which prints the table itself.
+        if (ReplayWiring.active(session)) return
+        val atOnce = session.request.degreeOfConcurrency
+        AfterSession.add(session) { printed ->
+            val lines = try {
+                val table = SettingsTable.of(looked.toList(), Doctor.Host.MAVEN, atOnce)
+                if (table != null) runCatching { SettingsTable.addTo(file, table) }
+                table?.let { SettingsTable.lines(it, recording = false) }.orEmpty()
+            } catch (_: Throwable) {
+                listOf(NO_SETTINGS_TABLE)
+            }
+            if (!printed) lines.forEach { log.info("[yoriwake] $it") }
+        }
     }
 
     /**
@@ -416,6 +450,8 @@ class DoctorMojo : AbstractMojo() {
         val tracked: DoctorGaps.Tracked?,
         val window: CommitWindow.Window?,
         val history: DoctorHistory.Inputs?,
+        /** The executions the goal looked at, for the table of settings. */
+        val looked: ConcurrentLinkedQueue<SettingsTable.Task>,
     ) {
         val console = DoctorConsole()
 

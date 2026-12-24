@@ -78,6 +78,18 @@ class IsolatedPickTest {
     }
 
     @Test
+    fun `a test with several rows adds up its time and covers the classes of each`(@TempDir dir: File) {
+        map(dir)
+        File(dir, AgentContract.COVERAGE_FILE).appendText("FAILED\t500000000\tdev.sample.Beta,dev.sample.Alpha\t${id("CTest", "c1")}\n\nshort\trow\n")
+
+        val ranking = IsolatedPick.rank(dir)!!
+
+        // CTest: 3 - 3, then 3 - 0.
+        assertEquals(3L, ranking.scores["dev.sample.CTest"])
+        assertEquals(2.5, ranking.seconds["dev.sample.CTest"])
+    }
+
+    @Test
     fun `no map ranks nothing`(@TempDir dir: File) {
         assertNull(IsolatedPick.rank(dir))
     }

@@ -147,6 +147,9 @@ yoriwake adds nothing to a result file.
 | `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran only because they share a test JVM with the change, and which setting can leave more of them out; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
+| `First recording done: this full test run (…) is what yoriwake learns from. …` | at the end of the build that recorded for the first time: a table of what each setting would change here. See [What each setting would change](#what-each-setting-would-change) |
+| `First recording done: … That is too little to gain from a setting; keep …` | the same, for tests that take under 30 seconds: the doctor shows the table |
+| `First recording done. The table of what each setting would change could not be worked out here…` | the same, where a map could not be read or the table took over five seconds; the recording stands. The doctor has no such limit |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
@@ -2554,8 +2557,10 @@ and `trial.md`, prints one line per task and a build line, and ends with `TRIAL:
 | `not-recorded` | A piece of evidence is missing, named by the first one: `not-wired` (the script could not apply the plugin to its project), `not-run` (it has test classes but did not run, as when its compile failed), `no-map`, `no-coverage`, `stale-stamp`, `no-doctor`. |
 | `no-tests` | The task has no test classes, or ran no test. It does not fail the trial. |
 
-The trial fails when any task is `not-recorded`, or when none is `recorded`. It never prints a
-share, a time or a saving.
+The trial fails when any task is `not-recorded`, or when none is `recorded`. It never says what
+yoriwake would save. Above the verdict it prints
+[what each setting would change](#what-each-setting-would-change), without a command to copy: its
+recording is not kept for your build.
 
 Your working tree stays as it was. Before anything is built the trial refuses, with the reason,
 outside a git work tree, without `--project-cache-dir` outside the tree (Gradle would otherwise keep
@@ -2854,7 +2859,7 @@ What it cannot see:
   suite at its last recording, not a forecast for the next change.
 - A finding it could not check says so (`not-checked`), with the reason, rather than passing.
 
-`doctor.json` holds `version` (`2`), `task`, `build`, `buildRecommended` and `buildCloses` (the
+`doctor.json` holds `version` (`3`), `task`, `build`, `buildRecommended` and `buildCloses` (the
 build-wide findings), `findings`, `recommended`, `closes` and `optIns`. Each entry has `token`,
 `severity`, `source` (`static`, `recorded` or `map`), `sentence`, `remedy`, `details`, `line` (the
 setting to add), `setting` and `gap` (the setting a `closes-gap` entry offers and the gap it closes,
@@ -2949,6 +2954,51 @@ offers gets a history, printed per task after the replay section and written to 
 Where the doctor offers `strict`, its history is the sum of the came-up counts of the gaps it
 closes (a commit two gaps share counts twice). Without the flag nothing of this is read or printed.
 
+### What each setting would change
+
+The build that records for the first time ends with a table: the build as it is now, then each
+setting that runs fewer tests and that the build does not have. The doctor prints it too, last, once
+there is a map, unless a [replay](#settings-measured-on-your-history) has measured the settings. It
+is worked out from the maps just recorded: no test runs for it, and it changes nothing.
+
+"First" means that no map of the current format was there, and that the tasks without one hold more
+than half of all the tests recorded. So a new module does not print it, and an upgrade that
+discarded the map does. A CI job that records without restoring a map prints it each time. Where
+nobody saw it, as under `-q`, the doctor shows it. Each build of a composite has its own.
+
+- **Tests run per edit.** The share of all the recorded tests that would run after an edit inside
+  one class of the build: the median over the classes that are no test class and that a recorded
+  test reached. Edits to build files, resources and dependencies are not in it.
+  - *A percentage* follows from what the map holds: the tests that ran the class, those that may
+    have met it in their test JVM, those that did not pass, and those with no class recorded. Off the
+    JUnit Platform, and on Kotest, that is every test. The
+    edit is one that leaves the class's declarations as they were.
+  - *N%, or far more*, for `isolatedCapture`, is a lower end. What an earlier test loaded in the shared
+    JVM is in no later test's record; alone, that test loads it again and runs. The real share can
+    be far higher, even that of the default. It is given only where one test JVM ran all of a
+    task's tests.
+  - *Fewer, no estimate* and *cannot be estimated*: the map does not tell. A replay measures it.
+- **Can it miss a failing test?** *Only one relying on test order:* a test that fails only because
+  an earlier test left something behind. *YES:* what each setting can skip is in
+  [Properties and tasks](#properties-and-tasks). The default's own limits are in
+  [What is not supported](#what-is-not-supported).
+- **What it costs** is for the run that records; "no extra time" settings act on selecting runs.
+
+At most one setting is named as worth trying, `isolatedCaptureBudget=2x`, on Gradle: when one test
+JVM ran each task's tests, these take 30 seconds or more, and the lower end of what it would run is
+at least 25 points under the default. It may still gain little. Where a setting may help and the
+map cannot tell which, as on Maven, where a budget has no effect, the replay's command is given
+instead; where none clearly would, the advice is to keep what you have. The replay's duration is a lower bound: the test time of every
+run it needs, without building the commits.
+
+`settingsTable` in the map root's `doctor.json` holds the same, written by `yoriwakeDoctor` and null
+where a replay measured the settings, no map can be read or the table could not be worked out:
+`tests`, `testSeconds`, `classes` (how many the median is over),
+`rows`, `recommended` (a row's name or null), `replayAtLeastSeconds` and `leftOut` (the tasks with
+no map to read). Each row has a `name`, `basis` (`number`, `at-least` or `words`), `share` (null for
+words), `canSkip` (`no`, `order-dependent` or `yes`), `cost` and the `line` that turns it on
+(both null for the build as it is now).
+
 ### Settings measured on your history
 
 ```sh
@@ -2986,7 +3036,8 @@ and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-
 `question`, and the lines `yes` and `no` add); and `closes`, every task's and the build's settings
 that close a gap, one per line, with the tasks that showed each (`shownBy`, also named in its last
 detail); and `strict`, null unless `closes` offers two or more settings `strict` turns on, then its
-`line`, the `place` it goes and the settings it `covers`, which the wizard asks about first.
+`line`, the `place` it goes and the settings it `covers`, which the wizard asks about first; and
+`settingsTable`, [above](#what-each-setting-would-change).
 
 On Maven, `mvn package -DskipTests yoriwake:doctor -Dyoriwake.replay` runs
 [the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,
@@ -4818,6 +4869,11 @@ format versioning.
 - **What runs changes without a new flag:** where the tests run on the module path, a library bump
   runs every test when the new version's module descriptor declares something else or it adds a
   package; see [Dependency bumps](#dependency-bumps).
+
+### From 0.12.0 to 0.13.0
+
+- **A script that reads `doctor.json`:** its `version` is 3. Run the doctor again before its wizard, which
+  refuses a file an earlier release wrote.
 
 ## Prior art
 

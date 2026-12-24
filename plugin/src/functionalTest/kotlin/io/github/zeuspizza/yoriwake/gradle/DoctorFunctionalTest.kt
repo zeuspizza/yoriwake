@@ -189,7 +189,7 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "To add the settings that close a gap one at a time:")
         assertContains(doctorJson(dir), "\"gap\": \"node-script-reads\"")
         val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
-        assertContains(root, "\"version\": 2")
+        assertContains(root, "\"version\": 3")
         assertContains(root, "\"gap\": \"nested-build-run\"")
         assertContains(root, "\"gap\": \"restored-map-unvetted\"")
         // A configuration-cache hit reports the same.

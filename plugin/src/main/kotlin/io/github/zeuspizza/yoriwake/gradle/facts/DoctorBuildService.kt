@@ -125,6 +125,11 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         hold.leave()
     }
 
+    /** Whether the replay section told what each setting did, measured. */
+    @Volatile
+    var measured = false
+        private set
+
     val build: Doctor.Build by lazy {
         val root = parameters.rootDir.get().asFile
         Doctor.build(
@@ -191,6 +196,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             catalog = catalog?.let(DoctorReplay::catalog),
             defaultOutput = parameters.defaultReplayDir.getOrElse(false),
         )
+        measured = section.state.measured
         val file = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
         val named = runCatching { rootFile.write(section) }.getOrElse {
             logger.lifecycle("[yoriwake] could not write $file: $it")
