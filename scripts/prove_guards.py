@@ -1934,6 +1934,16 @@ MUTATIONS = [
      '            if (TestClassIds.scopeOf(at.getUniqueId().toString()) != null) {',
      '            if (found == null && TestClassIds.scopeOf(at.getUniqueId().toString()) != null) {',
      agent_suite, "rounding is to the outermost class, so a nested sibling is included"),
+    # A parameterized test or a test factory is a container whose tests appear only as it runs, so it is
+    # judged itself. A container that lists its tests is judged by them: the map may hold others.
+    ("a selected parameterized test or test factory keeps no class", SELECTION_FILTER,
+     "        if ((at.isTest() || at.getChildren().isEmpty())",
+     "        if (at.isTest()",
+     agent_suite, "class granularity includes a skipped test beside a selected container of each kind"),
+    ("a class is rounded up for a test it no longer has", SELECTION_FILTER,
+     "        if ((at.isTest() || at.getChildren().isEmpty())",
+     "        if (true",
+     agent_suite, "class granularity asks a class's listed tests, not one the map still holds"),
     # A retry's filter takes a selected sibling off the tree before the failed test is judged, so the
     # class is answered as JUnit visits it, before its tests, or the failed test never runs again.
     ("a class is rounded up only from the tests a retry left in it", SELECTION_FILTER,

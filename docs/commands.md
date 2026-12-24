@@ -180,8 +180,8 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 
 `yoriwake.internal.*` properties exist for this project's own measurements and are unsupported:
 they may change or disappear in any release. One of them, `yoriwake.internal.select.classGranularity`,
-runs the whole class of each selected test on the JUnit Platform. A selected parameterized test or
-test factory does not keep the rest of its class.
+runs the whole class of each selected test on the JUnit Platform, a parameterized test or a test
+factory included. The class of a test of the vintage engine is not rounded up.
 
 [`scripts/measure-toll.sh`](../scripts/measure-toll.sh) `<dir> <task>` runs both timed builds and
 then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml` and no Gradle
