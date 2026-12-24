@@ -11903,7 +11903,7 @@ MUTATIONS = [
      maven_suite, "a change behind a generated class runs the tests that ran it, integration tests on the same agent too"),
     ("includes the build set itself are widened when they equal the derived ones", MAVEN_COMPILED_SCOPE,
      "        is ScopeOutcome.AdoptedFromHost -> outcome.patterns\n",
-     "        is ScopeOutcome.AdoptedFromHost -> widen(project, outcome.patterns, options, warn)\n",
+     "        is ScopeOutcome.AdoptedFromHost -> widen(project, outcome.patterns, compiled, options, warn)\n",
      maven_suite, "includes the build sets are not widened, though they are the packages its sources declare"),
     ("an agent's own includes are taken for the ones yoriwake gave it", MAVEN_COMPILED_SCOPE,
      """(?=[,"'\\s]|$)""",
