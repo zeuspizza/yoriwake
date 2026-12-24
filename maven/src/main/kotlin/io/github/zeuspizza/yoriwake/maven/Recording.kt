@@ -39,10 +39,12 @@ import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
+import io.github.zeuspizza.yoriwake.gradle.wiring.oneAtATime
 import io.github.zeuspizza.yoriwake.gradle.wiring.parallelRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.pendingClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.wiring.pendingHead
 import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.replaceWhole
 import io.github.zeuspizza.yoriwake.gradle.wiring.undatedRunMarker
 import org.apache.maven.execution.ExecutionEvent
 import org.apache.maven.execution.MavenSession
@@ -51,9 +53,7 @@ import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import org.slf4j.LoggerFactory
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
+import java.io.IOException
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 
@@ -931,17 +931,7 @@ internal class Recording(
      */
     private fun agentJar(): File {
         val bytes = requireNotNull(javaClass.classLoader.getResourceAsStream(AGENT_RESOURCE)) { "this plugin bundles no agent" }.use { it.readBytes() }
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
-        val jar = AgentJarLocation.of(home, digest)
-        if (!jar.isFile || jar.length() != bytes.size.toLong()) {
-            jar.parentFile.mkdirs()
-            // One file per writer, moved into place whole: another module's thread or another build of
-            // this checkout may be writing the same jar.
-            val partial = Files.createTempFile(jar.parentFile.toPath(), jar.name, ".part")
-            Files.write(partial, bytes)
-            Files.move(partial, jar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }
-        return jar
+        return AgentJarLocation.extractTo(home, bytes)
     }
 
     private fun compiledHere(project: MavenProject) = compiled[project.id].orEmpty() == setOf("compile", "test-compile")
@@ -1219,8 +1209,11 @@ internal class Recording(
 
         /** `.yoriwake/`, ignored by git before anything is written into it, by a run or by a goal. */
         fun ensureHome(home: File) {
-            home.mkdirs()
-            File(home, ".gitignore").takeUnless(File::isFile)?.writeText("*\n")
+            // A checkout that cannot be written fails here at once, not after the tries below.
+            if (!home.mkdirs() && !home.isDirectory) throw IOException("could not create $home")
+            val ignore = File(home, ".gitignore")
+            // The modules of a parallel build all come here first.
+            oneAtATime(ignore) { if (!ignore.isFile) replaceWhole(ignore, "*\n".toByteArray()) }
         }
 
         /** Under the reactor root, beside `.mvn`; it writes its own `.gitignore`, so it is never committed. */
