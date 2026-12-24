@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import java.io.File
 import javax.xml.stream.XMLInputFactory
 import javax.xml.stream.XMLStreamConstants
+import javax.xml.stream.XMLStreamReader
 
 /**
  * The failures the host's own JUnit XML report holds (Gradle's, or Surefire's or Failsafe's),
@@ -23,37 +24,70 @@ internal object JUnitXmlFailures {
      * Streamed, not parsed whole: a report inlines everything its tests printed, and this runs in
      * the build's own JVM.
      */
-    fun classes(dir: File?, since: Long = 0, unreadable: (File, Throwable) -> Unit = { _, _ -> }): Set<String> {
-        val reports = dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") && file.lastModified() >= since }.orEmpty()
-        val found = LinkedHashSet<String>()
-        for (report in reports.sortedBy(File::getName)) {
-            runCatching { found += failedIn(report) }.onFailure { unreadable(report, it) }
+    fun classes(dir: File?, since: Long = 0, unreadable: (File, Throwable) -> Unit = { _, _ -> }): Set<String> =
+        failed(dir, since, unreadable).keys
+
+    /** As [classes], each with how many tests of different names failed in it and passed in no other round. */
+    fun counts(dir: File?, since: Long): Map<String, Int> = failed(dir, since) { _, _ -> }.mapValues { (_, tests) -> tests.count { !it.value } }
+
+    /** The failed tests by their top-level class, each with whether one of its name also passed. */
+    private fun failed(dir: File?, since: Long, unreadable: (File, Throwable) -> Unit): Map<String, Map<Test, Boolean>> {
+        val ended = reports(dir, since).flatMap { report ->
+            runCatching { testsIn(report) }.onFailure { unreadable(report, it) }.getOrDefault(emptyList())
         }
-        return found
+        val passed = ended.filter { it.second == PASSED }.mapTo(HashSet()) { it.first }
+        return ended.filter { it.second == FAILED }.groupBy({ it.first.type.substringBefore('$') }, { it.first })
+            .mapValues { (_, tests) -> tests.associateWith { it in passed } }
     }
 
-    private fun failedIn(report: File): Set<String> {
+    private data class Test(val type: String, val name: String)
+
+    private const val PASSED = "passed"
+    private const val FAILED = "failed"
+    private const val SKIPPED = "skipped"
+
+    /** Whether a report under [dir] written [since] holds a test that was not skipped; null without a report, or with one that cannot be read. */
+    fun anyRan(dir: File?, since: Long): Boolean? {
+        val reports = reports(dir, since).ifEmpty { return null }
+        return runCatching { reports.any { report -> testsIn(report).any { it.second != SKIPPED } } }.getOrNull()
+    }
+
+    private fun reports(dir: File?, since: Long): List<File> =
+        dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") && file.lastModified() >= since }.orEmpty().sortedBy(File::getName)
+
+    /** Each test of [report] that names its class, and how it ended. */
+    private fun testsIn(report: File): List<Pair<Test, String>> {
+        val tests = mutableListOf<Pair<Test, String>>()
+        read(report) { reader ->
+            when (reader.localName) {
+                "testcase" -> tests += Test(reader.getAttributeValue(null, "classname").orEmpty(), reader.getAttributeValue(null, "name").orEmpty()) to PASSED
+                "failure", "error" -> tests.end(FAILED)
+                "skipped" -> tests.end(SKIPPED)
+            }
+        }
+        return tests.filter { it.first.type.substringBefore('$').isNotEmpty() }
+    }
+
+    private fun MutableList<Pair<Test, String>>.end(how: String) {
+        if (isNotEmpty()) this[lastIndex] = last().copy(second = how)
+    }
+
+    /** Hands [element] the reader at each start of an element. */
+    private fun read(report: File, element: (XMLStreamReader) -> Unit) {
         val factory = XMLInputFactory.newInstance().apply {
             // The host's own output, but read without a DTD or entities all the same.
             setProperty(XMLInputFactory.SUPPORT_DTD, false)
             setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)
         }
-        val failed = LinkedHashSet<String>()
         report.inputStream().buffered().use { input ->
             val reader = factory.createXMLStreamReader(input)
             try {
-                var testClass: String? = null
                 while (reader.hasNext()) {
-                    if (reader.next() != XMLStreamConstants.START_ELEMENT) continue
-                    when (reader.localName) {
-                        "testcase" -> testClass = reader.getAttributeValue(null, "classname")
-                        "failure", "error" -> testClass?.substringBefore('$')?.takeIf(String::isNotEmpty)?.let(failed::add)
-                    }
+                    if (reader.next() == XMLStreamConstants.START_ELEMENT) element(reader)
                 }
             } finally {
                 reader.close()
             }
         }
-        return failed
     }
 }

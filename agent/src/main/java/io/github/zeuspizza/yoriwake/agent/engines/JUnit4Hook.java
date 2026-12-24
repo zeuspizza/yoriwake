@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.GradleHost;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.host.MavenHost;
+import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
@@ -44,6 +45,7 @@ public final class JUnit4Hook {
             GradleHost.isJUnit4Processor("");
             instrumentation.addTransformer(new Transformer(HostBuild.current().junit4RunFinishedEndsRun()));
         } catch (Throwable ignored) {
+            OutcomeJournal.unseen(AgentContract.RUNNER_JUNIT4);
         }
     }
 
@@ -453,7 +455,8 @@ public final class JUnit4Hook {
                     reader.accept(new NotifierVisitor(writer, endsRun), 0);
                     return writer.toByteArray();
                 } catch (Throwable ignored) {
-                    // Returning null leaves the class exactly as it was.
+                    // Returning null leaves the class exactly as it was, and no test of it is heard.
+                    OutcomeJournal.unseen(AgentContract.RUNNER_JUNIT4);
                     return null;
                 }
             }

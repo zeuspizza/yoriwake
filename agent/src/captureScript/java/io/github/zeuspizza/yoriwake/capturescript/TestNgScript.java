@@ -21,6 +21,9 @@ public final class TestNgScript {
             case "sequence":
                 sequence(listener);
                 break;
+            case "not-passed":
+                notPassed(listener);
+                break;
             case "overlap-threads":
                 overlapThreads(listener);
                 break;
@@ -56,6 +59,22 @@ public final class TestNgScript {
         ran("b1");
         listener.onTestSuccess(b1);
         ran("tail");
+    }
+
+    /** The skips that TestNG reports of tests nobody chose to skip, and one that a test chose after them. */
+    private static void notPassed(TestNgEvents listener) {
+        IllegalStateException failure = new IllegalStateException("no");
+        skipped(listener, TestNgResults.of("com.acme.ATest", "retried", true, failure));
+        skipped(listener, TestNgResults.of("com.acme.ATest", "retriedByAnOldTestNg", null, failure));
+        listener.onConfigurationFailure(TestNgResults.of("com.acme.ATest", "setUp", false, failure));
+        skipped(listener, TestNgResults.of("com.acme.ATest", "setUpFailed", false, null));
+        skipped(listener, TestNgResults.of("com.acme.ATest", "chose", false, new org.testng.SkipException("no")));
+    }
+
+    private static void skipped(TestNgEvents listener, ITestResult result) {
+        listener.onTestStart(result);
+        ran(result.getMethod().getMethodName());
+        listener.onTestSkipped(result);
     }
 
     /** A test starting on a second thread while the first is still open. */

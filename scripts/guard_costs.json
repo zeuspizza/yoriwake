@@ -122,6 +122,7 @@
   "functional/OffClasspathFilesFunctionalTest": {"baseline": 34, "guard": 33},
   "functional/OptimisticModeFunctionalTest": {"baseline": 26, "guard": 26},
   "functional/PathIgnoreFunctionalTest": {"baseline": 38, "guard": 34},
+  "functional/PlainRunnerLastRunFunctionalTest": {"baseline": 60, "guard": 50},
   "functional/PlainRunnerRetryFunctionalTest": {"baseline": 49, "guard": 37},
   "functional/PlainRunnerSelectionFunctionalTest": {"baseline": 36, "guard": 34},
   "functional/QueryFunctionalTest": {"baseline": 42, "guard": 36},

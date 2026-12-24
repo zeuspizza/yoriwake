@@ -1,9 +1,14 @@
 package io.github.zeuspizza.yoriwake.agent.engines;
 
+import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RUNNER_JUNIT4;
+
 import io.github.zeuspizza.yoriwake.agent.capture.JvmSession;
+import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Where the instrumented {@code RunNotifier} calls back to.
@@ -14,6 +19,11 @@ import java.util.List;
  */
 public final class JUnit4Events {
 
+    private static final String ENGINE = "[engine:junit4]";
+
+    /** What JUnit 4 calls the one test of a class it could not make a runner for. */
+    private static final String NOT_INITIALIZED = "/[method:initializationError]";
+
     private JUnit4Events() {}
 
     /** Called at the head of {@code RunNotifier.fireTestStarted}. */
@@ -21,6 +31,9 @@ public final class JUnit4Events {
         try {
             String id = idOf(description);
             if (id != null) {
+                if (!id.endsWith(NOT_INITIALIZED)) {
+                    OutcomeJournal.testStarted(RUNNER_JUNIT4, id);
+                }
                 JvmSession.EVENTS.started(id);
             }
         } catch (Throwable ignored) {
@@ -33,6 +46,7 @@ public final class JUnit4Events {
         try {
             String id = idOf(description);
             if (id != null) {
+                OutcomeJournal.testFinished(RUNNER_JUNIT4, id, null, null);
                 JvmSession.EVENTS.finished(id, null);
             }
         } catch (Throwable ignored) {
@@ -47,6 +61,7 @@ public final class JUnit4Events {
      */
     public static void runFinished(Object result) {
         try {
+            OutcomeJournal.runFinished(RUNNER_JUNIT4);
             JvmSession.EVENTS.runFinished();
         } catch (Throwable ignored) {
             // An undated map, which runs every test it would have left out.
@@ -75,6 +90,7 @@ public final class JUnit4Events {
     }
 
     private static void ended(Object failure, boolean aborted) {
+        journal(failure, aborted);
         try {
             Method getDescription = failure.getClass().getMethod("getDescription");
             Object description = getDescription.invoke(failure);
@@ -88,7 +104,7 @@ public final class JUnit4Events {
             } else if (classNameOf(description) != null) {
                 // Read inside the supplier: a description that cannot be listed counts as a capture
                 // failure, and a worker with one is never marked complete.
-                String container = "[engine:junit4]/[class:" + classNameOf(description) + "]";
+                String container = ENGINE + "/[class:" + classNameOf(description) + "]";
                 if (aborted) {
                     JvmSession.EVENTS.abortedByContainer(container, () -> testsBeneath(description));
                 } else {
@@ -97,6 +113,62 @@ public final class JUnit4Events {
             }
         } catch (Throwable ignored) {
             // Left as an unknown outcome, which the selector resolves toward running the test.
+        }
+    }
+
+    /** Apart from the capture, so a failure that one cannot read is still in the other. */
+    private static void journal(Object failure, boolean aborted) {
+        try {
+            Object description = failure.getClass().getMethod("getDescription").invoke(failure);
+            Throwable thrown = thrownOf(failure);
+            String id = idOf(description);
+            if (id != null && !id.endsWith(NOT_INITIALIZED)) {
+                OutcomeJournal.testNotPassed(RUNNER_JUNIT4, id, aborted ? "ABORTED" : "FAILED", thrown);
+            } else if (!aborted) {
+                String container = id == null ? containerOf(description)
+                        : id.substring(0, id.length() - NOT_INITIALIZED.length());
+                OutcomeJournal.containerFailed(RUNNER_JUNIT4, container, thrown);
+                if (container.equals(ENGINE)) {
+                    // Listed, but nothing names it, so nothing can compare it with the build's own report.
+                    OutcomeJournal.unseen(RUNNER_JUNIT4);
+                }
+            }
+        } catch (Throwable unread) {
+            OutcomeJournal.unseen(RUNNER_JUNIT4);
+        }
+    }
+
+    private static Throwable thrownOf(Object failure) {
+        try {
+            return (Throwable) failure.getClass().getMethod("getException").invoke(failure);
+        } catch (Exception | LinkageError unread) {
+            return null;
+        }
+    }
+
+    /**
+     * The id of a class or suite that failed as a whole. Its description may hold any text a test wrote,
+     * as the parameters of one run of a parameterized class: then the class its tests are of, if it is
+     * one, and else no class at all.
+     */
+    private static String containerOf(Object description) {
+        Object type = null;
+        try {
+            type = description.getClass().getMethod("getTestClass").invoke(description);
+        } catch (Exception | LinkageError unread) {
+            // An older JUnit 4 has no such method.
+        }
+        if (type != null) {
+            return ENGINE + "/[class:" + ((Class<?>) type).getName() + "]";
+        }
+        try {
+            Set<String> classes = new HashSet<>();
+            for (String test : testsBeneath(description)) {
+                classes.add(test.substring(0, test.indexOf("]/[method:") + 1));
+            }
+            return classes.size() == 1 ? classes.iterator().next() : ENGINE;
+        } catch (RuntimeException unread) {
+            return ENGINE;
         }
     }
 
@@ -150,6 +222,6 @@ public final class JUnit4Events {
 
     /** As {@link #idOf(Object)}, for a test no description names. */
     static String idOf(String className, String methodName) {
-        return "[engine:junit4]/[class:" + className + "]/[method:" + methodName + "]";
+        return ENGINE + "/[class:" + className + "]/[method:" + methodName + "]";
     }
 }

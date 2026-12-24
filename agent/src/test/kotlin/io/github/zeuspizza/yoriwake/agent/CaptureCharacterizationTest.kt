@@ -285,7 +285,7 @@ class CaptureCharacterizationTest {
               NONE [yoriwake:class][engine:testng]/[class:com.acme.ATest] <- A-afterMethod
               FAILED [engine:testng]/[class:com.acme.ATest]/[method:a2] <- a2
               NONE [yoriwake:class][engine:testng]/[class:com.acme.ATest] <- nothing
-              FAILED [engine:testng]/[class:com.acme.ATest]/[method:a3] <- a3
+              ABORTED [engine:testng]/[class:com.acme.ATest]/[method:a3] <- a3
               NONE [yoriwake:class][engine:testng]/[class:com.acme.ATest] <- nothing
               FAILED [engine:testng]/[class:com.acme.ATest]/[method:a4] <- a4
               NONE [yoriwake:class][engine:testng]/[class:com.acme.ATest]|[engine:testng]/[class:com.acme.BTest] <- A-afterClass,B-beforeClass
@@ -294,6 +294,17 @@ class CaptureCharacterizationTest {
             loaded-<pid>.complete
             """.trimIndent(),
             capture(Engine.TESTNG, "sequence"),
+        )
+    }
+
+    @Test
+    fun `testng - a skip that stands for a failure is recorded failed, and one a test chose is not`() {
+        val outcomes = capture(Engine.TESTNG, "not-passed").lines().filter { "[method:" in it }
+            .associate { it.substringAfter("[method:").substringBefore(']') to it.trim().substringBefore(' ') }
+
+        assertEquals(
+            mapOf("retried" to "FAILED", "retriedByAnOldTestNg" to "FAILED", "setUpFailed" to "FAILED", "chose" to "ABORTED"),
+            outcomes,
         )
     }
 

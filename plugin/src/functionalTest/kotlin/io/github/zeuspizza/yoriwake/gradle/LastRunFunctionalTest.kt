@@ -277,19 +277,6 @@ class LastRunFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `plain JUnit 4 lists nothing and says so`(@TempDir dir: File) {
-        build(dir, "build.gradle.kts" to junit4Build, oneClass, betaClass, *junit4Tests)
-        committed(dir)
-        alphaReturns(dir, "3")
-
-        runner(dir, "test").buildAndFail()
-
-        val run = lastRun(dir)
-        assertEquals(listOf(false, emptyList<Any>()), listOf("complete", "failures").map(run::get))
-        assertContains(run.incomplete(), "runner-not-journaled")
-    }
-
-    @Test
     fun `a passing run says so, and a build in which the task does not run leaves its file`(@TempDir dir: File) {
         recorded(dir)
 

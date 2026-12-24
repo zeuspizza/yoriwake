@@ -15,6 +15,18 @@ internal class Outcomes(
     val counts: Counts,
     /** Why a failure may be missing, as far as the journals tell. */
     val incomplete: List<Incomplete>,
+    /** Whether a test JVM left a journal, and whether any runner reported a run of its own to one. */
+    val anyJournal: Boolean,
+    val anyRun: Boolean,
+    /**
+     * How many tests and set-ups failed by top-level class and passed in no round, as
+     * [JUnitXmlFailures.counts] counts the host's report; null unless only plain runners ran.
+     */
+    val plainFailures: Map<String, Int>?,
+    /** The build's `dependsOn` entries per test, as every plain test JVM was handed them; null where one did not say. */
+    val declared: String?,
+    /** The ids of the tests that ran. */
+    val tests: Set<String>,
 ) {
     class Failure(
         val id: String,
@@ -35,6 +47,19 @@ internal class Outcomes(
         val retries: Boolean = false,
         /** Whether it may fail over a test that passed on a retry; such a pass excuses nothing. */
         val failsOnRetryPass: Boolean = false,
+        /**
+         * Below how many failures the build surely runs each failed test again, in a later test JVM; 0
+         * when it may leave one out. A plain runner's id can come twice in one round, by a class and a
+         * suite that holds it, and only then is a later pass surely the retry's.
+         */
+        val retriesAllBelow: Int = 0,
+        /** How often it repeats a failed method of a plain JUnit 4 class, before that JVM's next class. */
+        val repeats: Int = 0,
+        /**
+         * Whether each test JVM of a plain runner is handed classes and says that it ran, though it left
+         * them all out. Surefire starts one that finds no class left, or none its groups name.
+         */
+        val everyJvmRuns: Boolean = false,
     )
 
     /** One of the kinds [LastRun] documents, and what it is about; [detail] never holds a test's text. */
@@ -48,7 +73,8 @@ internal class Outcomes(
         var status: String? = null
         var throwable: String? = null
         var cutOff = false
-        val bad get() = status == FAILED || cutOff
+        val failed get() = status == FAILED || status == AgentContract.JOURNAL_RETRIED
+        val bad get() = failed || cutOff
     }
 
     private class Journal(val name: String) {
@@ -59,6 +85,12 @@ internal class Outcomes(
         var unreadable = false
         /** It could not be written to its end, so what is open in it says nothing. */
         val lost = name.endsWith(AgentContract.JOURNAL_LOST_SUFFIX)
+        /** The plain runner whose tests these are; empty on the JUnit Platform. */
+        var runner = ""
+        /** What the build declares per test; null when it did not say. */
+        var declared: String? = null
+        /** The runner whose tests this may lack; null when it lacks none. */
+        var unseen: String? = null
         /** The build process that started the JVM; empty when it was not told. */
         var build = ""
         /** In the order they started. */
@@ -77,6 +109,7 @@ internal class Outcomes(
         const val JOURNAL_UNREADABLE = "journal-unreadable"
         const val STOPPED_EARLY = "stopped-early"
         const val TASK_FAILED = "task-failed"
+        const val RUNNER_NOT_JOURNALED = "runner-not-journaled"
 
         /** The journals in [AgentContract.OUTCOMES_DIR] that were there before the run and could not be deleted, a name a line. */
         private const val LEFT_FILE = "left-by-earlier-runs"
@@ -113,13 +146,18 @@ internal class Outcomes(
             older.forEach { incomplete += Incomplete(JOURNAL_UNREADABLE, "${it.name} is of an earlier run") }
             others.forEach { incomplete += Incomplete(JOURNAL_UNREADABLE, "${it.name} is of another build") }
             journals.filter { it.unreadable || it.lost }.forEach { incomplete += Incomplete(JOURNAL_UNREADABLE, it.name) }
+            journals.mapNotNullTo(sortedSetOf()) { it.unseen }.forEach { incomplete += Incomplete(RUNNER_NOT_JOURNALED, it) }
 
-            val stopped = policy.stopsAfter > 0 &&
-                journals.sumOf { journal -> journal.executions.count { it.second.status == FAILED } } >= policy.stopsAfter
+            val failures = journals.sumOf { journal -> journal.executions.count { it.second.status == FAILED } }
+            val stopped = policy.stopsAfter > 0 && failures >= policy.stopsAfter
             if (stopped) incomplete += Incomplete(STOPPED_EARLY, null)
+            // Elsewhere a JVM goes on to its end, and JUnit 4 refuses each further test once it is announced.
+            if (stopped) journals.filter { it.runner.isNotEmpty() && it.exited != null }
+                .forEach { journal -> if (journal.executions.removeAll { it.second.status == null }) journal.planOpen = false }
             // Where the stop ends the JVMs, what was open then is not at fault.
             if (!stopped || !policy.stopEndsJvms) {
-                for (journal in journals.filterNot { it.lost || it.whole(taskFailed) }) {
+                val runless = policy.everyJvmRuns && journals.any { it.runner.isNotEmpty() }
+                for (journal in journals.filterNot { it.lost || it.whole(taskFailed) && !(runless && it.plans == 0) }) {
                     incomplete += Incomplete(JVM_DID_NOT_FINISH, journal.name.removeSuffix(AgentContract.JOURNAL_SUFFIX))
                     markCutOff(journal)
                 }
@@ -128,19 +166,30 @@ internal class Outcomes(
             val byId = LinkedHashMap<String, MutableList<Execution>>()
             journals.forEach { journal -> journal.executions.forEach { (id, execution) -> byId.getOrPut(id, ::mutableListOf) += execution } }
             val bad = byId.filterValues { executions -> executions.any { it.bad } }.toSortedMap()
-            val passed = if (!policy.retries) emptySet() else bad.filter { (id, executions) -> passedOnRetry(id, executions) }.keys
+            val passed = if (!policy.retries) emptySet() else bad.filter { (id, executions) -> !plain(executions) && passedOnRetry(id, executions) }.keys
+            val plain = bad.filterValues(::plain)
+            // Only a build that went on as it does with failing tests retried what it says it does.
+            val retriesAll = policy.retries && failures < policy.retriesAllBelow && !stopped && unaccounted == null
+            val repeats = if (policy.retries && !stopped) policy.repeats else 0
+            val settled = passed + plain.filter { (id, executions) -> plainPassedOnRetry(id, executions, byId, retriesAll, repeats) }.keys
             // The task failed and nothing left explains it: one of these did, so none is said to be fine.
-            val unexplained = taskFailed && passed.size == bad.size
+            val unexplained = taskFailed && settled.size == bad.size
             // Beside a test JVM that did not finish, that is what the build tool's failure says too.
             if (unexplained || unaccounted != null && incomplete.none { it.kind == JVM_DID_NOT_FINISH }) {
                 incomplete += Incomplete(TASK_FAILED, unaccounted)
             }
-            val marked = if (unexplained || policy.failsOnRetryPass) emptySet() else passed
-            val failures = bad.map { (id, executions) ->
+            val marked = if (unexplained || policy.failsOnRetryPass) emptySet() else settled
+            val listed = bad.map { (id, executions) ->
                 val last = executions.last { it.bad }
-                Failure(id, last.test, finished = last.status == FAILED, throwable = last.throwable, passedOnRetry = id in marked)
+                Failure(id, last.test, finished = last.failed, throwable = last.throwable, passedOnRetry = id in marked)
             }
-            return Outcomes(failures, count(byId, failures), incomplete)
+            val ran = journals.filter { it.plans > 0 }
+            val plainFailures = if (ran.isEmpty() || ran.any { it.runner.isEmpty() }) null else plain.entries
+                .flatMap { (id, executions) -> classesOf(id).map { it to stillFailing(executions) } }
+                .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
+            return Outcomes(listed, count(byId, listed), incomplete, journals.isNotEmpty(), anyRun = ran.isNotEmpty(), plainFailures,
+                declared = ran.map { if (it.runner.isEmpty()) null else it.declared }.distinct().singleOrNull(),
+                tests = byId.filterValues { it.last().test }.keys)
         }
 
         private fun parse(file: File): Journal {
@@ -156,10 +205,19 @@ internal class Outcomes(
                         journal.build = fields[2]
                         fields[1].toLongOrNull()?.let { journal.started = it } != null
                     }
-                    fields[0] == AgentContract.JOURNAL_PLAN_START && fields.size == 1 -> {
+                    fields[0] == AgentContract.JOURNAL_PLAN_START && fields.size <= 2 -> {
                         journal.plans++
                         journal.planOpen = true
+                        journal.runner = fields.getOrElse(1) { "" }
                         open.clear()
+                        true
+                    }
+                    fields[0] == AgentContract.JOURNAL_DEPENDS_ON && fields.size == 2 -> {
+                        journal.declared = fields[1]
+                        true
+                    }
+                    fields[0] == AgentContract.JOURNAL_UNSEEN && fields.size == 2 -> {
+                        journal.unseen = fields[1]
                         true
                     }
                     fields[0] == AgentContract.JOURNAL_START && fields.size == 4 &&
@@ -208,6 +266,58 @@ internal class Outcomes(
                     failed.journal === last.journal || failed.journal.exited?.let { last.journal.started > it } == true
                 }
         }
+
+        /**
+         * How many names the host's report gives what [executions] of one plain id left failed: one of a
+         * JUnit 4 id, unless it passed in some round, and up to one each of what TestNG last ran, whose rows
+         * share the id.
+         */
+        private fun stillFailing(executions: List<Execution>): Int {
+            val last = executions.last().journal
+            return if (last.runner == AgentContract.RUNNER_TESTNG) executions.count { it.journal === last && (it.status == FAILED || it.cutOff) }
+            else if (executions.any { it.status == AgentContract.OUTCOME_SUCCESSFUL }) 0 else 1
+        }
+
+        private fun plain(executions: List<Execution>) = executions.first().journal.runner.isNotEmpty()
+
+        /**
+         * As [passedOnRetry], for a runner off the Platform. There one id can stand for several runs of a
+         * round, TestNG's of each data row or a class's own and its suite's, so a pass after a failure is
+         * a retry's only where nothing else can have made it:
+         *
+         * - TestNG said that it runs the failed attempt again, and what came last passed;
+         * - the build surely retries what fails, and all that ran of it once every JVM it failed in had
+         *   ended passed. For a class that failed as a whole, its tests, since no runner reports a class
+         *   that did not fail;
+         * - Surefire repeated the method, which is all that ran in between: failures it had repeats left
+         *   for, then one pass, and it never ran besides.
+         */
+        private fun plainPassedOnRetry(
+            id: String, executions: List<Execution>, byId: Map<String, List<Execution>>, retriesAll: Boolean, repeats: Int,
+        ): Boolean {
+            if (classPrefixOf(id) == null) return false
+            val failedIn = executions.groupBy { it.journal }.filterValues { ran -> ran.any { it.bad } && !passes(ran) }.keys
+            if (failedIn.isEmpty()) return true
+            val repeated = executions.dropLastWhile { !it.bad }
+            if (failedIn.singleOrNull()?.runner == AgentContract.RUNNER_JUNIT4 && repeated.size in 1..repeats && executions.size == repeated.size + 1) {
+                val journal = executions.first().journal
+                return executions.all { it.test && it.journal === journal } && repeated.all { it.status == FAILED } &&
+                    executions.last().status == AgentContract.OUTCOME_SUCCESSFUL &&
+                    journal.executions.subList(executions.first().number, executions.last().number)
+                        .all { (between, _) -> classPrefixOf(between) == classPrefixOf(id) }
+            }
+            val ended = failedIn.map { it.exited ?: return false }.max()
+            if (!retriesAll) return false
+            val ran = if (executions.first().test) executions else byId.filterKeys { it.startsWith("$id/") }.values.flatten()
+            val later = ran.filter { it.journal.started > ended }.groupBy { it.journal }.values
+            return if (executions.first().test) later.isNotEmpty() && later.all(::passes)
+            else later.flatten().any { it.status == AgentContract.OUTCOME_SUCCESSFUL }
+        }
+
+        /** Whether [ran], what one JVM ran of an id, passed: nothing failed but attempts TestNG ran again. */
+        private fun passes(ran: List<Execution>): Boolean =
+            ran.last().status == AgentContract.OUTCOME_SUCCESSFUL &&
+                ran.all { it.status == AgentContract.OUTCOME_SUCCESSFUL || it.status == AgentContract.JOURNAL_RETRIED }
 
         private fun count(byId: Map<String, List<Execution>>, failures: List<Failure>): Counts {
             val listed = failures.filterNot { it.passedOnRetry }.associateBy { it.id }

@@ -241,7 +241,7 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val artifacts = project.artifacts.map { "${it.groupId}:${it.artifactId}" }
         return when {
             artifacts.any { it.startsWith("org.junit.platform:") } -> Audit.TaskFacts.PLATFORM
-            "org.testng:testng" in artifacts -> "TestNG"
+            "org.testng:testng" in artifacts -> Audit.TaskFacts.TESTNG
             "junit:junit" in artifacts -> Audit.TaskFacts.JUNIT4
             else -> "JUnit 3 or plain test classes"
         }

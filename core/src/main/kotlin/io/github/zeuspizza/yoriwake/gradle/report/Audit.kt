@@ -193,6 +193,9 @@ internal object Audit {
             /** Names plain JUnit 4, whose whole classes `narrowPlainRunners` can leave out. */
             const val JUNIT4 = "JUnit 4, off the Platform"
 
+            /** Names plain TestNG. */
+            const val TESTNG = "TestNG"
+
             fun read(mapDir: File): TaskFacts {
                 val file = File(mapDir, FILE)
                 if (!file.isFile) return TaskFacts(null, null)

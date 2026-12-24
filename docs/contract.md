@@ -175,6 +175,8 @@ opens it as the JVM starts and writes one line per event as it happens, so a JVM
 leaves what it did until then. Fields are tab-separated and escaped as above. It holds no assertion
 message, stack or display name, any of which can hold a secret. Tests and
 containers of the task's own test plans are in it, not those of a launcher or a JVM a test starts.
+Plain JUnit 4 and TestNG say of a class only that it failed: its `start`, `failure` and `end` come
+together. A run a test starts on another thread than its own is not told from the task's.
 
 | Constant | Name | Format |
 |---|---|---|
@@ -182,12 +184,17 @@ containers of the task's own test plans are in it, not those of a launcher or a 
 | `JOURNAL_SUFFIX` | `.journal` | Ends each journal's name |
 | `JOURNAL_LOST_SUFFIX` | `.lost` | Follows the name of one that could not be written to its end |
 | `JOURNAL_JVM` | `jvm` | `jvm \t <epoch ms> \t <build>`: the JVM started, for the build `yoriwake.internal.build` names. The first line |
-| `JOURNAL_PLAN_START` | `plan-start` | A test plan started. A JVM may run several, one after the other |
+| `JOURNAL_PLAN_START` | `plan-start` | A test plan started. A JVM may run several, one after the other. Off the JUnit Platform `plan-start \t <runner>`, as TestNG starts a run, and before JUnit 4's first test or failure, or as it ends a run that left every class out |
+| `RUNNER_JUNIT4` | `junit4` | Plain JUnit 4 as a runner; its ids name it as their engine |
+| `RUNNER_TESTNG` | `testng` | Plain TestNG, the same |
+| `JOURNAL_DEPENDS_ON` | `depends-on` | `depends-on \t <entries>`: what the build declares per test, `yoriwake.dependsOn.tests` as the test JVM was handed it, empty without one. A plain runner's run alone writes it, after its first `plan-start`, and not on a run that was refused |
+| `JOURNAL_UNSEEN` | `unseen` | `unseen \t <runner>`: that runner may have run tests here that the journal lacks |
 | `JOURNAL_START` | `start` | `start \t <n> \t <type> \t <id>`: it started. The number names it from here on, and is not given again in this journal |
 | `JOURNAL_TEST` | `test` | The type of a test |
 | `JOURNAL_CONTAINER` | `container` | The type of a container |
 | `JOURNAL_FAILURE` | `failure` | `failure \t <n> \t <class>`: the class of what it failed with, before its `end` |
-| `JOURNAL_END` | `end` | `end \t <n> \t <status>`: `SUCCESSFUL`, `FAILED` or `ABORTED` |
+| `JOURNAL_END` | `end` | `end \t <n> \t <status>`: `SUCCESSFUL`, `FAILED`, `ABORTED` or `RETRIED` |
+| `JOURNAL_RETRIED` | `RETRIED` | How an attempt ended that failed and that TestNG's own retry analyzer runs again |
 | `JOURNAL_PLAN_END` | `plan-end` | The test plan ended |
 | `JOURNAL_EXIT` | `exit` | `exit \t <epoch ms>`: the JVM shut down in order. A halted or killed one writes none |
 
@@ -314,7 +321,7 @@ construction. Several class-scoped records can share an id, and each one counts.
 | `OUTCOME_SKIPPED` | `SKIPPED` | The platform skipped the test |
 | `OUTCOME_FLAKY` | `FLAKY` | The test both passed and failed in one capture, as a retried test can. Written on each of its passing and failing lines, whatever the order; a round that covered no in-scope class stays `UNKNOWN` |
 
-A test can also carry `FAILED` or `ABORTED` (an assumption skipped it), the JUnit Platform's own names,
+A test can also carry `FAILED` or `ABORTED` (an assumption skipped it, or a test on plain TestNG skipped itself or lacks what it depends on), the JUnit Platform's own names,
 which plain JUnit 4 is recorded with too.
 
 ## Decision record notes

@@ -8,7 +8,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,8 +20,15 @@ import java.util.Map;
  * <p>Holds ids, statuses and the class of each throwable, never a message, a stack or a display
  * name: a test can put a secret into any of those. Never throws, so a test ends as it did without
  * it; a write that fails is said once and ends the journal.
+ *
+ * <p>One runner's run is the task's: the first to write owns the journal for the JVM's life, and what
+ * another reports from inside it adds nothing. The Platform's TestNG engine reports to both listeners,
+ * and a plain test may start a Platform launcher. Nothing here may load a JUnit Platform class.
  */
 public final class OutcomeJournal {
+
+    private static final String FAILED = "FAILED";
+    private static final String PLATFORM = "";
 
     // This JVM's own, opened by the agent as the JVM starts; null when the host named no map directory.
     private static volatile OutcomeJournal current;
@@ -30,6 +39,15 @@ public final class OutcomeJournal {
     // Unbuffered, and no channel: an interrupted test thread would close one.
     private FileOutputStream out;
 
+    /** The runner that owns the journal: {@link #PLATFORM} or a plain one's name; null until one writes. */
+    private String owner;
+    private boolean planOpen;
+    private boolean unseen;
+    /** What the build declares per test, until it is written; null on a run that was refused. */
+    private String declared;
+    /** A plain runner's tests in progress, in the order they started. */
+    private final List<Open> open = new ArrayList<>();
+
     OutcomeJournal(File file) {
         this.file = file;
         try {
@@ -38,7 +56,13 @@ public final class OutcomeJournal {
         } catch (IOException | RuntimeException e) {
             lost(e);
         }
-        String build = HostBuild.current().property(AgentContract.BUILD_PROPERTY);
+        HostBuild host = HostBuild.current();
+        if (host.property(AgentContract.REFUSED_PROPERTY) == null) {
+            // Read before any test runs, which may replace the system properties.
+            String entries = host.property(AgentContract.DEPENDS_ON_TESTS_PROPERTY);
+            declared = entries == null ? "" : entries;
+        }
+        String build = host.property(AgentContract.BUILD_PROPERTY);
         write(AgentContract.JOURNAL_JVM, String.valueOf(System.currentTimeMillis()), build == null ? "" : build);
     }
 
@@ -107,35 +131,279 @@ public final class OutcomeJournal {
         }
     }
 
+    // What a runner off the Platform reports, under its name. Its events come through statics, those
+    // of a run a test starts too, and it may give neither the start of its run nor each test's.
+
+    public static void testStarted(String runner, String id) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.plainStart(runner, id);
+        }
+    }
+
+    /** The open test {@code id} failed or was aborted, and has yet to finish; one not open ended with that. */
+    public static void testNotPassed(String runner, String id, String status, Throwable throwable) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.plainNotPassed(runner, id, status, throwable);
+        }
+    }
+
+    /** {@code status} is null for a test that ended as {@link #testNotPassed} said, or else passed. */
+    public static void testFinished(String runner, String id, String status, Throwable throwable) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.plainEnd(runner, id, status, throwable);
+        }
+    }
+
+    /** A class, or what stands for it, failed as a whole. No runner says when one starts. */
+    public static void containerFailed(String runner, String id, Throwable throwable) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.plainContainerFailed(runner, id, throwable);
+        }
+    }
+
+    /** The runner said its run starts, before any set-up; not every one does. */
+    public static void runStarted(String runner) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.plainRunStart(runner);
+        }
+    }
+
+    /** The runner said its run is over; a test it starts later takes that back. */
+    public static void runFinished(String runner) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.plainRunEnd(runner);
+        }
+    }
+
+    /** {@code runner} may run tests here that never reach the journal. */
+    public static void unseen(String runner) {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.markUnseen(runner);
+        }
+    }
+
     // Synchronized, since tests may run in parallel: whole lines, and each number given once.
 
     synchronized void planStart() {
-        write(AgentContract.JOURNAL_PLAN_START);
+        if (owns(PLATFORM)) {
+            planOpen = true;
+            write(AgentContract.JOURNAL_PLAN_START);
+        }
     }
 
     synchronized void start(String id, boolean test) {
-        numbers.put(id, ++last);
-        write(AgentContract.JOURNAL_START, String.valueOf(last),
-                test ? AgentContract.JOURNAL_TEST : AgentContract.JOURNAL_CONTAINER, id);
+        if (platformRuns()) {
+            numbers.put(id, begin(id, test));
+        }
     }
 
     synchronized void end(String id, String status, Throwable throwable) {
         Integer number = numbers.remove(id);
-        if (number == null) {
-            return;
+        if (number != null) {
+            end(number, status, throwable);
         }
-        if ("FAILED".equals(status)) {
-            write(AgentContract.JOURNAL_FAILURE, number.toString(), throwable == null ? "" : throwable.getClass().getName());
-        }
-        write(AgentContract.JOURNAL_END, number.toString(), status);
     }
 
     synchronized void planEnd() {
-        numbers.clear();
-        write(AgentContract.JOURNAL_PLAN_END);
+        if (platformRuns()) {
+            numbers.clear();
+            planOpen = false;
+            write(AgentContract.JOURNAL_PLAN_END);
+        }
+    }
+
+    private boolean platformRuns() {
+        return owner == null || owner.equals(PLATFORM);
+    }
+
+    private int begin(String id, boolean test) {
+        write(AgentContract.JOURNAL_START, String.valueOf(++last),
+                test ? AgentContract.JOURNAL_TEST : AgentContract.JOURNAL_CONTAINER, id);
+        return last;
+    }
+
+    private void end(int number, String status, Throwable throwable) {
+        if (FAILED.equals(status) || AgentContract.JOURNAL_RETRIED.equals(status)) {
+            write(AgentContract.JOURNAL_FAILURE, String.valueOf(number), throwable == null ? "" : throwable.getClass().getName());
+        }
+        write(AgentContract.JOURNAL_END, String.valueOf(number), status);
+    }
+
+    /**
+     * Whether what {@code runner} reports is the task's. Another runner's reports come from inside the
+     * owner's run while a plan of the Platform or a plain test is open; where neither is, nothing says
+     * whose they are, and the journal says so.
+     */
+    private boolean owns(String runner) {
+        if (owner == null) {
+            owner = runner;
+        }
+        if (owner.equals(runner)) {
+            return true;
+        }
+        if (owner.equals(PLATFORM) ? !planOpen : open.isEmpty()) {
+            markUnseen(runner.equals(PLATFORM) ? "junit-platform" : runner);
+        }
+        return false;
+    }
+
+    synchronized void markUnseen(String runner) {
+        if (!unseen) {
+            unseen = true;
+            write(AgentContract.JOURNAL_UNSEEN, runner);
+        }
+    }
+
+    /** As {@link #owns}, and opens the run where it is over or was never said to start. */
+    private boolean runs(String runner) {
+        if (!owns(runner)) {
+            return false;
+        }
+        if (!planOpen) {
+            planOpen = true;
+            write(AgentContract.JOURNAL_PLAN_START, runner);
+            sayDeclared();
+        }
+        return true;
+    }
+
+    private void sayDeclared() {
+        if (declared != null) {
+            write(AgentContract.JOURNAL_DEPENDS_ON, declared);
+            declared = null;
+        }
+    }
+
+    synchronized void plainStart(String runner, String id) {
+        if (!runs(runner)) {
+            return;
+        }
+        Open around = openHere(null);
+        if (around != null && around.id.equals(id)) {
+            // One notifier handed it on to another, as JUnit 4's adapter for suite() does.
+            around.again++;
+            return;
+        }
+        // One that starts on the thread of an open test is of a run that test started.
+        boolean nested = around != null;
+        open.add(new Open(id, Thread.currentThread(), nested ? 0 : begin(id, true)));
+    }
+
+    synchronized void plainNotPassed(String runner, String id, String status, Throwable throwable) {
+        if (!runs(runner)) {
+            return;
+        }
+        Open test = opened(id);
+        if (test == null) {
+            if (!nested(id)) {
+                end(begin(id, true), status, throwable);
+            }
+        } else {
+            test.notPassed(status, throwable);
+        }
+    }
+
+    synchronized void plainEnd(String runner, String id, String status, Throwable throwable) {
+        if (!runs(runner)) {
+            return;
+        }
+        Open test = opened(id);
+        if (test == null) {
+            if (status != null && !nested(id)) {
+                end(begin(id, true), status, throwable);
+            }
+            return;
+        }
+        if (test.again > 0) {
+            test.again--;
+            if (status != null && !AgentContract.OUTCOME_SUCCESSFUL.equals(status)) {
+                test.notPassed(status, throwable);
+            }
+            return;
+        }
+        open.remove(test);
+        if (test.number == 0) {
+            return;
+        }
+        // What its own run left open ended with it.
+        open.removeIf(other -> other.number == 0 && other.thread == test.thread);
+        if (status != null) {
+            end(test.number, status, throwable);
+        } else {
+            end(test.number, test.status == null ? AgentContract.OUTCOME_SUCCESSFUL : test.status, test.throwable);
+        }
+    }
+
+    synchronized void plainContainerFailed(String runner, String id, Throwable throwable) {
+        if (runs(runner) && !nested(id)) {
+            end(begin(id, false), FAILED, throwable);
+        }
+    }
+
+    synchronized void plainRunStart(String runner) {
+        runs(runner);
+    }
+
+    synchronized void plainRunEnd(String runner) {
+        if (owner == null) {
+            // Every class was left out: a run all the same, unlike that of a JVM that ended before its first test.
+            runs(runner);
+        }
+        // With a test open it is the end of a run that test started, or not all of this one ended.
+        if (planOpen && runner.equals(owner) && open.isEmpty()) {
+            planOpen = false;
+            write(AgentContract.JOURNAL_PLAN_END);
+        }
+    }
+
+    /** The open test {@code id}: the innermost on this thread, else one another thread started. */
+    private Open opened(String id) {
+        Open here = openHere(id);
+        if (here != null) {
+            return here;
+        }
+        return open.stream().filter(test -> test.id.equals(id)).findFirst().orElse(null);
+    }
+
+    /** The innermost test open on this thread, of {@code id} where it is given. */
+    private Open openHere(String id) {
+        for (int i = open.size() - 1; i >= 0; i--) {
+            Open test = open.get(i);
+            if (test.thread == Thread.currentThread() && (id == null || test.id.equals(id))) {
+                return test;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether {@code id}, which never started, is of a run that the test open on this thread started. A
+     * failure of that test's own class, as of a method that runs after it, is not.
+     */
+    private boolean nested(String id) {
+        Open test = openHere(null);
+        return test != null && (test.number == 0 || !classOf(test.id).equals(classOf(id)));
+    }
+
+    private static String classOf(String id) {
+        int method = id.indexOf("]/[method:");
+        return method < 0 ? id : id.substring(0, method + 1);
     }
 
     synchronized void exit() {
+        // Where the runner never says that its run ended, the host does: Gradle, of plain JUnit 4. Of the
+        // Platform too, whose plans say it themselves.
+        HostBuild host = HostBuild.current();
+        if (host.runFinished() && Boolean.parseBoolean(host.property(AgentContract.JUNIT4_HOOK_PROPERTY))) {
+            plainRunEnd(AgentContract.RUNNER_JUNIT4);
+        }
         write(AgentContract.JOURNAL_EXIT, String.valueOf(System.currentTimeMillis()));
     }
 
@@ -173,6 +441,32 @@ public final class OutcomeJournal {
             }
         } catch (IOException ignored) {
             // Said already.
+        }
+    }
+
+    /** A plain runner's test in progress. */
+    private static final class Open {
+        final String id;
+        final Thread thread;
+        /** What its start gave; 0 for one of a run the test open on its thread started, never written. */
+        final int number;
+        /** How many further starts of it were heard, each of which gets an end of its own. */
+        int again;
+        String status;
+        Throwable throwable;
+
+        Open(String id, Thread thread, int number) {
+            this.id = id;
+            this.thread = thread;
+            this.number = number;
+        }
+
+        /** The first failure stays, and only a failure takes an assumption's place. */
+        void notPassed(String ended, Throwable thrown) {
+            if (status == null || FAILED.equals(ended) && !FAILED.equals(status)) {
+                status = ended;
+                throwable = thrown;
+            }
         }
     }
 }

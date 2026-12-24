@@ -2,8 +2,10 @@ package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
+import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.agent.select.Rule
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -80,7 +82,6 @@ internal object LastRun {
     }
 
     private const val REPORTED_CLASS_MISSING = "reported-class-missing"
-    private const val RUNNER_NOT_JOURNALED = "runner-not-journaled"
     private const val DEVELOCITY = "develocity"
 
     /** Where the decode leaves the file, cleared as the next run starts. */
@@ -101,7 +102,7 @@ internal object LastRun {
         val change = Change.of(mapDir, run.unionFilter)
         val record = Record.of(mapDir)
         val incomplete = outcomes.incomplete + unseen(mapDir, run, outcomes, since)
-        val judged = judge(mapDir, run, outcomes.failures, change, record)
+        val judged = judge(mapDir, run, outcomes, change, record)
         out.apply {
             append("{\n")
             field("version", "1")
@@ -154,22 +155,44 @@ internal object LastRun {
         val framework = Audit.TaskFacts.read(mapDir).framework
         if (develocity) add(Outcomes.Incomplete(DEVELOCITY, null))
         if (!develocity && framework != null && framework != Audit.TaskFacts.PLATFORM) {
-            add(Outcomes.Incomplete(RUNNER_NOT_JOURNALED, framework))
+            val reportedRuns = JUnitXmlFailures.anyRan(run.junitXml, since)
+            // JUnit 3's own provider, an agent a test JVM could not hook, or a JVM that ended before its first test.
+            val said = run.policy.everyJvmRuns || framework !in HEARD
+            val unheard = !outcomes.anyRun && (outcomes.anyJournal && said || reportedRuns == true)
+            // What the host reports by itself, as a class it could not load, only its report shows. One it did
+            // not write for a test JVM that died is told already.
+            val unreported = outcomes.anyRun && reportedRuns == null &&
+                (outcomes.counts.executed > 0 || outcomes.failures.isNotEmpty() || run.taskFailed) &&
+                outcomes.incomplete.none { it.kind == Outcomes.JVM_DID_NOT_FINISH }
+            if (unheard || unreported) {
+                add(Outcomes.Incomplete(Outcomes.RUNNER_NOT_JOURNALED, framework))
+            }
         }
         val named = outcomes.failures.map { Outcomes.classesOf(it.id) }
         // Where an id names no class, as Cucumber's, the report's names are not classes either.
         if (named.none { it.isEmpty() }) {
             val journaled = named.flatten().toSet()
-            val reported = runCatching { JUnitXmlFailures.classes(run.junitXml, since) }.getOrDefault(emptySet())
+            val reported = runCatching { JUnitXmlFailures.counts(run.junitXml, since) }.getOrDefault(emptyMap())
+            // The host reports what a plain runner throws by itself, which no notification tells of.
+            val missing = reported.filter { (type, count) ->
+                type !in journaled || outcomes.plainFailures != null && count > (outcomes.plainFailures[type] ?: 0)
+            }.keys
             // A report may name a class by its display name, which a test wrote.
-            (reported - journaled).sorted().forEach { add(Outcomes.Incomplete(REPORTED_CLASS_MISSING, it.takeIf(CLASS_NAME::matches))) }
+            missing.sorted().forEach { add(Outcomes.Incomplete(REPORTED_CLASS_MISSING, it.takeIf(CLASS_NAME::matches))) }
         }
     }
+
+    /** The runners off the Platform that a test JVM listens to. */
+    private val HEARD = setOf(Audit.TaskFacts.JUNIT4, Audit.TaskFacts.TESTNG)
 
     private val CLASS_NAME = Regex("""[\p{L}_$][\p{L}\p{N}_$]*(\.[\p{L}_$][\p{L}\p{N}_$]*)*""")
 
     /** The run's own change set, or null when it computed none, or one for another map than [mapDir] holds. */
-    private class Change(val properties: UnaryOperator<String>, val sources: ChangeSources.Read) {
+    private class Change(
+        val properties: UnaryOperator<String>, val sources: ChangeSources.Read,
+        /** Whether it holds the changed paths, though none. */
+        val namesPaths: Boolean,
+    ) {
         /** Whether something that may link a test is in none of its lists. */
         val listsEmptied = properties.apply(AgentContract.CHANGE_LISTS_EMPTIED_PROPERTY).toBoolean()
 
@@ -181,7 +204,8 @@ internal object LastRun {
                 val properties = UnaryOperator<String> { name ->
                     if (name == AgentContract.UNION_FILTER_PROPERTY) unionFilter else read.getProperty(name)
                 }
-                return Change(properties, ChangeSources.read(FilterRule.escapedList(properties, AgentContract.CHANGE_SOURCES_PROPERTY)))
+                return Change(properties, ChangeSources.read(FilterRule.escapedList(properties, AgentContract.CHANGE_SOURCES_PROPERTY)),
+                    namesPaths = read.getProperty(AgentContract.CHANGED_PATHS_PROPERTY) != null)
             }
         }
     }
@@ -230,7 +254,45 @@ internal object LastRun {
         }
     }
 
-    private fun judge(mapDir: File, run: Run, failures: List<Outcomes.Failure>, change: Change?, record: Record): Sequence<String> {
+    /**
+     * What the build declares per test, held against the change for a plain runner: its test JVM does so
+     * only for the classes `narrowPlainRunners` judges.
+     */
+    private class Declared(
+        /** The classes a test of which declares a dependency on a changed file. */
+        val classes: Set<String?>,
+        /** Whether that is all of them: no entry on a changed file names, or may name, a suite, which no id shows. */
+        val whole: Boolean,
+    ) {
+        fun judges(classPrefix: String) = whole || classPrefix in classes
+
+        companion object {
+            private const val JUNIT4_ENGINE = "[engine:${AgentContract.RUNNER_JUNIT4}]"
+
+            /** Null where nothing says what the build declares, or the run was refused. */
+            fun of(outcomes: Outcomes, change: Change?, record: Record, known: Known?): Declared? {
+                if (outcomes.declared == null || change == null || AgentContract.REFUSAL_KIND_NOTE in record.notes) return null
+                val entries = runCatching { DependsOn.Declared.from(outcomes.declared) }.getOrNull() ?: return null
+                if (entries.isEmpty) return Declared(emptySet(), whole = true)
+                if (!change.namesPaths) return null
+                val paths = FilterRule.escapedList(change.properties, AgentContract.CHANGED_PATHS_PROPERTY)
+                val classes = (outcomes.tests + known?.tests.orEmpty()).filter { id ->
+                    val name = id.substringAfter("/[class:").replaceFirst("]/[method:", ".").removeSuffix("]")
+                    // A run of a parameterized method too, which a pattern names without its parameters.
+                    val method = if (id.startsWith(JUNIT4_ENGINE)) name.substringBefore('[') else name
+                    entries.selects(paths, name, name.replace('$', '.'), method, method.replace('$', '.'))
+                }.mapTo(HashSet(), Outcomes::classPrefixOf)
+                val suites = outcomes.tests.any { it.startsWith(JUNIT4_ENGINE) }
+                val whole = entries.outcomes().none { (glob, pattern, matched) ->
+                    (matched == "0" || suites && '*' in pattern) && paths.any { PathGlob.matches(glob, it) }
+                }
+                return Declared(classes, whole)
+            }
+        }
+    }
+
+    private fun judge(mapDir: File, run: Run, outcomes: Outcomes, change: Change?, record: Record): Sequence<String> {
+        val failures = outcomes.failures
         // A run in which nothing failed costs no read of the map.
         if (failures.isEmpty()) return emptySequence()
         val noMap = MapReader.noMap(mapDir)
@@ -246,6 +308,7 @@ internal object LastRun {
         // The selector runs everything then: no change cannot be told from one that was not seen.
         val emptyChange = rules != null && change?.sources?.unlinked.isNullOrEmpty() &&
             Selector.Decision.FullRunKind.EMPTY_CHANGE_SET.token() in rules.forcingKinds().split(',')
+        val declared = Declared.of(outcomes, change, record, known)
         return failures.asSequence().map { failure ->
             val own = known?.standIns(failure.id)
             // Without one, such as a whole engine's, the id has the whole suite beneath it, which says
@@ -257,7 +320,7 @@ internal object LastRun {
             val held = EnumSet.noneOf(Rule::class.java)
             if (named) own.orEmpty().forEach { held += rules?.rulesFor(it, null).orEmpty() }
             held += record.rulesById[failure.id].orEmpty().mapNotNull(BY_TOKEN::get)
-            if (classPrefix in record.declaring) held += Rule.DECLARES_CHANGED_PATH
+            if (classPrefix in record.declaring || declared != null && classPrefix in declared.classes) held += Rule.DECLARES_CHANGED_PATH
             val unjudged = when {
                 noMap -> Unjudged.NO_MAP
                 own != null && own.isEmpty() -> Unjudged.NOT_IN_MAP
@@ -270,7 +333,7 @@ internal object LastRun {
                 ofClass.isEmpty() && held.any { it in NAMES_CLASSES } -> Unjudged.CLASS_NOT_NAMED
                 unlinked -> Unjudged.CHANGED_CLASS_NOT_RECORDED
                 emptyChange -> Unjudged.CHANGE_SET_EMPTY
-                !record.readsDeclarationsOf(classPrefix) -> Unjudged.DECLARATIONS_NOT_READ
+                !(declared?.judges(classPrefix) ?: record.readsDeclarationsOf(classPrefix)) -> Unjudged.DECLARATIONS_NOT_READ
                 else -> null
             }
             val link = when {
@@ -345,6 +408,8 @@ internal object LastRun {
                 }
             }
         }
+
+        val tests: Set<String> get() = outcomes.keys
 
         private fun holds(id: String) = id in outcomes || id in parents
 
