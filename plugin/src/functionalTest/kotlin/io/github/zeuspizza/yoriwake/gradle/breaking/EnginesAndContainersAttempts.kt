@@ -1253,7 +1253,7 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         assertTrue("REACHES_CHANGE" in runs.reasonOf("[class:dev.sample.B2SubTest]"), runs.reasons.toString())
     }
 
-    private fun pinnedSuite(annotation: String) = source(
+    private fun pinnedSuite(annotation: String, member: String = "M1ReaderTest") = source(
         "src/test/java/dev/sample/S1PinnedSuite.java",
         """
         package dev.sample;
@@ -1261,14 +1261,13 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         import org.junit.platform.suite.api.SelectClasses;
         import org.junit.platform.suite.api.Suite;
         @Suite $annotation
-        @SelectClasses(M1ReaderTest.class)
+        @SelectClasses($member.class)
         public class S1PinnedSuite {}
         """,
     )
 
     // Track: code reading. Boundary: a pin by tag is read from each test's own tags, and the suite
     // engine gives a suite's tags to no test in it. The suite's test reads what the map cannot see.
-    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
     @Test
     fun `a Platform suite tagged as always run runs its tests`(@TempDir dir: File) {
         val result = attempt(
@@ -1286,7 +1285,6 @@ class EnginesAndContainersAttempts : BreakAttempt() {
     }
 
     // Track: code reading. Boundary: as above, for a tag that names the path the suite depends on.
-    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
     @Test
     fun `a Platform suite tagged with the changed path runs its tests`(@TempDir dir: File) {
         val result = attempt(
@@ -1305,7 +1303,6 @@ class EnginesAndContainersAttempts : BreakAttempt() {
 
     // Track: code reading. Boundary: a pin that names a JUnit 4 suite's class keeps the tests it holds,
     // and a Platform suite is a class the build runs as well.
-    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
     @Test
     fun `a Platform suite alwaysRun names runs its tests`(@TempDir dir: File) {
         val result = attempt(
@@ -1322,12 +1319,30 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
+    // Track: code reading. Boundary: a suite holds another through the suite engine again, so the test's
+    // nearest suite is not the tagged one.
+    @Test
+    fun `a Platform suite tagged as always run runs the tests of the suite inside it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.M1ReaderTest", Aim.Row("ALWAYS_RUN"),
+            listOf(
+                codec, other, first, copyReader("M1ReaderTest"), codecTest,
+                platformSuite("S0FirstSuite", "", "A0UnrelatedTest"),
+                platformSuite("InnerSuite", "", "M1ReaderTest"),
+                pinnedSuite("@Tag(\"yoriwake-always-run\")", member = "InnerSuite"),
+                platformSuite("S2LastSuite", "", "A9CodecTest"),
+            ),
+            buildScript = suiteBuildReading(),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
     private fun suiteBuildReading(settings: String = "") =
         suitesOnly.replace("tasks.test {", "$copyCodec\ntasks.test {\n$readsCopy\n") + "\n" + settings
 
     // Track: code reading. Boundary: a scoped dependsOn entry keeps the tests whose names it matches. A
     // JUnit 4 suite's class names all it holds; here the class is a Platform suite's.
-    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
     @Test
     fun `a Platform suite a scoped dependsOn entry names runs its tests`(@TempDir dir: File) {
         val result = attempt(

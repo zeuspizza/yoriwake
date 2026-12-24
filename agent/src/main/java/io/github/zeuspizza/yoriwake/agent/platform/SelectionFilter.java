@@ -227,12 +227,47 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     /**
-     * Whether a {@code yoriwake-depends-on:} tag of the test matches a changed path. A tag that
-     * cannot be evaluated selects the test: it only ever adds, so doubt runs it.
+     * Whether a {@code yoriwake-depends-on:} tag of the test, or of a container it runs under, matches
+     * a changed path. A tag that cannot be evaluated selects the test: it only ever adds, so doubt runs
+     * it.
      */
     private boolean declaresChangedPath(TestDescriptor descriptor) {
+        for (TestDescriptor at = descriptor; at != null; at = at.getParent().orElse(null)) {
+            Set<String> tags = tagsOf(at);
+            if (tags == null || anyMatchesAChangedPath(tags)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The tags {@code descriptor} has, or null when they cannot be read. The suite engine gives a
+     * {@code @Suite} none, so its class file is asked.
+     */
+    private static Set<String> tagsOf(TestDescriptor descriptor) {
+        Set<String> tags = new LinkedHashSet<>();
         for (TestTag tag : descriptor.getTags()) {
-            String glob = DependsOn.globOf(tag.getName());
+            tags.add(tag.getName());
+        }
+        if (PlatformSuites.isSuite(descriptor.getUniqueId())) {
+            Set<String> onTheClass = ClassAnnotations.JVM.tagsOf(suiteClassOf(descriptor));
+            if (onTheClass == null) {
+                return null;
+            }
+            tags.addAll(onTheClass);
+        }
+        return tags;
+    }
+
+    /** The class of a {@code @Suite}: the suite engine writes its binary name in the id. */
+    private static String suiteClassOf(TestDescriptor suite) {
+        return suite.getUniqueId().getLastSegment().getValue();
+    }
+
+    private boolean anyMatchesAChangedPath(Set<String> tags) {
+        for (String tag : tags) {
+            String glob = DependsOn.globOf(tag);
             if (glob == null) {
                 continue;
             }
@@ -255,7 +290,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return false;
     }
 
-    /** Whether a build-declared {@code dependsOn} entry scoped to tests selects this one. */
+    /**
+     * Whether a build-declared {@code dependsOn} entry scoped to tests selects this one, by its name or
+     * by that of a container it runs under.
+     */
     private boolean declaredSelects(TestDescriptor descriptor) {
         String sourced = sourcedNameOf(descriptor);
         String id = descriptor.getUniqueId().toString();
@@ -272,6 +310,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (inherited != null) {
             names.add(inherited);
         }
+        names.addAll(containerNamesOf(descriptor));
         return run.declaredSelects(names.toArray(new String[0]));
     }
 
@@ -282,8 +321,12 @@ public class SelectionFilter implements PostDiscoveryFilter {
      */
     private void noteDependsOnTags(TestDescriptor descriptor) {
         try {
-            for (TestTag tag : descriptor.getTags()) {
-                String glob = DependsOn.globOf(tag.getName());
+            Set<String> tags = tagsOf(descriptor);
+            if (tags == null) {
+                return;
+            }
+            for (String tag : tags) {
+                String glob = DependsOn.globOf(tag);
                 if (glob == null) {
                     continue;
                 }
@@ -308,7 +351,48 @@ public class SelectionFilter implements PostDiscoveryFilter {
     // By @Tag, by pattern or by an annotation the host already has, so pinning needs nothing new on
     // the host's compile classpath.
     private boolean isPinned(TestDescriptor descriptor) {
-        return isPinnedByName(descriptor) | isPinnedByAnnotation(descriptor);
+        return isPinnedByName(descriptor) | isPinnedByAnnotation(descriptor) | isPinnedByAContainer(descriptor);
+    }
+
+    /**
+     * Whether a container the test runs under is pinned, by tag or by name: a pin on one holds for every
+     * test in it, and the test's own tags and name need not say so, as under a {@code @Suite}. One that
+     * cannot be evaluated pins the test: it only ever adds, so doubt runs it.
+     */
+    private boolean isPinnedByAContainer(TestDescriptor descriptor) {
+        try {
+            AlwaysRun alwaysRun = run.alwaysRun();
+            // Every container is asked, not only until one is pinned, so each entry that matches counts.
+            boolean pinned = false;
+            for (TestDescriptor at = descriptor.getParent().orElse(null); at != null; at = at.getParent().orElse(null)) {
+                Set<String> tags = tagsOf(at);
+                if (tags == null) {
+                    alwaysRun.countUnreadable(suiteClassOf(at));
+                    pinned = true;
+                } else {
+                    pinned |= tags.contains(AlwaysRun.TAG);
+                }
+            }
+            for (String name : containerNamesOf(descriptor)) {
+                pinned |= alwaysRun.matches(name);
+            }
+            return pinned;
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    /** The names of the classes the containers above {@code descriptor} are, each as a pattern may write it. */
+    private static Set<String> containerNamesOf(TestDescriptor descriptor) {
+        Set<String> names = new LinkedHashSet<>();
+        for (TestDescriptor at = descriptor.getParent().orElse(null); at != null; at = at.getParent().orElse(null)) {
+            String name = sourcedNameOf(at);
+            if (name != null) {
+                names.add(name);
+                names.add(name.replace('$', '.'));
+            }
+        }
+        return names;
     }
 
     /**

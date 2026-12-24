@@ -81,7 +81,8 @@ final class PlatformSuites {
         return false;
     }
 
-    private static boolean isSuite(UniqueId id) {
+    /** Whether {@code id} is a {@code @Suite} class's of the suite engine. */
+    static boolean isSuite(UniqueId id) {
         List<UniqueId.Segment> segments = id.getSegments();
         return isSuite(segments, segments.size());
     }

@@ -1493,10 +1493,6 @@ What a default setup can meet comes first. 0.11.0 has these too.
 
 **Can leave out a test, only with a setting you turned on:**
 
-- **A pin names a JUnit Platform `@Suite` class.** The tags `yoriwake-always-run` and
-  `yoriwake-depends-on:` on the suite, and an `alwaysRun` entry or a scoped `dependsOn` with its name,
-  do not keep the suite's tests. Tag or name the test classes the suite runs instead. An `alwaysRun`
-  entry for an annotation the suite carries (`@com.acme.Slow`) does keep them.
 - **You take the settings the doctor recommends from a replay.** It counts a setting as safe when it
   missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
@@ -1827,7 +1823,10 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
 - An `alwaysRun` or scoped `dependsOn` entry naming a suite's class, JUnit 3 or JUnit 4, keeps
   every test it holds when the build runs that class itself, and a `suite()` class that is a member
   of such a `Suite` too. One naming a class whose `suite()` only another `suite()` calls reaches
-  nothing, and is reported as matching nothing: name the class the build runs.
+  nothing, unless the `TestSuite` it returns has that class's name, and is reported as matching
+  nothing: name the class the build runs. One naming a JUnit
+  Platform `@Suite` keeps every test under it, those of a suite inside it included
+  ([Properties and tasks](commands.md#properties-and-tasks)).
 - A class whose runner Yoriwake does not know runs whole when one of its tests is to run, and not at
   all when none is: such a runner may drop or rename more than the test it is asked to leave out. A
   `Suite` with such a class in it is judged as one. An `@Ignore`d test counts as one to run, so a

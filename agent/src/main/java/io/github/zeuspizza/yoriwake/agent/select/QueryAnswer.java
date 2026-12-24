@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 /**
  * What a selecting run handed these inputs would run among the tests the map knows, decided without a
@@ -25,6 +26,9 @@ public final class QueryAnswer {
     /** Segment types the Platform gives a test that exists only once its container runs. */
     private static final Set<String> INVOCATION_SEGMENTS = Set.of(
             "test-template-invocation", "dynamic-test", "dynamic-container", "iteration");
+
+    /** A class in a package: no name a person would give a suite. */
+    private static final Pattern BINARY_NAME = Pattern.compile("(?:\\p{javaJavaIdentifierPart}+\\.)+\\p{javaJavaIdentifierPart}+");
 
     /** One test the run includes, with the row {@code decisions.tsv} would carry for it. */
     public static final class Test {
@@ -131,6 +135,9 @@ public final class QueryAnswer {
             return false;
         }
         boolean pinned = alwaysRun.matches(FilterRule.nameOf(id)) | alwaysRun.matches(inheritedNameOf(id));
+        for (String suite : suitesOf(id)) {
+            pinned |= alwaysRun.matches(suite) | alwaysRun.matches(suite.replace('$', '.'));
+        }
         String className = classOf(id);
         if (className != null) {
             String method = methodOf(id);
@@ -147,6 +154,31 @@ public final class QueryAnswer {
             }
         }
         return pinned;
+    }
+
+    /**
+     * The classes of the suites {@code id} runs under, {@code @Suite} or vintage: a pin on one holds for
+     * its tests. Vintage names a member of a suite, itself perhaps one, by its class alone, numbered
+     * when it is listed twice, and any other container by whatever text its runner chose.
+     */
+    private static List<String> suitesOf(String id) {
+        List<String> found = new ArrayList<>();
+        List<String[]> segments = FilterRule.segments(id);
+        boolean vintage = false;
+        // The last segment is the test itself.
+        for (String[] segment : segments.subList(0, Math.max(0, segments.size() - 1))) {
+            if ("engine".equals(segment[0])) {
+                vintage = "junit-vintage".equals(segment[1]);
+            } else if ("suite".equals(segment[0])) {
+                found.add(segment[1]);
+            } else if (vintage && "test".equals(segment[0])) {
+                String name = segment[1].replaceFirst("\\[\\d+]$", "");
+                if (BINARY_NAME.matcher(name).matches()) {
+                    found.add(name);
+                }
+            }
+        }
+        return found;
     }
 
     /** {@code id} cut before its first invocation segment: the container the filter decides at discovery. */

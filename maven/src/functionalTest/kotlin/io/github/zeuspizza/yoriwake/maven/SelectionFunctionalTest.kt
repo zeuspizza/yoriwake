@@ -334,6 +334,66 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `a pin on a Platform Suite keeps every test under it, one on a member that member alone`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<dependencies><dependency><groupId>org.junit.platform</groupId><artifactId>junit-platform-suite</artifactId>" +
+                "<scope>test</scope></dependency></dependencies>",
+        )
+        val tests = File(project, "lib/src/test/java/dev/demo/lib")
+        fun member(name: String) = File(tests, "$name.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class $name {
+                @Test void twice() { org.junit.jupiter.api.Assertions.assertEquals(4, new Counter().twice(2)); }
+            }
+            """.trimIndent() + "\n",
+        )
+        fun suite(name: String, held: String, tag: String = "") = File(tests, "$name.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Tag;
+            import org.junit.platform.suite.api.*;
+            @Suite @SelectClasses({$held}) $tag
+            class $name {}
+            """.trimIndent() + "\n",
+        )
+        // Not named as tests, so only the suites run them.
+        for (name in listOf("Member", "Deep", "Declared", "Named", "Scoped", "Alone", "Beside")) member(name)
+        suite("Inner", "Deep.class")
+        suite("TaggedSuiteTest", "Member.class, Inner.class", "@Tag(\"yoriwake-always-run\")")
+        suite("DeclaringSuiteTest", "Declared.class", "@Tag(\"yoriwake-depends-on:src/main/java/dev/demo/lib/Greeter.java\")")
+        suite("NamedSuiteTest", "Named.class")
+        suite("ScopedSuiteTest", "Scoped.class")
+        suite("PlainSuiteTest", "Alone.class, Beside.class")
+        configured(
+            project,
+            "<alwaysRun><pattern>dev.demo.lib.NamedSuiteTest</pattern><pattern>dev.demo.lib.Alone</pattern></alwaysRun>" +
+                "<dependsOn><entry>default-test=/lib/src/main/java/dev/demo/lib/Greeter.java{*ScopedSuiteTest}</entry></dependsOn>",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "Platform suites")
+        // A JVM per class, so no suite is kept for running after the change in a shared JVM.
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
+        editGreeter(project)
+
+        val selected = selecting(project)
+
+        val reasons = libDecisions(project).filterKeys { "[suite:" in it && "[method:" in it }
+            .entries.associate { (id, row) -> id.substringAfterLast("[class:dev.demo.lib.").substringBefore("]") to row[1] }
+        assertEquals(
+            mapOf(
+                "Member" to "ALWAYS_RUN", "Deep" to "ALWAYS_RUN", "Named" to "ALWAYS_RUN", "Alone" to "ALWAYS_RUN",
+                "Declared" to "DECLARES_CHANGED_PATH", "Scoped" to "DECLARES_CHANGED_PATH", "Beside" to "SKIPPED",
+            ),
+            reasons, selected,
+        )
+        assertFalse("matched NO test" in selected, selected)
+    }
+
+    @Test
     fun `an unnamed JUnit 3 suite inside a Platform Suite runs whole when the change reaches one of its tests`(@TempDir dir: File) {
         val project = committed(dir)
         intoPom(

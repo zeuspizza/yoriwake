@@ -152,6 +152,37 @@ class QueryAnswerTest {
     }
 
     @Test
+    fun `a pin naming a suite keeps the tests it holds, those of a suite inside it included`() {
+        val platform = "[engine:junit-platform-suite]/[suite:com.acme.Outer\$AllTests]/[engine:junit-platform-suite]/" +
+            "[suite:com.acme.InnerSuite]/[engine:junit-jupiter]/[class:com.acme.MemberTest]/[method:runs()]"
+        val vintage = "[engine:junit-vintage]/[runner:com.acme.Outer\$AllTests]/[test:com.acme.InnerSuite]/" +
+            "[test:com.acme.MemberTest]/[test:runs(com.acme.MemberTest)]"
+        val listedTwice = vintage.replace("InnerSuite]", "InnerSuite%5B1%5D]")
+        for (member in listOf(platform, vintage, listedTwice)) {
+            fun kept(pin: String) = answer(
+                AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha", AgentContract.ALWAYS_RUN_PROPERTY to pin,
+                ids = listOf(alpha, member), lines = records + "SUCCESSFUL\t1000000\tcom.acme.Member\t$member",
+            ).tests.filter { it.verdict == Verdict.ALWAYS_RUN }.map { it.id }
+
+            for (pin in listOf("com.acme.Outer\$AllTests", "com.acme.Outer.AllTests", "*InnerSuite")) {
+                assertEquals(listOf(member), kept(pin), pin)
+            }
+            assertEquals(emptyList(), kept("com.acme.OtherSuite"))
+        }
+    }
+
+    @Test
+    fun `a pin that matches only the text a vintage container is given keeps nothing, as in the run`() {
+        val inText = "[engine:junit-vintage]/[runner:com.acme.AllTests]/[test:checkout tests]/[test:runs(com.acme.MemberTest)]"
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha", AgentContract.ALWAYS_RUN_PROPERTY to "*checkout*",
+            ids = listOf(alpha, inText), lines = records + "SUCCESSFUL\t1000000\tcom.acme.Member\t$inText",
+        )
+
+        assertEquals(emptyList(), answer.tests.filter { it.id == inText })
+    }
+
+    @Test
     fun `a Kotest test always runs`() {
         val answer = answer(
             AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",

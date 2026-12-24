@@ -34,9 +34,6 @@ public final class AlwaysRun {
      */
     public static final String UNREAD_SUPERTYPE = "?unread-supertype";
 
-    private static final AlwaysRun NOTHING = new AlwaysRun(
-            Collections.<String>emptyList(), Collections.<Pattern>emptyList(), Collections.<String>emptyList());
-
     /** Every entry as written, globs and annotations, in order. */
     private final List<String> sources;
     /** The globs' patterns, each beside its entry in {@link #globs}. */
@@ -64,12 +61,12 @@ public final class AlwaysRun {
      *     entry that names no single annotation.
      */
     public static AlwaysRun from(String raw) {
-        if (raw == null || raw.trim().isEmpty()) {
-            return NOTHING;
-        }
         List<String> globs = new ArrayList<>();
         List<Pattern> patterns = new ArrayList<>();
         List<String> annotations = new ArrayList<>();
+        if (raw == null) {
+            return new AlwaysRun(globs, patterns, annotations);
+        }
         for (String part : raw.split(",")) {
             String glob = part.trim();
             // An empty entry (`a,,b`) would match every test; a stray comma must not switch
@@ -99,7 +96,7 @@ public final class AlwaysRun {
             globs.add(glob);
             patterns.add(compile(glob));
         }
-        return globs.isEmpty() && annotations.isEmpty() ? NOTHING : new AlwaysRun(globs, patterns, annotations);
+        return new AlwaysRun(globs, patterns, annotations);
     }
 
     /**
@@ -164,6 +161,11 @@ public final class AlwaysRun {
             return true;
         }
         return hit;
+    }
+
+    /** Counts {@code className} among {@link #unreadable()}: a tag it may carry could not be read. */
+    public void countUnreadable(String className) {
+        unreadable.add(className);
     }
 
     /** The test classes pinned because their annotations could not be read. */

@@ -324,6 +324,12 @@ fingerprint](reference.md#the-environment-fingerprint).
 A test's own source can pin it with `@Tag("yoriwake-always-run")`, with nothing on the compile
 classpath.
 
+A JUnit Platform `@Suite` class can carry this tag or `yoriwake-depends-on:<glob>`, and an `alwaysRun`
+or scoped `dependsOn` pattern can name it: each holds for every test the suite runs, those of a suite
+inside it included, and so does a wildcard that matches the suite's name. One on a member holds for
+that member alone. The suite's tags are read from its class file; when that, or a supertype's, cannot
+be read, its tests run.
+
 Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriwakeAuditTest`):
 
 | Task | Meaning |

@@ -115,6 +115,31 @@ class ClassAnnotationsTest {
         assertNull(ClassAnnotations { bytes }.of("annotated.Fixtures\$Direct"))
     }
 
+    private fun tags(type: Class<*>) = reader().tagsOf(type.name)
+
+    @Test
+    fun `a class's tags are read by value, one or several, through a supertype and an annotation`() {
+        assertEquals(setOf("yoriwake-always-run"), tags(Fixtures.PinnedSuite::class.java))
+        assertEquals(setOf("slow", "yoriwake-depends-on:/db/**"), tags(Fixtures.DeclaringSuite::class.java))
+        assertEquals(setOf("yoriwake-always-run"), tags(Fixtures.MetaPinnedSuite::class.java))
+        assertEquals(setOf("yoriwake-always-run"), tags(Fixtures.InheritingSuite::class.java))
+        // JUnit gives neither a static nested class nor the user of a nested annotation the enclosing class's.
+        assertEquals(emptySet(), tags(Fixtures.TaggedHolder.NestedSuite::class.java))
+        assertEquals(emptySet(), tags(Fixtures.FastSuite::class.java))
+        // Another annotation's value is no tag.
+        assertEquals(emptySet(), tags(Fixtures.Repeated::class.java))
+    }
+
+    @Test
+    fun `tags are unknown when the class or a supertype cannot be read`() {
+        assertNull(reader().tagsOf("dev.sample.Missing"))
+        val withoutBase = ClassAnnotations { name ->
+            if (name == Fixtures.PinnedSuite::class.java.name) null
+            else Fixtures::class.java.classLoader.getResourceAsStream(name.replace('.', '/') + ".class")?.use { it.readBytes() }
+        }
+        repeat(2) { assertNull(withoutBase.tagsOf(Fixtures.InheritingSuite::class.java.name)) }
+    }
+
     @Test
     fun `this JVM's reader finds a class through the context class loader`() {
         assertTrue(container in ClassAnnotations.JVM.of(Fixtures.Direct::class.java.name)!!)
