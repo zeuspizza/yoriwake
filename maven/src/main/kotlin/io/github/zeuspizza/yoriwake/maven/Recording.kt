@@ -780,7 +780,9 @@ internal class Recording(
             // A record made without a strict setting is not used by a run with it.
             StrictStart.of(settingsOf(project)).names.map { "strict $it" },
         text,
-        readByPath = if (!settingsOf(project)[SettingsCatalog.buildOutputStrict]) null else { recorded -> ReadByPath.stamp(mapDir, root, text, recorded) },
+        readByPath = if (!settingsOf(project)[SettingsCatalog.buildOutputStrict]) null else { recorded ->
+            ReadByPath.stamp(mapDir, root, text, recorded) { path -> protection.hidesRead(root, path) }
+        },
         protection,
         origins,
         extended,

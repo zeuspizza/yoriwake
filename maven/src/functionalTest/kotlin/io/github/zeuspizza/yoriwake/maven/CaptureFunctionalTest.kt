@@ -125,6 +125,19 @@ class CaptureFunctionalTest {
         val changed = select(strict)
         assertTrue("Running dev.demo.lib.FixtureTest" in changed, changed)
         assertContains(changed, "lib/target/fixture/stamp.txt (changed)")
+
+        // Named as secret since the recording: the record other jobs read holds no digest of it.
+        File(project, "pom.xml").edit {
+            it.replace(
+                "<extensions>true</extensions>\n      </plugin>",
+                "<extensions>true</extensions>\n        <configuration><secretNames><name>lib/target/fixture/stamp.txt</name></secretNames></configuration>\n      </plugin>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "the fixture listed")
+        select(strict)
+        val record = File(project, ".yoriwake").walkTopDown().single { it.name == "selection.tsv" }.readText()
+        assertContains(record, Regex("lib/target/fixture/stamp\\.txt\\\\thidden"))
+
         val offered = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
         assertContains(offered, "buildOutputStrict closes a gap")
         assertContains(offered, "<buildOutputStrict>true</buildOutputStrict>")

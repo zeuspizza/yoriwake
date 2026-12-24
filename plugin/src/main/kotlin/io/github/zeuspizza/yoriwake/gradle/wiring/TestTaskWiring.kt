@@ -379,6 +379,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (buildOutputStrict) {
             test.inputs.property("yoriwake.buildOutputStrict", true)
             runAgainOnMovedReads(test, mapDir, project.rootDir, lineEndingsStrict, values[SettingsCatalog.stampedFiles], selecting || runPlan.complementing)
+            if (selecting) runAgainOnATellingRecord(test, mapDir, project.rootDir, environment)
         }
         val strictStart = StrictStart.of(values)
         // As above: a map says which of them it was recorded under, and a result found without one
@@ -441,10 +442,13 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val filterVerdict = project.provider { readFilterVerdict(test, fromBuildScript) }
         // Only when on, so a build without it keeps the key it had: a selecting run's record holds more under it.
         if (selecting && values[SettingsCatalog.complementStampStrict]) test.inputs.property("yoriwake.complementStampStrict", true)
-        fun stampIdentity() = StampIdentity.of(
-            project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict }, environment.secretNames,
-            if (values[SettingsCatalog.complementStampStrict]) StampIdentity.Extended(mapDir, environment, secretFiles(project)) else null,
-        )
+        fun stampIdentity(): StampIdentity {
+            val reads = StampIdentity.MapReads(mapDir, environment, secretFiles(project))
+            return StampIdentity.of(
+                project, test, agent, lineEndingsStrict, strictStart, reads.takeIf { buildOutputStrict }, environment.secretNames,
+                reads.takeIf { values[SettingsCatalog.complementStampStrict] },
+            )
+        }
 
         // Registered in this order because `doFirst` prepends: the recorder must run before the
         // parallelism check can throw, so `yoriwakeAudit` can name the cause; the isolation after
@@ -1351,6 +1355,21 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
+     * Runs a selecting task again whose selection record holds a digest of a file named as secret since:
+     * no input of the task says so, and up to date it would leave that record for other jobs to read.
+     */
+    private fun runAgainOnATellingRecord(test: Test, mapDir: File, rootDir: File, rules: EnvironmentFingerprint.Rules) {
+        val secretFiles = secretFiles(test.project)
+        test.outputs.upToDateWhen {
+            // A key that cannot be used is refused where the task starts, which says why.
+            runCatching {
+                val secret = rules.protection(files = secretFiles.get())
+                !ReadByPath.recordTells(mapDir) { path -> secret.hidesRead(rootDir, path) }
+            }.getOrDefault(false)
+        }
+    }
+
+    /**
      * Keeps a result found elsewhere from standing in for a recording this checkout has no map of: Gradle
      * restores the task's reports and no map, and later selecting runs would run everything. The one
      * condition does both: a task that is never up to date takes nothing from the build cache, though it
@@ -1581,17 +1600,20 @@ internal class StampIdentity(
     private val digests: Provider<TransformDigests>?,
     private val strictStart: StrictStart,
     /** The map whose files read by path are part of the stamp, under `buildOutputStrict`; else null. */
-    private val readsOf: File?,
+    private val readsOf: MapReads?,
     private val secretNames: List<String>,
-    private val extended: Extended?,
+    /** The map whose reads `complementStampStrict` compares; null where it is off. */
+    private val extended: MapReads?,
 ) : java.io.Serializable {
 
-    /** What `complementStampStrict` reads the rest of the stamp by: the map's reads, and which values it may not store. */
-    class Extended(val mapDir: File, val rules: EnvironmentFingerprint.Rules, val secretFiles: Provider<List<String>>) : java.io.Serializable {
+    /** What a strict setting reads its part of the stamp by: the map's reads, and which values it may not store. */
+    class MapReads(val mapDir: File, val rules: EnvironmentFingerprint.Rules, val secretFiles: Provider<List<String>>) : java.io.Serializable {
+
+        fun protection() = rules.protection(files = secretFiles.get())
 
         fun source(test: Test, rootDir: File) = ExtendedStamp.Source(
             mapDir, rootDir, test.workingDir, test.classpath.files,
-            runCatching { environmentView(test) }.getOrNull(), rules, rules.protection(files = secretFiles.get()),
+            runCatching { environmentView(test) }.getOrNull(), rules, protection(),
         )
     }
 
@@ -1611,7 +1633,12 @@ internal class StampIdentity(
             buildRoot = buildRoot ?: "?${rootDir.absolutePath}",
             buildPath = buildPath,
             configuration = configurationOf(test, agentArgument, secretNames, strictStart),
-            readByPath = readsOf?.let { map -> { recorded -> ReadByPath.stamp(map, rootDir, TrackedText(rootDir, byBytes = lineEndingsStrict), recorded) } },
+            readByPath = readsOf?.let { reads ->
+                { recorded ->
+                    val protection = reads.protection()
+                    ReadByPath.stamp(reads.mapDir, rootDir, TrackedText(rootDir, byBytes = lineEndingsStrict), recorded) { protection.hidesRead(rootDir, it) }
+                }
+            },
             extended = extended?.source(test, rootDir),
         ) {
             SelectionRecord.classpathDigest(
@@ -1623,8 +1650,8 @@ internal class StampIdentity(
 
     companion object {
         fun of(
-            project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: File?,
-            secretNames: List<String>, extended: Extended?,
+            project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: MapReads?,
+            secretNames: List<String>, extended: MapReads?,
         ) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
             agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart, readsOf, secretNames, extended,
