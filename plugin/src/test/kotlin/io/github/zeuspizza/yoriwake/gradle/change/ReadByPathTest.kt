@@ -187,7 +187,7 @@ class ReadByPathTest {
         var written = emptyList<String>()
         assertEquals(ClasspathFilesVerdict.Unchanged, rule(written = { written = it }))
         assertEquals(listOf("build/env/.env"), written)
-        assertFalse(digest in ReadByPath.stamp(map, root, text, null), "the selection record")
+        assertFalse(digest in ReadByPath.stamp(map, root, text, null) { false }, "the selection record")
 
         hidden.delete()
         assertEquals(emptyList(), recorded(record("build/env/.env", hides = { true })).written, "one that is not there holds nothing")
@@ -319,7 +319,7 @@ class ReadByPathTest {
         aged(file(stamp, "one"))
         record(stamp)
         fun reading(strict: Boolean = true, map: File = this.map) = SelectionRecord.Reading(
-            "c", true, ":test", "", ":", "conf", if (strict) { recorded -> ReadByPath.stamp(map, root, text, recorded) } else null,
+            "c", true, ":test", "", ":", "conf", if (strict) { recorded -> ReadByPath.stamp(map, root, text, recorded) { false } } else null,
         ) { "classpath" }
         val recorded = reading().forStart()
         assertEquals(setOf(stamp), ReadByPath.stamped(recorded.readByPath).keys)
@@ -337,6 +337,31 @@ class ReadByPathTest {
         assertEquals(recorded, decoded.stamp)
         assertEquals("late", decoded.lateConfiguration)
         assertNull(SelectionRecord.Start.decode(SelectionRecord.Start("token", recorded).encode())!!.lateConfiguration)
+    }
+
+    @Test
+    fun `a file named as secret since the recording leaves no digest in a selection record, and a complement leaves nothing out`() {
+        aged(file(stamp, "PIN=1234"))
+        record(stamp, "build/env/.env", "build/env/gone.env")
+        fun reading(vararg secret: String, map: File = this.map) = SelectionRecord.Reading(
+            "c", true, ":test", "", ":", "conf", { recorded -> ReadByPath.stamp(map, root, text, recorded) { it in secret } },
+        ) { "classpath" }
+        val digest = ReadByPath.stamped(reading().forStart().readByPath).getValue(stamp)
+
+        val listed = reading(stamp, "build/env/gone.env").forStart()
+        assertEquals(mapOf("build/env/.env" to "absent", "build/env/gone.env" to "absent", stamp to "hidden"), ReadByPath.stamped(listed.readByPath))
+        assertFalse(digest in listed.readByPath)
+        for (complement in listOf(reading(stamp), reading(), reading(map = File(map, "none")))) {
+            val mismatch = assertNotNull(complement.mismatchWith(listed))
+            assertContains(mismatch, "$stamp, named as secret")
+            assertFalse(digest in mismatch)
+        }
+        // A record made before the file was listed holds its digest, which still tells.
+        assertNull(reading(stamp).mismatchWith(reading().forStart()))
+
+        // Gone at the recording and there again, whatever the map says of it.
+        file("build/env/.env", "PIN=4711")
+        assertEquals("hidden", ReadByPath.stamped(reading("build/env/.env").forStart().readByPath)["build/env/.env"])
     }
 
     @Test

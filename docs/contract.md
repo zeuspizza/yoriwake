@@ -525,7 +525,7 @@ it ended. A test JVM that wrote no record (killed, halted) leaves its tests out 
 | `STAMP_CLASSPATH_NOTE` | `classpath` | A SHA-256 of the test runtime classpath's files, in order, each relative to the build root or the Gradle user home when under one |
 | `STAMP_CONFIGURATION_NOTE` | `configuration` | A SHA-256 of the task's system properties and JVM arguments other than yoriwake's, its include and exclude patterns and its framework's filters |
 | `STAMP_LATE_CONFIGURATION_NOTE` | `configuration-late` | The same digest, read right before the test JVM started, after the task's own `doFirst` actions |
-| `STAMP_READ_BY_PATH_NOTE` | `read-by-path` | Only under `buildOutputStrict`: a line `recorded`, then each file under a build directory the map's tests read by path with its digest as the tests started, tab separated |
+| `STAMP_READ_BY_PATH_NOTE` | `read-by-path` | Only under `buildOutputStrict`: a line `recorded`, then each file under a build directory the map's tests read by path with its digest as the tests started, tab separated: `absent` for one that is not there, `hidden` for one named as secret, which matches no run |
 | `STAMP_EXTENDED_SALT_NOTE` | `extended-salt` | Under `complementStampStrict` only: the salt, in hex, of the digests below |
 | `STAMP_EXTENDED_NOTE_PREFIX` | `extended:` | Under `complementStampStrict` only, one note per component: `workingDir`, `env:<variable>` (`secret:env:<variable>/<name>` for a secret in one), `file:<path>`, and `dir:<path>` for the names below a directory, each with a salted SHA-256, `hmac:` and a keyed one, or `set`, `empty` or `unset` for a withheld value. `env:*` or `file:*` says why the run could not tell them, and matches no run |
 

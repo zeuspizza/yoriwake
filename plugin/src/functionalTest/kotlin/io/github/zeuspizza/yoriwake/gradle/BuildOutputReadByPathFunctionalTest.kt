@@ -9,6 +9,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * A file under `build/`, off the test classpath, that a test opens by its path: under
@@ -253,6 +254,29 @@ class BuildOutputReadByPathFunctionalTest : FunctionalTestSupport() {
         val moved = runner(dir, "test", COMPLEMENT, strict, "-Pstamp=c").build().output
         assertEquals(everyTest, ranTests(dir), moved)
         assertEquals("complement-record-mismatch", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], moved)
+    }
+
+    @Test
+    fun `under buildOutputStrict the selection record holds no digest of a file named as secret since the recording`(@TempDir dir: File) {
+        sample(dir, settings = "if (providers.gradleProperty(\"listed\").isPresent) yoriwake { secretNames.add(\"build/fixture/stamp.txt\") }")
+        runner(dir, "test", strict).build()
+        changeBeta(dir)
+        commit(dir, "beta")
+        fun recordHides(vararg flags: String): Boolean {
+            runner(dir, "test", SELECT, "-Pyoriwake.base=HEAD~1", strict, *flags).build()
+            assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir))
+            val record = File(dir, ".gradle/yoriwake").walkTopDown().single { it.name == AgentContract.SELECTION_FILE }.readText()
+            assertContains(record, "build/fixture/stamp.txt\\t")
+            return "build/fixture/stamp.txt\\thidden" in record
+        }
+        assertFalse(recordHides())
+        // No input of the task tells that the file was listed, which is no change to the checkout here.
+        assertTrue(recordHides("-Plisted"))
+
+        val complement = runner(dir, "test", COMPLEMENT, strict, "-Plisted").build().output
+
+        assertEquals(everyTest, ranTests(dir), complement)
+        assertContains(complement, "build/fixture/stamp.txt, named as secret, so the record holds no digest of it")
     }
 
     @Test

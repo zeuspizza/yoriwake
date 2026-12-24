@@ -3187,8 +3187,11 @@ element.
   these have no salt: the tests that read it run on every selecting run too. A complement run
   leaves a test out only while each file the selecting run's map names holds what that run saw; one
   written while the map's tests ran, one named as secret, or one read only by a test the map does
-  not hold, is not compared. On Gradle a test task whose files changed is not
-  up to date (one named as secret counts only for a run that selects), and the results of a task
+  not hold, is not compared. A file named as secret only since the map was recorded, or named so,
+  missing when it was and there again, is in the record without its digest, and the complement
+  leaves nothing out.
+  On Gradle a test task whose files changed is not up to date (one named as secret counts only for a
+  run that selects, which also runs again while its record holds a digest of one named so since), and the results of a task
   whose tests read such files, or whose map does not say, are kept out of the build cache. Set it on the runs that record too: a map recorded without it
   runs every test (`classpath-files-unrecorded`) until one is recorded with it. What stays
   unseen: a class file, which counts as its class; a directory or an archive a test only lists,
@@ -4874,6 +4877,8 @@ format versioning.
 
 - **A script that reads `doctor.json`:** its `version` is 3. Run the doctor again before its wizard, which
   refuses a file an earlier release wrote.
+- **`buildOutputStrict` with `secretNames`:** where you listed a file after the recording, a complement
+  run runs every test until the map is recorded again.
 
 ## Prior art
 

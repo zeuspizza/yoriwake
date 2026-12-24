@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
@@ -185,10 +186,24 @@ internal object ReadByPath {
      * What a selection record says of these files: each of those the map at [mapDir] recorded with its
      * digest now or, given what a record says ([recorded]), each of the record's, since a complement
      * run in another job has no map.
+     *
+     * A map keeps its digest of a file named as secret since it was recorded, or gone when it was: one
+     * that [hides] and is there is [HIDDEN] in a selecting run's record, which other jobs can read. No
+     * digest a complement takes equals that, so it leaves nothing out.
      */
-    fun stamp(mapDir: File, rootDir: File, text: TrackedText, recorded: String?): String {
+    fun stamp(mapDir: File, rootDir: File, text: TrackedText, recorded: String?, hides: (String) -> Boolean): String {
         val paths = recorded?.let(::stamped)?.keys ?: CoverageDecoder.readClasspathFiles(mapDir)?.let(::of)?.digests?.keys.orEmpty()
-        return (listOf(STAMP) + now(paths, rootDir, text).toSortedMap().map { (path, digest) -> Tsv.join(path, digest) }).joinToString("\n")
+        val now = now(paths, rootDir, text).mapValues { (path, digest) ->
+            if (recorded == null && digest != ABSENT && hides(path.substringBefore("!/"))) HIDDEN else digest
+        }
+        return (listOf(STAMP) + now.toSortedMap().map { (path, digest) -> Tsv.join(path, digest) }).joinToString("\n")
+    }
+
+    /** Whether the selection record in [mapDir] holds a digest of a file that [hides], named as secret since that run. */
+    fun recordTells(mapDir: File, hides: (String) -> Boolean): Boolean {
+        val text = runCatching { File(mapDir, AgentContract.SELECTION_FILE).readText() }.getOrNull() ?: return false
+        return stamped(SelectionRecord.stampOf(SelectionRecord.read(text)).readByPath)
+            .any { (path, digest) -> digest != ABSENT && digest != HIDDEN && hides(path.substringBefore("!/")) }
     }
 
     /** Whether [text] is a [stamp]'s. */
@@ -205,7 +220,9 @@ internal object ReadByPath {
         if (recorded.isEmpty()) return "buildOutputStrict, which the selecting run did not have"
         val then = stamped(recorded)
         val path = stamped(now).entries.firstOrNull { (path, digest) -> digest != then[path] || digest == ClasspathFiles.UNREADABLE }?.key
-        return path?.let { "a file its tests read by path: $it" }
+        return path?.let {
+            "a file its tests read by path: $it" + if (then[it] == HIDDEN) ", named as secret, so the record holds no digest of it" else ""
+        }
     }
 
     /**
