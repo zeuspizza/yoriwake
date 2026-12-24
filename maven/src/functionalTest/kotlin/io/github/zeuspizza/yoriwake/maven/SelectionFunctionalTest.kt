@@ -7,6 +7,7 @@ import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -739,6 +740,26 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
 
         assertContains(output, "in dev.demo.lib.CounterTest")
         assertFalse("in dev.demo.app.AppTest" in output, output)
+    }
+
+    @Test
+    fun `a refused selection that finds no test fails under failIfNoTests, as the build does without it`(@TempDir dir: File) {
+        val arguments = arrayOf("verify", "-pl", "lib", "-DfailIfNoTests=true")
+        val project = committed(dir)
+        fun assertFails(vararg run: String) {
+            val result = FunctionalMaven.run(maven, project, *arguments, "-Dgroups=typo", *run)
+
+            assertNotEquals(0, result.exitCode, result.output)
+            assertContains(result.output, "No tests were executed!")
+        }
+        assertFails("-Dyoriwake.enabled=false")
+        // With no map to select from.
+        assertFails("-Dyoriwake.select", "-Dyoriwake.base=HEAD")
+
+        FunctionalMaven.run(maven, project, *arguments).succeeded()
+        editGreeter(project)
+        // The tag is a property of the test JVM's, so the environment differs from the map's.
+        assertFails("-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
     }
 
     /** The plugin's `<configuration>` in the root POM, given [xml]; committed. */

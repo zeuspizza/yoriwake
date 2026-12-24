@@ -4385,8 +4385,9 @@ the Gradle plugin.
 - **`-DskipTests` and Failsafe 3.6.0 or newer**: the property no longer skips integration tests, so
   they run, and yoriwake selects and records them as in any run. `-DskipITs` skips them.
 - **`failIfNoTests`**: a selecting or complement run that may leave out every test of an execution
-  turns it off for that execution, and for the Failsafe `verify` that reads its summary. After a
-  selection that was refused, which runs every test, `verify` keeps it.
+  turns it off for that execution, and for the Failsafe `verify` that reads its summary. Where the
+  selection or the complement was refused, or there was no map to select from, every test runs and
+  both keep it.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,
@@ -4881,6 +4882,8 @@ format versioning.
   run runs every test until the map is recorded again.
 - **Maven, `jvmArgumentsStrict` with a relative `<workingDirectory>`:** the first selecting run of such a
   module runs every test once more; it narrows once the map is recorded again.
+- **Maven, `failIfNoTests`:** a selecting run that is refused, or has no map yet, fails again when no test
+  runs, as the build does without yoriwake.
 
 ## Prior art
 
