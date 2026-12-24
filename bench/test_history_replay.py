@@ -442,6 +442,119 @@ def case_optimistic_leaves_out_the_loosened_tests_from_the_safe_run():
     return failures
 
 
+def _recorded(**outcomes):
+    """A selecting run's records by map: `None` for a map it left no record of."""
+    return {name: outcome and {"notes": {"outcome": outcome}, "decided": [], "included": [],
+                               "verdicts": Counter(), "rules": None}
+            for name, outcome in outcomes.items()}
+
+
+def _whole(name, kind="no-coverage-for-changed"):
+    return {"fullRun": True, "fullRunKind": kind, "map": name}
+
+
+def case_a_commit_optimistic_mode_runs_in_full_counts_as_the_full_run():
+    """The safe run left tests out; the mode, asked about a changed class that was loaded and never
+    executed, answers that every test runs."""
+    failures = 0
+    narrow = {"fullRun": False, "map": "m", "loosened": []}
+    ran = {"c1": ["T::a"], "c2": ["T::a"], "c3": ["T::a"], "c4": ["T::a"]}
+    stubs = Stubs(full={"c1": (hr.OK, ["T::b"])}, selected=ran,
+                  records={"c1": _recorded(m="narrowed"), "c2": _recorded(m="narrowed"),
+                           "c3": _recorded(m="narrowed", n="full-run"),
+                           "c4": _recorded(m="narrowed", n="narrowed")},
+                  explain={"c1": [_whole("m")], "c2": [narrow], "c3": [narrow, _whole("n")],
+                           "c4": [narrow, _whole("n")]})
+    _, rows = walk(stubs, pairs("c1", "c2", "c3", "c4"), explain=True)
+    if rows[0]["selected_executions"] != 1 or rows[0]["missed"] != ["T::b"]:
+        failures += fail(f"the safe run ran one test and missed b: {rows[0]}")
+    if rows[0]["optimistic"] != {"executions": 4, "loosened": 0, "missed": [], "flaky": [],
+                                 "undetermined": [], "full_run": True}:
+        failures += fail(f"a full run: {rows[0]['optimistic']}")
+    if rows[2]["optimistic"].get("executions") != 1:
+        failures += fail(f"n ran everything in the selecting run too: {rows[2]['optimistic']}")
+    if rows[3]["optimistic"].get("cause") != "partly-widened":
+        failures += fail(f"what n adds is unsaid: {rows[3]['optimistic']}")
+    s = hr.sums(rows)["optimistic"]
+    if (s["answered"], s["executions"], s["full_executions"], s["full_runs"], s["missed"]) \
+            != (3, 6, 12, 1, 0) or s["unanswered"] != {"partly-widened": 1}:
+        failures += fail(f"one full run of four tests and two of a single test: {s}")
+    return failures
+
+
+def case_only_a_full_run_the_mode_adds_to_every_map_is_the_full_run():
+    failures = 0
+    narrow = {"fullRun": False, "map": "n", "loosened": []}
+    loose = {**narrow, "loosened": [{"test": "[engine:junit-jupiter]/[class:T]/[method:b()]"}]}
+    pom, declined = _whole("m", "unmappable-paths"), _whole("m", "daemon-refused")
+    for why, explanations, records, expected in (
+            ("startup coverage", [_whole("m", "startup-coverage")], _recorded(m="narrowed"), hr.FULL_RUN),
+            ("every map widened or whole", [_whole("m"), _whole("n", "map-unusable")],
+             _recorded(m="narrowed", n="full-run"), hr.FULL_RUN),
+            ("no record of the widened map", [_whole("m")], None, hr.FULL_RUN),
+            ("the other map did not answer", [_whole("m")], _recorded(m="narrowed", n="narrowed"),
+             hr.MAP_UNANSWERED),
+            ("no map widened, one did not answer", [narrow], _recorded(n="narrowed", m="narrowed"),
+             hr.MAP_UNANSWERED),
+            ("the other map narrowed", [_whole("m"), narrow], _recorded(m="narrowed", n="narrowed"),
+             hr.PARTLY_WIDENED),
+            ("loosened, and no record", [loose], _recorded(n=None), hr.NO_RECORD),
+            ("nothing loosened, and no record", [narrow], _recorded(n=None), None),
+            ("loosened under whole classes", [loose], {"n": {"notes": {
+                "outcome": "narrowed", hr.GRANULARITY_NOTE: "true"}}}, hr.WHOLE_CLASSES),
+            ("a POM edit the run accepts", [pom], _recorded(m="narrowed"), hr.EXPLAINED_OTHERWISE),
+            ("a declined module", [declined, narrow], _recorded(m=None, n="narrowed"), None),
+            ("a full run in both modes", [_whole("m")], _recorded(m="full-run"), None),
+            ("nothing forced", [narrow], _recorded(n="narrowed"), None),
+            ("not asked", None, _recorded(m="narrowed"), None)):
+        got = hr.widening(explanations, records)
+        if got != expected:
+            failures += fail(f"{why}: {got}, expected {expected}")
+    got = hr.measure(report(["T::a"]), report(SUITE, ["T::b"]), report(SUITE), lambda *_: False,
+                     [pom], records=_recorded(m="narrowed"))
+    if got["missed"] != ["T::b"] or got["optimistic"] != {
+            "unanswered": True, "cause": "explained-otherwise", "cause_detail": None, "log": None}:
+        failures += fail(f"an explanation that is not the mode's erased a miss: {got['optimistic']}")
+    return failures
+
+
+def case_a_loosened_test_that_runs_in_any_mode_is_not_taken_out():
+    """The explanation asks the selector alone: not the filter, which keeps a pin, nor the test JVM,
+    which may refuse to select at all."""
+    failures = 0
+    a, b = ("[engine:junit-jupiter]/[class:T]/[method:%s()]" % name for name in "ab")
+    ask = [{"fullRun": False, "map": "m", "loosened": [{"test": a}, {"test": b}]}]
+    for outcome, verdict, executions, missed in (
+            ("narrowed", "SHARES_JVM_WITH_CHANGE", 2, ["T::b"]), ("narrowed", "ALWAYS_RUN", 3, []),
+            ("narrowed", "DECLARES_CHANGED_PATH", 3, []), ("narrowed", "ENGINE_RUNS_EVERYTHING", 3, []),
+            ("full-run", "FULL_RUN", 4, [])):
+        records = _recorded(m=outcome)
+        records["m"]["decided"] = [(a, "included/SHARES_JVM_WITH_CHANGE"), (b, f"included/{verdict}")]
+        got = hr.measure(report(SUITE), report(SUITE, ["T::b"]), report(SUITE), lambda *_: False, ask,
+                         records=records)["optimistic"]
+        if (got["executions"], got["missed"]) != (executions, missed):
+            failures += fail(f"{outcome}, b {verdict}: {got}")
+    return failures
+
+
+def case_an_optimistic_explanation_names_its_map():
+    failures = 0
+    with tempfile.TemporaryDirectory() as root:
+        dirs = [os.path.join(root, name) for name in ("m", "n", "silent")]
+        for directory in dirs:
+            os.makedirs(directory)
+        for directory, whole in zip(dirs, (True, False)):
+            with open(os.path.join(directory, "explain.json"), "w", encoding="utf-8") as handle:
+                json.dump({"fullRun": whole}, handle)
+        builds = object.__new__(hr.Builds)
+        builds.map_dirs = lambda: dirs
+        builds._ask = lambda *_: (hr.BUILD_FAILED, "log", 0)
+        got = builds.explain("base")
+    if got != [{"fullRun": True, "map": "m"}, {"fullRun": False, "map": "n"}]:
+        failures += fail(f"each explanation with its map: {got}")
+    return failures
+
+
 def case_the_isolated_map_selects_and_records_beside_the_shared_one():
     failures = 0
     stubs = Stubs(full={"c1": (hr.OK, ["T::b"])}, selected={"c1": ["T::a", "T::b"]})

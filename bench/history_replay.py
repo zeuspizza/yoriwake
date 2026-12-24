@@ -42,8 +42,10 @@ starts again at each shard; `--isolated` and `--window set` are refused beside i
 
 Optimistic mode is a decision, not a run: before each selecting run, the explain task is asked with
 `yoriwake.mode=optimistic`, and the tests it loosens are taken out of the safe selecting run's
-executions. With `--isolated`, a second map recorded with a fresh test JVM per class
-walks beside the shared one: a second selecting run against it and a second recording per commit.
+executions. Where the mode itself runs every test, as for a changed class that tests loaded and none
+executed, the pair counts as C's full run. With `--isolated`, a second map recorded
+with a fresh test JVM per class walks beside the shared one: a second selecting run against it and a
+second recording per commit.
 
 A project file with `scope = "reactor"` (Maven only) runs the whole reactor's Surefire tests,
 `mvn test` at the root with every module. Any other Maven project walks the module its sweep
@@ -279,11 +281,73 @@ def class_changed(cls, paths):
                for path in paths for suffix in TEST_SOURCE_SUFFIXES)
 
 
-def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=None, changed=None):
+# The full runs the optimistic mode adds: only the windows it drops could have named their tests.
+MODE_FULL_RUNS = frozenset({"no-coverage-for-changed", "startup-coverage"})
+FULL_RUN, PARTLY_WIDENED, EXPLAINED_OTHERWISE = "full-run", "partly-widened", "explained-otherwise"
+MAP_UNANSWERED, NO_RECORD, WHOLE_CLASSES = "map-unanswered", "no-record", "whole-classes"
+# The verdicts the test JVM's filter gives whatever the mode, which the explanation does not know.
+KEPT_IN_ANY_MODE = frozenset(f"included/{reason}" for reason in (
+    "ALWAYS_RUN", "DECLARES_CHANGED_PATH", "ENGINE_RUNS_EVERYTHING", "CLASS_RUNS_WHOLE", "DEPENDED_ON"))
+GRANULARITY_NOTE = "input.yoriwake.select.classGranularity"
+
+
+def widening(explanations, records):
+    """What the optimistic explanations make of a pair whose selecting run left `records` (None:
+    not known): None when they only take tests out of that run; `FULL_RUN` when every map runs
+    everything and the mode added some of it; else why there is no answer.
+
+    - `MAP_UNANSWERED`: a map the selecting run narrowed has no explanation.
+    - `NO_RECORD`: tests are loosened on a map that run left no record of, so it may have run whole.
+    - `WHOLE_CLASSES`: tests are loosened where whole classes run, and no record says for which test.
+    - `EXPLAINED_OTHERWISE`: the explanation runs everything for a reason that is not the mode's, as
+      for a POM edit it judges by its path, on a map the selecting run narrowed.
+    - `PARTLY_WIDENED`: another map narrowed, and no report says which tests the widened one adds."""
+    if not explanations:
+        return None
+    notes = {name: (record or {}).get("notes") or {} for name, record in (records or {}).items()}
+    outcomes = {name: note.get("outcome") for name, note in notes.items()}
+    explained = {e.get("map") for e in explanations}
+    if any(outcome == "narrowed" and name not in explained for name, outcome in outcomes.items()):
+        return MAP_UNANSWERED
+    loosened = {e.get("map") for e in explanations if e.get("loosened")}
+    if records is not None and any(not notes.get(name) for name in loosened):
+        return NO_RECORD
+    if any(notes.get(name, {}).get(GRANULARITY_NOTE) == "true" for name in loosened):
+        return WHOLE_CLASSES
+    kinds = {e.get("map"): e.get("fullRunKind") for e in explanations if e.get("fullRun")}
+    # A module the plugin declines leaves no record and runs whole in either mode.
+    whole = {name for name, outcome in outcomes.items() if outcome not in (None, "narrowed")} | {
+        name for name, kind in kinds.items()
+        if kind not in MODE_FULL_RUNS and outcomes.get(name) is None}
+    added = set(kinds) - whole
+    if not added:
+        return None
+    if any(kinds[name] not in MODE_FULL_RUNS for name in added):
+        return EXPLAINED_OTHERWISE
+    return FULL_RUN if set(outcomes) | explained == added | whole else PARTLY_WIDENED
+
+
+def confirmed(explanations, records):
+    """The explanations without the loosened tests the optimistic run would run after all: every one
+    on a map the selecting run ran whole, for what stopped it there stops the mode too, and each
+    test the filter keeps in any mode."""
+    result = []
+    for explanation in explanations or []:
+        record = (records or {}).get(explanation.get("map")) or {}
+        kept = {test for test, verdict in record.get("decided") or [] if verdict in KEPT_IN_ANY_MODE}
+        whole = (record.get("notes") or {}).get("outcome") not in (None, "narrowed")
+        result.append({**explanation, "loosened": [] if whole else [
+            entry for entry in explanation.get("loosened") or []
+            if not isinstance(entry, dict) or entry.get("test") not in kept]})
+    return result
+
+
+def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=None, changed=None,
+            records=None):
     """A measured pair's fields from the selecting run, C's full run, the parent's full run and,
     when asked, the optimistic explanations (None: not asked; []: none answered, `unanswered`
-    then saying why). With the commit's `changed` paths, the at-risk failures in test classes it
-    left unchanged too.
+    then saying why; `records`: the selecting run's decision records by map, see `widening`). With
+    the commit's `changed` paths, the at-risk failures in test classes it left unchanged too.
 
     A report names an inherited nested test by the class that declares it, whichever classes ran
     it, so one key may stand for several tests (`shared`). Such a failure is undetermined, neither
@@ -305,7 +369,15 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
     both = (full.failed & parent.failed) - undetermined
     missed = at_risk - selected.ran
     optimistic = None
+    widened = widening(explanations, records)
     if explanations:
+        explanations = confirmed(explanations, records)
+    if widened not in (None, FULL_RUN):
+        explanations = []
+        unanswered = {"cause": widened, "cause_detail": None, "log": None}
+    if widened == FULL_RUN:
+        candidates = missed
+    elif explanations:
         left_out, unclear = loosened_keys(explanations, selected)
         optimistic_ran = selected.ran - left_out
         candidates = at_risk - optimistic_ran
@@ -318,7 +390,10 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
                             *([full.counts[test]] if test in shared else []))}
     shared_flaky = flaky & missed
     missed -= flaky
-    if explanations:
+    if widened == FULL_RUN:
+        optimistic = {"executions": full.executions, "loosened": 0, "missed": [], "flaky": [],
+                      "undetermined": [], "full_run": True}
+    elif explanations:
         opt_missed = candidates - flaky
         opt_undetermined = at_risk & set(unclear) - candidates
         optimistic = {"executions": (selected.executions - sum(selected.counts[k] for k in left_out)
@@ -459,7 +534,7 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             else:
                 row["outcome"] = MEASURED
                 row.update(measure(selected.report, full.report, truth, rerun_alone,
-                                   explanations, unanswered, paths))
+                                   explanations, unanswered, paths, selected.records))
                 row["forced"] = selected.detail
                 row.update(cause_fields(selected.records, row["selected_executions"],
                                         row["full_executions"], selected.declines,
@@ -758,6 +833,7 @@ def sums(rows):
             "asked": sum(1 for r in measured if r.get("optimistic") is not None),
             "unanswered": dict(sorted(unanswered.items(), key=lambda e: (-e[1], e[0]))),
             "answered": len(answered),
+            "full_runs": sum(bool(r["optimistic"].get("full_run")) for r in answered),
             "executions": sum(r["optimistic"]["executions"] for r in answered),
             "full_executions": sum(r["full_executions"] for r in answered),
             "missed": sum(len(r["optimistic"]["missed"]) for r in answered),
@@ -1126,14 +1202,15 @@ class Builds:
         return {"cause": failed, "cause_detail": failure_line(log), "log": os.path.basename(log)}
 
     def explain(self, base):
-        """The optimistic explanations written by this ask, or, when none was, why:
+        """The optimistic explanations written by this ask, each with its `map` directory's name,
+        or, when none was, why:
         `{"cause": "explain-failed" | "no-explanation", "cause_detail", "log"}`."""
         status, log, since = self._ask("explain-optimistic", "explain",
                                        commit_replay.explain_task,
                                        [f"-Dyoriwake.base={base}", "-Dyoriwake.mode=optimistic"])
-        paths = [os.path.join(d, "explain.json") for d in self.map_dirs()]
-        found = [e for e in (commit_replay.read_explanation(p, since) for p in paths)
-                 if isinstance(e, dict)]
+        found = [{**e, "map": os.path.basename(d)} for d in self.map_dirs()
+                 if isinstance(e := commit_replay.read_explanation(
+                     os.path.join(d, "explain.json"), since), dict)]
         if found:
             return found
         return self._unanswered(status, log, "explain-failed", "no-explanation")

@@ -7677,6 +7677,32 @@ def case_the_merge_runs_both_replays_over_the_shared_recordings_whatever_they_fi
                for name in ("optimistic", "link"))
 
 
+def case_the_release_says_when_the_optimistic_replay_could_not_decide_rows():
+    """Its report's figures read the same over every row and over a few, and nothing opens it by
+    itself, so the release and the run page say what is not in them."""
+    problems = 0
+    for report, said in (({"eligible": 4, "undecided": 0, "rows": [{}] * 4}, None),
+                         ({"eligible": 4, "undecided": 1, "rows": [{}] * 3},
+                          "1 of 4 rows could not be decided"),
+                         ({"eligible": 4, "undecided": 4, "rows": []}, "none of 4 rows could be decided"),
+                         ("not json", "its report cannot be read"), (None, "no report was written")):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            os.makedirs(os.path.join(root, "bench"), exist_ok=True)
+            text = report if isinstance(report, str) else json.dumps(report)
+            with open(os.path.join(root, "bench", "optimistic_replay.py"), "w") as handle:
+                handle.write("import sys\n" + (f"open('optimistic-replay.json', 'w').write({text!r})\n"
+                                               if report is not None else "") + "sys.exit(1)\n")
+            done = _sweep_merge(root, ("okio",))
+            notes = open(os.path.join(root, "gh-args")).read()
+        for place, words in (("the release", notes), ("the run page", done.stdout)):
+            if (said is None and "Optimistic replay:" in words) or (said is not None and said not in words):
+                problems += fail(f"{report}: {place} does not say {said!r}: {words[-300:]}")
+        if done.returncode:
+            problems += fail(f"{report} ended the merge red: {done.stdout[-300:]}")
+    return problems
+
+
 def _merge_runs_the_replay(script, report):
     problems = 0
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
@@ -7716,6 +7742,10 @@ def _merge_runs_the_replay(script, report):
             problems += fail(f"exit {exits} of {script} ended the merge red: {done.stdout[-300:]}")
         if "::warning::evidence/shard-okio-1-of-1-kafka-shared.tar.gz did not unpack" not in done.stdout:
             problems += fail(f"a shared recording that does not unpack is not named: {done.stdout[-300:]}")
+        # Only the optimistic replay asks the agent, the one the run published.
+        agent = args[args.index("--agent") + 1] if "--agent" in args else None
+        if agent != ("plugin-under-test" if script == "optimistic_replay.py" else None):
+            problems += fail(f"{script} was handed the agent at {agent}")
         # The path a row's `replay.decisions` names, from the checkout's root.
         if args[args.index("--results") + 1] != "merged" \
                 or read != ["optimistic-archive/bench/logs/okio/decisions.parts"]:
@@ -9283,6 +9313,7 @@ CASES = (
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
     case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
     case_the_merge_runs_both_replays_over_the_shared_recordings_whatever_they_find,
+    case_the_release_says_when_the_optimistic_replay_could_not_decide_rows,
     case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up,
     case_the_replay_reads_a_sweep_s_evidence_from_its_tarball_or_its_parts,
     case_a_missing_or_short_evidence_part_fails_its_reader_before_it_extracts,

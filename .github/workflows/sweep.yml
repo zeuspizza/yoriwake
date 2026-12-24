@@ -583,6 +583,13 @@ jobs:
         with:
           pattern: '@(record|shard|isolated|budget|replay|arms|doctor)-*'
           path: downloaded
+      # The agent the rows were measured with, for the optimistic replay. Without it that replay
+      # decides no row and says so; the sweep stands.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: plugin-under-test
+          path: plugin-under-test
       - name: merge, and attach to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -822,10 +829,11 @@ jobs:
           python3 bench/doctor_check.py --merge art --planned "${doctored[@]}" --out doctor-check.json \
             || echo "::warning::the doctor's findings were not compared with the recordings"
           [ ! -f doctor-check.json ] || extra+=(doctor-check.json)
-          # What optimistic mode would have cost, from the shared recordings' decision records:
-          # they are whole on this disk alone, the release holds them in parts. After the
-          # completion's evidence joined this run's, before the split. Its outcome never decides
-          # the sweep: a row failing its self-check is a finding of the report, written either way.
+          # What optimistic mode would have cost, decided by the agent from the shared recordings'
+          # maps and decision records: they are whole on this disk alone, the release holds them in
+          # parts. After the completion's evidence joined this run's, before the split. Its outcome
+          # never decides the sweep: a row it could not decide is a finding of the report, written
+          # either way.
           replay_started=$(date +%s)
           # A recording's evidence holds its logs relative to bench/logs; its rows name them from
           # the checkout's root.
@@ -835,8 +843,20 @@ jobs:
               || echo "::warning::$kept did not unpack; its rows read as unrecorded"
           done < <(find evidence -name '*-shared.tar.gz' -print0)
           python3 bench/optimistic_replay.py --results "$(dirname "$(find merged -name sweep.json)")" \
-            --archive optimistic-archive --out optimistic-replay.json \
-            || echo "::warning::the optimistic replay names problems or failed; see its report"
+            --archive optimistic-archive --agent plugin-under-test --out optimistic-replay.json \
+            || true
+          # Said on the run page and in the release: the report's figures read the same whether they
+          # stand on every row or on a few.
+          undecided="Optimistic replay: no report was written; the merge log says why"
+          if [ -f optimistic-replay.json ]; then
+            undecided=$(jq -r 'if (.rows | length) == 0 and .eligible > 0
+              then "Optimistic replay: none of \(.eligible) rows could be decided, so its report has no figure"
+              elif .undecided > 0
+              then "Optimistic replay: \(.undecided) of \(.eligible) rows could not be decided and are in no figure"
+              else empty end' optimistic-replay.json) \
+              || undecided="Optimistic replay: its report cannot be read"
+          fi
+          [ -z "$undecided" ] || echo "::warning::$undecided"
           # How many of the caused failures last-run.json would link to the change, from the same
           # records; no more a verdict on the sweep than the replay above.
           python3 bench/link_replay.py --results "$(dirname "$(find merged -name sweep.json)")" \
@@ -869,6 +889,11 @@ jobs:
             notes="$notes
 
           Clean build fails only with yoriwake: $(printf '%s; ' "${unbuilt[@]}")"
+          fi
+          if [ -n "$undecided" ]; then
+            notes="$notes
+
+          $undecided."
           fi
           # The tarball last: a draft holding it holds every part, so a completion never reads a
           # draft whose upload broke off. It goes to the draft this attempt created, named by the

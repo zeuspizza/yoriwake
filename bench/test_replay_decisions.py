@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import optimistic_replay as opt  # noqa: E402
 import replay_decisions as rd  # noqa: E402
 import run  # noqa: E402
 
@@ -289,6 +290,51 @@ def case_a_failing_nested_test_is_judged_and_an_ambiguous_one_is_undetermined():
     return failures
 
 
+def case_optimistic_mode_runs_everything_for_a_class_loaded_and_never_executed():
+    """`Alpha` executes `A` and loads `A$Held`, which no test executes. The safe rule dates `A$Held`
+    by its first load, so `Beta`, which ran before, stays out; optimistic mode drops that window and
+    runs every test. With `A` alone changed it narrows."""
+    failures = 0
+    record = {"rules": {test_id("Alpha"): (), test_id("Beta"): ()}, "included": [test_id("Alpha")]}
+    for changed, full_run, runs in (("com.acme.A,com.acme.A$Held", True, {"Alpha", "Beta"}),
+                                    ("com.acme.A", False, {"Alpha"})):
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "sandbox")) as root:
+            rows, _ = rd.rows_to_replay([fixture(root, FAITHFUL[:2], ["Alpha::t"])])
+            with open(os.path.join(root, "map", "first-touch.tsv"), "a") as handle:
+                handle.write("j1\t2\tcom.acme.A$Held\n")
+            part, = os.listdir(os.path.join(root, "decisions.parts"))
+            part = os.path.join(root, "decisions.parts", part)
+            with open(part) as handle:
+                text = handle.read().replace("classes\tcom.acme.A\n", f"classes\t{changed}\n")
+            with open(part, "w") as handle:
+                handle.write(text)
+            answer, = opt.agent_answers([(*rows[0], record)], ROOT)
+        if answer != {"included": {test_id(name) for name in runs}, "full_run": full_run}:
+            failures += fail(f"{changed} changed: {answer}")
+    return failures
+
+
+def case_a_row_that_cannot_be_replayed_leaves_the_others_their_answer():
+    failures = 0
+    record = {"rules": {test_id("Alpha"): (), test_id("Beta"): ()}, "included": [test_id("Alpha")]}
+    with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "sandbox")) as root:
+        rows = []
+        for name in ("damaged", "good", "unusable"):
+            os.makedirs(os.path.join(root, name))
+            rows += rd.rows_to_replay([fixture(os.path.join(root, name), FAITHFUL[:2], [])])[0]
+        with open(os.path.join(root, "damaged", "map", "schema-version"), "wb") as handle:
+            handle.write(b"\xff\xfe")
+        os.remove(os.path.join(root, "unusable", "map", "coverage.tsv"))
+        damaged, good, unusable = opt.agent_answers([(*row, record) for row in rows], ROOT)
+    if "could not be replayed" not in damaged:
+        failures += fail(f"a map that cannot be read: {damaged}")
+    if good != {"included": {test_id("Alpha")}, "full_run": False}:
+        failures += fail(f"the row beside it: {good}")
+    if "runs every test" not in unusable:
+        failures += fail(f"a map without its coverage is no full run of the mode's: {unusable}")
+    return failures
+
+
 def case_names_are_read_from_each_engine_s_ids():
     failures = 0
     for test, expected in (
@@ -339,6 +385,8 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_row_whose_map_has_no_union_is_not_counted,
          case_a_row_whose_change_failed_nothing_asks_no_recall_question,
          case_a_failing_nested_test_is_judged_and_an_ambiguous_one_is_undetermined,
+         case_optimistic_mode_runs_everything_for_a_class_loaded_and_never_executed,
+         case_a_row_that_cannot_be_replayed_leaves_the_others_their_answer,
          case_names_are_read_from_each_engine_s_ids)
 
 

@@ -2,24 +2,47 @@
 What optimistic mode would have cost over one sweep: the tests a selecting run would have left out
 and the induced failures it would have missed had it dropped a set of shared-JVM rules. It reads a
 sweep's merged shared-arm results (every file at one plugin commit, fixtures left out) and each
-narrowed row's kept decision record, and re-derives the optimistic selection without a build.
+narrowed row's kept map and decision record, and has the agent decide the optimistic selection
+without a build (`Replay.java` with `yoriwake.mode=optimistic`).
+
+The agent's answer is the only one that knows when the mode runs every test: a changed class that
+tests loaded and none executed has no rule on any test's line, and the mode drops the window that
+would have stood for it. Such a row is a full run, counted in `full_runs`: it may run more tests
+than the safe rule, and it misses nothing. A row is in no figure, and is counted in `undecided`
+with its reason in `problems`, when its map or record is missing or unreadable, when a self-check
+fails, when it selected by whole classes (no record says which sibling kept a class), or when the
+agent in safe mode does not give the row's own narrowed selection back.
+
+Pins, declared dependencies, classes that run whole and tests another depends on are judged when
+the tests run, not by the selector the agent is asked. No mode drops them, so a test whose rule line
+holds one of them stays. The last two are on a rule line only where no window had selected the test
+already: a test left out here may still run with its class or for a test that depends on it. That
+happens to JUnit 4 classes with a runner of their own and to TestNG, whose tests left out are counted
+in `runner_unsaid`: so many at most run after all.
+
+Beside it, the rule lines give an answer of their own:
 
 - A test stays under a loosened set L when its rule line holds a rule outside L and outside the
   class rounding rules; a test holding `class-runs-whole` always stays (its class runs whole,
   whatever the selection), so does one holding `depended-on` (no record names the test that needs
   it), and one kept only by `class-granularity` stays when a test of its class stays.
-- An induced failure is at risk under L when a decided test it joins to holds a rule in L, and
-  missed when one of those tests would not stay. A failure that joins to no decided test is at
-  risk and missed: evidence that cannot be read does not clear a miss.
+- An induced failure is at risk under L when a decided test it joins to holds a rule in L, or is one
+  the record ran and the agent leaves out, and missed when one of those tests would not stay. A
+  failure that joins to no decided test is at risk and missed: evidence that cannot be read does not
+  clear a miss.
 - The gain is (`decision_included` - optimistic count) / `decision_rows`, from the same record.
+
+For the pair below it is a cross-check of the agent: `differs` names each row where the two select
+other tests, the full runs among them. For the other sets it is all there is, so their figures do
+not know a full run.
 
 Optimistic mode drops the pair `shares-jvm-changed-class` + `shares-jvm-changed-bytes`. For each
 row it reports what the mode leaves out (the safe count minus the optimistic count) and the induced
 failures the optimistic selection would not have run: the default's own misses plus the failures
-only the pair caught. A bar (enough at-risk failures over enough projects, at most 1% missed
-pooled and per median project, at most three projects over 5%, a median gain over single-JVM rows
-of at least 10 points) is printed as information, not as a verdict. The other sets are reported as
-information only.
+only the pair caught, or none on a full run. A bar (enough at-risk failures over enough projects, at
+most 1% missed pooled and per median project, at most three projects over 5%, a median gain over
+single-JVM rows of at least 10 points) is printed as information, not as a verdict. The other sets
+are reported as information only.
 
 Self-check: with every shared-JVM window on the row's rule lines loosened and rounding off, every
 row's optimistic selection must be its `coverage_only_included` / `coverage_only_digest` (which
@@ -27,9 +50,13 @@ the harness writes by dropping every `shares-jvm-` rule, so a window added later
 it), and with nothing loosened its `included` set; a row that fails is left out and named in the
 report's `problems`, and the run exits 1.
 
-    python3 bench/optimistic_replay.py --results <merged shared files> --archive <evidence root>
+    python3 bench/optimistic_replay.py --results <merged shared files> --archive <evidence root> \
+        [--agent <agent.jar, or a directory holding the published plugin>]
 
-Writes `optimistic-replay.json` (or `--out`), also when it exits 1.
+Needs a JVM on the PATH and the agent the sweep measured, by default the one built in this checkout.
+
+Writes `optimistic-replay.json` (or `--out`), also when it exits 1 (rows undecided) or 2 (every row).
+Results at two plugin commits end it with 1 and no file: one agent cannot answer for both.
 """
 
 import argparse
@@ -38,14 +65,19 @@ import glob
 import json
 import os
 import re
+import shutil
 import statistics
+import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.parse
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import replay_decisions  # noqa: E402
 import run  # noqa: E402
 
 REPORT = "optimistic-replay.json"
@@ -56,6 +88,15 @@ UNPOSITIONED = "shares-jvm-unpositioned"
 PAIR = frozenset({CHANGED_CLASS, CHANGED_BYTES})
 FOUR = frozenset({CHANGED_CLASS, CHANGED_BYTES, UNOBSERVED, UNPOSITIONED})
 JUDGED = "pair"
+MODE_INPUT = "yoriwake.mode"
+FULL_RUN = "included/FULL_RUN"
+GRANULARITY_INPUT = replay_decisions.INPUT_NOTE_PREFIX + "yoriwake.select.classGranularity"
+# The agent as the published plugins carry it.
+PACKED_AGENT = "yoriwake-agent.jar"
+# The engines whose tests may run because of a test beside them, which a rule line may not say.
+RUNNER_ENGINES = ("[engine:junit-vintage]", "[engine:testng]")
+# Exit codes: a row undecided, and no row decided.
+SOME_UNDECIDED, NONE_DECIDED = 1, 2
 SETS = {"pair": PAIR, "four": FOUR, CHANGED_CLASS: frozenset({CHANGED_CLASS}),
         CHANGED_BYTES: frozenset({CHANGED_BYTES}), UNOBSERVED: frozenset({UNOBSERVED}),
         UNPOSITIONED: frozenset({UNPOSITIONED})}
@@ -65,6 +106,8 @@ CLASS_RUNS_WHOLE = "class-runs-whole"
 ALWAYS_STAY = frozenset({CLASS_RUNS_WHOLE, run.DEPENDED_ON_RULE})
 ROUNDING = ALWAYS_STAY | {CLASS_GRANULARITY}
 NO_RULE = frozenset({"none", "unknown"})
+# What the test JVM's filter keeps on its own, after the selector and whatever the mode.
+FILTER_KEEPS = ALWAYS_STAY | {"always-run", "declares-changed-path"}
 
 # The bar, fixed before any sweep was evaluated against it.
 MAX_POOLED = 0.01
@@ -175,9 +218,10 @@ class Joiner:
         return None, []
 
 
-def evaluate_row(row, rules, loosened):
-    """One row's at-risk and missed failures, its optimistic count and its gain under `loosened`."""
-    stays = kept(rules, loosened)
+def evaluate_row(row, rules, loosened, answer=None):
+    """One row's at-risk and missed failures, its optimistic count and its gain under `loosened`:
+    from the agent's `answer` where given, else from the rule lines."""
+    stays = answer["included"] if answer else kept(rules, loosened)
     joiner = Joiner(rules, run.sweep_data.names_runners(row))
     at_risk = missed = 0
     joins = collections.Counter()
@@ -190,11 +234,15 @@ def evaluate_row(row, rules, loosened):
             missed += 1
             missed_tests.append(failure)
             continue
-        if any(set(rules[t]) & loosened for t in tests):
+        # The mode also drops a window of the line-only setting, which carries a token of its own.
+        if any(set(rules[t]) & loosened
+               or answer and t not in stays and not NO_RULE.issuperset(rules[t]) for t in tests):
             at_risk += 1
             if any(t not in stays for t in tests):
                 missed += 1
                 missed_tests.append(failure)
+    if answer and answer["full_run"]:
+        missed, missed_tests = 0, []
     rows = row.get("decision_rows") or 0
     gain = (row["decision_included"] - len(stays)) / rows if rows else None
     return {"at_risk": at_risk, "missed": missed, "missed_tests": missed_tests,
@@ -282,70 +330,170 @@ def eligible(row):
         and not row.get("control")
 
 
-COST_FIELDS = ("rows", "suite", "safe", "optimistic", "left_out", "induced", "default_missed",
-               "optimistic_missed")
+COST_FIELDS = ("rows", "full_runs", "suite", "safe", "optimistic", "left_out", "induced",
+               "default_missed", "optimistic_missed")
 
 
-def cost(row, pair):
+def cost(row, pair, full_run=False):
     """What optimistic mode leaves out of one row and the induced failures it would not have run:
-    the default's misses and those only the pair caught (`pair`, the row's pair evaluation)."""
-    missed = set(row.get("missed") or []) | set(pair["missed_tests"])
-    return {"rows": 1, "suite": row.get("decision_rows") or 0,
+    the default's misses and those only the pair caught (`pair`, the row's pair evaluation), or
+    none when it ran everything. `left_out` is negative where the safe selection was smaller."""
+    missed = set() if full_run else set(row.get("missed") or []) | set(pair["missed_tests"])
+    return {"rows": 1, "full_runs": int(full_run), "suite": row.get("decision_rows") or 0,
             "safe": row["decision_included"], "optimistic": pair["optimistic_included"],
             "left_out": row["decision_included"] - pair["optimistic_included"],
             "induced": len(row.get("induced") or []),
             "default_missed": len(row.get("missed") or []), "optimistic_missed": len(missed)}
 
 
-def evaluate(results_dir, archive):
-    """Every set over every eligible row, the judged set against the bar."""
-    per_set = {name: collections.defaultdict(lambda: [0, 0]) for name in SETS}
-    gains = {name: [] for name in SETS}
-    rows_out, joins, problems, runs = [], collections.Counter(), [], set()
-    costs = collections.defaultdict(lambda: dict.fromkeys(COST_FIELDS, 0))
-    files, commit = corpus(results_dir)
+def agent_jar(path, directory):
+    """`path` when it is a jar, else the agent inside the first plugin jar beneath it that carries
+    one, taken out into `directory`; None when there is none."""
+    if os.path.isfile(path):
+        return path
+    pattern = os.path.join(glob.escape(path), "**", "*.jar")
+    for candidate in sorted(glob.glob(pattern, recursive=True)):
+        try:
+            with zipfile.ZipFile(candidate) as plugin:
+                if PACKED_AGENT in plugin.namelist():
+                    return plugin.extract(PACKED_AGENT, directory)
+        except (OSError, zipfile.BadZipFile):
+            continue
+    return None
+
+
+def agent_answers(rows, archive, agent=replay_decisions.AGENT_JAR):
+    """What the agent decides in optimistic mode for each `(project, row, record)`, from the row's
+    kept map and inputs: `{"included": tests, "full_run": whether the mode ran everything}`, or a
+    string saying why it has no answer. Safe mode is asked too, and must give the record back."""
+    work = tempfile.mkdtemp(prefix="yoriwake-optimistic-")
+    asked = [(project, row) for project, row, _ in rows]
+    try:
+        jar = agent_jar(agent, work)
+        if jar is None:
+            return [f"no agent jar at {agent}"] * len(rows)
+        safe, optimistic = (replay_decisions.decide(asked, jar, archive, inputs={MODE_INPUT: mode})
+                            for mode in ("safe", "optimistic"))
+    except (OSError, subprocess.CalledProcessError) as failure:
+        return [f"the agent did not answer: {failure}"] * len(rows)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return [_answer(record, before[3], after[3], before[4] or after[4])
+            for (_, _, record), before, after in zip(rows, safe, optimistic)]
+
+
+def _answer(record, safe, optimistic, refusal):
+    if refusal is not None:
+        return refusal
+    unasked = [test for test in record["rules"] if test not in optimistic]
+    if unasked:
+        return f"{len(unasked)} recorded tests could not be asked, such as {unasked[0]!r}"
+
+    if FULL_RUN in safe.values():
+        # Every row here narrowed, so the map or the inputs are not what that run read.
+        return "the agent in safe mode runs every test, where the record narrowed"
+    filtered = {test for test, rules in record["rules"].items() if not FILTER_KEEPS.isdisjoint(rules)}
+
+    def included(verdicts):
+        return filtered | {test for test, verdict in verdicts.items()
+                           if verdict.startswith("included/")}
+
+    drift = included(safe) ^ set(record["included"])
+    if drift:
+        return (f"the agent in safe mode decides {len(drift)} tests otherwise than the record, "
+                f"such as {min(drift)}")
+    return {"included": included(optimistic), "full_run": FULL_RUN in optimistic.values()}
+
+
+def readable(files, archive):
+    """`([(project, row, record)], problems, eligible)`: the eligible rows whose kept record holds
+    and passes its self-check, why each other one is left out, and how many there were."""
+    rows, problems, eligible_rows = [], [], 0
     for project, data in files:
         for row in data.get("mutations") or []:
             if not eligible(row):
                 continue
+            eligible_rows += 1
             if row.get("decision_mode") == "optimistic":
                 # Its record is already the optimistic selection: no safe count to compare with.
-                problems.append(f"{project} row {row.get('index')}: selected in optimistic mode")
-                continue
-            kept_path = (row.get("replay") or {}).get("decisions")
-            decisions = run.read_kept_decisions(os.path.join(archive, kept_path)) \
-                if kept_path else None
-            if not decisions or decisions.get("rules") is None:
-                problems.append(f"{project} row {row.get('index')}: no readable decision record")
-                continue
-            problem = self_check(row, decisions)
+                problem = "selected in optimistic mode"
+            else:
+                kept_path = (row.get("replay") or {}).get("decisions")
+                decisions = run.read_kept_decisions(os.path.join(archive, kept_path)) \
+                    if kept_path else None
+                if not decisions or decisions.get("rules") is None:
+                    problem = "no readable decision record"
+                elif not row["replay"].get("map"):
+                    problem = "no kept map"
+                elif decisions["notes"].get(GRANULARITY_INPUT) == "true":
+                    problem = "selected by whole classes"
+                elif (len(decisions["included"]), len(decisions["rules"])) \
+                        != (row.get("decision_included"), row.get("decision_rows")):
+                    problem = ("the kept record holds other tests than the row counted, as when a "
+                               "part of it is lost")
+                else:
+                    problem = self_check(row, decisions)
             if problem:
-                problems.append(f"{project} row {row.get('index')}: {problem}")
-                continue
-            single = (row.get("map_task_facts") or {}).get("workers") == 1
-            entry = {"project": project, "index": row.get("index"),
-                     "kind": "replay" if row.get("kind") == "replay" else "mutation",
-                     "single_jvm": single, "decision_rows": row.get("decision_rows"),
-                     "decision_included": row.get("decision_included")}
-            for name, loosened in SETS.items():
-                result = evaluate_row(row, decisions["rules"], loosened)
-                per_set[name][project][0] += result["at_risk"]
-                per_set[name][project][1] += result["missed"]
-                if single and result["gain"] is not None:
-                    gains[name].append(result["gain"])
-                entry[name] = {k: result[k] for k in
-                               ("at_risk", "missed", "missed_tests", "optimistic_included", "gain")}
-                if name == JUDGED:
-                    joins.update(result["joins"])
-            entry["cost"] = cost(row, entry[JUDGED])
-            for field, value in entry["cost"].items():
-                costs[project][field] += value
-            runs.add(((row.get("ci") or {}).get("run")))
-            rows_out.append(entry)
+                problems.append(f"{named(project, row)}: {problem}")
+            else:
+                rows.append((project, row, decisions))
+    return rows, problems, eligible_rows
+
+
+def named(project, row):
+    return f"{project} row {row.get('index')} ({row.get('target')})"
+
+
+def evaluate(results_dir, archive, answers=agent_answers):
+    """Every set over every eligible row, the judged set against the bar. `answers(rows, archive)`
+    is the agent's, `agent_answers`."""
+    per_set = {name: collections.defaultdict(lambda: [0, 0]) for name in SETS}
+    gains = {name: [] for name in SETS}
+    rows_out, joins, differs, runs = [], collections.Counter(), [], set()
+    costs = collections.defaultdict(lambda: dict.fromkeys(COST_FIELDS, 0))
+    files, commit = corpus(results_dir)
+    rows, problems, eligible_rows = readable(files, archive)
+    for (project, row, decisions), answer in zip(rows, answers(rows, archive) if rows else []):
+        if isinstance(answer, str):
+            problems.append(f"{named(project, row)}: {answer}")
+            continue
+        single = (row.get("map_task_facts") or {}).get("workers") == 1
+        entry = {"project": project, "index": row.get("index"), "target": row.get("target"),
+                 "kind": "replay" if row.get("kind") == "replay" else "mutation",
+                 "single_jvm": single, "full_run": answer["full_run"],
+                 "runner_unsaid": sum(1 for test in set(decisions["included"]) - answer["included"]
+                                      if test.startswith(RUNNER_ENGINES)),
+                 "decision_rows": row.get("decision_rows"),
+                 "decision_included": row.get("decision_included")}
+        for name, loosened in SETS.items():
+            result = evaluate_row(row, decisions["rules"], loosened,
+                                  answer if name == JUDGED else None)
+            per_set[name][project][0] += result["at_risk"]
+            per_set[name][project][1] += result["missed"]
+            if single and result["gain"] is not None:
+                gains[name].append(result["gain"])
+            entry[name] = {k: result[k] for k in
+                           ("at_risk", "missed", "missed_tests", "optimistic_included", "gain")}
+            if name == JUDGED:
+                joins.update(result["joins"])
+        by_rules = kept(decisions["rules"], SETS[JUDGED])
+        if by_rules != answer["included"]:
+            differs.append({"project": project, "index": row.get("index"),
+                            "target": row.get("target"), "full_run": answer["full_run"],
+                            "agent": len(answer["included"]), "rule_lines": len(by_rules),
+                            "tests": len(by_rules ^ answer["included"])})
+        entry["cost"] = cost(row, entry[JUDGED], answer["full_run"])
+        for field, value in entry["cost"].items():
+            costs[project][field] += value
+        runs.add(((row.get("ci") or {}).get("run")))
+        rows_out.append(entry)
     pooled = {field: sum(c[field] for c in costs.values()) for field in COST_FIELDS}
     return {
         "plugin_commit": commit, "runs": sorted(runs - {None}), "judged": JUDGED,
-        "problems": problems, "joins": dict(joins),
+        "eligible": eligible_rows, "undecided": len(problems), "problems": problems,
+        "full_runs": pooled["full_runs"],
+        "runner_unsaid": sum(entry["runner_unsaid"] for entry in rows_out),
+        "differs": differs, "joins": dict(joins),
         "cost": {"per_project": dict(sorted(costs.items())), "pooled": pooled},
         "sets": {name: {**judge({p: tuple(v) for p, v in per_set[name].items()}, gains[name]),
                         "per_project": {p: {"at_risk": v[0], "missed": v[1]}
@@ -370,17 +518,27 @@ def main(argv=None):
                         help="a sweep's merged shared-arm results directory")
     parser.add_argument("--archive", required=True,
                         help="where the rows' kept records resolve (their `replay.decisions` paths)")
+    parser.add_argument("--agent", default=replay_decisions.AGENT_JAR,
+                        help="the agent jar the sweep measured, or a directory holding the plugin "
+                             "that carries it (default: %(default)s)")
     parser.add_argument("--out", default=REPORT)
     args = parser.parse_args(argv)
-    report = evaluate(args.results, args.archive)
+    report = evaluate(args.results, args.archive,
+                      lambda rows, archive: agent_answers(rows, archive, args.agent))
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=1, sort_keys=True)
     if report["problems"]:
-        print("no decision (a row was selected in optimistic mode, could not be read or failed its "
-              "self-check):", *report["problems"], sep="\n  ")
-        return 1
+        print(f"{report['undecided']} of {report['eligible']} rows could not be decided and are in "
+              "no figure:", *report["problems"], sep="\n  ")
     print(f"plugin {report['plugin_commit']}, runs {report['runs'] or 'not recorded'}; "
           f"rows {len(report['rows'])}, joins {report['joins']}")
+    print(f"{report['full_runs']} of {len(report['rows'])} rows ran every test")
+    print(f"{report['runner_unsaid']} of the tests left out are JUnit 4 or TestNG tests, which their "
+          "runner may run after all")
+    print(f"{len(report['differs'])} rows where the agent and the rule lines select other tests:")
+    for row in report["differs"]:
+        print(f"  {row['project']} row {row['index']} ({row['target']}): agent {row['agent']}, "
+              f"rule lines {row['rule_lines']}{', a full run' if row['full_run'] else ''}")
     print("\noptimistic mode's cost (tests: suite, safe, optimistic, left out; induced failures: "
           "all, default missed, optimistic missed):")
     for project, c in [*report["cost"]["per_project"].items(), ("pooled", report["cost"]["pooled"])]:
@@ -405,7 +563,9 @@ def main(argv=None):
           f"{'' if judged['measured'] else ' (unmeasured)'}")
     print(f"per-project gain, {report['judged']}: "
           f"{ {p: f'{n} rows {100 * g:.1f} pp' for p, (n, g) in per_project_gain(report, report['judged']).items()} }")
-    return 0
+    if not report["problems"]:
+        return 0
+    return SOME_UNDECIDED if report["rows"] else NONE_DECIDED
 
 
 if __name__ == "__main__":
