@@ -281,6 +281,87 @@ class GeneratedPackagesFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.sample.AlphaTest"), ranTests(dir), output)
     }
 
+    /** [sample] recorded with a test of its own for each of [tests], a name to a body, then [edit]; what a selecting run then says. */
+    private fun selectAfter(dir: File, extra: String = "", vararg tests: Pair<String, String>, edit: () -> Unit): String {
+        sample(dir, "tasks.test { setForkEvery(1) }\n$extra")
+        tests.forEach { (name, body) ->
+            File(dir, "src/test/java/dev/sample/$name.java").writeText(
+                "package dev.sample;\nclass $name { @org.junit.jupiter.api.Test void passes() throws Exception { $body } }\n",
+            )
+        }
+        committed(dir)
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        edit()
+        return runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+            .also { assertTrue(File(dir, "build/classes/java/main/org/gen/Later.class").isFile, it) }
+    }
+
+    private val later = "package org.gen;\npublic class Later { public int one() { return 1; } }\n"
+
+    /** No changed source stands for it, so it is not judged as a class nothing could have found. */
+    @Test
+    fun `a new generated class runs every test`(@TempDir dir: File) {
+        File(dir, "templates/org/gen").mkdirs()
+        File(dir, "templates/org/gen/Later.java").writeText(later)
+        File(dir, "gradle.properties").writeText("made=org/gen/Made.java\n")
+
+        val output = selectAfter(dir, "generate { include(providers.gradleProperty(\"made\").get()) }") {
+            assertFalse(File(dir, "build/classes/java/main/org/gen/Later.class").exists())
+            File(dir, "gradle.properties").writeText("made=org/gen/*.java\n")
+        }
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.MadeTest"), ranTests(dir), output)
+        assertEquals("no-coverage-for-changed-bytes", decisionNotes(dir)["full-run-kind"], output)
+    }
+
+    private fun writeLater(dir: File) =
+        File(dir, "src/main/java/org/gen/Later.java").apply { parentFile.mkdirs() }.writeText(later)
+
+    @Test
+    fun `a new class written into a generated package leaves out every test when none could have found it`(@TempDir dir: File) {
+        val output = selectAfter(dir) { writeLater(dir) }
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertEquals(emptySet(), ranTests(dir), output)
+    }
+
+    @Test
+    fun `a new class written into a generated package runs the test that listed the package or asked for it by name`(@TempDir dir: File) {
+        // A listing could have found any class; a name asked for in vain says which test would.
+        val every = setOf("dev.sample.AlphaTest", "dev.sample.MadeTest", "dev.sample.ListsTest")
+        val finds = mapOf(
+            "ListsTest" to "new java.io.File(\"build/classes/java/main/org/gen\").list();",
+            "AsksTest" to "try { Class.forName(\"org.gen.\" + new StringBuilder(\"retaL\").reverse()); } catch (ClassNotFoundException none) { }",
+        )
+        for ((name, body) in finds) {
+            val project = File(dir, name).apply { mkdirs() }
+
+            val output = selectAfter(project, tests = arrayOf(name to body)) { writeLater(project) }
+
+            assertEquals(if (name == "ListsTest") every else setOf("dev.sample.$name"), ranTests(project), output)
+        }
+    }
+
+    @Test
+    fun `a narrowed run after one from the build cache leaves no execution file, so the report of a generated package skips`(@TempDir dir: File) {
+        sample(dir, "tasks.test { setForkEvery(1) }")
+        File(dir, "gradle.properties").writeText("factor=2\n")
+        committed(dir)
+        val reports = arrayOf("test", "jacocoTestReport", "--build-cache")
+        runner(dir, *reports).build()
+        File(dir, "build").deleteRecursively()
+        assertEquals(TaskOutcome.FROM_CACHE, runner(dir, *reports).build().outcome(":test"))
+        assertTrue(hostFile(dir).isFile)
+        File(dir, "gradle.properties").writeText("factor=3\n")
+
+        val selected = runner(dir, *reports, "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+
+        assertEquals(setOf("dev.sample.MadeTest"), ranTests(dir), selected.output)
+        assertFalse(hostFile(dir).exists())
+        assertEquals(TaskOutcome.SKIPPED, selected.outcome(":jacocoTestReport"))
+    }
+
     @Test
     fun `includes the build sets are not widened, whenever it sets them`(@TempDir dir: File) {
         val jacoco = "tasks.test { extensions.getByType<JacocoTaskExtension>().includes = listOf(\"dev.sample.*\") }"

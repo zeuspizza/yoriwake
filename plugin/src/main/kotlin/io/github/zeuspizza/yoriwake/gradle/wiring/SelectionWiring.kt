@@ -602,8 +602,9 @@ internal fun TestTaskWiring.configureComplement(
     // last look compares it as well.
     val buildDirs = projectFacts(project, buildMemo).buildDirs.values.toList()
     val homes = dependencyHomes(project)
-    val lastLook = LastLook.handOver(mapDir)
     test.doFirst(YORIWAKE_ACTION) {
+        // Named here, not while configuring, as the change set is.
+        val lastLook = LastLook.handOver(mapDir)
         copy.delete()
         runCatching { lastLook.delete() }
         if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone) || refusedAtExecution(test)) return@doFirst

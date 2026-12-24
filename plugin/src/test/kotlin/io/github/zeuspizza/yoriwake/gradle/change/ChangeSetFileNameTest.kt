@@ -19,6 +19,7 @@ class ChangeSetFileNameTest {
         val other = ChangeSetFile.idOf(2)
         assertNotEquals(ChangeSetFile.of(dir, one), ChangeSetFile.of(dir, other))
         assertNotEquals(ChangeSetFile.runFile(dir, one), ChangeSetFile.runFile(dir, other))
+        assertNotEquals(ChangeSetFile.compared(dir, one), ChangeSetFile.compared(dir, other))
         // Containers number their processes alike.
         assertNotEquals(ChangeSetFile.idOf(1, "one"), ChangeSetFile.idOf(1, "other"))
         assertEquals(ChangeSetFile.idOf(ProcessHandle.current().pid()), ChangeSetFile.process)
@@ -29,21 +30,22 @@ class ChangeSetFileNameTest {
         val ended = java("-version").redirectOutput(ProcessBuilder.Redirect.DISCARD).start().also { it.waitFor() }
         val running = java(Waiting::class.java.name).start()
         try {
-            fun both(process: String) = listOf(ChangeSetFile.of(dir, process), ChangeSetFile.runFile(dir, process))
+            fun all(process: String) =
+                listOf(ChangeSetFile.of(dir, process), ChangeSetFile.runFile(dir, process), ChangeSetFile.compared(dir, process))
             val old = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(3)
-            val kept = both(ChangeSetFile.process) + both(ChangeSetFile.idOf(running.pid())) +
-                both(ChangeSetFile.idOf(ended.pid(), "elsewhere")) +
+            val kept = all(ChangeSetFile.process) + all(ChangeSetFile.idOf(running.pid())) +
+                all(ChangeSetFile.idOf(ended.pid(), "elsewhere")) +
                 // Named by nothing this sweeps.
                 listOf("coverage.tsv", "run-kind", "change-setting").map { File(dir, it) }
-            val stale = both(ChangeSetFile.idOf(ended.pid(), "gone"))
-            val swept = both(ChangeSetFile.idOf(ended.pid())) + stale +
+            val stale = all(ChangeSetFile.idOf(ended.pid(), "gone"))
+            val swept = all(ChangeSetFile.idOf(ended.pid())) + stale +
                 File(dir, ChangeSetFile.of(dir, ChangeSetFile.idOf(ended.pid())).name + ".tmp") +
                 // No process has such an id.
                 ChangeSetFile.of(dir, ChangeSetFile.idOf(Long.MAX_VALUE) + "0") +
-                listOf("change-set", "run.properties").map { File(dir, it) }
+                listOf("change-set", "run.properties", "classpath-files.compared").map { File(dir, it) }
             (kept + swept).forEach { it.writeText("x") }
             // A build that runs for days still reads its own.
-            (stale + both(ChangeSetFile.idOf(running.pid()))).forEach { it.setLastModified(old) }
+            (stale + all(ChangeSetFile.idOf(running.pid()))).forEach { it.setLastModified(old) }
 
             ChangeSetFile.sweep(dir)
 

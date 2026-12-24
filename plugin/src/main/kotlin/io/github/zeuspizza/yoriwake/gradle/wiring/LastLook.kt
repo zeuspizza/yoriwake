@@ -249,8 +249,8 @@ internal class LastLook(
             "${late.size} of the test task's actions (${late.distinct().joinToString()}) run after yoriwake last looked at " +
                 "the task's configuration and its classpath files, and may change either unseen"
 
-        /** Where a comparing action leaves what it compared, for this action to look at again. */
-        fun handOver(mapDir: File) = File(mapDir, "classpath-files.compared")
+        /** Where a comparing action leaves what it compared, for this action to look at again: this build's own file. */
+        fun handOver(mapDir: File) = ChangeSetFile.compared(mapDir)
 
         /**
          * [classpath] digested as the comparing action did, its dependencies included, and for a

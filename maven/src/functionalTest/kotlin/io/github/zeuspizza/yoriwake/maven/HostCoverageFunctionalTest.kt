@@ -367,6 +367,19 @@ class HostCoverageFunctionalTest {
         assertFalse("running everything" in result.output, result.output)
     }
 
+    /** The map's loaded-class list speaks for the packages the module's own sources declared, and this one was not among them. */
+    @Test
+    fun `a new class written into a generated package runs every test`(@TempDir dir: File) {
+        val project = generating(dir)
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        File(project, "lib/src/main/java/org/gen/Later.java").run { parentFile.mkdirs(); writeText(mainClass("org.gen", "Later")) }
+
+        val output = FunctionalMaven.run(maven, project, "test", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+
+        for (test in listOf("AlphaTest", "BetaTest", "MadeTest")) assertContains(output, "Running dev.sample.lib.$test")
+        assertContains(output, "the map has no coverage for org.gen.Later")
+    }
+
     @Test
     fun `an execution declined as it starts reports a generated package too`(@TempDir dir: File) {
         val project = generating(dir)

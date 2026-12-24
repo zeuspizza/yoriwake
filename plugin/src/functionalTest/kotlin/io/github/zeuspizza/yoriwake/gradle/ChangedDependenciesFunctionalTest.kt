@@ -415,6 +415,42 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
         assertTrue(output.lines().any { it.startsWith("[yoriwake] :test: ") && "stamped-vendor-1.0.jar" in it }, output)
     }
 
+    /** 0.11.0 named such a jar by its path in Gradle's transform cache, hash included, and never read it. */
+    @Test
+    fun `a map that names a transformed dependency by its cache path runs every test once`(@TempDir dir: File, @TempDir repository: File) {
+        published(repository, "flavor=a\n")
+        build(dir, "build.gradle.kts" to transformedBuild(repository), oneClass, oneTest, secondClass, secondTest, classOrderByName)
+        committed(dir)
+        val capture = runner(dir, "test").build().output
+        val hash = assertNotNull(transformedInto(capture), capture).invariantSeparatorsPath
+            .substringAfter("/transforms/").substringBefore('/')
+        val rows = table(dir).readLines()
+        assertEquals(1, rows.count { "/transforms/*/" in it }, rows.joinToString("\n"))
+        table(dir).writeText(
+            rows.joinToString("") { row ->
+                val key = row.substringBefore('\t')
+                when {
+                    "/transforms/*/" in key -> key.replace("/transforms/*/", "/transforms/$hash/") + "\tnamed\n"
+                    // Its order row was made of those keys.
+                    key == "dependency:#order" -> "$key\t${"0".repeat(64)}\n"
+                    else -> "$row\n"
+                }
+            },
+        )
+        changeBeta(dir)
+
+        val forced = select(dir)
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), forced)
+        assertEquals("dependencies-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], forced)
+        assertTrue(forced.lines().any { it.startsWith("[yoriwake] :test: ") && "stamped-vendor-1.0.jar" in it }, forced)
+
+        val narrowed = select(dir)
+
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), narrowed)
+        assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], narrowed)
+    }
+
     @Test
     fun `a transformed dependency whose input changed runs every test`(@TempDir dir: File, @TempDir repository: File) {
         published(repository, "flavor=a\n")

@@ -34,6 +34,7 @@ Can leave out a test, on default settings:
 - A test that lists your classes or sources, in five rarer cases found by reading the code, such as a test class rewritten in Kotlin. Pin it with `alwaysRun`.
 - Since 0.6.0: another module's file named only by a resource that is compressed, or in an encoding that does not keep ASCII bytes as they are (other than UTF-16). Pin the test with `alwaysRun`.
 - Gradle, with the configuration cache on: the tests take a file from another module's build directory that no task makes and that appears only after the entry was stored; an uncommitted edit in that module can leave them out. Delete `.gradle/configuration-cache` once the file is there.
+- Gradle: two builds run the same test task in one checkout at the same time, and the task's own `doFirst` writes a file onto the test classpath. One build can delete what the other compares just before its tests start, so a test that reads that file can be left out when the file changed. Found after the release; fixed in 0.13. Do not run two builds of one checkout at once, or run without `-Pyoriwake.select`. Earlier versions were not tried.
 - Gradle: a build edit that changes only an input property of the test task whose value is an array, or holds `@` and five to eight characters `0-9a-f`. Hand an array over as a list; after an edit to the other kind, run once without `-Pyoriwake.select`.
 
 Can leave out a test, only with a setting you turned on:

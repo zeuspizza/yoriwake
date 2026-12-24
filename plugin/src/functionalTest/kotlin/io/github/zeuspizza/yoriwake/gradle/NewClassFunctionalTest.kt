@@ -1,10 +1,12 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A class the capture did not hold runs only the tests of what calls it, unless some test did
@@ -183,6 +185,19 @@ class NewClassFunctionalTest : FunctionalTestSupport() {
         val output = select(dir, added = listOf("src/main/java/dev/fresh/Lone.java" to "package dev.fresh;\npublic class Lone { int n() { return 1; } }\n"))
 
         assertEquals(both, ranTests(dir), output)
+    }
+
+    /** As 0.11.0 left it, which did not record what the test JVMs listed. */
+    @Test
+    fun `a new class runs every test on a map without listings, saying so`(@TempDir dir: File) {
+        val output = select(
+            dir, added = new(),
+            before = { assertTrue(File(dir, ".gradle/yoriwake").walk().single { it.name == AgentContract.LISTING_TOUCH_FILE }.delete()) },
+        )
+
+        assertEquals(both, ranTests(dir), output)
+        assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], output)
+        assertContains(output, "does not record what the test JVMs listed")
     }
 
     @Test

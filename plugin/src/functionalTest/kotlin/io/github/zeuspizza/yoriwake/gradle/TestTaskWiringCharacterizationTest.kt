@@ -174,6 +174,7 @@ class TestTaskWiringCharacterizationTest {
         // daemon numbers its workers across every build it has run.
         result = result.replace(Regex("[0-9a-f]{64}"), "<sha256>")
         result = result.replace(Regex("""change-set-[A-Za-z0-9._]+-\d+"""), "change-set-<process>")
+        result = result.replace(Regex("""classpath-files\.compared-[A-Za-z0-9._]+-\d+"""), "classpath-files.compared-<process>")
         result = result.replace(Regex("[0-9a-f]{40}"), "<sha>")
         result = result.replace(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "<token>")
         result = result.replace(Regex("""worker-\d+"""), "worker-<n>")
@@ -313,7 +314,7 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
               prop yoriwake.internal.capture.outputDir=
               +file .gradle/yoriwake/test-7f007aca/change-set-<process>
-              +file .gradle/yoriwake/test-7f007aca/classpath-files.compared
+              +file .gradle/yoriwake/test-7f007aca/classpath-files.compared-<process>
               log [yoriwake] :test: compared 4 compiled classes against 4 the map recorded: 0 changed with no source change behind them
               log [yoriwake] :test selecting against <sha> (merge base with main): 1 changed classes, 0 paths coverage cannot see
               log [yoriwake] :test: narrowing, so nothing is instrumented and the map is left alone. A partial run cannot produce a map worth keeping.
@@ -353,7 +354,7 @@ class TestTaskWiringCharacterizationTest {
             #24 Execute doFirst {} action
               -file build/jacoco/test.exec
             #25 Execute yoriwake last look
-              -file .gradle/yoriwake/test-7f007aca/classpath-files.compared
+              -file .gradle/yoriwake/test-7f007aca/classpath-files.compared-<process>
             #26 Execute executeTests
             #27 Execute yoriwake
               -file .gradle/yoriwake/test-7f007aca/after-test.pending
