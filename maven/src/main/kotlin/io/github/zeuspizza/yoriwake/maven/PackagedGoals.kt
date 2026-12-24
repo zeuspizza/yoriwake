@@ -13,6 +13,12 @@ private val FROM_INTEGRATION = FROM_PACKAGE - "package"
 
 private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query)(?:@.*)?""")
 
+/** A goal by the prefix, with or without a version, or by coordinates without one; `@` and an execution's id may follow. */
+private val LOOKED_UP_GOAL = Regex("""(?:yoriwake(?::[^:]+)?|io\.github\.zeuspizza:yoriwake-maven-plugin):[^:]+""")
+
+/** Whether one of [goals] is yoriwake's and named so that Maven looks its prefix or version up in the project it is asked in. */
+internal fun asksLookedUpGoal(goals: List<String>): Boolean = goals.any(LOOKED_UP_GOAL::matches)
+
 /**
  * The properties by which an answering goal is asked to run no test. They are the command's own: the
  * selecting run it answers for has neither.

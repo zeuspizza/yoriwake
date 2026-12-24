@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.util.Collections
 import java.util.WeakHashMap
@@ -7,6 +8,7 @@ import org.apache.maven.AbstractMavenLifecycleParticipant
 import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.model.Plugin
+import org.apache.maven.model.PluginManagement
 import org.apache.maven.rtinfo.RuntimeInformation
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import org.slf4j.LoggerFactory
@@ -33,6 +35,9 @@ internal class YoriwakeLifecycle @Inject constructor(
         val replay = ReplayWiring.active(session)
         // Said here, before Maven resolves the goal's dependencies, which fails in a reactor without its jars.
         if (!replay) packageWarning(session.goals, session.allProjects.size)?.let { log.warn("[yoriwake] $it") }
+        // Before every return below: the goals resolve in a build yoriwake does nothing in, too. A replay names the version.
+        val asked = session.goals.ifEmpty { session.topLevelProject?.defaultGoal.orEmpty().trim().split(Regex("\\s+")) }
+        if (!replay && asksLookedUpGoal(asked)) manageOwnVersion(session)
         val answering = answersWithoutTests(session.goals, session.userProperties::getProperty)
         // Before every return below: the goal answers in a build yoriwake is switched off in, too.
         if (answering) session.request.executionListener = ChainedListener(session.request.executionListener, listOf(SkippedTests))
@@ -128,6 +133,26 @@ internal class YoriwakeLifecycle @Inject constructor(
             trial,
         )
         if (hooks.isNotEmpty()) session.request.executionListener = ChainedListener(session.request.executionListener, hooks)
+    }
+
+    /**
+     * Lets `yoriwake:<goal>` resolve, to this copy of the plugin, in each project that does not
+     * inherit the plugin's entry or gives it no version: Maven looks the prefix and the version up in
+     * the project it is asked in, the first of the reactor to begin with, which may be the parent of
+     * the one that has the entry. Only for such a goal, so no other build sees another effective POM.
+     */
+    private fun manageOwnVersion(session: MavenSession) {
+        val own = McpJar.bundledVersion()
+        for (project in session.projects) {
+            val build = project.build ?: continue
+            val management = build.pluginManagement ?: PluginManagement().also { build.pluginManagement = it }
+            val entries = (build.plugins + management.plugins).filter { it.key == Settings.PLUGIN_KEY }
+            entries.filter { it.version == null }.forEach { it.version = own }
+            if (entries.isNotEmpty()) continue
+            val (group, artifact) = Settings.PLUGIN_KEY.split(':')
+            // First: Maven 3.9.0 reads every managed plugin's descriptor in turn until one has the prefix.
+            management.plugins.add(0, Plugin().apply { groupId = group; artifactId = artifact; version = own })
+        }
     }
 
     /** This invocation's recording, for its end; by the request, which every session of it shares. */

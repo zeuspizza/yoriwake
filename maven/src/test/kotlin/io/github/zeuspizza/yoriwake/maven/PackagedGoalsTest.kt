@@ -33,6 +33,16 @@ class PackagedGoalsTest {
     }
 
     @Test
+    fun `a goal Maven looks up in the project is told from every other`() {
+        for (goal in listOf("yoriwake:doctor", "yoriwake:audit", "yoriwake:explain@mine", "yoriwake:0.12.0:doctor", "$coordinates:replay")) {
+            assertTrue(asksLookedUpGoal(listOf("package", goal)), goal)
+        }
+        for (goal in listOf("verify", "$coordinates:0.12.0:doctor", "help:effective-pom", "com.acme:yoriwake-maven-plugin:doctor")) {
+            assertFalse(asksLookedUpGoal(listOf("package", goal)), goal)
+        }
+    }
+
+    @Test
     fun `one module alone needs a phase that compiles it, not its jar`() {
         assertNull(packageWarning(listOf("test-compile", "yoriwake:explain"), 1))
         assertNotNull(packageWarning(listOf("yoriwake:explain"), 1))
