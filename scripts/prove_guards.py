@@ -331,6 +331,7 @@ OUTCOME_JOURNAL = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platfo
 FORK_FAILURES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ForkFailures.kt"
 OUTCOMES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Outcomes.kt"
 LAST_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LastRun.kt"
+SHARED_JVM_ADVICE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/SharedJvmAdvice.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
 SELECTION_RECORD_FILE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRecordFile.java"
 LISTENER_SWITCH = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/ListenerSwitch.java"
@@ -787,6 +788,8 @@ def unit_suite():
          "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
          # What a run's failures are said to have to do with the change, and when the list may miss one.
          "--tests", "*LastRunTest*",
+         # When a run speaks of a class that failed in a JVM of its own.
+         "--tests", "*SharedJvmAdviceTest*",
          # Which source files looseSourcesUnread leaves out, by which facts of the build.
          "--tests", "*LooseSourcesTest*", "--tests", "*LooseSourceFactsTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
@@ -4089,6 +4092,30 @@ MUTATIONS = [
      "        if (isolated && keepsParallelism == null && (kind == RunPlan.Kind.RECORD || kind == RunPlan.Kind.OBSERVE)) {",
      "        if (isolated && keepsParallelism == null) {",
      maven_suite, "a selecting run keeps the build's forkCount under the forks setting"),
+    ("a class that failed beside others in its JVM is said to have failed alone", OUTCOMES,
+     "executions.filter { it.bad }.all { it.journal.onlyClass == own }", "true",
+     unit_suite, "a failure is alone where every JVM it failed in ran no other class"),
+    ("a test whose retry passed alone too is said to need others", OUTCOMES,
+     "own != null && id !in settled &&", "own != null &&",
+     unit_suite, "a failure is alone where every JVM it failed in ran no other class"),
+    ("a class the budget left in a shared JVM is blamed on the budget", SHARED_JVM_ADVICE,
+     "            .filter { picked == null || it in picked }\n", "",
+     unit_suite, "a failure the setting has no part in is not told of it"),
+    ("the only test class of a run is said to need others", SHARED_JVM_ADVICE,
+     "if (failed.isEmpty() || ran.size < 2 && outcomes.incomplete.none { it.kind == Outcomes.STOPPED_EARLY }) return null",
+     "if (failed.isEmpty()) return null",
+     unit_suite, "a failure the setting has no part in is not told of it"),
+    ("the command to check with leaves the budget on", SHARED_JVM_ADVICE,
+     "picked != null || budgetBeside", "picked != null",
+     unit_suite, "a class that failed alone is told how to find out whether it needs the others"),
+    ("a complement run speaks of a failure as a recording does", DECODE_RUN,
+     "            complementing && ChangeSetFile.complementRecord(mapDir).isFile\n",
+     "            false\n",
+     unit_suite, "only a recording that gave test classes a JVM of their own speaks of one that failed there"),
+    ("a run that kept the build's test JVMs blames the setting for a failure", DECODE_RUN,
+     "        if (outcomes != null && !selecting && !capturedNothing) {",
+     "        if (outcomes != null) {",
+     unit_suite, "only a recording that gave test classes a JVM of their own speaks of one that failed there"),
     ("a declined run within a budget leaves the budget's own map alone", SELECTION_WIRING,
      "    val isolatedCapture = settings.isolatedCapture || settings.isolatedWithinBudget != null",
      "    val isolatedCapture = settings.isolatedCapture",

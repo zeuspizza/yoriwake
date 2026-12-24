@@ -296,6 +296,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 retriesAllBelow = retriesAllBelow.getOrElse(0), everyJvmRuns = true,
             ),
             host = Doctor.Host.GRADLE,
+            budgetBeside = settingsOn.budget != null,
+            includedBuild = treePath.orNull.let { it != null && it != taskPath },
             firstToAdvise = { advised.get().first() },
             recorded = { first -> runCatching { settingsTable.get().board.recorded(tableTask(), first) } },
         ).run()

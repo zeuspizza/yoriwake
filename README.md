@@ -217,8 +217,8 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
 
 | Setting | What it does | What it costs | Works on | Use it when | Do not use it when |
 |---|---|---|---|---|---|
-| `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.66 times as long as a normal one; more than twice on 7 of 31 projects | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit |
-| `isolatedCapture` | Gives every test class its own process | Recording took 5.44 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You use Maven, or a nightly job has the time | The run that records has to be quick |
+| `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.66 times as long as a normal one; more than twice on 7 of 31 projects | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
+| `isolatedCapture` | Gives every test class its own process | Recording took 5.44 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You use Maven, or a nightly job has the time | The run that records has to be quick. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
 | `mode=optimistic` | Records nothing new. The run that selects skips most of these tests | No extra time, but **it can miss a failing test**: it missed 47 of 4,053 failures, the default 4 | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
 
 - **How many tests still ran** after a typical edit: 77.6% of the suite with the budget, 45.3% with
@@ -242,7 +242,8 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
   setting it can compare. That is [more than ten full test runs](docs/reference.md#settings-measured-on-your-history).
 - **Or change the code:** [the audit](docs/reference.md#what-widens-selection) names the classes that
   keep most tests running.
-- If a test passes or fails depending on which tests ran before it, none of these settings protects it.
+- If a test passes or fails depending on which tests ran before it, none of these settings protects it,
+  and the first two can make it fail in the run that records.
 
 How it works in detail:
 [recording each test class in its own JVM](docs/reference.md#recording-each-test-class-in-its-own-jvm).

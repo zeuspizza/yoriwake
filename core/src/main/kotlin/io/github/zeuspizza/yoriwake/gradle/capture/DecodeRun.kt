@@ -133,6 +133,10 @@ internal class DecodeRun(
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
     /** The build tool, whose settings [SharedJvmAdvice] names. */
     private val host: Doctor.Host,
+    /** Whether a budget is set beside `isolatedCapture`, and so holds once that is off. */
+    private val budgetBeside: Boolean = false,
+    /** Whether the task is an included build's, so its path is another task's where the build was started. */
+    private val includedBuild: Boolean = false,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
     private val firstToAdvise: () -> Boolean,
     /** Told that this run wrote a dated map, and whether there was none of the current schema before. */
@@ -318,7 +322,14 @@ internal class DecodeRun(
         if (mergesDecisions && marker.isFile) mergeDecisions()
         // Before every return below, and before anything changes the map: it says how each failing test
         // ended when the map was recorded.
-        if (startedByThisBuild(marker)) writeLastRun(pending)
+        val outcomes = if (startedByThisBuild(marker)) writeLastRun(pending) else null
+        // Not a run that captured nothing on purpose: it kept the build's test JVMs. A complement run with nothing to leave out records.
+        val capturedNothing = parallelRefused.isFile || develocityDeclined.isFile ||
+            declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir)).isFile ||
+            complementing && ChangeSetFile.complementRecord(mapDir).isFile
+        if (outcomes != null && !selecting && !capturedNothing) {
+            reportFailedAlone(outcomes, pick?.classes?.keys.orEmpty())
+        }
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {
             // A parallel suite is never observed, so its line names what shows selection instead.
@@ -773,7 +784,7 @@ internal class DecodeRun(
         marker.isFile && runCatching { marker.readText() }.getOrNull() == ChangeSetFile.process
 
     /** Only a report: one that cannot be written costs the report, and leaves no file to be taken for this run's. */
-    private fun writeLastRun(pending: CaptureStart.Pending?) {
+    private fun writeLastRun(pending: CaptureStart.Pending?): Outcomes? =
         runCatching {
             LastRun.write(
                 mapDir,
@@ -796,6 +807,12 @@ internal class DecodeRun(
         }.onFailure {
             runCatching { LastRun.fileIn(mapDir).delete() }
             logger.warn("[yoriwake] $taskPath could not write ${AgentContract.LAST_RUN_FILE} ($it)")
+        }.getOrNull()
+
+    /** Says which classes failed in a JVM this recording gave them alone, [picked] by the budget or each under `isolatedCapture`. */
+    private fun reportFailedAlone(outcomes: Outcomes, picked: Set<String>) {
+        runCatching {
+            SharedJvmAdvice.failedAlone(taskPath, outcomes, picked.takeUnless { isolated }, host, budgetBeside, includedBuild)?.let(logger::lifecycle)
         }
     }
 

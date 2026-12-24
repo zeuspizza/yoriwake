@@ -42,6 +42,7 @@ internal object SharedJvmAdvice {
     fun clearlyFewer(now: Double, then: Double): Boolean = now - then >= LEAST_GAIN - 1e-9
 
     private const val EXPLAINED = "${Doctor.REFERENCE}#recording-each-test-class-in-its-own-jvm"
+    private const val FAILS_ALONE = "${Doctor.REFERENCE}#when-a-test-fails-only-in-its-own-jvm"
 
     /**
      * The rules by which a test runs because its JVM had met the change. Not those by which it runs
@@ -104,6 +105,54 @@ internal object SharedJvmAdvice {
         val next = if (seconds < leastSeconds) " This is usual in a small suite, where there is little time to save: you need not change anything."
         else ""
         return "$these$next More: $EXPLAINED"
+    }
+
+    /** How many classes [failedAlone] names. */
+    private const val NAMED = 5
+
+    /**
+     * The line for the task or execution [name] whose recording gave test classes a JVM of their own,
+     * and in which some of them failed there; null when none did. Such a class may need what others
+     * leave behind, or be failing anyway, and only a run without the setting tells: the class run by
+     * itself is alone again. [picked] are the classes a budget gave one, null under `isolatedCapture`,
+     * which gives it to each. [budgetBeside] says that a budget is set as well, [includedBuild] that
+     * the task is an included build's, whose path means another task where the build was started.
+     */
+    fun failedAlone(
+        name: String, outcomes: Outcomes, picked: Set<String>?, host: Doctor.Host, budgetBeside: Boolean = false, includedBuild: Boolean = false,
+    ): String? {
+        fun classesOf(ids: Collection<String>) = ids.mapNotNullTo(sortedSetOf(), IsolatedPick::classOf)
+        // A test that was cut off with its JVM says nothing of the order.
+        val failed = classesOf(outcomes.failures.filter { it.alone && it.finished }.map { it.id })
+            .filter { picked == null || it in picked }
+        // The only class there is runs after no other, whatever the setting; a run stopped early may not have reached the rest.
+        val ran = classesOf(outcomes.tests + outcomes.failures.map { it.id })
+        if (failed.isEmpty() || ran.size < 2 && outcomes.incomplete.none { it.kind == Outcomes.STOPPED_EARLY }) return null
+        val setting = if (picked == null) SettingNames.ISOLATED_CAPTURE else SettingNames.ISOLATED_CAPTURE_BUDGET
+        val flags = listOfNotNull(
+            "${host.flag}${SettingNames.ISOLATED_CAPTURE}=false".takeIf { picked == null },
+            "${host.flag}${SettingNames.ISOLATED_CAPTURE_BUDGET}=1x".takeIf { picked != null || budgetBeside },
+            // A properties file may turn it on, and the class that is needed could then be skipped.
+            "${host.flag}${SettingNames.SELECT}=false",
+        ).joinToString(" ")
+        val command = if (host == Doctor.Host.GRADLE) "./gradlew $name --rerun $flags" else "mvn verify $flags"
+        val where = if (includedBuild) ", in the directory of the included build they belong to" else ""
+        val names = failed.take(NAMED).joinToString() + if (failed.size > NAMED) " and ${failed.size - NAMED} more" else ""
+        val explained = if (failed.size == 1) {
+            "$names failed in a Java process (a test JVM) of its own, as the setting $setting asks for. Without the setting, other test classes " +
+                "can run first in the same process, and this one may need something they leave behind, such as a static field or a " +
+                "system property. Or it may simply be broken. "
+        } else {
+            "${failed.size} test classes failed, each in a Java process (a test JVM) of its own, as the setting $setting asks for: $names. " +
+                "Without the setting, other test classes can run first in the same process, and these may need something they leave behind, " +
+                "such as a static field or a system property. Or they may simply be broken. "
+        }
+        val then = if (failed.size == 1) {
+            "If it fails there too, the setting is not the reason. If it passes, it probably needs the other tests: leave the setting off until you have fixed it. "
+        } else {
+            "Those that fail there too are not failing because of the setting. Those that pass probably need the other tests: leave the setting off until you have fixed them. "
+        }
+        return "[yoriwake] $name: ${explained}To find out, run all the tests without the setting$where: $command. ${then}More: $FAILS_ALONE"
     }
 
     /** Whether the map holds a test class recorded alone, or was recorded under a budget that found none to pick. */
