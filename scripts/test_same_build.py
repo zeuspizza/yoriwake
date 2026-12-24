@@ -323,6 +323,41 @@ def case_state_left_anywhere_is_seen():
     return problems
 
 
+def case_a_root_build_directory_with_the_cache_report_alone_is_told_apart():
+    problems = 0
+    report = "build/reports/configuration-cache/a/b/configuration-cache-report.html"
+    for files, told in (([report], sb.CACHE_REPORT), ([report, "build/reports/problems/p.html"], "there"), ([report, "build/x"], "there"),
+                        (["build/reports/configuration-cache/x"], "there"), (["build/reports/problems/p.html"], "there")):
+        with tempfile.TemporaryDirectory() as root:
+            for one in files:
+                os.makedirs(os.path.dirname(os.path.join(root, one)), exist_ok=True)
+                with open(os.path.join(root, one), "w", encoding="utf-8"):
+                    pass
+            found = sb.left_behind(root, os.path.join(root, "home")).get("build")
+        if found != told:
+            problems += fail(f"with {files}: build is told as {found}")
+    return problems
+
+
+def case_the_cache_report_is_a_difference_only_where_no_run_may_write_it():
+    problems = 0
+    report, name = sb.CACHE_REPORT, "build"
+    for without, having, cache, mode, version, passed in (
+        ("absent", report, "on", "recording", "8.14", True), ("absent", report, "on", "disabled", "9.8.0", True),
+        ("absent", report, "on", "disabled", "8.14", False), ("absent", report, "off", "recording", "8.14", False),
+        ("absent", "there", "on", "recording", "8.14", False), (report, "absent", "on", "recording", "8.14", False),
+        (report, "there", "on", "selecting", "8.14", True), (report, "there", "on", "disabled", "8.14", False),
+    ):
+        difference = {"kind": "left-behind", "name": name, "without": without, "with": having}
+        if sb.about_the_cache_report(difference, cache, mode, version) != passed:
+            problems += fail(f"{without} to {having}, cache {cache}, {mode} on {version}")
+    with open(sb.REFERENCES[0], encoding="utf-8") as handle:
+        said = " ".join(handle.read().split())
+    if "own report under the root's `build/reports/configuration-cache/` in every run that is not disabled" not in said:
+        problems += fail("the reference no longer says who writes the report")
+    return problems
+
+
 def case_a_report_that_is_missing_is_told_once():
     found = sb.compare(seen(), seen(report={}, output={"app/build/libs/app.jar": "abc"}))
     told = [(difference["kind"], difference["name"]) for difference in found]

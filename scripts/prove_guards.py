@@ -3907,6 +3907,16 @@ MUTATIONS = [
      "    val isolatedCapture: Boolean = parseFlag(ISOLATED_CAPTURE, lookup(ISOLATED_CAPTURE))",
      "    val isolatedCapture: Boolean = lookup(ISOLATED_CAPTURE) != null",
      functional_suite, "an isolatedCapture value that is not a boolean fails the build and names the flag"),
+    # The start parameter is no input of the configuration cache: without the two reads an entry made
+    # with the mode on the command line serves a run that takes the same value from elsewhere.
+    ("where a mode comes from is no input of the configuration cache", SETTINGS,
+     "            if (given(MODE) != null && !parseFlag(DISABLED, given(DISABLED))) {",
+     "            if (false) {",
+     functional_suite, "a mode a later run sets only as a daemon property is refused"),
+    ("a disabled build reads where a mode would come from", SETTINGS,
+     "            if (given(MODE) != null && !parseFlag(DISABLED, given(DISABLED))) {",
+     "            if (true) {",
+     functional_suite, "a disabled build leaves no configuration cache report at the root"),
     # isolated capture within a budget. `-Pyoriwake.isolatedCaptureBudget` moves the test classes
     # the previous map ranks widest out of the test task into a companion task, one JVM each, into
     # the same records; the decode labels those JVMs isolated. A picked class that never runs leaves

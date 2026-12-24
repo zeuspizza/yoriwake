@@ -22,8 +22,9 @@ guess.
   Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and what the working tree held when
   a recording started (`.gradle/yoriwake-capture-snapshot.pending`,
   `.gradle/yoriwake-capture-stats.pending`). With the configuration cache on, Gradle also writes its
-  own report under the root's `build/reports/configuration-cache/`, with `-Pyoriwake.disabled` too,
-  because yoriwake reads its settings while the build is configured.
+  own report under the root's `build/reports/configuration-cache/` in every run that is not disabled,
+  because of what yoriwake reads while the build is configured. Newer Gradle versions (seen on 9.8, not
+  on 8.14) write one with `-Pyoriwake.disabled` too, since they list each Gradle property a plugin asks for.
 - **Change detection.** With `-Pyoriwake.select`, the plugin diffs the working tree against a base
   commit (the merge base with your branch's upstream by default, then with `origin/HEAD`;
   `origin/main`, `origin/master`, `main`, `master` as fallbacks) and widens that base back to the

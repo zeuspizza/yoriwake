@@ -53,6 +53,8 @@ STEPS = ("S1", "S2", "S3", "S4")
 # Each step's builds, in order: S3 and S4 break a class, then put it back.
 BUILDS = {"S1": ("S1",), "S2": ("S2",), "S3": ("S3 broken", "S3 restored"), "S4": ("S4 broken", "S4 restored")}
 ALL_BUILDS = tuple(build for step in STEPS for build in BUILDS[step])
+# What a root `build/` is told as when it holds that alone.
+CACHE_REPORT = "the configuration cache report"
 BREAKS = {"S3": "module", "S4": "sibling"}
 MODES = ("disabled", "recording", "observing", "selecting")
 FLAGS = {
@@ -408,9 +410,29 @@ def read_outputs(project, tool, clean):
     return outputs, reports
 
 
+def cache_report_alone(directory):
+    """Whether a build directory holds nothing but Gradle's configuration cache report."""
+    files = [os.path.join(where, name) for where, _, names in os.walk(directory) for name in names]
+    below = os.path.join(directory, "reports", "configuration-cache", "")
+    return bool(files) and all(one.startswith(below) and one.endswith("configuration-cache-report.html") for one in files)
+
+
+def about_the_cache_report(difference, cache, mode, version):
+    """Whether a difference is only that report at the root, which the reference says a run writes. Not in
+    `differs.toml`, as Gradle writes it without yoriwake too once an init script reads anything, so there
+    the entry would be idle. A disabled build on Gradle 8 has no reason to write one."""
+    if (difference["kind"], difference["name"]) != ("left-behind", "build"):
+        return False
+    pair = (difference["without"], difference["with"])
+    return (pair == (CACHE_REPORT, "there") and mode != "disabled") or (
+        pair == ("absent", CACHE_REPORT) and cache == "on" and not (mode == "disabled" and version.startswith("8.")))
+
+
 def left_behind(project, home):
     """What lies at the root, in the user homes, and in any state directory of the tree, by name."""
     names = {name: "there" for name in os.listdir(project)}
+    if "build" in names and cache_report_alone(os.path.join(project, "build")):
+        names["build"] = CACHE_REPORT
     for directory, inside, _ in os.walk(project):
         for state in [name for name in inside if name in (".gradle", ".yoriwake")]:
             relative = os.path.relpath(os.path.join(directory, state), project).replace(os.sep, "/")
@@ -811,6 +833,8 @@ class Job:
                     row["differences"].append({"kind": "test", "name": name, "without": reference["test"][name],
                                                "with": "LOST: " + seen[build]["test"].get(name, "left out")})
             for difference in found:
+                if about_the_cache_report(difference, self.cache, mode, self.version):
+                    continue
                 entry = listed_by(entries, projects, place, difference)
                 if entry is None:
                     row["differences"].append(difference)

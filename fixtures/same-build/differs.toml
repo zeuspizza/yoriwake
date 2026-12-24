@@ -85,29 +85,6 @@ builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "yoriwake writes a `.gitignore` into `.yoriwake/`"
 
 [[differs]]
-kind = "left-behind"
-names = ["build"]
-without = "absent"
-with = "there"
-projects = ["cached-parallel"]
-caches = ["on"]
-modes = ["disabled", "recording", "observing", "selecting"]
-builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "With the configuration cache on, Gradle also writes its own report under the root's `build/reports/configuration-cache/`"
-
-[[differs]]
-kind = "left-behind"
-names = ["build"]
-without = "absent"
-with = "there"
-projects = ["generated-sources", "jar-rewriting"]
-versions = ["8.14"]
-caches = ["on"]
-modes = ["disabled", "recording", "observing", "selecting"]
-builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "With the configuration cache on, Gradle also writes its own report under the root's `build/reports/configuration-cache/`"
-
-[[differs]]
 kind = "output"
 names = [
     "app/build/reports/jacoco/coverageReport/html/app/index.html",
