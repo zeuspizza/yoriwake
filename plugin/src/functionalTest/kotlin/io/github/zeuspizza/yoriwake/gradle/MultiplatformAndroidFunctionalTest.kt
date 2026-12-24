@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.gradle.report.Json
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -227,6 +228,22 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         droid(dir, kmp, android, yoriwake, "jacoco")
 
         assertStoresAndReuses(dir)
+    }
+
+    @Test
+    fun `an Android unit test on plain JUnit 4 that fails is listed with the change it ran`(@TempDir dir: File) {
+        droid(dir, kmp, android, yoriwake, "jacoco")
+        File(dir, "build/android-user-home/cache").mkdirs()
+        androidRunner(dir, "testDebugUnitTest").build()
+        File(dir, "src/commonMain/kotlin/dev/droid/Shared.kt").writeText(twice.second.replace("it * 2", "it * 3"))
+
+        androidRunner(dir, "testDebugUnitTest", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail()
+
+        val file = File(dir, ".gradle/yoriwake").walk().single { it.name == "last-run.json" }
+        val run = Json.parse(file.readText()) as Map<*, *>
+        val failure = (run["failures"] as List<*>).single() as Map<*, *>
+        assertEquals(listOf<Any?>(true, "[engine:junit4]/[class:dev.droid.AndroidTwiceTest]/[method:passes]", "coverage"), listOf(run["complete"], failure["id"], failure["link"]))
+        assertContains(failure["changedClasses"].toString(), "src/commonMain/kotlin/dev/droid/Shared.kt")
     }
 
     @Test

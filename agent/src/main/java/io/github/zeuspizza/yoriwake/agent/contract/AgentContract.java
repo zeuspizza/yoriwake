@@ -696,8 +696,28 @@ public final class AgentContract {
     /** {@code jvm \t <epoch ms> \t <build>}: the test JVM started, for that {@link #BUILD_PROPERTY}. The first line. */
     public static final String JOURNAL_JVM = "jvm";
 
-    /** The outermost test plan started. One JVM may run several, one after the other. */
+    /**
+     * The outermost test plan started. One JVM may run several, one after the other. Off the JUnit
+     * Platform {@code plan-start \t <runner>}, {@link #RUNNER_JUNIT4} or {@link #RUNNER_TESTNG}, before
+     * the first test or failure of a run, or as it starts where the runner says so.
+     */
     public static final String JOURNAL_PLAN_START = "plan-start";
+
+    /** Plain JUnit 4, whose ids name it as their engine. */
+    public static final String RUNNER_JUNIT4 = "junit4";
+
+    /** Plain TestNG, whose ids name it as their engine. */
+    public static final String RUNNER_TESTNG = "testng";
+
+    /**
+     * {@code depends-on \t <entries>}, once a plain runner's run started: {@link
+     * #DEPENDS_ON_TESTS_PROPERTY} as the test JVM was handed it, empty without one. No plain runner's
+     * test JVM need judge it, so the decode does. A run that was refused writes none.
+     */
+    public static final String JOURNAL_DEPENDS_ON = "depends-on";
+
+    /** {@code unseen \t <runner>}: that runner may have run tests of this JVM that the journal lacks. */
+    public static final String JOURNAL_UNSEEN = "unseen";
 
     /** {@code start \t <n> \t test|container \t <id>}: it started; {@code n} names it from here on. */
     public static final String JOURNAL_START = "start";
@@ -705,8 +725,11 @@ public final class AgentContract {
     /** {@code failure \t <n> \t <class of the throwable>}, before the end of one that failed. */
     public static final String JOURNAL_FAILURE = "failure";
 
-    /** {@code end \t <n> \t SUCCESSFUL|FAILED|ABORTED}. */
+    /** {@code end \t <n> \t SUCCESSFUL|FAILED|ABORTED|RETRIED}. */
     public static final String JOURNAL_END = "end";
+
+    /** How an attempt ended that failed and that TestNG's own retry analyzer runs again. */
+    public static final String JOURNAL_RETRIED = "RETRIED";
 
     /** The outermost test plan ended. */
     public static final String JOURNAL_PLAN_END = "plan-end";

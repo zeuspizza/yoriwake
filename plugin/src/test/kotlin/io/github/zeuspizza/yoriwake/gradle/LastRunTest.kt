@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
@@ -44,8 +45,8 @@ class LastRunTest {
         Audit.TaskFacts.write(mapDir, Audit.TaskFacts.PLATFORM, null)
     }
 
-    private fun journal(name: String, at: Long, vararg events: List<String>, exit: Long? = at + 50, plan: Boolean = true, planEnd: Boolean = true, build: String = ChangeSetFile.process, suffix: String = "") {
-        val lines = listOf(listOf("jvm", "$at", build)) + (if (plan) listOf(listOf("plan-start")) else emptyList()) + events +
+    private fun journal(name: String, at: Long, vararg events: List<String>, exit: Long? = at + 50, plan: Boolean = true, planEnd: Boolean = true, build: String = ChangeSetFile.process, suffix: String = "", runner: String? = null) {
+        val lines = listOf(listOf("jvm", "$at", build)) + (if (plan) listOf(listOfNotNull("plan-start", runner)) else emptyList()) + events +
             (if (plan && planEnd) listOf(listOf("plan-end")) else emptyList()) + listOfNotNull(exit?.let { listOf("exit", "$it") })
         File(raw, "outcomes/$name.journal$suffix").apply { parentFile.mkdirs() }
             .writeText(lines.joinToString("") { Tsv.join(*it.toTypedArray()) + "\n" })
@@ -366,11 +367,224 @@ class LastRunTest {
     @Test
     fun `another runner and Develocity leave the list incomplete`() {
         journal("1-1", 1000, plan = false)
-        Audit.TaskFacts.write(mapDir, Audit.TaskFacts.JUNIT4, null)
+        Audit.TaskFacts.write(mapDir, "JUnit 3 or plain test classes", null)
         assertEquals(listOf("runner-not-journaled"), written(taskFailed = false).incomplete())
 
         develocityRefusalMarker(raw).writeText("on")
         assertEquals(listOf("develocity"), written(taskFailed = false).incomplete())
+    }
+
+    @Test
+    fun `a plain runner is taken for heard only where its journals and the build's report say so`() {
+        val ran = ran("[engine:junit4]/[class:dev.ATest]/[method:t]")
+        val gradle = Outcomes.Policy(everyJvmRuns = true)
+        fun incomplete(taskFailed: Boolean = false, policy: Outcomes.Policy = gradle) = written(taskFailed, policy = policy).incomplete()
+        Audit.TaskFacts.write(mapDir, Audit.TaskFacts.JUNIT4, null)
+        assertEquals(emptyList<Any?>(), incomplete(), "no test JVM")
+        report("a", "dev.ATest", failed = false)
+        assertEquals(listOf("runner-not-journaled"), incomplete(), "tests ran, and no test JVM left a journal")
+        journal("1-1", 1000, plan = false)
+        assertEquals(listOf("runner-not-journaled"), incomplete())
+
+        journal("1-1", 1000, *ran, runner = "junit4")
+        assertEquals(emptyList<Any?>(), incomplete())
+        // A JVM that ended in order before its first test, beside one that ran.
+        journal("2-1", 1000, plan = false)
+        assertEquals(listOf("jvm-did-not-finish"), incomplete())
+        assertEquals(emptyList<Any?>(), incomplete(policy = Outcomes.Policy()), "a fork of Surefire's that found no class left")
+        journal("2-1", 1000, runner = "junit4")
+        assertEquals(emptyList<Any?>(), incomplete())
+        journal("2-1", 1000, listOf("unseen", "testng"), runner = "junit4")
+        assertEquals(listOf("runner-not-journaled"), incomplete())
+
+        // Without a report nothing shows what the host reported by itself.
+        journal("2-1", 1000, runner = "junit4")
+        File(mapDir, "xml").deleteRecursively()
+        assertEquals(listOf("runner-not-journaled"), incomplete())
+        journal("1-1", 1000, runner = "junit4")
+        assertEquals(emptyList<Any?>(), incomplete(), "every class left out")
+    }
+
+    @Test
+    fun `a failure the build reports beside a listed one of its class is said, off the Platform`() {
+        val failing = "[engine:junit4]/[class:dev.ATest]/[method:a]"
+        fun reports(vararg names: String) = File(mapDir, "xml/TEST-a.xml").apply { parentFile.mkdirs() }
+            .writeText(names.joinToString("", "<testsuite>", "</testsuite>") { """<testcase name="$it" classname="dev.ATest"><failure/></testcase>""" })
+
+        journal("1-1", 1000, *failed(failing), runner = "junit4")
+        reports("a", "executionError")
+        assertEquals(listOf("reported-class-missing"), written().incomplete())
+        // One test's two errors, or its two rounds.
+        reports("a", "a")
+        assertEquals(emptyList<Any?>(), written().incomplete())
+        // Two rounds, in both of which the runner threw as well.
+        journal("1-1", 1000, *failed(failing), exit = 1100, runner = "junit4")
+        journal("2-1", 1200, *failed(failing), runner = "junit4")
+        reports("a", "executionError", "a", "executionError")
+        assertEquals(listOf("reported-class-missing"), written().incomplete())
+        // Passed in the second, where the report keeps the first beside it, and where it says so of one.
+        journal("2-1", 1200, *ran(failing), runner = "junit4")
+        File(mapDir, "xml/TEST-a.xml").writeText(
+            """<testsuite><testcase name="a" classname="dev.ATest"><failure/></testcase><testcase name="a" classname="dev.ATest"/></testsuite>""",
+        )
+        assertEquals(emptyList<Any?>(), written(taskFailed = false, policy = every).incomplete())
+        reports("executionError")
+        assertEquals(listOf("reported-class-missing"), written(taskFailed = false, policy = every).incomplete())
+        File(raw, "outcomes/2-1.journal").delete()
+
+        journal("1-1", 1000, *failed(failing), *failed("[engine:junit4]/[class:dev.ATest]", "container"), runner = "junit4")
+        reports("a", "classMethod")
+        assertEquals(emptyList<Any?>(), written().incomplete())
+    }
+
+    @Test
+    fun `a test JUnit 4 announced and refused, once the run was told to stop, did not fail`() {
+        val refused = "$junit4/[method:b]"
+        journal("1-1", 1000, *failed("$junit4/[method:a]"), open(refused), planEnd = false, runner = "junit4")
+        val surefire = Outcomes.Policy(stopsAfter = 1)
+
+        assertEquals(listOf("stopped-early"), written(policy = surefire).incomplete())
+        assertEquals(mapOf<Any?, Any?>("$junit4/[method:a]" to false), marks(taskFailed = true, policy = surefire))
+        assertEquals(1, written(policy = surefire).counts()["executed"])
+
+        // Its JVM did not end in order: it was running.
+        journal("1-1", 1000, *failed("$junit4/[method:a]"), open(refused), planEnd = false, exit = null, runner = "junit4")
+        assertEquals(setOf<Any?>("$junit4/[method:a]", refused), marks(taskFailed = true, policy = surefire).keys)
+    }
+
+    @Test
+    fun `what the build declares for a plain runner's tests is held against the change`() {
+        val a = "[engine:junit4]/[class:dev.ATest]/[method:a]"
+        val b = "[engine:junit4]/[class:dev.BTest]/[method:b]"
+        // Another test's class changed, so nothing else links these two.
+        map(Triple("SUCCESSFUL", "dev.Alpha", a), Triple("SUCCESSFUL", "dev.Gamma", "[engine:junit4]/[class:dev.CTest]/[method:c]"), Triple("SUCCESSFUL", "dev.Beta", b))
+        changeSet(listOf("dev.Gamma"), more = mapOf(AgentContract.CHANGED_PATHS_PROPERTY to "db/one.sql"))
+        fun said(vararg declared: Pair<String, List<String>>): Map<Any?, Pair<Any?, Any?>> {
+            val lines = declared.joinToString(",") { DependsOn.Declared.encode(it.first, it.second) }
+            journal("1-1", 1000, listOf("depends-on", lines), *failed(a), *failed(b), runner = "junit4")
+            return written().failures().associate { it["id"] to (it["link"] to it["linkUnjudged"]) }
+        }
+
+        assertEquals(setOf<Any?>(null), said().values.map { it.second }.toSet(), "the build declares nothing")
+        val one = said("db/*.sql" to listOf("dev.ATest"))
+        assertEquals("declares" to null, one[a])
+        assertEquals(null, one[b]?.second)
+        assertFalse("declares" == one[b]?.first)
+        // A file that did not change, and one that did for a name no test has, as a suite's.
+        assertEquals(setOf<Any?>(null), said("other/*.sql" to listOf("dev.AllTests")).values.map { it.second }.toSet())
+        assertEquals(setOf<Any?>("declarations-not-read"), said("db/*.sql" to listOf("dev.AllTests")).values.map { it.second }.toSet())
+
+        // A wildcard may name a suite that runs the test it does not name; one it does name is judged.
+        val wild = said("db/*.sql" to listOf("*.a"))
+        assertEquals(listOf("declares" to null, "declarations-not-read"), listOf(wild[a], wild[b]?.second))
+        // A pattern names a parameterized method, and its ids hold each run's name.
+        journal("1-1", 1000, listOf("depends-on", DependsOn.Declared.encode("db/*.sql", listOf("dev.ATest.each"))), *failed("[engine:junit4]/[class:dev.ATest]/[method:each[0]]"), *failed(a), runner = "junit4")
+        assertEquals("declares" to null, written().failures().single { it["id"] == a }.let { it["link"] to it["linkUnjudged"] })
+
+        // Refused, or a test JVM that did not say.
+        decisions("#!refusal-kind\tdeclared-path-changed")
+        assertEquals(setOf<Any?>("declarations-not-read"), said().values.map { it.second }.toSet())
+        File(mapDir, AgentContract.DECISIONS_FILE).delete()
+        journal("1-1", 1000, *failed(a), runner = "junit4")
+        assertEquals("declarations-not-read", written().failures().single()["linkUnjudged"])
+    }
+
+    private val every = Outcomes.Policy(retries = true, retriesAllBelow = Int.MAX_VALUE)
+    private val junit4 = "[engine:junit4]/[class:dev.ATest]"
+    private val testng = "[engine:testng]/[class:dev.NgTest]"
+
+    private fun marks(taskFailed: Boolean = false, policy: Outcomes.Policy = every, unaccounted: String? = null) =
+        written(taskFailed, policy = policy, unaccounted = unaccounted).failures().associate { it["id"] to it["passedOnRetry"] }
+
+    @Test
+    fun `a plain test passed on a retry only in a later JVM of a build that retries every failure`() {
+        val id = "$junit4/[method:a]"
+        val other = "$junit4/[method:b]"
+        journal("1-1", 1000, *failed(id), *failed(other), exit = 1100, runner = "junit4")
+        journal("2-1", 1200, *ran(id), *failed(other), runner = "junit4")
+        assertEquals(mapOf<Any?, Any?>(id to true, other to false), marks(taskFailed = true))
+
+        // Its class may also have run in a suite, in a JVM of its own and in the same round.
+        assertEquals(setOf<Any?>(false), marks(taskFailed = true, policy = Outcomes.Policy(retries = true)).values.toSet())
+        assertEquals(setOf<Any?>(false), marks(taskFailed = true, policy = Outcomes.Policy(retriesAllBelow = Int.MAX_VALUE)).values.toSet())
+        assertEquals(setOf<Any?>(false), marks(taskFailed = true, policy = Outcomes.Policy(retries = true, retriesAllBelow = 3)).values.toSet(), "gave up at its count")
+        assertEquals(setOf<Any?>(false), marks(taskFailed = true, unaccounted = "Gradle reports more").values.toSet())
+
+        val stops = Outcomes.Policy(stopsAfter = 2, retries = true, retriesAllBelow = Int.MAX_VALUE)
+        assertEquals(setOf<Any?>(false), marks(taskFailed = true, policy = stops).values.toSet(), "stopped before its retries")
+
+        journal("2-1", 1050, *ran(id), *failed(other), runner = "junit4")
+        assertEquals(setOf<Any?>(false), marks(taskFailed = true).values.toSet(), "beside it")
+    }
+
+    @Test
+    fun `an invocation that failed is no retry of its sibling's, in one JVM or in the round after`() {
+        val id = "$testng/[method:rows]"
+        journal("1-1", 1000, *failed(id), *ran(id), exit = 1100, runner = "testng")
+        for (policy in listOf(Outcomes.Policy(), every, every.let { Outcomes.Policy(retries = true, repeats = 3) })) {
+            assertEquals(mapOf<Any?, Any?>(id to false), marks(taskFailed = true, policy = policy))
+        }
+
+        journal("2-1", 1200, *failed(id), *ran(id), runner = "testng")
+        assertEquals(mapOf<Any?, Any?>(id to false), marks(taskFailed = true))
+        journal("2-1", 1200, *ran(id), *ran(id), runner = "testng")
+        assertEquals(mapOf<Any?, Any?>(id to true), marks())
+        journal("2-1", 1200, *ran(id), *ran(id, "ABORTED"), runner = "testng")
+        assertEquals(mapOf<Any?, Any?>(id to false), marks())
+    }
+
+    @Test
+    fun `an attempt TestNG runs again is passed when the last one is, whatever the build retries`() {
+        val id = "$testng/[method:flaky]"
+        journal("1-1", 1000, *ran(id, "RETRIED"), *ran(id, "RETRIED"), *ran(id), exit = 1100, runner = "testng")
+        val run = written(taskFailed = false, policy = Outcomes.Policy())
+        assertEquals(listOf("FAILED" to true), run.failures().map { it["outcome"] to it["passedOnRetry"] })
+        assertEquals(listOf(true, 1, 0), listOf(run["complete"], run.counts()["passed"], run.counts()["failed"]))
+
+        journal("1-1", 1000, *ran(id, "RETRIED"), *failed(id), exit = 1100, runner = "testng")
+        assertEquals(mapOf<Any?, Any?>(id to false), marks(taskFailed = true, policy = Outcomes.Policy()))
+        // One row's retry is skipped, and another row passes.
+        journal("1-1", 1000, *ran(id, "RETRIED"), *ran(id, "ABORTED"), *ran(id), exit = 1100, runner = "testng")
+        assertEquals(mapOf<Any?, Any?>(id to false), marks(policy = Outcomes.Policy()))
+        // Failed for good, and passed by the build's next round, there on TestNG's second attempt.
+        journal("1-1", 1000, *ran(id, "RETRIED"), *failed(id), exit = 1100, runner = "testng")
+        journal("2-1", 1200, *ran(id, "RETRIED"), *ran(id), runner = "testng")
+        assertEquals(mapOf<Any?, Any?>(id to true), marks())
+    }
+
+    @Test
+    fun `a class that failed as a whole passed on a retry when a test of it ran in the round after`() {
+        journal("1-1", 1000, *failed(junit4, "container"), exit = 1100, runner = "junit4")
+        journal("2-1", 1200, *ran("$junit4/[method:a]"), runner = "junit4")
+        assertEquals(mapOf<Any?, Any?>(junit4 to true), marks())
+        assertEquals(mapOf<Any?, Any?>(junit4 to false), marks(policy = Outcomes.Policy(retries = true)))
+
+        journal("2-1", 1200, *ran("$junit4/[method:a]"), *failed(junit4, "container"), runner = "junit4")
+        assertEquals(mapOf<Any?, Any?>(junit4 to false), marks(taskFailed = true))
+        journal("2-1", 1200, *ran("[engine:junit4]/[class:dev.OtherTest]/[method:a]"), runner = "junit4")
+        assertEquals(mapOf<Any?, Any?>(junit4 to false), marks())
+    }
+
+    @Test
+    fun `Surefire's repeat of a method is told from another run of its class`() {
+        val id = "$junit4/[method:a]"
+        val sibling = ran("$junit4/[method:b]")
+        val suite = ran("[engine:junit4]/[class:dev.InSuiteTest]/[method:a]")
+        val twice = Outcomes.Policy(retries = true, repeats = 2)
+        fun mark(vararg events: List<String>, taskFailed: Boolean = false): Any? {
+            journal("1-1", 1000, *events, runner = "junit4")
+            return marks(taskFailed, twice)[id]
+        }
+
+        assertEquals(true, mark(*failed(id), *sibling, *ran(id)))
+        assertEquals(true, mark(*failed(id), *failed(id), *ran(id)))
+        assertEquals(false, mark(*failed(id), *failed(id), *failed(id), *ran(id)), "no repeat was left for the pass")
+        assertEquals(false, mark(*failed(id), *suite, *ran(id)), "another class started in between")
+        assertEquals(false, mark(*failed(id), *ran(id), *failed(id), *ran(id)), "two rows of one name, one of which always fails")
+        assertEquals(false, mark(*failed(id), *ran(id), *ran(id)))
+        assertEquals(false, mark(*ran(id), *failed(id), *ran(id)))
+        journal("1-1", 1000, *failed(id), *ran(id), runner = "junit4")
+        assertEquals(false, marks(policy = Outcomes.Policy(stopsAfter = 1, retries = true, repeats = 2))[id], "stopped before its repeats")
     }
 
     @Test
@@ -505,6 +719,29 @@ class LastRunTest {
 
         File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("999999\n")
         assertEquals("unknown" to "map-unreadable", said()[a])
+    }
+
+    @Test
+    fun `a failure after its JVM listed a jar a class left shares the JVM with the change, off the Platform too`() {
+        for ((runner, engine) in listOf(null to "junit-jupiter", AgentContract.RUNNER_JUNIT4 to "junit4", AgentContract.RUNNER_TESTNG to "testng")) {
+            val before = "[engine:$engine]/[class:dev.AlphaTest]/[method:a()]"
+            val after = "[engine:$engine]/[class:dev.BetaTest]/[method:b()]"
+            map(Triple("SUCCESSFUL", "dev.Alpha", before), Triple("SUCCESSFUL", "dev.Beta", after))
+            File(mapDir, AgentContract.RESOURCE_TOUCH_FILE).writeText("1\t0\t${AgentContract.RESOURCE_RECORDED}\t${AgentContract.RESOURCE_RECORDED_SOURCES}\n")
+            File(mapDir, AgentContract.LISTING_TOUCH_FILE)
+                .writeText("1\t0\t${AgentContract.LISTINGS_RECORDED}\t\n1\t2\t${AgentContract.LISTING_ARCHIVE}\tbuild/tests.jar\n")
+            changeSet(emptyList(), more = mapOf(AgentContract.MOVED_FILES_PROPERTY to "./,build/tests.jar!/", AgentContract.ACCOUNTED_PROPERTY to "true"))
+            decisions("#+$before\tnone", "#+$after\tshares-jvm-moved-classpath-file")
+            journal("1-1", 1000, *failed(before), *failed(after), runner = runner)
+
+            val failures = written().failures().associateBy { it["id"] }
+
+            assertEquals(listOf("none", null), listOf("link", "linkUnjudged").map(failures.getValue(before)::get), engine)
+            assertEquals(
+                listOf("shared-jvm", null, listOf("shares-jvm-moved-classpath-file")),
+                listOf("link", "linkUnjudged", "rules").map(failures.getValue(after)::get), engine,
+            )
+        }
     }
 
     @Test

@@ -483,6 +483,7 @@ internal class Recording(
             reportsNow(project, session, configuration, knownReports),
             Outcomes.Policy(
                 stopsAfter = count("skipAfterFailureCount"), retries = count("rerunFailingTestsCount") > 0,
+                repeats = count("rerunFailingTestsCount"),
                 // Failsafe's is `verify`'s, another execution perhaps, which fails the build once this one passed.
                 failsOnRetryPass = (configurationsOf(project, execution) + configuration).any { count("failOnFlakeCount", it) > 0 },
             ),

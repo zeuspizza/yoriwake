@@ -542,6 +542,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 stopsAtFirstFailure = project.provider { test.failFast },
                 retries = project.provider { retries(test) },
                 failsOnRetryPass = project.provider { failsOnRetryPass(test) },
+                retriesAllBelow = project.provider { retriesAllBelow(test) },
             ),
             fromBuildScript,
         )
@@ -1096,7 +1097,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions ->
                     Audit.TaskFacts.PLATFORM
                 is org.gradle.api.tasks.testing.junit.JUnitOptions -> Audit.TaskFacts.JUNIT4
-                is org.gradle.api.tasks.testing.testng.TestNGOptions -> "TestNG"
+                is org.gradle.api.tasks.testing.testng.TestNGOptions -> Audit.TaskFacts.TESTNG
                 else -> task.options.javaClass.simpleName
             }
             Audit.TaskFacts.write(
@@ -1846,15 +1847,32 @@ internal fun retries(test: Test): Boolean = test.actions.any { action ->
  * neither plugin is a dependency; true when it cannot be read, which says of no failure that it passed.
  */
 internal fun failsOnRetryPass(test: Test): Boolean = runCatching {
-    fun Any.read(getter: String): Any? = javaClass.methods.first { it.name == getter && it.parameterCount == 0 }.invoke(this)
-    val develocity = test.extensions.findByName("develocity")?.read("getTestRetry")
-    listOfNotNull(test.extensions.findByName("retry"), develocity).any { retry ->
-        when (val set = retry.read("getFailOnPassedAfterRetry")) {
-            is Provider<*> -> set.orNull == true
-            else -> set == true
-        }
-    }
+    retrySettings(test).any { it.setting("getFailOnPassedAfterRetry") == true }
 }.getOrDefault(true)
+
+/**
+ * Below how many failures test-retry or Develocity surely runs every failed test of [test] again: its
+ * `maxFailures`, at which it gives up. 0, under which no plain runner's failure is marked as passed on a
+ * retry, when nothing is retried, a `filter` is set, both plugins retry, or a setting cannot be read.
+ */
+internal fun retriesAllBelow(test: Test): Int = runCatching {
+    val retry = retrySettings(test).singleOrNull { (it.setting("getMaxRetries") as Int?).let { most -> most != null && most > 0 } } ?: return 0
+    val filter = checkNotNull(retry.setting("getFilter"))
+    val filters = listOf("getIncludeClasses", "getIncludeAnnotationClasses", "getExcludeClasses", "getExcludeAnnotationClasses")
+    if (filters.any { (filter.setting(it) as Collection<*>).isNotEmpty() }) return 0
+    (retry.setting("getMaxFailures") as Int?)?.takeIf { it > 0 } ?: Int.MAX_VALUE
+}.getOrDefault(0)
+
+/** What test-retry and Develocity were told to do with [test]'s failures, of those that are there. */
+private fun retrySettings(test: Test): List<Any> =
+    listOfNotNull(test.extensions.findByName("retry"), test.extensions.findByName("develocity")?.setting("getTestRetry"))
+
+/** The value [getter] gives, or that of the provider it gives. test-retry's class behind `filter` is a private one. */
+private fun Any.setting(getter: String): Any? =
+    when (val set = javaClass.methods.first { it.name == getter && it.parameterCount == 0 }.apply { isAccessible = true }.invoke(this)) {
+        is Provider<*> -> set.orNull
+        else -> set
+    }
 
 private const val DEVELOCITY_TEST = "com.gradle.enterprise.gradleplugin.testacceleration.internal."
 

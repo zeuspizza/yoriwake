@@ -157,6 +157,11 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Optional
     abstract val failsOnRetryPass: Property<Boolean>
 
+    /** Below how many failures the build surely runs each failed test again; 0 when it may leave one out. */
+    @get:Input
+    @get:Optional
+    abstract val retriesAllBelow: Property<Int>
+
     @get:Internal("the classpath the digests read without depending on the tasks that build it")
     lateinit var facts: ClasspathFacts
 
@@ -260,6 +265,7 @@ internal abstract class DecodeTask : DefaultTask() {
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
                 retries = retries.getOrElse(false), failsOnRetryPass = failsOnRetryPass.getOrElse(false),
+                retriesAllBelow = retriesAllBelow.getOrElse(0), everyJvmRuns = true,
             ),
         ).run()
     }
@@ -309,6 +315,7 @@ internal abstract class DecodeTask : DefaultTask() {
         val retries: Provider<Boolean>? = null,
         /** Whether the build may fail over a test that passed on a retry. */
         val failsOnRetryPass: Provider<Boolean>? = null,
+        val retriesAllBelow: Provider<Int>? = null,
     )
 
     internal companion object {
@@ -353,6 +360,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 wired.stopsAtFirstFailure?.let(task.stopsAtFirstFailure::set)
                 wired.retries?.let(task.retries::set)
                 wired.failsOnRetryPass?.let(task.failsOnRetryPass::set)
+                wired.retriesAllBelow?.let(task.retriesAllBelow::set)
                 task.isolated.set(wired.isolated)
                 if (wired.isolatedWithinBudget) {
                     val companion = IsolatedCompanion.nameFor(testName)

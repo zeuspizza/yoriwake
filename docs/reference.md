@@ -3393,10 +3393,10 @@ Each failure:
 
 | Field | Meaning |
 |---|---|
-| `id` | The JUnit Platform's unique id, as in the map |
-| `type` | `test`, or `container` for a class or set-up that failed as a whole |
+| `id` | The JUnit Platform's unique id, as in the map, or `[engine:junit4]/[class:...]/[method:...]` and `[engine:testng]/...` off the Platform. There it holds the name a parameterized JUnit 4 test gives each run, as the build's own report does |
+| `type` | `test`, or `container` for a class or set-up that failed as a whole: for plain JUnit 4 and TestNG the class or suite whose `@BeforeClass`, `@AfterMethod` or the like failed, or that could not be initialized |
 | `outcome` | `FAILED`, or `DID_NOT_FINISH` for what was running when its test JVM ended |
-| `passedOnRetry` | Whether a retry of this run passed it. Said only where the build retries (test-retry or Develocity's retry on Gradle, `rerunFailingTestsCount` on Maven) and the pass is certainly a later round's. None is marked where the build fails over such a pass (`failOnPassedAfterRetry`, `failOnFlakeCount`), or when the task failed and every failure would be |
+| `passedOnRetry` | Whether a retry of this run passed it. Said only where the build retries (test-retry or Develocity's retry on Gradle, `rerunFailingTestsCount` on Maven) and the pass is certainly a later round's, or where TestNG's own retry analyzer passed it. For plain JUnit 4 and TestNG, where several runs share an id, that takes more: see [Plain JUnit 4 and TestNG](#failures-of-plain-junit-4-and-testng). None is marked where the build fails over such a pass (`failOnPassedAfterRetry`, `failOnFlakeCount`), or when the task failed and every failure would be |
 | `throwable` | The class of what it failed with, or null. Never its message, which can hold a secret |
 | `inMap` | Whether the map knows it. A new invocation of a parameterized test or a factory counts as known when the test is; null when the map could not be read |
 | `outcomeAtCapture` | How it ended when the map was recorded: `SUCCESSFUL`, `FLAKY`, `FAILED`, `SKIPPED` or another status, null when the map does not say. For a container, the best among its tests |
@@ -3442,19 +3442,38 @@ beside the files in `alsoChangedUnlinked`, which it does not count. It is the fi
 - `declarations-not-read`: what a test of its class, or the build for it, [declares that it depends
   on](#what-coverage-does-not-record) was not held against the change: the run was refused, one of
   them always runs, the class is a parameterized class in a JUnit Platform `@Suite`, which hides its
-  tests' tags, or the test JVM left no decision record.
+  tests' tags, or the test JVM left no decision record. On plain JUnit 4 and
+  TestNG only the build declares it, and a run that was not refused holds it against the change. A test
+  no entry on a changed file names still says this where one may name a JUnit 4 suite that runs it: an
+  entry that names no test, or one with a wildcard.
 
 `complete` is false for any of these:
 
 | `kind` | Meaning |
 |---|---|
 | `jvm-did-not-finish` | A test JVM ended within its tests, or before it was handed any. What it was running is listed |
-| `stopped-early` | The build stops after a number of failures (`--fail-fast`, `skipAfterFailureCount`) and did. A test Gradle cut off for it is not listed |
-| `reported-class-missing` | The build tool's own XML report names a failed class that no listed failure does: the class is the `detail`, null when the report gives a display name instead |
+| `stopped-early` | The build stops after a number of failures (`--fail-fast`, `skipAfterFailureCount`) and did. A test that was cut off or refused for it is not listed |
+| `reported-class-missing` | The build tool's own XML report names a failed class that no listed failure does, or, for plain JUnit 4 and TestNG, more failed tests of a class than the test JVMs saw, as when a runner itself throws: the class is the `detail`, null when the report gives a display name instead |
 | `task-failed` | The build tool reports a failure the listed ones do not explain: a test process that could not start or crashed, a failed build step of the task, an isolated part of a budgeted recording that never ran, no failure listed at all, or only ones a retry passed. Also when it cannot tell. The `detail` says which tool |
-| `runner-not-journaled` | The tests ran on plain JUnit 4 or TestNG, whose failures are not listed yet |
+| `runner-not-journaled` | Tests ran, or may have run, on a runner the test JVM could not listen to, such as JUnit 3's own; or on plain JUnit 4 or TestNG with the build's XML report off, which alone shows a class the build could not load. The `detail` names the runner |
 | `develocity` | Develocity ran or chose the tests |
 | `journal-unreadable` | What a test JVM wrote could not be read whole, or is an earlier run's or another build's |
+
+### Failures of plain JUnit 4 and TestNG
+
+They are listed whether or not `narrowPlainRunners` is on. What differs from the JUnit Platform:
+
+- Every row of a TestNG data provider shares one id, and so do a JUnit 4 class run by itself and in a
+  suite. One failing run lists the id. A test that failed within its `successPercentage` is no failure.
+- On Gradle `passedOnRetry` is said of a test that a later round passed only where the build surely
+  retries every failure: not where a retry `filter` is set, once `maxFailures` was reached, or where
+  test-retry and Develocity both retry. On Maven it is said
+  of a JUnit 4 method that Surefire repeated before another class ran, never of a class, nor of TestNG,
+  which Surefire does not repeat. In doubt the test is listed as failed.
+- A suite's own failure is listed under the suite's class, which the map does not know: `not-in-map`.
+  So is a new row of a parameterized JUnit 4 test.
+- A run of JUnit 4 or TestNG that a test starts on another thread than its own cannot be told from the
+  task's: its failures are listed too.
 
 ## Build file edits
 
