@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.engines.JUnit4Hook;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.host.HostChoice;
+import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import java.io.File;
 import java.io.IOException;
 import java.io.Writer;
@@ -38,6 +39,9 @@ public final class LoadedClassRecorder {
             AgentLookup.instrumentation(instrumentation);
             // Only a capturing JVM: a selecting one writes no records for touches to date.
             HostChoice.decide();
+            // Every run, recording or not, and before anything that can fail: a JVM that dies while it
+            // still looks for tests is then seen.
+            OutcomeJournal.open();
             String records = HostBuild.current().property(AgentContract.RECORDS_DIR_PROPERTY);
             if (records != null && !records.isEmpty()) {
                 TouchRecorder.install(instrumentation);

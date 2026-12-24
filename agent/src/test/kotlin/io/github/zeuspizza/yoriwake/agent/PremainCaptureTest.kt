@@ -131,6 +131,20 @@ class PremainCaptureTest {
     }
 
     @Test
+    fun `a JVM handed no test that ends by itself is told from one that dies before its first`() {
+        fun journal(script: String): List<String> {
+            val run = nextRun()
+            premain(script, run = run, properties = listOf("${AgentContract.MAP_DIR_PROPERTY}=${run.home}"))
+            val file = File(run.home, "${AgentContract.RAW_DIR}/${AgentContract.OUTCOMES_DIR}").listFiles()!!.single()
+            assertTrue(file.name.endsWith(AgentContract.JOURNAL_SUFFIX), file.name)
+            return file.readLines().map { it.substringBefore('\t') }
+        }
+
+        assertEquals(listOf(AgentContract.JOURNAL_JVM, AgentContract.JOURNAL_EXIT), journal("idle"))
+        assertEquals(listOf(AgentContract.JOURNAL_JVM), journal("halt"))
+    }
+
+    @Test
     fun `a JVM given no loaded directory writes no loaded file`() {
         val root = root()
         val run = reading(File(root, "fixture.txt").apply { writeText("x") }, root, coverage = true)

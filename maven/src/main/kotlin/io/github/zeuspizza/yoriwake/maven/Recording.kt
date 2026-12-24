@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
+import io.github.zeuspizza.yoriwake.gradle.capture.JUnitXmlFailures
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.StrictCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
@@ -38,6 +39,8 @@ import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.oneAtATime
 import io.github.zeuspizza.yoriwake.gradle.wiring.parallelRefusalMarker
@@ -111,6 +114,10 @@ internal class Recording(
         val environment: EnvironmentFingerprint.Handed?,
         /** The reports there before it ran, a crashed test JVM's dumps included; null when the reports cannot say what ran. */
         val reportsBefore: Map<String, Pair<Long, Long>>?,
+        /** What Surefire or Failsafe does with a failure. */
+        val failurePolicy: Outcomes.Policy,
+        /** Whether Surefire would pass over a test JVM it killed at its time limit: with failures ignored, it only logs it. */
+        val hidesATimeout: Boolean,
     )
 
     private val selection = Selection(session, root, log).also { it.validate() }
@@ -205,6 +212,10 @@ internal class Recording(
             return
         }
         // Failsafe's `verify` shares the execution, and its configuration has no argLine to wire.
+        // Its tests run whether or not it is declined, here or below, and the last run's failures are not theirs.
+        if (isTestGoal(execution) && !skipsTests(event.project, execution, execution.configuration ?: Xpp3Dom("configuration"))) {
+            runCatching { LastRun.fileIn(MapLocation.forTask(home, key)).delete() }
+        }
         if (outcome is ScopeOutcome.NotApplied || !isTestGoal(execution)) return
         runCatching { wire(event.project, execution, key, outcome) }.onFailure {
             log.warn("[yoriwake] ${nameOf(event.project, execution)}: could not wire the run ($it); nothing is captured and the map is left as it was")
@@ -232,7 +243,7 @@ internal class Recording(
         val run = running.remove(key) ?: return
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
-        decode(event.project, execution, key, run, succeeded)
+        decode(event.project, execution, key, run, succeeded, event.exception)
     }
 
     private fun wire(project: MavenProject, execution: MojoExecution, key: String, outcome: ScopeOutcome) {
@@ -299,6 +310,7 @@ internal class Recording(
         val runFile = ChangeSetFile.runFile(mapDir)
         val properties = Properties().apply {
             setProperty(AgentContract.MAP_DIR_PROPERTY, mapDir.path)
+            setProperty(AgentContract.BUILD_PROPERTY, ChangeSetFile.process)
             setProperty(AgentContract.RECORDS_DIR_PROPERTY, recordsDir.path)
             setProperty(AgentContract.CAPTURE_ROOT_PROPERTY, root.path)
             if (recordsLoaded(project)) setProperty(AgentContract.LOADED_DIR_PROPERTY, loadedDir.path)
@@ -458,10 +470,25 @@ internal class Recording(
             hostArguments + arguments(resolved(project, toolOptionsOf(configuration)).orEmpty()) +
                 arguments(resolved(project, launcherOptionsOf(configuration)).orEmpty())
         )
+        fun count(name: String, of: Xpp3Dom = configuration): Int =
+            parameter(project, of, name, "${if (execution.artifactId == FAILSAFE) "failsafe" else "surefire"}.$name")?.toIntOrNull() ?: 0
+        // As the goal reads it: the POM's value, as far as it resolves, else the user property, which the
+        // goal's own default names.
+        fun written(name: String, property: String): String? =
+            configuration.getChild(name)?.value?.trim()?.takeUnless { it.isEmpty() || it == "\${$property}" }?.let { resolved(project, it) ?: it }
+                ?: Declines.property(project, session, property)
         running[key] = Run(
             mapDir, undated, classpath, reports, isolated, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
             hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
             reportsNow(project, session, configuration, knownReports),
+            Outcomes.Policy(
+                stopsAfter = count("skipAfterFailureCount"), retries = count("rerunFailingTestsCount") > 0,
+                // Failsafe's is `verify`'s, another execution perhaps, which fails the build once this one passed.
+                failsOnRetryPass = (configurationsOf(project, execution) + configuration).any { count("failOnFlakeCount", it) > 0 },
+            ),
+            hidesATimeout = ForkFailures.hidesATimeout(
+                written("testFailureIgnore", "maven.test.failure.ignore"), written("forkedProcessTimeoutInSeconds", "surefire.timeout"),
+            ),
         )
     }
 
@@ -557,7 +584,7 @@ internal class Recording(
         InnerDirectories.record(mapDir, classpath, session.allProjects.map { it.build.directory }, root, dependencyHomes(session))?.let { log.debug("[yoriwake] ${project.artifactId}: the directories of its classpath could not be listed ($it)") }
     }
 
-    private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run, succeeded: Boolean) {
+    private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run, succeeded: Boolean, failure: Throwable?) {
         val patterns = run.patterns.map(EffectiveScope::prefixOf).filter(String::isNotEmpty).distinct()
         val buildDirs = session.allProjects.map { it.build.directory }
         val classpath = run.classpath
@@ -604,6 +631,17 @@ internal class Recording(
             mergesDecisions = true,
             // A pattern of the parent POM matches in one module and not in the others.
             warnsOfUnmatchedPins = false,
+            taskFailed = !succeeded,
+            unaccounted = {
+                val said = if (execution.artifactId == FAILSAFE && succeeded) {
+                    ForkFailures.ofFailsafe(
+                        summariesOf(project, execution).first(), ranMarker(CoverageDecoder.recordsDir(run.mapDir)).lastModified(),
+                    ) { since -> JUnitXmlFailures.classes(run.reports, since).isNotEmpty() }
+                } else if (!succeeded) ForkFailures.ofSurefire(failure)
+                else run.hidesATimeout
+                if (said) "${if (execution.artifactId == FAILSAFE) "Failsafe" else "Surefire"} reports a failure that is no test's, or cannot tell" else null
+            },
+            failurePolicy = run.failurePolicy,
             noTestRan = {
                 succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
             },
@@ -814,7 +852,7 @@ internal class Recording(
             log.warn("[yoriwake] $name: could not clear $recordsDir, so this run may capture nothing and may merge records left by an earlier one")
         }
         mapDir.mkdirs()
-        ranMarker(recordsDir).writeText("ran")
+        ranMarker(recordsDir).writeText(ChangeSetFile.process)
     }
 
     /**
@@ -869,6 +907,12 @@ internal class Recording(
 
     private fun allowNoTests(configuration: Xpp3Dom) {
         child(configuration, "failIfNoTests").value = "false"
+    }
+
+    /** What the POM configures for every execution of [execution]'s plugin, whichever goal reads it. */
+    private fun configurationsOf(project: MavenProject, execution: MojoExecution): List<Xpp3Dom> {
+        val plugin = project.getPlugin("${execution.groupId}:${execution.artifactId}") ?: return emptyList()
+        return (plugin.executions.map { it.configuration } + plugin.configuration).filterIsInstance<Xpp3Dom>()
     }
 
     /** The summaries a Failsafe execution writes, or `verify` reads: its own and those `summaryFiles` adds. */

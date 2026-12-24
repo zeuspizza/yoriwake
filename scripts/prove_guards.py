@@ -318,6 +318,10 @@ MAVEN_BUILD_CACHE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Bu
 MAVEN_DEVELOCITY = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DevelocityDetection.kt"
 MAVEN_AUDIT = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AuditMojo.kt"
 MAVEN_LICENCE_WALK = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/LicenceWalk.kt"
+OUTCOME_JOURNAL = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/OutcomeJournal.java"
+FORK_FAILURES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ForkFailures.kt"
+OUTCOMES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Outcomes.kt"
+LAST_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LastRun.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
 SELECTION_RECORD_FILE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRecordFile.java"
 LISTENER_SWITCH = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/ListenerSwitch.java"
@@ -764,6 +768,8 @@ def unit_suite():
          # Which untracked files testWrittenPathsUnread leaves out, and what the settings catalog holds
          # each host's readers, defaults and task key to.
          "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
+         # What a run's failures are said to have to do with the change, and when the list may miss one.
+         "--tests", "*LastRunTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
          "--tests", "*ChangeSetFileNameTest*",
          # One decision record out of every test JVM's, and what is told to the build of a run that ran none.
@@ -897,12 +903,12 @@ def maven_unit_suite():
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
     reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, of the
-    goals that scope reaches, of the warnings a goal prints before its tests, and of what a POM's
-    values were made from."""
+    goals that scope reaches, of the warnings a goal prints before its tests, of what a POM's
+    values were made from, and of what a goal's failure says of its forks."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
                    "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*",
                    "--tests", "*AgentScopeTest*", "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*",
-                   "--tests", "*ExpressionsTest*", "--rerun"])
+                   "--tests", "*ExpressionsTest*", "--tests", "*ForkFailuresTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -1529,6 +1535,50 @@ MUTATIONS = [
     ("each test plan of one JVM counts as a test JVM without a record", DECISION_PARTS,
      "        val workers = CoverageDecoder.jvmCount(\n", "        val workers = List<File>::size.invoke(\n",
      unit_suite, "a test JVM that ran several test plans is one, and its record is whole"),
+    ("a failing test leaves no line of what it failed with", OUTCOME_JOURNAL,
+     '        if ("FAILED".equals(status)) {',
+     '        if (false) {',
+     agent_suite, "a failing test is written with its throwable's class, every event with the number its start gave"),
+    ("a journal holds the message of what a test failed with", OUTCOME_JOURNAL,
+     'throwable == null ? "" : throwable.getClass().getName()',
+     'throwable == null ? "" : throwable.toString()',
+     agent_suite, "nothing of a message is written, and an id with a tab or a line break keeps its line whole"),
+    ("a test JVM that died within its tests reads as whole", OUTCOMES,
+     "        fun whole(taskFailed: Boolean) = if (plans > 0) !planOpen && (exited != null || !taskFailed) else exited != null",
+     "        fun whole(taskFailed: Boolean) = plans > 0 || exited != null",
+     unit_suite, "the test that was running when its JVM died is listed, and the list may miss some"),
+    ("a pass counts as a retry where the build retries nothing", OUTCOMES,
+     "            val passed = if (!policy.retries) emptySet() else bad.filter",
+     "            val passed = bad.filter",
+     unit_suite, "a pass is a retry only where the build retries, in a JVM that started after the failing one ended"),
+    ("a retry's pass excuses a failure the build fails over", OUTCOMES,
+     "            val marked = if (unexplained || policy.failsOnRetryPass) emptySet() else passed",
+     "            val marked = if (unexplained) emptySet() else passed",
+     unit_suite, "where the build fails over a pass on retry, no failure is said to have passed"),
+    ("a Gradle test process that died before the agent leaves the list complete", DECODE_TASK,
+     'if (overTests) null else "Gradle reports',
+     'if (true) null else "Gradle reports',
+     functional_suite, "a test JVM that dies before the agent starts leaves no list complete, beside a failure of another"),
+    ("a Surefire fork that died before the agent leaves the list complete", FORK_FAILURES,
+     "        type != FAILURE || hasCause || !OF_TESTS.matchesAt(message, 0)",
+     "        false",
+     maven_unit_suite, "a goal that failed over its fork is more than failing tests, however many failed beside it"),
+    ("a Failsafe fork that died before the agent leaves the list complete", FORK_FAILURES,
+     "it.groupValues[1].isNotBlank() } ?: false",
+     "false } ?: false",
+     maven_unit_suite, "a summary that names a fork's end is more than failing tests, though the goal passed"),
+    ("a failure only its class links to the change has no link", LAST_RUN,
+     "                ofClass.isNotEmpty() -> Link.CLASS\n",
+     "",
+     unit_suite, "a class only another test of the class ran links the class, one in a nested class included"),
+    ("the run's failures are read against the map after it was rewritten", DECODE_RUN,
+     "            decodeRun()\n        } finally {",
+     "            decodeRun()\n            writeLastRun(null)\n        } finally {",
+     functional_suite, "a selecting run links each failure, and the recording runs after it say how each ended before"),
+    ("a run takes the daemon's last change set for its own", TEST_TASK_WIRING,
+     "            runCatching { ChangeSetFile.of(mapDir).delete() }\n",
+     "",
+     functional_suite, "a selecting run links each failure, and the recording runs after it say how each ended before"),
     ("a retry round is counted again", DECISION_PARTS,
      "            if (ids.isNotEmpty() && seen.containsAll(ids)) return@filter false\n", "",
      unit_suite, "a retry round that decides every test again adds no row and no count"),

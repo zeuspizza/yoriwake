@@ -31,6 +31,12 @@ internal fun pendingSnapshot(mapDir: File) = File(mapDir.parentFile.parentFile, 
 // Beside the records, not inside: the record writer refuses a non-empty directory.
 internal fun ranMarker(recordsDir: File) = File(recordsDir.parentFile, "ran.marker")
 
+/** There while a budgeted recording's isolated JVMs run, and after a failure of theirs. In `raw/`, so no later run finds it. */
+internal fun isolatedRunMarker(recordsDir: File) = File(recordsDir, "isolated-run.pending")
+
+/** Written as Gradle reports a failure of no test, of the run or of a test process. In `raw/`, as above. */
+internal fun failureOfNoTestMarker(recordsDir: File) = File(recordsDir, "failure-of-no-test.marker")
+
 /**
  * Written by a run declined over in-JVM parallelism, so the decode finalizer can tell "captured
  * nothing on purpose" from "the listener never loaded".

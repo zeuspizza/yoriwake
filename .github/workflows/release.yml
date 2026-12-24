@@ -255,7 +255,7 @@ jobs:
         if: github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && steps.decision.outputs.checked_docs != 'false'
         run: |
           python3 .github/test_ci.py case_security_names_the_release_key case_the_reference_table_and_the_matrix_cells_agree
-          ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
+          ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' --tests '*LastRunTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
       # A tag no rehearsal vouches for tests here, in one job. `build` leaves the Maven plugin's own suite
       # out; a tag publishes it only after that suite passed, here or in the rehearsal whose files the
       # decision matched. A rehearsal's suites run in the jobs below. The files are listed and uploaded.

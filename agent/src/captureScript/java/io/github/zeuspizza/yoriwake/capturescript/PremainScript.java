@@ -38,6 +38,9 @@ public final class PremainScript {
         switch (args[0]) {
             case "idle":
                 break;
+            case "halt":
+                Runtime.getRuntime().halt(0);
+                break;
             case "read":
                 read(args[1]);
                 break;

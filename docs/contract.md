@@ -58,11 +58,14 @@ refuses the run as `change-set-unreadable`.
 | `JAR_MODULES_PROPERTY` | `yoriwake.jars.modules` | plugin → agent | A file of the library module jars on the test JVM's classpath, `path \t identity` per row, written before a capturing run's test JVM starts. The agent records which it reaches and the absent names looked up in them |
 | `IGNORED_PATHS_PROPERTY` | `yoriwake.change.ignored` | plugin → agent | Changed paths `pathIgnore` took out of the change set, comma-separated, each as `<path>` tab `<entry>` with `%` and `,` written `%25` and `%2C`; a default entry is written `default:<entry>`. Each runs the tests from its first read on in every JVM whose reads the map recorded; the agent copies the count into `decisions.tsv` as the `paths-ignored` note |
 | `BASE_FLAG_PROPERTY` | `yoriwake.change.baseFlag` | plugin → agent | The base flag as the build's command line spells it (`-Dyoriwake.base` on Maven), in the change-set file, for the advice an empty change set gives. Unset, it is `-Pyoriwake.base` |
+| `CHANGE_SOURCES_PROPERTY` | `yoriwake.change.sources` | plugin | In the change-set file, for the decode's [`last-run.json`](#the-run-journals) alone: each changed file that counts for the task, from the repository's top level, comma-separated. `<path>` tab `<class>` for each class of the change set it gave, `<path>` tab for one no test can be linked to, both with `%` and `,` written `%25` and `%2C`. No input of the decision |
+| `CHANGE_LISTS_EMPTIED_PROPERTY` | `yoriwake.change.listsEmptied` | plugin | In the change-set file, for the decode alone: `true` when the run was refused while its change set was made, or runs everything over another change, so its lists leave out something that may link a test |
+| `BUILD_PROPERTY` | `yoriwake.internal.build` | plugin → agent | The build process that started the test JVM. Its [journal](#the-run-journals) repeats it, so two builds sharing a map directory never read each other's |
 | `UNION_FILTER_PROPERTY` | `yoriwake.change.unionFilter` | plugin → agent | The digest of the build script's own test filter on a selecting run under one, or `unvetted`, which no recording writes, under `loadedClassesStrict`; unset otherwise. The loaded-class union is trusted only when `loaded-provenance` names the same filter |
 | `CHANGE_SET_FILE_PROPERTY` | `yoriwake.change.file` | plugin → agent | The file holding the list-valued change-set properties. Set means that file alone answers for them |
 | `HOST_PROPERTY` | `yoriwake.host` | plugin → agent | Which build forked the test JVM: `maven`, or Gradle when absent. Read once when the agent starts |
 | `HOST_MAVEN` | `maven` | plugin → agent | The value of `yoriwake.host` under Maven |
-| `CHANGE_SET_MAP_PROPERTY` | `yoriwake.change.map` | plugin → agent | On a selecting run, the map the change set was computed for: its `capture-commit`, `schema-version` and `map-digest`, joined by commas, each `-` when absent. A test JVM that reads another map refuses as `change-set-stale` |
+| `CHANGE_SET_MAP_PROPERTY` | `yoriwake.change.map` | plugin → agent | On a selecting run, the map the change set was computed for: its `capture-commit`, `schema-version` and `map-digest`, joined by commas, each `-` when absent. Also in the change-set file, for the decode. A test JVM that reads another map refuses as `change-set-stale` |
 | `RUN_FILE_PROPERTY` | `yoriwake.run.file` | plugin → agent | Under Maven, the file holding every contract property; one that cannot be read whole refuses the run as `change-set-unreadable` |
 | `REFUSED_PROPERTY` | `yoriwake.refused` | plugin → agent | Why the plugin refused to select, as prose. Present means run everything, whatever `yoriwake.select` says |
 | `REFUSED_KIND_PROPERTY` | `yoriwake.refused.kind` | plugin → agent | Which refusal, as a token |
@@ -134,6 +137,7 @@ UTF-8, one entry per line unless stated.
 | `CHANGE_SET_FILE` | `change-set` | plugin | agent | The start of the name: each build process writes its own `change-set-<machine>-<pid>`, so two builds at once never read each other's. The list-valued change-set properties of its last selecting run, in `java.util.Properties` format, ending with `CHANGE_SET_END` |
 | `CHANGE_SET_END` | `#end` | plugin | agent | The last line of a whole `change-set`. Without it the file is refused |
 | `RAW_DIR` | `raw` | agent | plugin, agent | Raw records, one directory per worker. Cleared before every run |
+| `LAST_RUN_FILE` | `last-run.json` | plugin | people, tools | In `raw/`: what each failing test of the last executed run did. See [After a run with failing tests](reference.md#after-a-run-with-failing-tests) |
 | `RUN_FILE` | `run.properties` | plugin (Maven) | agent | Each Maven process writes its own, `run-<machine>-<pid>.properties`. Every contract property for the execution's test JVMs, `java.util.Properties` form, ending with `RUN_FILE_END` |
 | `RUN_FILE_END` | `#end` | plugin (Maven) | agent | The run file's last line |
 
@@ -161,6 +165,31 @@ is written as it is.
 | `PARALLEL_UNCONFIRMED_FILE` | `parallel-unconfirmed` | Why the worker captured nothing: its tests may run concurrently. Any one leaves the map as it was |
 | `PLAN_COMPLETE_FILE` | `plan-complete` | Empty. Written only when the worker's whole run ended normally |
 | `OPEN_TESTS_FILE` | `open-tests` | The tests still open when the worker's run ended without finishing, one escaped id per line. Absent when none was |
+
+### The run journals
+
+`raw/outcomes/<pid>-<start>.journal`, one per test JVM on every run, recording or not. The agent
+opens it as the JVM starts and writes one line per event as it happens, so a JVM that is killed
+leaves what it did until then. Fields are tab-separated and escaped as above. It holds no assertion
+message, stack or display name, any of which can hold a secret. Tests and
+containers of the task's own test plans are in it, not those of a launcher or a JVM a test starts.
+
+| Constant | Name | Format |
+|---|---|---|
+| `OUTCOMES_DIR` | `outcomes` | The directory, in `raw/` |
+| `JOURNAL_SUFFIX` | `.journal` | Ends each journal's name |
+| `JOURNAL_LOST_SUFFIX` | `.lost` | Follows the name of one that could not be written to its end |
+| `JOURNAL_JVM` | `jvm` | `jvm \t <epoch ms> \t <build>`: the JVM started, for the build `yoriwake.internal.build` names. The first line |
+| `JOURNAL_PLAN_START` | `plan-start` | A test plan started. A JVM may run several, one after the other |
+| `JOURNAL_START` | `start` | `start \t <n> \t <type> \t <id>`: it started. The number names it from here on, and is not given again in this journal |
+| `JOURNAL_TEST` | `test` | The type of a test |
+| `JOURNAL_CONTAINER` | `container` | The type of a container |
+| `JOURNAL_FAILURE` | `failure` | `failure \t <n> \t <class>`: the class of what it failed with, before its `end` |
+| `JOURNAL_END` | `end` | `end \t <n> \t <status>`: `SUCCESSFUL`, `FAILED` or `ABORTED` |
+| `JOURNAL_PLAN_END` | `plan-end` | The test plan ended |
+| `JOURNAL_EXIT` | `exit` | `exit \t <epoch ms>`: the JVM shut down in order. A halted or killed one writes none |
+
+The decode reads the journals into `raw/last-run.json`, before it changes the map.
 
 ### First touches
 

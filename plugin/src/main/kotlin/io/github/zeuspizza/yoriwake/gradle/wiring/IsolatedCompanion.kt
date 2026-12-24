@@ -79,7 +79,10 @@ internal object IsolatedCompanion {
             task.onlyIf("the test task recorded and the budget picked test classes") {
                 pending.isFile && arguments.get().has(map) && ran.isFile
             }
+            val running = isolatedRunMarker(CoverageDecoder.recordsDir(map))
+            val ofNoTest = failureOfNoTestMarker(CoverageDecoder.recordsDir(map))
             task.doFirst(YORIWAKE_ACTION) {
+                runCatching { running.parentFile.mkdirs(); running.writeText("pending") }
                 val pick = IsolatedPick.Stamp.read(pending) ?: throw IllegalStateException("$pending cannot be read")
                 // Set, not added to: a build that configures every test task gave it its includes too.
                 task.setIncludes(pick.classes.keys.flatMap { IsolatedPick.scanPatterns(it, pick.nested) })
@@ -92,6 +95,7 @@ internal object IsolatedCompanion {
                 task.addTestListener(object : TestListener {
                     override fun beforeSuite(suite: TestDescriptor) {}
                     override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+                        markFailureOfNoTest(suite, result, ofNoTest)
                         if (suite.parent != null) return
                         // What a JVM start costs here, for the next pick to plan with.
                         val wall = (result.endTime - result.startTime) / 1000.0
@@ -105,6 +109,8 @@ internal object IsolatedCompanion {
                         "up to $parallel at a time"
                 )
             }
+            // Skipped when the task failed, as the test task's own is.
+            task.doLast(YORIWAKE_ACTION) { running.delete() }
         }
         // After Gradle's JaCoCo plugin has given it an agent of its own: the test task's arguments
         // already carry one.

@@ -54,6 +54,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ModulePath
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStartSource
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
@@ -78,6 +79,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.runPlan
@@ -279,6 +281,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
             test.doFirst(YORIWAKE_ACTION) {
                 deleteLeftHandOff(mapDir)
+                // The tests run, and the last run's failures are not theirs.
+                runCatching { LastRun.fileIn(mapDir).delete() }
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path} declined, ${scopeOutcome.kind.token}: ${scopeOutcome.detail}. " +
                         "Nothing is captured or selected " +
@@ -528,6 +532,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 environmentReads = environment.environmentReads,
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
+                stopsAtFirstFailure = project.provider { test.failFast },
+                retries = project.provider { retries(test) },
+                failsOnRetryPass = project.provider { failsOnRetryPass(test) },
             ),
             fromBuildScript,
         )
@@ -586,20 +593,22 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 )
             }
             marker.parentFile.mkdirs()
-            marker.writeText("ran")
-            recordTestWall(task as Test, testWallMarker(recordsDir.parentFile))
+            marker.writeText(ChangeSetFile.process)
+            recordTestWall(task as Test, testWallMarker(recordsDir.parentFile), failureOfNoTestMarker(recordsDir))
         }
     }
 
     /**
      * Writes this run's wall time, from its tests' start to their end, for the decode to record beside
      * the map: a budgeted recording measures its cost against it ([IsolatedPick.Wall]). Within the
-     * action that marks the run as one that executed, so it adds no action of its own.
+     * action that marks the run as one that executed, so it adds no action of its own. [ofNoTest] is
+     * written when a failure belongs to no test class.
      */
-    private fun recordTestWall(test: Test, marker: File) {
+    private fun recordTestWall(test: Test, marker: File, ofNoTest: File) {
         test.addTestListener(object : TestListener {
             override fun beforeSuite(suite: TestDescriptor) {}
             override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+                markFailureOfNoTest(suite, result, ofNoTest)
                 if (suite.parent != null) return
                 runCatching { writeAtomically(marker, ((result.endTime - result.startTime) / 1000.0).toString()) }
             }
@@ -1200,6 +1209,13 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val develocity = DevelocityDetection.provider(project, test)
         val marker = develocityRefusalMarker(CoverageDecoder.recordsDir(mapDir))
         test.doFirst(YORIWAKE_ACTION) {
+            // Here, before every action that writes one: the daemon keeps its last selecting run's, and
+            // the decode would take it for this run's.
+            runCatching { ChangeSetFile.of(mapDir).delete() }
+            // An action after this one may fail the task before it clears the last run's records.
+            runCatching { LastRun.fileIn(mapDir).delete() }
+            // Named as the task runs, never while configuring: see ChangeSetFile.
+            test.systemProperty(AgentContract.BUILD_PROPERTY, ChangeSetFile.process)
             val (kind, reason) = DevelocityDetection.decode(develocity.orNull) ?: run {
                 // One a declined run left when its decode never ran must not discard this capture.
                 marker.delete()
@@ -1678,6 +1694,16 @@ internal fun validNames(names: List<String>, property: String, owner: String): L
  */
 internal const val YORIWAKE_ACTION = "yoriwake"
 
+/**
+ * Writes [marker] when [suite] ended in a failure of its own and belongs to no test class: a test
+ * process that died, which newer versions of Gradle report as failing tests, or a test framework it
+ * could not start. No journal has it.
+ */
+internal fun markFailureOfNoTest(suite: TestDescriptor, result: TestResult, marker: File) {
+    if (result.exceptions.isEmpty() || generateSequence(suite) { it.parent }.any { it.className != null }) return
+    runCatching { marker.parentFile.mkdirs(); marker.writeText("failed") }
+}
+
 /** How Gradle names an action added with `doFirst` and no name of its own, as JaCoCo's is. */
 private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
 
@@ -1746,15 +1772,48 @@ private const val GRAALVM_CLEANUP_ACTION = "org.graalvm.buildtools.gradle.Native
  * action is untrusted, when either cannot be read.
  */
 private fun isTrustedPluginAction(action: Any): Boolean = runCatching {
+    val inner = pluginAction(action)
+    inner.javaClass.name in TEST_RETRY_ACTIONS || isDevelocityAction(inner.javaClass) ||
+        inner.javaClass.name == GRAALVM_CLEANUP_ACTION
+}.getOrDefault(false)
+
+/** The plugin's own action in [action]; throws when it cannot be read. */
+private fun pluginAction(action: Any): Any {
     fun Any.field(name: String): Any =
         javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
     var inner = action.field("action")
     if (inner.javaClass.name == TEST_RETRY_CONFIGURER + "ConditionalTaskAction") {
         inner = inner.field("delegate")
     }
-    inner.javaClass.name in TEST_RETRY_ACTIONS || isDevelocityAction(inner.javaClass) ||
-        inner.javaClass.name == GRAALVM_CLEANUP_ACTION
-}.getOrDefault(false)
+    return inner
+}
+
+/**
+ * Whether a plugin yoriwake knows may run [test]'s failed tests again: test-retry, or Develocity's
+ * own copy of it, by the actions they add.
+ */
+internal fun retries(test: Test): Boolean = test.actions.any { action ->
+    runCatching {
+        val type = pluginAction(action).javaClass
+        type.name in TEST_RETRY_ACTIONS ||
+            isDevelocityAction(type) && generateSequence<Class<*>>(type) { it.superclass }.any { it.name == DEVELOCITY_RETRY_ACTION }
+    }.getOrDefault(false)
+}
+
+/**
+ * Whether test-retry's or Develocity's `failOnPassedAfterRetry` is on for [test], read by name since
+ * neither plugin is a dependency; true when it cannot be read, which says of no failure that it passed.
+ */
+internal fun failsOnRetryPass(test: Test): Boolean = runCatching {
+    fun Any.read(getter: String): Any? = javaClass.methods.first { it.name == getter && it.parameterCount == 0 }.invoke(this)
+    val develocity = test.extensions.findByName("develocity")?.read("getTestRetry")
+    listOfNotNull(test.extensions.findByName("retry"), develocity).any { retry ->
+        when (val set = retry.read("getFailOnPassedAfterRetry")) {
+            is Provider<*> -> set.orNull == true
+            else -> set == true
+        }
+    }
+}.getOrDefault(true)
 
 private const val DEVELOCITY_TEST = "com.gradle.enterprise.gradleplugin.testacceleration.internal."
 

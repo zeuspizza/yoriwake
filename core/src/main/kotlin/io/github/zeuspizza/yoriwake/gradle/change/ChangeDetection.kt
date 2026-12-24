@@ -584,7 +584,7 @@ internal object ChangeDetection {
      * The build's root directory relative to the repository's top, "" when they are the same, null
      * when git or the file system could not say.
      */
-    private fun rootPrefix(git: Runner, projectDir: File): String? {
+    internal fun rootPrefix(git: Runner, projectDir: File): String? {
         val top = git.run(listOf("rev-parse", "--show-toplevel"))
             ?.firstOrNull()?.takeIf(String::isNotBlank) ?: return null
         val root = runCatching { File(top).canonicalFile }.getOrNull() ?: return null

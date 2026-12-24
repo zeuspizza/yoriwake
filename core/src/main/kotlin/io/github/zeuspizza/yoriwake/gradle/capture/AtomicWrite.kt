@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
 import java.io.File
+import java.io.Writer
 
 /**
  * Writes a file so a reader sees the whole of it or the whole of the previous one.
@@ -10,9 +11,12 @@ import java.io.File
  *
  * Throws [MapNotWritten] on failure; callers decide what an unwritten file means.
  */
-internal fun writeAtomically(target: File, content: String) {
+internal fun writeAtomically(target: File, content: String) = writeAtomically(target) { it.write(content) }
+
+/** As above, for content too large to hold as one text. */
+internal fun writeAtomically(target: File, content: (Writer) -> Unit) {
     val temporary = File(target.parentFile, target.name + ".tmp")
-    temporary.writeText(content)
+    temporary.bufferedWriter().use(content)
     if (temporary.renameTo(target)) {
         return
     }

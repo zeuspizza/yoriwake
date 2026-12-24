@@ -203,6 +203,8 @@ Files in the map directory that are meant to be read:
   `yoriwakeDoctor`'s [answer from a replay](#settings-measured-on-your-history).
 - `observation.json`: written by an [observing run](#observing-before-you-select): what selection
   would have left out, and which of those failed.
+- `last-run.json`, in `raw/`: written by every run that executed: which tests failed and what each has
+  to do with the change. See [after a run with failing tests](#after-a-run-with-failing-tests).
 - `selection.tsv`: written by a selecting run that narrowed at a clean tree: the tests that ran, for
   a [complement run](#running-what-a-selection-skipped).
 - `map-digest`: the map's digest, which [`-Pyoriwake.trustedMaps`](#who-can-write-the-map-you-restore)
@@ -2058,7 +2060,7 @@ requests to the action, which passes the trusted-map list.
 - **Commit, with a prefix fallback.** An exact hit almost never happens. A map from an older commit
   is still useful and still safe.
 - **Not `raw/`,** deleted before the save. The undecoded records are cleared by the next capture
-  before it writes anything.
+  before it writes anything, and `last-run.json` tells another run nothing.
 - **Not `selection.tsv`,** deleted before the save. A complement run leaves out the tests it lists,
   and no map digest covers it, so it comes only from the selecting job of the same workflow run,
   never from a cache.
@@ -3301,6 +3303,83 @@ What it does not show:
 - A task off the JUnit Platform never asks the filter, except plain JUnit 4 with
   `narrowPlainRunners`: its outcome is `not-decided`, and its tests are counted in
   `testsWithoutVerdict`.
+
+## After a run with failing tests
+
+After every run that executed, recording or selecting, `last-run.json` in the map directory's `raw/` says
+which tests failed, which changed classes each ran, how each ended when the map was recorded, and
+whether the list may miss a failure. It is written on Gradle and Maven, whether or not the build
+fails, for a script or a report to read; nothing yoriwake decides depends on it. A build in which
+the task did not execute leaves the last one, and the next run that executes replaces it. A task or
+execution yoriwake declined writes none. Under `-Pyoriwake.disabled`, or `-Dyoriwake.enabled=false` on
+Maven, nothing touches the file, so it still describes an older run.
+
+A test JVM that dies before yoriwake's agent starts in it, as for want of memory, writes nothing. The
+build tool still fails over it in other words than over failing tests, and the list is then not
+complete. In doubt it is not either: with `testFailureIgnore` and a fork time limit both set, Surefire
+passes over a test JVM it killed, and every run of that execution says so.
+
+| Field | Meaning |
+|---|---|
+| `version` | The format of this file, `1`; it changes when a field's meaning changes, not when one is added |
+| `task` | The test task's path, or the Maven execution's name |
+| `kind` | What the run did: `record`, `select`, `observe` or `complement` |
+| `commit` | The commit the run started at, or the one checked out as it ended when a run that cannot date the map (`--tests`, `--fail-fast`) did not read it |
+| `mapCommit`, `mapDigest` | The map the outcomes and links come from, as the run found it: its `capture-commit` and `map-digest`; null without one |
+| `run` | The decision record's `outcome`, `fullRunKind`, `refusalKind`, `declines` and `mode`, each null when it has none |
+| `map` | Whether there was a map |
+| `changeSet` | Whether this run computed what changed since that map |
+| `complete` | Whether every failure is listed |
+| `incomplete[]` | Why one may be missing: each reason's `kind`, below, and its `detail` or null |
+| `counts` | Tests by their last execution: `executed`, `passed`, `failed`, `aborted`. A failure a retry is not known to have passed counts as `failed`; a test that did not finish is in `executed` alone. `passedOnRetry` counts the entries of `failures` marked so |
+| `alsoChangedUnlinked` | The changed files that count for this task and that no test can be linked to by the code it ran, such as a configuration file, or a build file whose dependency change was [narrowed](#dependency-bumps); from the repository's top level |
+| `failures[]` | The tests and containers that failed, one entry each, sorted by `id` |
+
+Each failure:
+
+| Field | Meaning |
+|---|---|
+| `id` | The JUnit Platform's unique id, as in the map |
+| `type` | `test`, or `container` for a class or set-up that failed as a whole |
+| `outcome` | `FAILED`, or `DID_NOT_FINISH` for what was running when its test JVM ended |
+| `passedOnRetry` | Whether a retry of this run passed it. Said only where the build retries (test-retry or Develocity's retry on Gradle, `rerunFailingTestsCount` on Maven) and the pass is certainly a later round's. None is marked where the build fails over such a pass (`failOnPassedAfterRetry`, `failOnFlakeCount`), or when the task failed and every failure would be |
+| `throwable` | The class of what it failed with, or null. Never its message, which can hold a secret |
+| `inMap` | Whether the map knows it. A new invocation of a parameterized test or a factory counts as known when the test is; null when the map could not be read |
+| `outcomeAtCapture` | How it ended when the map was recorded: `SUCCESSFUL`, `FLAKY`, `FAILED`, `SKIPPED` or another status, null when the map does not say. For a container, the best among its tests |
+| `link` | What it has to do with the change, below |
+| `changedClasses[]` | The changed classes it ran: `name`, and `file`, the one changed file the class came from, from the repository's top level. Null when the class is in the change for another reason, such as an inlined body, or came from more than one. The first 50 by name |
+| `changedClassCount` | How many there are |
+| `classChangedClasses[]`, `classChangedClassCount` | The same for every test of its outermost class, itself included |
+| `rules` | The [rules](contract.md#decision-rules) that select it for this change |
+
+`link` is the first of these that holds:
+
+- `not-in-map`: the map does not know the test, or there is none.
+- `no-change-set`: the run computed no change: a recording run, or one refused before it could.
+- `coverage`: it ran a changed class.
+- `class`: another test of its class ran one.
+- `declares`: a test of its class declares a dependency on a changed file.
+- `shared-jvm`: it ran in the same test JVM after something changed was first loaded or read.
+- `none`: none of these. The test may be flaky, or depend on the change in a way coverage cannot
+  show; see `alsoChangedUnlinked`.
+
+In place of `declares`, `shared-jvm` or `none`, a run that was refused while it computed the change, or
+in which a dependency or a classpath file moved that no list holds, says `unknown`, since one of them
+may hold and not show. In place of `none`, so does one that runs everything because the map cannot say
+which tests a changed class reaches. So does a failure whose id names no class, as
+an engine's or a Cucumber scenario's, and every failure when the map could not be read.
+
+`complete` is false for any of these:
+
+| `kind` | Meaning |
+|---|---|
+| `jvm-did-not-finish` | A test JVM ended within its tests, or before it was handed any. What it was running is listed |
+| `stopped-early` | The build stops after a number of failures (`--fail-fast`, `skipAfterFailureCount`) and did. A test Gradle cut off for it is not listed |
+| `reported-class-missing` | The build tool's own XML report names a failed class that no listed failure does: the class is the `detail`, null when the report gives a display name instead |
+| `task-failed` | The build tool reports a failure the listed ones do not explain: a test process that could not start or crashed, a failed build step of the task, no failure listed at all, or only ones a retry passed. Also when it cannot tell. The `detail` says which tool |
+| `runner-not-journaled` | The tests ran on plain JUnit 4 or TestNG, whose failures are not listed yet |
+| `develocity` | Develocity ran or chose the tests |
+| `journal-unreadable` | What a test JVM wrote could not be read whole, or is an earlier run's or another build's |
 
 ## Build file edits
 

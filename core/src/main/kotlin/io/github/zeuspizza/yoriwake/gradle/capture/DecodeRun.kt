@@ -14,6 +14,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
@@ -21,8 +22,10 @@ import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
+import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.deleteLeftHandOff
@@ -118,6 +121,12 @@ internal class DecodeRun(
     private val noTestRan: () -> Boolean = { false },
     /** Whether an `alwaysRun` entry that matched no test here is a warning, or only said. */
     private val warnsOfUnmatchedPins: Boolean = true,
+    /** Whether the build tool counts the test task or execution as failed. */
+    private val taskFailed: Boolean = false,
+    /** What the build tool said of the run that failing tests do not explain; see [LastRun.Run.unaccounted]. */
+    private val unaccounted: () -> String? = { null },
+    /** What the build does with a failure. */
+    private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
 ) {
 
     /** The host's console, at its three levels. */
@@ -262,6 +271,9 @@ internal class DecodeRun(
         if (marker.isFile) runCatching { NativeImageIds.line(taskPath, mapDir)?.let(logger::warn) }
         // Before every return below, and before the selection record consumes the run's token.
         if (mergesDecisions && marker.isFile) mergeDecisions()
+        // Before every return below, and before anything changes the map: it says how each failing test
+        // ended when the map was recorded.
+        if (startedByThisBuild(marker)) writeLastRun(pending)
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {
             // A parallel suite is never observed, so its line names what shows selection instead.
@@ -688,6 +700,37 @@ internal class DecodeRun(
         }.onFailure {
             runCatching { File(mapDir, AgentContract.OBSERVATION_FILE).delete() }
             logger.warn("[yoriwake] $taskPath could not write ${AgentContract.OBSERVATION_FILE} ($it)")
+        }
+    }
+
+    /** Whether [marker] is this build's: one a killed build left stands for no run where this one's task did not execute. */
+    private fun startedByThisBuild(marker: File): Boolean =
+        marker.isFile && runCatching { marker.readText() }.getOrNull() == ChangeSetFile.process
+
+    /** Only a report: one that cannot be written costs the report, and leaves no file to be taken for this run's. */
+    private fun writeLastRun(pending: CaptureStart.Pending?) {
+        runCatching {
+            LastRun.write(
+                mapDir,
+                LastRun.Run(
+                    taskPath,
+                    kind = when {
+                        observing -> "observe"
+                        complementing -> "complement"
+                        selecting -> "select"
+                        else -> "record"
+                    },
+                    commit = pending?.reading?.head ?: CaptureStart.read(rootDir).head,
+                    taskFailed = taskFailed,
+                    unaccounted = unaccounted(),
+                    policy = failurePolicy,
+                    junitXml = junitXml,
+                    unionFilter = unionFilter,
+                ),
+            )
+        }.onFailure {
+            runCatching { LastRun.fileIn(mapDir).delete() }
+            logger.warn("[yoriwake] $taskPath could not write ${AgentContract.LAST_RUN_FILE} ($it)")
         }
     }
 
