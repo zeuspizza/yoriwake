@@ -25,7 +25,8 @@ import org.objectweb.asm.Type;
  * its superclasses, interfaces and enclosing classes, and every meta-annotation reachable from
  * them, whatever {@code @Inherited} says. A framework runs a nested class or a test interface's
  * implementor under the outer annotation without Java inheritance, and a pin that reaches too far
- * costs only time.
+ * costs only time. The values of the {@code @Tag}s among them are read too, for a {@code @Suite},
+ * whose engine reports none.
  *
  * <p>Read from class files, never from {@code Class} objects: reflection would load annotation
  * types and supertypes the engine had not loaded, and the capture would then count them as loaded
@@ -36,13 +37,17 @@ public final class ClassAnnotations {
     /** This JVM's reader, finding class files through the context class loader, then the system one. */
     public static final ClassAnnotations JVM = new ClassAnnotations(ClassAnnotations::bytesOf);
 
-    private static final Shape UNREADABLE = new Shape(Collections.<String>emptyList(), Collections.<String>emptyList());
+    private static final String JUPITER_TAG = "org.junit.jupiter.api.Tag";
+
+    private static final Shape UNREADABLE = new Shape(
+            Collections.<String>emptyList(), Collections.<String>emptyList(), null, Collections.<String>emptyList());
 
     private static final Set<String> UNREADABLE_SET = Collections.unmodifiableSet(new HashSet<String>());
 
     private final Function<String, byte[]> classFiles;
     private final Map<String, Shape> shapes = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> carried = new ConcurrentHashMap<>();
+    private final Map<String, Set<String>> tags = new ConcurrentHashMap<>();
 
     ClassAnnotations(Function<String, byte[]> classFiles) {
         this.classFiles = classFiles;
@@ -59,16 +64,33 @@ public final class ClassAnnotations {
         if (className == null) {
             return null;
         }
-        Set<String> known = carried.get(className);
+        return remembered(carried, className, null);
+    }
+
+    /**
+     * The values of the {@code @Tag}s {@code className} carries, itself, through a supertype or an
+     * annotation; or null when its class file, or a supertype's, cannot be read. Not an enclosing
+     * class's: JUnit gives a static nested class none of them.
+     */
+    public Set<String> tagsOf(String className) {
+        return remembered(tags, className, new LinkedHashSet<String>());
+    }
+
+    /** One walk's answer, kept: the annotations, or the tags when {@code tagValues} is there to take them. */
+    private Set<String> remembered(Map<String, Set<String>> answers, String className, Set<String> tagValues) {
+        Set<String> known = answers.get(className);
         if (known != null) {
             return known == UNREADABLE_SET ? null : known;
         }
-        Set<String> found = TouchRecorder.JVM.unobserved(() -> walk(className));
-        carried.put(className, found == null ? UNREADABLE_SET : found);
+        Set<String> annotations = TouchRecorder.JVM.unobserved(() -> walk(className, tagValues));
+        Set<String> found = annotations == null || tagValues == null ? annotations
+                : annotations.contains(AlwaysRun.UNREAD_SUPERTYPE) ? null : Collections.unmodifiableSet(tagValues);
+        answers.put(className, found == null ? UNREADABLE_SET : found);
         return found;
     }
 
-    private Set<String> walk(String className) {
+    /** The annotations found, the values of the tags among them added to {@code tagValues} unless null. */
+    private Set<String> walk(String className, Set<String> tagValues) {
         if (shapeOf(className) == UNREADABLE) {
             return null;
         }
@@ -86,6 +108,9 @@ public final class ClassAnnotations {
             if (shape == UNREADABLE && hierarchy.contains(type)) {
                 annotations.add(AlwaysRun.UNREAD_SUPERTYPE);
             }
+            if (tagValues != null) {
+                tagValues.addAll(shape.tags);
+            }
             for (String annotation : shape.annotations) {
                 if (skipped(annotation)) {
                     continue;
@@ -97,6 +122,10 @@ public final class ClassAnnotations {
             }
             types.addAll(shape.supertypes);
             hierarchy.addAll(shape.supertypes);
+            if (shape.outer != null && tagValues == null) {
+                types.add(shape.outer);
+                hierarchy.add(shape.outer);
+            }
         }
         return Collections.unmodifiableSet(annotations);
     }
@@ -126,6 +155,7 @@ public final class ClassAnnotations {
     private static Shape parse(String type, byte[] bytes) {
         final List<String> annotations = new ArrayList<>();
         final List<String> supertypes = new ArrayList<>();
+        final List<String> tags = new ArrayList<>();
         final String internal = type.replace('.', '/');
         final String[] outer = new String[1];
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
@@ -156,30 +186,35 @@ public final class ClassAnnotations {
 
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-                annotations.add(Type.getType(descriptor).getClassName());
-                return nested(annotations);
+                return read(descriptor, annotations, tags);
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         if (outer[0] == null && internal.lastIndexOf('$') > internal.lastIndexOf('/')) {
             // A class file stripped of its InnerClasses attribute still names its outer class.
             outer[0] = internal.substring(0, internal.lastIndexOf('$'));
         }
-        if (outer[0] != null) {
-            supertypes.add(binary(outer[0]));
-        }
-        return new Shape(annotations, supertypes);
+        return new Shape(annotations, supertypes, outer[0] == null ? null : binary(outer[0]), tags);
     }
 
     /**
-     * Collects the annotations held as values of another: a {@code @Repeatable} annotation used twice
+     * Collects an annotation, and those held as its values: a {@code @Repeatable} annotation used twice
      * is compiled into its container's {@code value} array, and must still count as carried.
      */
-    private static AnnotationVisitor nested(final List<String> annotations) {
+    private static AnnotationVisitor read(String descriptor, final List<String> annotations, final List<String> tags) {
+        final String type = Type.getType(descriptor).getClassName();
+        annotations.add(type);
         return new AnnotationVisitor(Opcodes.ASM9) {
             @Override
+            public void visit(String name, Object value) {
+                if (JUPITER_TAG.equals(type) && "value".equals(name)) {
+                    // Trimmed, as JUnit trims a tag.
+                    tags.add(String.valueOf(value).trim());
+                }
+            }
+
+            @Override
             public AnnotationVisitor visitAnnotation(String name, String descriptor) {
-                annotations.add(Type.getType(descriptor).getClassName());
-                return this;
+                return read(descriptor, annotations, tags);
             }
 
             @Override
@@ -223,10 +258,15 @@ public final class ClassAnnotations {
     private static final class Shape {
         final List<String> annotations;
         final List<String> supertypes;
+        /** The enclosing class, or null. */
+        final String outer;
+        final List<String> tags;
 
-        Shape(List<String> annotations, List<String> supertypes) {
+        Shape(List<String> annotations, List<String> supertypes, String outer, List<String> tags) {
             this.annotations = annotations;
             this.supertypes = supertypes;
+            this.outer = outer;
+            this.tags = tags;
         }
     }
 }
