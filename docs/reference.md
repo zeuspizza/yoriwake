@@ -1567,9 +1567,8 @@ What a default setup can meet comes first. 0.11.0 has these too.
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
 - **A name in another letter case than git's, where the file system ignores case** (macOS, Windows), when
-  it is a module's directory in the settings script, or a path or class written as text in a resource, a
-  build script or a file a test reads: it is not found. Write it as git does, or pin the tests with
-  `alwaysRun`.
+  it is a path or class written as text in a resource or a file a test reads: it is not found. Write it as
+  git does, or pin the tests with `alwaysRun`.
 
 **Can leave out a test, only with a setting you turned on:**
 

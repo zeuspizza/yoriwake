@@ -1,9 +1,11 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
 import java.io.File
 import java.util.Locale
 import java.util.zip.ZipFile
@@ -87,7 +89,8 @@ internal object ListedDirectories {
         val above = (sources.keys + offClasspath).flatMapTo(HashSet()) { places.above(parent(it)) }
         val judges = mutableListOf<Places.Judge>()
         if (names.isNotEmpty()) judges += places.anywhere(names.mapTo(HashSet()) { it.substringBeforeLast('.', "") }, left)
-        offClasspath.groupBy { compiledOutputOf(it, facts) }.forEach { (buildDir, paths) ->
+        val moduleDirs = DirectorySpelling(offClasspath, LetterCase.of(facts.rootDir)).of(facts.moduleDirs)
+        offClasspath.groupBy { compiledOutputOf(it, facts, moduleDirs) }.forEach { (buildDir, paths) ->
             if (buildDir != null) judges += places.offClasspath(File(buildDir), paths.flatMapTo(HashSet()) { packagesOf(it, facts) }, !paths.all(::there))
         }
         listings.values(AgentContract.LISTING_DIRECTORY).filter { it.lowercase(Locale.ROOT) in above || judges.any { judge -> judge.directory(it) } }

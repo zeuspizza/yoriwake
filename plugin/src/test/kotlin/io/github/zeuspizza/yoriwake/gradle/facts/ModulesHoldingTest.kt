@@ -40,6 +40,13 @@ class ModulesHoldingTest {
         assertEquals(emptySet(), of("C:/Work/Repo/Lib2/src/A.txt"))
     }
 
+    @Test
+    fun `a path in another letter case is in the module, whatever the file system`() {
+        assertEquals(setOf(":lib", ":lib:nested"), holding("LIB/Nested/A.txt"))
+        assertEquals(setOf(":lib", ":lib:nested"), holding("Lib"))
+        assertEquals(emptySet(), holding("LIB3/A.txt"))
+    }
+
     /** The rule as it was before it was looked up: each path compared with every module's directory. */
     @Test
     fun `it answers as comparing with every module does`() {
@@ -48,10 +55,10 @@ class ModulesHoldingTest {
         repeat(2_000) {
             val all = List(random.nextInt(0, 5)) { some(1) }.distinct().associateWith { ":$it" }
             val paths = List(random.nextInt(0, 4)) { root.resolve(some(0)) }
-            val from = root.toPath().normalize()
+            val from = anyCase(root.toPath().normalize())
             val expected = all.filter { (dir, _) ->
-                val at = from.resolve(dir).normalize()
-                paths.map { it.toPath().normalize() }.any { it.startsWith(at) || (at.startsWith(it) && it.startsWith(from) && it != from) }
+                val at = anyCase(root.toPath().resolve(dir).normalize())
+                paths.map { anyCase(it.toPath().normalize()) }.any { it.startsWith(at) || (at.startsWith(it) && it.startsWith(from) && it != from) }
             }.values.toSet()
             assertEquals(expected, modulesHolding(paths, root, all), "$paths in ${all.keys}")
         }

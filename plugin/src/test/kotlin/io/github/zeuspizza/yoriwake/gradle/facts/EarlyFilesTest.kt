@@ -51,6 +51,19 @@ class EarlyFilesTest {
     }
 
     @Test
+    fun `a tree in or above a module the build spells in another letter case counts for it`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        listOf("a/b/two.txt", "a/c/three.md").forEach { file(dir, it) }
+        val modules = listOf("A/B", "A/C").associateWith { it }
+        val directories = ModuleDirectories(modules.keys.map(project::file).toSet())
+        fun held(collection: FileCollection) = modulesHolding(assertNotNull(earlyFiles(collection, directories)).files, project.projectDir, modules)
+
+        assertEquals(setOf("A/B"), held(project.fileTree("a/b")))
+        assertEquals(setOf("A/B"), held(project.fileTree(".") { it.include("**/*.txt") }))
+        assertEquals(modules.keys, held(project.fileTree("a")))
+    }
+
+    @Test
     fun `a tree is read once for all of its names, and again for others, a condition and the next build`(@TempDir dir: File) {
         val project = ProjectBuilder.builder().withProjectDir(dir).build()
         val modules = listOf("a", "b", "c/in").associateWith { it }

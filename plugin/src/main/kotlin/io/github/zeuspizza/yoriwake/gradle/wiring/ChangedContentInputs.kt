@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangedContentSource
@@ -13,6 +14,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.WrittenContentSource
 import io.github.zeuspizza.yoriwake.gradle.change.cachedRunner
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
 import io.github.zeuspizza.yoriwake.gradle.facts.normalizeSeparators
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import java.io.File
@@ -73,10 +75,15 @@ internal fun changedContentInputs(
     val buildState = WorkingTree.buildState(rootDir, projectFacts(project, buildMemo).excludedPaths, withIdeState = false)
     // git's own list: a tracked file in a build directory is a change like any other.
     val untracked by lazy { ChangeDetection.untrackedPaths(git).orEmpty().toSet() }
+    val spelled by lazy { DirectorySpelling(read, LetterCase.IGNORED).of(facts.moduleDirs) }
     val isIdeState = NotRead.ideStateFilter(ideStateStrict) { ChangeDetection.untrackedSince(git, rootDir, bases) }
     val (forcing, asked) = read.partition { path ->
         val noChange = { isIdeState(path) || declaredUnread(path) || (buildState(path) && path in untracked) }
-        val owner = { ClasspathScope.ownerOf(path, facts.moduleDirs)?.second }
+        // A path in no module by the build's own spelling counts too: elsewhere than on macOS and Windows the other name is another directory.
+        val owner = {
+            val written = ClasspathScope.ownerOf(path, facts.moduleDirs)?.second
+            if (written == null || written == facts.ownPath) written else ClasspathScope.ownerOf(path, spelled)?.second
+        }
         everyPath || declarations.any { PathGlob.matches(it.resolved, path) } ||
             !noChange() && (path.normalizeSeparators() in unseen || owner().let { it == null || it == facts.ownPath })
     }

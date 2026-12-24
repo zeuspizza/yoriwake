@@ -42,4 +42,12 @@ class ResourceIncludesTest {
     fun `a pattern that cannot be read as an Ant pattern reaches every module`() {
         for (pattern in listOf("%regex[.*]", "%regex[NOTICE]", "\${x}/**", "@{x}", "glob:NOTICE", "regex:N.*", "{lib,app}/**")) assertTrue(includeReaches(pattern, "lib"), pattern)
     }
+
+    @Test
+    fun `an include selects a directory in any letter case, an accent written as one character or two`() {
+        for (dir in listOf("m\u00fcnchen", "mu\u0308nchen", "M\u00dcNCHEN")) assertTrue(includeReaches("m\u00fcnchen/**", dir), dir)
+        assertTrue(includeReaches("m?nchen/**", "m\u00fcnchen"))
+        assertTrue(includeReaches("stra\u00dfe/**", "STRASSE"))
+        assertFalse(includeReaches("munchen/**", "m\u00fcnchen"))
+    }
 }

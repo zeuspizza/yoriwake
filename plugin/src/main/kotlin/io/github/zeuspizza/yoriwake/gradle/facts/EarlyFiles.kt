@@ -84,12 +84,13 @@ internal fun transformedProjects(collection: FileCollection): Set<TransformedPro
  * ([moved]). [reading] is told of each tree with modules below its root that is gone through.
  */
 internal class ModuleDirectories(private val all: Set<File>, private val reading: () -> Unit = {}) {
+    /** By the directory above, in any letter case ([anyCase]). */
     private val under = mutableMapOf<File, MutableSet<File>>().apply {
-        all.forEach { module -> generateSequence(module.parentFile) { it.parentFile }.forEach { getOrPut(it, ::mutableSetOf) += module } }
+        all.forEach { module -> generateSequence(anyCase(module).parentFile) { it.parentFile }.forEach { getOrPut(it, ::mutableSetOf) += module } }
     }
 
     /** Those strictly below [dir]. */
-    fun below(dir: File): Set<File> = under[dir].orEmpty()
+    fun below(dir: File): Set<File> = under[anyCase(dir)].orEmpty()
 
     private class Told(val files: Set<File>, val again: () -> Set<File>, val named: () -> NamedTree?)
 
@@ -234,15 +235,16 @@ private class EarlyWalk(
             }
         })
         // As paths too: a JDK may hold two spellings of one accented name for one path.
-        val held = holding.mapNotNullTo(mutableSetOf(), ::pathOf)
-        val without = below.filterTo(mutableSetOf()) { it !in holding && pathOf(it)?.let(held::contains) != true }
+        val held = holding.mapNotNullTo(mutableSetOf()) { pathOf(it)?.let(::anyCase) }
+        val without = below.filterTo(mutableSetOf()) { it !in holding && pathOf(it)?.let(::anyCase)?.let(held::contains) != true }
         (below - without).mapTo(told) { File(it, "any") }
         // A condition of the build's own may ask for more than a name, so each may come to have one.
         if (patterns.withThoseItNarrows().any(PatternSet::hasCondition)) {
             told += without
             return told
         }
-        fun watched(dir: File) = generateSequence(dir) { it.parentFile }.any { it in without }
+        val named = without.mapTo(mutableSetOf(), ::anyCase)
+        fun watched(dir: File) = generateSequence(anyCase(dir)) { it.parentFile }.any { it in named }
         // The names, and of each whether it is a directory: a link may come to lead to one.
         fun name(dir: File) = dir.listFiles()?.forEach(File::isDirectory)
         without.forEach(::name)
@@ -330,6 +332,8 @@ private class TransformedSources : AbstractTaskDependencyResolveContext() {
         }
     }
 }
+
+private fun anyCase(file: File): File = File(anyCase(file.path))
 
 /** What an object of Gradle's holds that it has no accessor for. */
 private fun Any.valuesOfFields(): List<Any?> = javaClass.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }

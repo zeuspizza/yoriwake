@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.bytecode.DigestScan
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
@@ -32,6 +33,9 @@ class ListedDirectoriesTest {
     private var build = "build"
     private val main get() = File(root, "$build/classes/java/main")
     private var testOutput: String? = null
+
+    /** lib's directory as the build names it. */
+    private var lib = "lib"
     private val test get() = File(root, testOutput ?: "$build/classes/java/test")
     private val libJar get() = File(root, "lib/build/libs/lib.jar")
     private val classpath = mutableSetOf<File>()
@@ -59,7 +63,7 @@ class ListedDirectoriesTest {
 
     private val facts = object : ClasspathView {
         override val rootDir get() = root
-        override val moduleDirs = mapOf("" to ":", "lib" to ":lib")
+        override val moduleDirs get() = mapOf("" to ":", lib to ":lib")
         override val buildDirs get() = mapOf(":" to File(root, build).path, ":lib" to File(root, "lib/build").path) + outputs
         override val dependencyHomes = emptyMap<String, File>()
         override val ownPath = ":"
@@ -294,6 +298,18 @@ class ListedDirectoriesTest {
         val nothing = ListedDirectories.Changes(ChangeDetection.Change(emptySet(), emptyList()), emptyList(), null, emptySet()) { true }
 
         assertEquals(setOf("*/"), ListedDirectories.changed(nothing, facts, TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values), listings(everywhere)))
+    }
+
+    @Test
+    fun `a source off the class path changes the listings of a module the build spells in another letter case`() {
+        jar(libJar, "a/Kept.class")
+        classpath += libJar
+        source("lib/src/more/java/a/New.java")
+        assumeTrue(LetterCase.of(root).ignored(), "the file system tells letter cases apart")
+        lib = "Lib"
+        val output = "lib/build/classes/java/more/a"
+
+        assertContains(changed(listings(listOf(output)), held = setOf("a.Kept"), offClasspath = listOf("lib/src/more/java/a/New.java")).listed(), output)
     }
 
     @Test

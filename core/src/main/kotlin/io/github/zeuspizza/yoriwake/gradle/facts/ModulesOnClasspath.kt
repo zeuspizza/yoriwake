@@ -24,8 +24,10 @@ internal fun modulesOnClasspath(facts: ClasspathView): Set<String> {
     val declared = facts.declaredModules() ?: return emptySet()
     val present = mutableSetOf<String>()
     present += declared
+    val entries = reachable.map { anyCase(it.absolutePath) }
     facts.buildDirs.forEach { (path, buildDir) ->
-        if (reachable.any { it.absolutePath.startsWith(buildDir + File.separator) }) {
+        val prefix = anyCase(buildDir + File.separator)
+        if (entries.any { it.startsWith(prefix) }) {
             present += path
         }
     }

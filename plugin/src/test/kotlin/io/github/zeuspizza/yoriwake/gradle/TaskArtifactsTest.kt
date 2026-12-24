@@ -1125,6 +1125,19 @@ class TaskArtifactsTest {
     }
 
     @Test
+    fun `an output the classpath spells in another letter case than the module's build directory is the module's`(@TempDir dir: File) {
+        val build = File(dir, "lib/target").absolutePath
+        val foo = "dev/a/Foo.class" to classFrom("dev.a.Foo", "Foo.java")
+        val own = jar(File(dir, "LIB/target/a.jar"), foo)
+        File(dir, "LIB/target/classes/dev/a/Foo.class").apply { parentFile.mkdirs() }.writeBytes(foo.second)
+
+        for (entry in listOf(own, File(dir, "LIB/target/classes"))) {
+            assertEquals(listOf("dev.a.Foo"), TaskArtifacts(listOf(entry), listOf(build)).classesCompiledFrom(build, "dev.a", "Foo.java"))
+        }
+        assertEquals(listOf(own), TaskArtifacts(listOf(own), listOf(build)).ownJars)
+    }
+
+    @Test
     fun `an own jar's versioned entry is listed by its binary name`(@TempDir dir: File) {
         val build = File(dir, "target")
         val own = jar(File(build, "a.jar"), "META-INF/versions/11/dev/a/Overlay.class" to classFrom("dev.a.Overlay", "Overlay.java"))

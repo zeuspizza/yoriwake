@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
@@ -135,8 +136,10 @@ internal fun reachesOutsideModule(
     changedPaths: Collection<String>,
     moduleDirs: Map<String, String>,
 ): Boolean =
-    ownDir.isEmpty() || changedPaths.any { raw ->
-        ClasspathScope.ownerOf(raw.normalizeSeparators(), moduleDirs)?.second != ownPath
+    ownDir.isEmpty() || changedPaths.map { it.normalizeSeparators() }.let { paths ->
+        paths.any { ClasspathScope.ownerOf(it, moduleDirs)?.second != ownPath } ||
+            // Another module below this one, whose directory the build spells in another letter case than git.
+            DirectorySpelling(paths, LetterCase.IGNORED).of(moduleDirs).let { spelled -> paths.any { ClasspathScope.ownerOf(it, spelled)?.second != ownPath } }
     }
 
 /**
@@ -411,11 +414,12 @@ internal fun resolvedProjectDependencies(project: Project): Set<String>? {
 /**
  * [declared] with every module whose directory holds, or lies in, a source directory of [project]
  * or of a module already named, until no new one is named: a sibling's sources compiled in that
- * way end up in classes whose source file names no path to them. Null when either side is unknown.
+ * way end up in classes whose source file names no path to them. A name counts in any letter case
+ * ([anyCase]). Null when either side is unknown.
  */
 internal fun withSourceRootModules(project: Project, moduleDirs: Map<String, String>, declared: Set<String>?): Set<String>? {
     val named = (declared ?: return null).toMutableSet()
-    val dirs = moduleDirs.map { (dir, path) -> project.rootDir.resolve(dir).toPath().normalize() to path }
+    val dirs = moduleDirs.map { (dir, path) -> anyCase(project.rootDir.resolve(dir).toPath().normalize()) to path }
     val unread = ArrayDeque(listOf(project.path))
     val read = mutableSetOf<String>()
     while (unread.isNotEmpty()) {
@@ -424,7 +428,7 @@ internal fun withSourceRootModules(project: Project, moduleDirs: Map<String, Str
         // A module of another build is not in [moduleDirs], so none of its paths can drop.
         val module = project.rootProject.findProject(path) ?: continue
         for (source in sourceDirectories(module) ?: return null) {
-            val root = source.toPath().normalize()
+            val root = anyCase(source.toPath().normalize())
             dirs.filter { (dir, _) -> root.startsWith(dir) || dir.startsWith(root) }.forEach { (_, holder) -> named += holder }
         }
         unread += named - read

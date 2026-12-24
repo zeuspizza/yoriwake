@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import java.io.File
 
@@ -37,6 +38,7 @@ internal object BuildFileReach {
      *
      * @param read a repository-relative file's text in the working tree; null when it cannot be read
      * @param bases a repository-relative file's text at each base the change set was taken against
+     * @param letterCase whether a script finds the module by its directory in another letter case
      */
     fun refusal(
         path: String,
@@ -46,12 +48,14 @@ internal object BuildFileReach {
         read: (String) -> String?,
         exists: (String) -> Boolean,
         bases: (String) -> List<Base>,
+        letterCase: LetterCase = LetterCase.of(view.rootDir),
     ): String? {
-        val dir = view.moduleDirs.entries.firstOrNull { it.value == module }?.key ?: return "its module has no directory"
+        // Each name the change and the build have for it, where they spell it in different letter cases.
+        val dirs = view.moduleDirs.filterValues { it == module }.keys.ifEmpty { return "its module has no directory" }
         // A Maven module's: no settings script to read, and the reactor POM lists every module.
         val pom = view.buildFiles[module]?.endsWith(".xml") == true
         if (buildFile) {
-            if (holds(module, dir, view)) return "its module holds the tested module"
+            if (dirs.any { holds(module, it, view) }) return "its module holds the tested module"
             val current = read(path) ?: return "it cannot be read"
             val earlier = bases(path).ifEmpty { listOf(Base.Unknown) }
             if (pom) return earlier.firstNotNullOfOrNull { PomReach.refusal(it, current) }
@@ -68,7 +72,7 @@ internal object BuildFileReach {
             }
         }
         if (pom) return null
-        return readerRefusal(module, dir, view, read, exists)
+        return dirs.firstNotNullOfOrNull { dir -> readerRefusal(module, dir, view, read, exists, letterCase) }
     }
 
     /** Whether [module], at [dir], is an ancestor of the tested module, by path or by directory. */
@@ -88,18 +92,19 @@ internal object BuildFileReach {
         view: ClasspathView,
         read: (String) -> String?,
         exists: (String) -> Boolean,
+        letterCase: LetterCase,
     ): String? {
         val settings = SETTINGS.filter(exists)
         if (settings.isEmpty()) return "the build has no settings script to read"
         settings.forEach { script ->
             val text = read(script) ?: return "$script cannot be read"
-            if (names(text, module, dir, settings = true)) return "$script names its module"
+            if (names(text, module, dir, settings = true, letterCase)) return "$script names its module"
         }
         val readers = ancestors(view.ownPath).mapNotNull { view.buildFiles[it] }.distinct()
         readers.forEach { script ->
             if (!exists(script)) return@forEach
             val text = read(script) ?: return "$script cannot be read"
-            if (names(text, module, dir, settings = false)) return "$script names its module"
+            if (names(text, module, dir, settings = false, letterCase)) return "$script names its module"
         }
         return null
     }
@@ -117,6 +122,8 @@ internal object BuildFileReach {
         private val read: (String) -> String?,
         private val exists: (String) -> Boolean,
         configuring: Set<String>,
+        /** Whether a script finds a file by its name in another letter case. */
+        private val letterCase: LetterCase = LetterCase.TOLD_APART,
     ) {
         private val dirs = moduleDirs.filterValues { it in configuring }.keys + ""
         private val texts = mutableMapOf<String, Script>()
@@ -201,16 +208,16 @@ internal object BuildFileReach {
             (unknown ?: untold.firstOrNull())?.let { return it }
             byModule.getOrPut(module) { java.util.Optional.ofNullable(moduleRefusal(module, dir)) }.orElse(null)?.let { return it }
             val name = path.substringAfterLast('/')
-            texts.entries.firstOrNull { (_, script) -> name in script.files }?.let { return "${it.key} names the file" }
-            return others.entries.firstOrNull { (_, text) -> name in text && reachesElsewhere(text) }?.let { "${it.key} names the file and reaches another project" }
+            texts.entries.firstOrNull { (_, script) -> script.files.contains(name, letterCase.ignored()) }?.let { return "${it.key} names the file" }
+            return others.entries.firstOrNull { (_, text) -> text.contains(name, letterCase.ignored()) && reachesElsewhere(text) }?.let { "${it.key} names the file and reaches another project" }
         }
 
         /** Each script read, as written; null when one could not be had. */
         fun everyText(): List<String>? = if (unknown != null) null else texts.values.map { it.text }
 
         private fun moduleRefusal(module: String, dir: String): String? {
-            texts.entries.firstOrNull { (_, script) -> namesModule(script.naming, module, dir) }?.let { return "${it.key} names its module" }
-            others.entries.firstOrNull { (_, text) -> namesModule(text, module, dir) && reachesElsewhere(text) }
+            texts.entries.firstOrNull { (_, script) -> namesModule(script.naming, module, dir, letterCase) }?.let { return "${it.key} names its module" }
+            others.entries.firstOrNull { (_, text) -> namesModule(text, module, dir, letterCase) && reachesElsewhere(text) }
                 ?.let { return "${it.key} names its module and reaches another project" }
             val own = mutableMapOf<String, Script>()
             gather(scriptsOf(ancestors(module)).filter { it !in texts }.map { it to false }, own)?.let { return it }
@@ -223,13 +230,13 @@ internal object BuildFileReach {
      * [dir] (`"beta/x.txt"` read from `libs`, `"$shared/beta"`), or to a directory above it, listed whole:
      * `"$rootDir/libs"`, `".."`, or a tree of the root's.
      */
-    private fun namesModule(text: String, module: String, dir: String): Boolean {
-        if (names(text, module, dir, settings = false) || listsAbove(text)) return true
-        fun trailing(segments: List<String>) = segments.indices.map { Regex.escape(segments.drop(it).joinToString("/")) }
+    private fun namesModule(text: String, module: String, dir: String, letterCase: LetterCase): Boolean {
+        if (names(text, module, dir, settings = false, letterCase) || listsAbove(text)) return true
+        fun trailing(segments: List<String>) = segments.indices.map { written(segments.drop(it).joinToString("/")) }
         val segments = dir.split('/')
         val above = (1 until segments.size).flatMap { trailing(segments.take(it)) }
-        return Regex("""["'/](?:${trailing(segments).joinToString("|")})(?![\w-])""").containsMatchIn(text) ||
-            (above.isNotEmpty() && Regex("""["'/](?:${above.joinToString("|")})/?["']""").containsMatchIn(text))
+        return Regex("""["'/\\](?:${trailing(segments).joinToString("|")})(?![\w-])""", options(letterCase)).containsMatchIn(text) ||
+            (above.isNotEmpty() && Regex("""["'/\\](?:${above.joinToString("|")})[/\\]*["']""", options(letterCase)).containsMatchIn(text))
     }
 
     /** Whether [text] lists the root, or a directory above a project, whole ([LISTS_ABOVE]). */
@@ -255,8 +262,14 @@ internal object BuildFileReach {
      * script one of these applies: what they read when they configure is no input of a task, so
      * nothing else shows a value one of them takes from a file of another module.
      */
-    fun scriptsConfiguring(modules: Set<String>, view: ClasspathView, read: (String) -> String?, exists: (String) -> Boolean): Scripts =
-        Scripts(view.moduleDirs, view.buildFiles, read, exists, modules.flatMapTo(mutableSetOf(), ::ancestors))
+    fun scriptsConfiguring(
+        modules: Set<String>,
+        view: ClasspathView,
+        read: (String) -> String?,
+        exists: (String) -> Boolean,
+        letterCase: LetterCase = LetterCase.of(view.rootDir),
+    ): Scripts =
+        Scripts(view.moduleDirs, view.buildFiles, read, exists, modules.flatMapTo(mutableSetOf(), ::ancestors), letterCase)
 
     /**
      * The whole text of the settings scripts, of every project's build script, of each script one of
@@ -398,17 +411,23 @@ internal object BuildFileReach {
      * path, or its typesafe accessor (`projects.beta`). In a settings script, declaring the module
      * (`include`, `includeFlat`, a helper of the script's own such as `includeWithFlags` handed
      * nothing but string literals, and a descriptor's `projectDir`, `buildFileName` or `name`) is not
-     * naming it, since every settings script declares every module.
+     * naming it, since every settings script declares every module. Where [letterCase] ignores case, the
+     * directory in another names it too beside a quote or a separator, which `class Beta` has not.
      */
-    fun names(text: String, module: String, dir: String, settings: Boolean): Boolean {
+    fun names(text: String, module: String, dir: String, settings: Boolean, letterCase: LetterCase = LetterCase.TOLD_APART): Boolean {
         val read = if (settings) withoutDeclarations(text) else text
         val needles = listOf(
             Regex("""(?<![\w:-])${Regex.escape(module)}(?![\w-])"""),
             Regex("""(?<![\w.-])${Regex.escape(dir)}(?![\w-])"""),
             Regex("""(?<![\w])projects\.${Regex.escape(accessor(module))}(?![\w])"""),
-        )
+        ) + if (letterCase.ignored()) listOf(Regex("""(?<![\w.-])${written(dir)}(?=["'/\\])|(?<=["'/\\])${written(dir)}(?![\w-])""", RegexOption.IGNORE_CASE)) else emptyList()
         return needles.any { it.containsMatchIn(read) }
     }
+
+    /** [path] as a script may write it, on Windows with each `/` a backslash, itself escaped or not. */
+    private fun written(path: String) = path.split('/').joinToString("""[/\\]+""", transform = Regex::escape)
+
+    private fun options(letterCase: LetterCase) = if (letterCase.ignored()) setOf(RegexOption.IGNORE_CASE) else emptySet()
 
     /** The typesafe project accessor of a Gradle path: `:my-lib:core` is `myLib.core`. */
     private fun accessor(module: String): String = module.trim(':').split(':').joinToString(".") { segment ->

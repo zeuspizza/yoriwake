@@ -526,6 +526,12 @@ class ChangeSelectionTest {
     }
 
     @Test
+    fun `a change in a nested module the build spells in another letter case reaches outside`() {
+        assertTrue(reachesOutsideModule("a", ":a", listOf("a/b/src/main/java/X.java"), mapOf("a" to ":a", "A/B" to ":a:b")))
+        assertFalse(reachesOutsideModule("a", ":a", listOf("a/c/src/main/java/X.java"), mapOf("a" to ":a", "A/B" to ":a:b")))
+    }
+
+    @Test
     fun `a path no module owns is not inside this module either`() {
         // A file at the repository root belongs to no module's directory. Unknown resolves to the
         // expensive, complete answer, as everything unknown does here.

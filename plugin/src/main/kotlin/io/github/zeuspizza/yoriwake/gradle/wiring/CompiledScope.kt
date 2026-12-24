@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ProjectFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.pathsIn
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
@@ -177,10 +178,10 @@ internal class CompiledScope(
         internal fun onClasspath(modules: List<Module>, classpath: Collection<File>): List<Module> {
             val jars = modules.flatMap { module -> module.jars.map { it to module.path } }.toMap()
             // Looked up, never compared one by one: every test task asks it of its whole classpath.
-            val buildDirs = modules.groupBy({ it.buildDir }, { it.path })
+            val buildDirs = modules.groupBy({ File(anyCase(it.buildDir.path)) }, { it.path })
             val holding = classpath.map(File::getAbsoluteFile).flatMapTo(mutableSetOf()) { file ->
                 jars[file]?.let { return@flatMapTo listOf(it) }
-                generateSequence(file) { it.parentFile }.firstNotNullOfOrNull { buildDirs[it] }.orEmpty()
+                generateSequence(File(anyCase(file.path))) { it.parentFile }.firstNotNullOfOrNull { buildDirs[it] }.orEmpty()
             }
             return modules.filter { it.behind || it.path in holding }
         }
