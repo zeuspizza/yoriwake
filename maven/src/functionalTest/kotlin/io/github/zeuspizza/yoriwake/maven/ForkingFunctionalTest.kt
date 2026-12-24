@@ -261,6 +261,25 @@ class ForkingFunctionalTest {
     }
 
     @Test
+    fun `a class that failed in a JVM isolated capture gave it is told how to check, and passes that way when it needs another`(@TempDir dir: File) {
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>")
+        fun test(name: String, body: String) = File(project, "lib/src/test/java/dev/demo/lib/$name.java")
+            .writeText("package dev.demo.lib;\nclass $name { @org.junit.jupiter.api.Test void runs() { $body } }\n")
+        test("A0SetsTest", "System.setProperty(\"left.behind\", \"yes\");")
+        test("A1NeedsTest", "org.junit.jupiter.api.Assertions.assertEquals(\"yes\", System.getProperty(\"left.behind\"));")
+        fun told(output: String) = output.lines().filter { "in a Java process (a test JVM) of its own" in it }
+
+        val red = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture")
+
+        assertTrue(red.exitCode != 0, red.output)
+        val line = told(red.output).single()
+        assertContains(line, "lib surefire:test (default-test): dev.demo.lib.A1NeedsTest failed in a Java process (a test JVM) of its own, as the setting yoriwake.isolatedCapture asks for.")
+        assertContains(line, "mvn verify -Dyoriwake.isolatedCapture=false -Dyoriwake.select=false. If")
+        val green = recorded(project, "-Dyoriwake.isolatedCapture=false", "-Dyoriwake.select=false")
+        assertTrue(told(green).isEmpty(), green)
+    }
+
+    @Test
     fun `isolated capture takes the forks setting`(@TempDir dir: File) {
         val project = committed(dir, "<forkCount>1</forkCount>")
 

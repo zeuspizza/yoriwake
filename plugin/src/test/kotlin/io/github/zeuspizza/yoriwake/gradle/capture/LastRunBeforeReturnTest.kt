@@ -30,12 +30,12 @@ class LastRunBeforeReturnTest {
 
     private val said = mutableListOf<String>()
 
-    private fun decode(mapDir: File, selecting: Boolean = false, complementing: Boolean = false, observing: Boolean = false) {
+    private fun decode(mapDir: File, selecting: Boolean = false, complementing: Boolean = false, isolated: Boolean = false, observing: Boolean = false) {
         said.clear()
         DecodeRun(
             taskPath = ":test", patterns = emptyList(), selecting = selecting, observing = observing, asksSelection = selecting,
             complementing = complementing, wholeTask = false, loadedScope = emptyList(), datesTheMap = !selecting, undatedReason = "",
-            effectiveScope = null, isolated = false, scheduleSet = false, rootDir = dir, mapDir = mapDir, facts = NoClasspath(dir),
+            effectiveScope = null, isolated = isolated, scheduleSet = false, rootDir = dir, mapDir = mapDir, facts = NoClasspath(dir),
             taskArtifacts = { error("no classes here") }, junitXml = null, unionDiscarded = "",
             logger = object : DecodeRun.Log {
                 override fun lifecycle(message: String) { said += message }
@@ -215,6 +215,35 @@ class LastRunBeforeReturnTest {
         assertContains(said.joinToString("\n"), "did no work")
         for (file in listOf(pending, loaded, ranMarker(CoverageDecoder.recordsDir(mapDir)), fullRunMarker(CoverageDecoder.recordsDir(mapDir)))) {
             assertTrue(file.exists(), "$file is gone")
+        }
+    }
+
+    /** A run in which `dev.ATest` failed in the one JVM of its own, and `dev.BTest` passed in another. */
+    private fun red(name: String): File = executed(name).also { mapDir ->
+        journal(mapDir, "ATest", "FAILED")
+        journal(mapDir, "BTest", "SUCCESSFUL")
+    }
+
+    @Test
+    fun `only a recording that gave test classes a JVM of their own speaks of one that failed there`() {
+        fun spoke() = said.any { "dev.ATest failed in a Java process (a test JVM) of its own, as the setting" in it }
+
+        decode(red("isolated"), isolated = true)
+        assertTrue(spoke(), said.joinToString("\n"))
+        decode(red("picked").also { ChangeSetFile.isolatedPick(it).writeText(IsolatedPick.Stamp(2.0, 1.0, 0.0, mapOf("dev.ATest" to 1L)).encode()) })
+        assertTrue(spoke(), said.joinToString("\n"))
+
+        decode(red("shared"))
+        assertFalse(spoke())
+        decode(red("complement-that-records"), complementing = true, isolated = true)
+        assertTrue(spoke(), said.joinToString("\n"))
+        decode(red("complement").also { ChangeSetFile.complementRecord(it).writeText("#!commit\tabc\n") }, complementing = true, isolated = true)
+        assertFalse(spoke())
+        decode(red("selecting"), selecting = true, isolated = true)
+        assertFalse(spoke())
+        for (refusal in listOf(::parallelRefusalMarker, ::develocityRefusalMarker, ::declinedLeftAloneMarker)) {
+            decode(red(refusal.name).also { refusal(CoverageDecoder.recordsDir(it)).writeText("on") }, isolated = true)
+            assertFalse(spoke(), refusal.name)
         }
     }
 

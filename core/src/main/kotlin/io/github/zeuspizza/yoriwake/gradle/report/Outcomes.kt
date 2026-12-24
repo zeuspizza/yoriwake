@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
+import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import java.io.File
 
 /**
@@ -35,6 +36,8 @@ internal class Outcomes(
         val finished: Boolean,
         val throwable: String?,
         val passedOnRetry: Boolean,
+        /** Whether each test JVM it failed in ran the tests of its class and of no other, and no retry passed there, whatever the build makes of that. */
+        val alone: Boolean = false,
     )
 
     /** What the build does with a failure, as far as the journals have to be read by it. */
@@ -95,6 +98,10 @@ internal class Outcomes(
         var build = ""
         /** In the order they started. */
         val executions = mutableListOf<Pair<String, Execution>>()
+        /** The one test class whose tests the JVM ran; null for several, or where the journal may lack some. */
+        val onlyClass: String? by lazy {
+            if (lost) null else executions.mapNotNullTo(HashSet()) { IsolatedPick.classOf(it.first) }.singleOrNull()
+        }
 
         /**
          * Whether the JVM did what it was handed: one handed no test ends by itself, without a plan. In a
@@ -181,7 +188,8 @@ internal class Outcomes(
             val marked = if (unexplained || policy.failsOnRetryPass) emptySet() else settled
             val listed = bad.map { (id, executions) ->
                 val last = executions.last { it.bad }
-                Failure(id, last.test, finished = last.failed, throwable = last.throwable, passedOnRetry = id in marked)
+                Failure(id, last.test, finished = last.failed, throwable = last.throwable, passedOnRetry = id in marked,
+                    alone = IsolatedPick.classOf(id).let { own -> own != null && id !in settled && executions.filter { it.bad }.all { it.journal.onlyClass == own } })
             }
             val ran = journals.filter { it.plans > 0 }
             val plainFailures = if (ran.isEmpty() || ran.any { it.runner.isEmpty() }) null else plain.entries

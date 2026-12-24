@@ -87,18 +87,22 @@ internal object LastRun {
     /** Where the decode leaves the file, cleared as the next run starts. */
     fun fileIn(mapDir: File) = File(CoverageDecoder.recordsDir(mapDir), AgentContract.LAST_RUN_FILE)
 
-    /** Writes the file for the run [mapDir] holds the journals and the decision record of. */
-    fun write(mapDir: File, run: Run) {
+    /**
+     * Writes the file for the run [mapDir] holds the journals and the decision record of, and answers
+     * what it read of them.
+     */
+    fun write(mapDir: File, run: Run): Outcomes {
         val file = fileIn(mapDir)
         file.parentFile.mkdirs()
         // Written as it is made: many failures over a large change are more than a build's heap holds.
-        writeAtomically(file) { json(mapDir, run, it) }
-    }
-
-    private fun json(mapDir: File, run: Run, out: Writer) {
         val recordsDir = CoverageDecoder.recordsDir(mapDir)
         val since = ranMarker(recordsDir).lastModified()
         val outcomes = Outcomes.read(recordsDir, since, ChangeSetFile.process, run.policy, run.taskFailed, run.unaccounted)
+        writeAtomically(file) { json(mapDir, run, outcomes, since, it) }
+        return outcomes
+    }
+
+    private fun json(mapDir: File, run: Run, outcomes: Outcomes, since: Long, out: Writer) {
         val change = Change.of(mapDir, run.unionFilter)
         val record = Record.of(mapDir)
         val incomplete = outcomes.incomplete + unseen(mapDir, run, outcomes, since)

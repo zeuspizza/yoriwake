@@ -116,6 +116,24 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a class the budget ran alone and that failed there is named with the budget, one that failed in the shared JVM is not`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test").build()
+        val armed = File(dir, "build/armed").apply { parentFile.mkdirs(); writeText("on") }.invariantSeparatorsPath
+        for (name in listOf("E1AdderTest", "E2LaterTest")) {
+            File(dir, "src/test/java/dev/sample/$name.java").apply {
+                writeText(readText().replaceFirst("@Test", "@Test void broken() { assertFalse(java.nio.file.Files.exists(java.nio.file.Path.of(\"$armed\"))); }\n@Test"))
+            }
+        }
+
+        val red = runner(dir, "test", *budget.toTypedArray(), "--continue").buildAndFail().output
+
+        val line = red.lines().single { "in a Java process (a test JVM) of its own" in it }
+        assertContains(line, ":test: dev.sample.E2LaterTest failed in a Java process (a test JVM) of its own, as the setting yoriwake.isolatedCaptureBudget asks for.")
+        assertContains(line, "./gradlew :test --rerun -Pyoriwake.isolatedCaptureBudget=1x -Pyoriwake.select=false. If")
+    }
+
+    @Test
     fun `a picked class's JVM that dies before the agent starts leaves the run's list of failures incomplete`(@TempDir dir: File) {
         sample(dir)
         val options = File(dir, "build/vm.options").apply { parentFile.mkdirs(); writeText("-Dfine=1\n") }

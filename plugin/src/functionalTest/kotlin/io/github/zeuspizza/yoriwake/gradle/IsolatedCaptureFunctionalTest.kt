@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -54,6 +55,33 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "recording with a fresh test JVM per test class")
         val explained = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build().output
         assertContains(explained, "the map was recorded with a fresh test JVM per test class")
+    }
+
+    @Test
+    fun `a test that needs an earlier class is told of the setting that ran it alone, and passes with the command the line gives`(
+        @TempDir dir: File,
+    ) {
+        fun test(name: String, body: String) = "src/test/java/dev/sample/$name.java" to
+            "package dev.sample;\nclass $name { @org.junit.jupiter.api.Test void runs() { $body } }"
+        sample(
+            dir,
+            hostBuild("maxParallelForks = 1\nsystemProperty(\"junit.jupiter.testclass.order.default\", \"org.junit.jupiter.api.ClassOrderer\${'$'}ClassName\")"),
+            listOf(
+                oneTest,
+                test("A0SetsTest", "System.setProperty(\"left.behind\", \"yes\");"),
+                test("A1NeedsTest", "org.junit.jupiter.api.Assertions.assertEquals(\"yes\", System.getProperty(\"left.behind\"));"),
+            ),
+        )
+
+        val red = runner(dir, "test", "-Pyoriwake.isolatedCapture").buildAndFail().output
+
+        val line = red.lines().single { "in a Java process (a test JVM) of its own" in it }
+        assertContains(line, "[yoriwake] :test: dev.sample.A1NeedsTest failed in a Java process (a test JVM) of its own, as the setting yoriwake.isolatedCapture asks for.")
+        val command = line.substringAfter("./gradlew ").substringBefore(". If")
+        assertEquals(":test --rerun -Pyoriwake.isolatedCapture=false -Pyoriwake.select=false", command)
+        val green = runner(dir, *command.split(' ').toTypedArray()).build().output
+        assertFalse("of its own" in green, green)
+        assertTrue(ranTests(dir).containsAll(listOf("dev.sample.A0SetsTest", "dev.sample.A1NeedsTest")), green)
     }
 
     @Test

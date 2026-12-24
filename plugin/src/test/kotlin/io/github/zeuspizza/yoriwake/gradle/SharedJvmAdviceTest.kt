@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.select.Rule
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice.Counts
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -106,6 +107,76 @@ class SharedJvmAdviceTest {
 
         assertNull(line(most, mapDir))
         assertNull(SharedJvmAdvice.line(":test", null, shared(), Doctor.Host.GRADLE))
+    }
+
+    private fun id(testClass: String) = "[engine:junit-jupiter]/[class:$testClass]/[method:runs()]"
+
+    private fun failure(testClass: String, alone: Boolean = true, finished: Boolean = true) =
+        Outcomes.Failure(id(testClass), test = true, finished, throwable = null, passedOnRetry = false, alone)
+
+    /** A run whose other class passed, unless [others] says that there was none. */
+    private fun red(vararg failures: Outcomes.Failure, others: Set<String> = setOf("dev.Other"), stopped: Boolean = false) = Outcomes(
+        failures.toList(), Outcomes.Counts(0, 0, 0, 0, 0), if (stopped) listOf(Outcomes.Incomplete(Outcomes.STOPPED_EARLY, null)) else emptyList(),
+        anyJournal = true, anyRun = true, plainFailures = null, declared = null, tests = others.mapTo(HashSet(), ::id),
+    )
+
+    private fun failedAlone(outcomes: Outcomes, picked: Set<String>? = null, host: Doctor.Host = Doctor.Host.GRADLE, budgetBeside: Boolean = false, includedBuild: Boolean = false) =
+        SharedJvmAdvice.failedAlone(":test", outcomes, picked, host, budgetBeside, includedBuild)
+
+    @Test
+    fun `a class that failed alone is told how to find out whether it needs the others`() {
+        fun one(setting: String, command: String, where: String = "") = "[yoriwake] :test: dev.A failed in a Java process (a test JVM) of " +
+            "its own, as the setting $setting asks for. Without the setting, other test classes can run first in the same process, and this one " +
+            "may need something they leave behind, such as a static field or a system property. Or it may simply be broken. To find " +
+            "out, run all the tests without the setting$where: $command. If it fails there too, the setting is not the reason. If it " +
+            "passes, it probably needs the other tests: leave the setting off until you have fixed it. More: " +
+            "https://github.com/zeuspizza/yoriwake/blob/main/docs/reference.md#when-a-test-fails-only-in-its-own-jvm"
+
+        assertEquals(
+            one("yoriwake.isolatedCapture", "./gradlew :test --rerun -Pyoriwake.isolatedCapture=false -Pyoriwake.select=false"),
+            failedAlone(red(failure("dev.A"))),
+        )
+        assertEquals(
+            one("yoriwake.isolatedCaptureBudget", "./gradlew :test --rerun -Pyoriwake.isolatedCaptureBudget=1x -Pyoriwake.select=false"),
+            failedAlone(red(failure("dev.A")), picked = setOf("dev.A")),
+        )
+        assertEquals(
+            one("yoriwake.isolatedCapture", "mvn verify -Dyoriwake.isolatedCapture=false -Dyoriwake.select=false"),
+            failedAlone(red(failure("dev.A")), host = Doctor.Host.MAVEN),
+        )
+        // Else the budget would hold once isolatedCapture is off, and give it a process again.
+        assertEquals(
+            one("yoriwake.isolatedCapture", "./gradlew :test --rerun -Pyoriwake.isolatedCapture=false -Pyoriwake.isolatedCaptureBudget=1x -Pyoriwake.select=false"),
+            failedAlone(red(failure("dev.A")), budgetBeside = true),
+        )
+        // Started from the build that includes it, `:test` is that one's own.
+        assertEquals(
+            one("yoriwake.isolatedCapture", "./gradlew :test --rerun -Pyoriwake.isolatedCapture=false -Pyoriwake.select=false", ", in the directory of the included build they belong to"),
+            failedAlone(red(failure("dev.A")), includedBuild = true),
+        )
+    }
+
+    @Test
+    fun `several classes that failed alone are counted, and five of them named`() {
+        val two = assertNotNull(failedAlone(red(failure("dev.B"), failure("dev.A"), failure("dev.A\$Nested"))))
+        assertTrue(":test: 2 test classes failed, each in a Java process (a test JVM) of its own, as the setting yoriwake.isolatedCapture asks for: dev.A, dev.B. Without" in two, two)
+        assertTrue("Those that pass probably need the other tests: leave the setting off until you have fixed them." in two, two)
+
+        val seven = assertNotNull(failedAlone(red(*('A'..'G').map { failure("dev.$it") }.toTypedArray())))
+        assertTrue("7 test classes failed" in seven && ": dev.A, dev.B, dev.C, dev.D, dev.E and 2 more." in seven, seven)
+    }
+
+    @Test
+    fun `a failure the setting has no part in is not told of it`() {
+        assertNull(failedAlone(red()))
+        assertNull(failedAlone(red(failure("dev.A", alone = false))))
+        assertNull(failedAlone(red(failure("dev.A", finished = false))))
+        // The budget left it in the shared JVM, which ran no other class.
+        assertNull(failedAlone(red(failure("dev.A")), picked = setOf("dev.B")))
+        assertNull(failedAlone(red(failure("dev.A")), picked = emptySet()))
+        // Nothing runs before the only class, unless the run stopped before the others.
+        assertNull(failedAlone(red(failure("dev.A"), others = emptySet())))
+        assertNotNull(failedAlone(red(failure("dev.A"), others = emptySet(), stopped = true)))
     }
 
     @Test

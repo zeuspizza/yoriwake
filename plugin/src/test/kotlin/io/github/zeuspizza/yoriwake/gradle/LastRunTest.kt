@@ -875,6 +875,39 @@ class LastRunTest {
     }
 
     @Test
+    fun `a failure is alone where every JVM it failed in ran no other class`() {
+        val gamma = "[engine:junit-jupiter]/[class:dev.GammaTest]"
+        val junit4 = "[engine:junit4]/[class:dev.OldTest]"
+        journal("a", STARTED + 1_000, *ran("[engine:junit-jupiter]", type = "container"), *ran("$alphaTest/[method:a()]"), *failed("$alphaTest/[nested-class:In]/[method:b()]"))
+        journal("b", STARTED + 2_000, *failed("$betaTest/[method:b()]"), *ran("$gamma/[method:c()]"))
+        // Its set-up failed, so no test of it ran.
+        journal("c", STARTED + 3_000, *failed(gamma, "container"))
+        journal("d", STARTED + 4_000, *failed("$junit4/[method:d]"), runner = "junit4")
+        // A journal cut short may lack the other class.
+        journal("e", STARTED + 5_000, *failed("[engine:junit-jupiter]/[class:dev.LostTest]/[method:e()]"), suffix = AgentContract.JOURNAL_LOST_SUFFIX)
+        // Alone in one JVM, and after another class in the next.
+        val twice = "[engine:junit-jupiter]/[class:dev.TwiceTest]/[method:f()]"
+        journal("f", STARTED + 6_000, *failed(twice))
+        journal("g", STARTED + 7_000, *ran("$gamma/[method:c()]"), *failed(twice))
+
+        val outcomes = LastRun.write(mapDir, LastRun.Run(":test", "record", "head", true, null, Outcomes.Policy(), null, null))
+
+        assertEquals(
+            setOf("$alphaTest/[nested-class:In]/[method:b()]", gamma, "$junit4/[method:d]"),
+            outcomes.failures.filter { it.alone }.mapTo(HashSet()) { it.id },
+        )
+        assertEquals(6, outcomes.failures.size)
+
+        // Passed alone as well, though the build fails over that and the list says no retry passed.
+        journal("h", STARTED + 8_000, *ran(gamma, type = "container"), *failed("$gamma/[method:c()]"))
+        journal("i", STARTED + 9_000, *ran(gamma, type = "container"), *ran("$gamma/[method:c()]"))
+        val retried = LastRun.write(
+            mapDir, LastRun.Run(":test", "record", "head", true, null, Outcomes.Policy(retries = true, failsOnRetryPass = true), null, null),
+        ).failures.single { it.id == "$gamma/[method:c()]" }
+        assertFalse(retried.alone || retried.passedOnRetry)
+    }
+
+    @Test
     fun `no recipe that caches a map keeps what the run left beside it`() {
         val recipes = File("../docs/reference.md").readText()
         assertNotNull(Regex("""rm -rf \.gradle/yoriwake/\*/raw """).find(recipes))
