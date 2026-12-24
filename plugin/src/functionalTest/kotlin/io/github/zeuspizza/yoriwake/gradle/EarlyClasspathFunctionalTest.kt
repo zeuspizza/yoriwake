@@ -348,7 +348,14 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
             // Stores the entry over the map that run recorded, for the next one to load.
             assertEquals(TaskOutcome.UP_TO_DATE, run(":app:test", *selecting).build().task(":app:test")?.outcome)
             val again = tested()
-            if (cached) assertContains(again, "Reusing configuration cache")
+            if (cached) {
+                assertContains(again, "Reusing configuration cache")
+                // The first edit since that recording joins the change set; the next keeps the entry it stored.
+                File(dir, "apart/src/main/java/dev/apart/Value.java").writeText(source("apart", 3))
+                tested()
+                File(dir, "apart/src/main/java/dev/apart/Value.java").writeText(source("apart", 4))
+                assertContains(tested(), "Reusing configuration cache")
+            }
         }
     }
 

@@ -604,7 +604,7 @@ projects = ["android-on-jvm", "cached-parallel", "generated-sources", "jar-rewri
 caches = ["on"]
 modes = ["observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "A selecting, observing or complement run also stores one after an edit to a source"
+reference = "A selecting, observing or complement run also stores one when a file joins or leaves the change set"
 
 [[differs]]
 kind = "configuration-cache"
@@ -615,7 +615,7 @@ projects = ["shaded-library"]
 caches = ["on"]
 modes = ["observing", "selecting"]
 builds = ["S4 broken", "S4 restored"]
-reference = "A selecting, observing or complement run also stores one after an edit to a source"
+reference = "A selecting, observing or complement run also stores one when a file joins or leaves the change set"
 
 [[differs]]
 kind = "console"
