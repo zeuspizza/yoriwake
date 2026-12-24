@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ALWAYS_RUN_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CAPTURE_ROOT_PROPERTY
@@ -625,6 +626,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             override fun afterSuite(suite: TestDescriptor, result: TestResult) {
                 markFailureOfNoTest(suite, result, ofNoTest)
                 if (suite.parent != null) return
+                BuildsAtOnce.ended(marker.parentFile, passed = result.resultType != TestResult.ResultType.FAILURE)
                 runCatching { writeAtomically(marker, ((result.endTime - result.startTime) / 1000.0).toString()) }
             }
             override fun beforeTest(testDescriptor: TestDescriptor) {}
@@ -980,27 +982,26 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Whatever this build asks for, under a budget or not: once a recording left classes to a companion that did not run
         // them, or failed, this task's own outputs are complete, and it would pass without those classes.
         val left = IsolatedCompanion.leftToRun(test)
-        val pending = File(mapDir, IsolatedPick.PENDING_FILE)
         test.outputs.upToDateWhen { !left.isFile }
         // Gone only once this task's tests passed with every class in it: a build killed earlier leaves
-        // Gradle the outputs of the one before.
+        // Gradle the outputs of the one before. Kept beside another build, whose it may be.
         test.doLast(YORIWAKE_ACTION) {
-            if (IsolatedPick.Stamp.read(pending)?.classes.isNullOrEmpty()) left.delete()
+            if (IsolatedPick.Stamp.read(ChangeSetFile.isolatedPick(mapDir))?.classes.isNullOrEmpty() && BuildsAtOnce.other(mapDir) == null) left.delete()
         }
         val budget = settings.isolatedCaptureBudget
         if (budget == null) {
-            test.doFirst(YORIWAKE_ACTION) { pending.delete() }
+            test.doFirst(YORIWAKE_ACTION) { ChangeSetFile.isolatedPick(mapDir).delete() }
             return
         }
         // Whatever this run does, a pick an earlier run left must never run after it.
         if (runPlan.selecting) {
-            test.doFirst(YORIWAKE_ACTION) { pending.delete() }
+            test.doFirst(YORIWAKE_ACTION) { ChangeSetFile.isolatedPick(mapDir).delete() }
             return
         }
         val flag = "-P${Settings.ISOLATED_CAPTURE_BUDGET}=${IsolatedPick.describe(budget)}"
         if (settings.isolatedCapture) {
             test.doFirst(YORIWAKE_ACTION) {
-                pending.delete()
+                ChangeSetFile.isolatedPick(mapDir).delete()
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path}: $flag is ignored: -P${Settings.ISOLATED_CAPTURE} records every test class in its own JVM"
                 )
@@ -1019,6 +1020,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val environment = IsolatedEnvironment.of(project)
         test.usesService(environment)
         test.doFirst(YORIWAKE_ACTION) {
+            // Named here, not while configuring, as the change set is.
+            val pending = ChangeSetFile.isolatedPick(mapDir)
             pending.delete()
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) return@doFirst
             if (!readFilterVerdict(test, fromBuildScript).definesTheTask) return@doFirst

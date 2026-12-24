@@ -253,7 +253,7 @@ internal class Selection(
         }
         // Never one of an earlier run's: a selecting run writes its own, a complement its own copy.
         File(mapDir, SelectionRecord.START_FILE).delete()
-        File(mapDir, AgentContract.COMPLEMENT_RECORD_FILE).delete()
+        ChangeSetFile.complementRecord(mapDir).delete()
         if (plan.complementing) return complement(host, mapDir, plan.complementFrom.orEmpty(), stamp, unseenStart)
         val observing = plan.observing
         // Beside the selecting properties below, or a decline's refusal.
@@ -532,7 +532,7 @@ internal class Selection(
             else -> null
         }
         val recorded = SelectionRecord.stampOf(read)
-        val copy = File(mapDir, AgentContract.COMPLEMENT_RECORD_FILE)
+        val copy = ChangeSetFile.complementRecord(mapDir)
         val (kind, reason) = unusable
             ?: (stamp().mismatchWith(recorded)
                 ?: runCatching { copy.parentFile.mkdirs(); writeAtomically(copy, text!!) }

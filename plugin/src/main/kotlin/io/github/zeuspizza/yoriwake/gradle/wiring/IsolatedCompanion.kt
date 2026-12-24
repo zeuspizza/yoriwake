@@ -7,6 +7,8 @@ import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import java.io.File
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
+import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import org.gradle.api.Project
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.testing.Test
@@ -77,23 +79,25 @@ internal object IsolatedCompanion {
             task.outputs.upToDateWhen { false }
             task.outputs.doNotCacheIf("it runs what the test task picked as it executed") { true }
 
-            val pending = File(map, IsolatedPick.PENDING_FILE)
             val arguments = IsolatedArguments.of(project)
             task.usesService(arguments)
             val environment = IsolatedEnvironment.of(project)
             task.usesService(environment)
-            val ran = ranMarker(CoverageDecoder.recordsDir(map))
+            // Closed before, the test task's run would be over, and the picked classes would run nowhere.
+            task.usesService(RunningTasks.of(project))
             val left = leftToRun(source)
             // Set, not added to, and enabled again: a build that switches off every test task but its own
             // would leave the picked classes to a task that never runs, and pass without them.
             task.enabled = true
             task.setOnlyIf("the test task recorded and the budget picked test classes") {
-                pending.isFile && arguments.get().has(map) && ran.isFile
+                ChangeSetFile.isolatedPick(map).isFile && arguments.get().has(map) && BuildsAtOnce.began(map)
             }
             val running = isolatedRunMarker(CoverageDecoder.recordsDir(map))
             val ofNoTest = failureOfNoTestMarker(CoverageDecoder.recordsDir(map))
             task.doFirst(YORIWAKE_ACTION) {
                 runCatching { running.parentFile.mkdirs(); running.writeText("pending") }
+                BuildsAtOnce.goesOn(map)
+                val pending = ChangeSetFile.isolatedPick(map)
                 val pick = IsolatedPick.Stamp.read(pending) ?: throw IllegalStateException("$pending cannot be read")
                 // Set, not added to: a build that configures every test task gave it its includes too.
                 task.setIncludes(pick.classes.keys.flatMap { IsolatedPick.scanPatterns(it, pick.nested) })
@@ -108,6 +112,7 @@ internal object IsolatedCompanion {
                     override fun afterSuite(suite: TestDescriptor, result: TestResult) {
                         markFailureOfNoTest(suite, result, ofNoTest)
                         if (suite.parent != null) return
+                        BuildsAtOnce.ended(map, passed = result.resultType != TestResult.ResultType.FAILURE)
                         // What a JVM start costs here, for the next pick to plan with.
                         val wall = (result.endTime - result.startTime) / 1000.0
                         runCatching { writeAtomically(pending, IsolatedPick.measured(pick, wall, parallel).encode()) }

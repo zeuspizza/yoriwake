@@ -461,8 +461,9 @@ public final class AgentContract {
     public static final String SELECTION_FILE = "selection.tsv";
 
     /**
-     * A complement run's copy of the selection record it validated, beside the map and outside
-     * {@link #RAW_DIR}, which {@link #COMPLEMENT_RECORD_PROPERTY} names. Removed by its decode.
+     * The start of the name of a complement run's copy of the selection record it validated, beside the
+     * map and outside {@link #RAW_DIR}, which {@link #COMPLEMENT_RECORD_PROPERTY} names. Each build
+     * process has its own, removed by its decode.
      */
     public static final String COMPLEMENT_RECORD_FILE = "complement.record";
 

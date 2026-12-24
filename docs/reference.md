@@ -1739,8 +1739,13 @@ What a default setup can meet comes first. 0.11.0 has these too.
   suite can still be selected on by
   [recording it one test at a time](#recording-a-parallel-suite-one-test-at-a-time).
 - **Two builds at once in one project.** Two builds running the same test task at the same time
-  each hand their test JVMs their own change set, but they share the task's map: a recording run
-  beside another run of the task can leave a map that neither recorded whole.
+  each hand their test JVMs their own change set, but they share the task's map, so neither changes
+  it: the console says `another build ran this test task in this checkout at the same time`, and the
+  map stays as it was. After such a run that did not pass, the next one runs every test. A selecting
+  run still selects, but leaves no record, so a [complement run](#running-what-a-selection-skipped)
+  after it runs every test. An observing run observes nothing. On Gradle a recording that kept
+  nothing stays up to date; `--rerun` records it. A build killed on another machine, or in a
+  container, counts as running for two days: delete the `running-` file it left beside the map.
 - **A working directory the complement stamp does not see.** The record's stamp does not include
   the test task's `workingDir`, so a [complement run](#running-what-a-selection-skipped) whose task
   differs from the selecting run's only there uses its record, unless
@@ -4884,6 +4889,8 @@ format versioning.
   module runs every test once more; it narrows once the map is recorded again.
 - **Maven, `failIfNoTests`:** a selecting run that is refused, or has no map yet, fails again when no test
   runs, as the build does without yoriwake.
+- **Two builds that recorded one checkout at the same time on 0.12.0:** record the map once more. Its tests
+  may be held against the environment of the other build.
 
 ## Prior art
 

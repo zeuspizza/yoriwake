@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
+import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
@@ -22,6 +23,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.isolatedRunMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.AfterTest
 import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedArguments
 import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
+import io.github.zeuspizza.yoriwake.gradle.wiring.RunningTasks
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.StartScope
 import java.io.File
@@ -230,9 +232,13 @@ internal abstract class DecodeTask : DefaultTask() {
         val ownFailed = afterTest.failed()
         val isolatedFailed = isolatedRunMarker(recordsDir).isFile
         // First, so a report that runs after this task reads the restored file.
-        afterTest.runIfPending(taskPath, logger)
+        val began = BuildsAtOnce.began(mapDir)
+        // Without it, what waits to be restored is another build's.
+        if (began) {
+            afterTest.runIfPending(taskPath, logger)
+        }
         val facts = facts
-        val scope = StartScope.take(mapDir)
+        val scope = if (began) StartScope.take(mapDir) else null
         DecodeRun(
             taskPath = taskPath,
             patterns = StartScope.patterns(patterns.get(), scope),
@@ -408,6 +414,7 @@ internal abstract class DecodeTask : DefaultTask() {
                     task.testEnvironment.set(environment)
                 }
                 project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
+                task.usesService(RunningTasks.of(project))
                 val advised = AdvisedOnce.of(project)
                 task.usesService(advised)
                 task.advised.set(advised)

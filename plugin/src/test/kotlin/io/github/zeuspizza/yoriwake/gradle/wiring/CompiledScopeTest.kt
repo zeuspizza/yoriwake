@@ -91,7 +91,7 @@ class CompiledScopeTest {
         jacoco.includes = listOf("com.acme.*")
         val map = File(dir, "map")
 
-        CompiledScope(map, listOf("com.acme.*"), jacoco, project.provider { true }).execute(test)
+        CompiledScope(map, listOf("com.acme.*"), jacoco, project.provider { true }, RunningTasks.of(project)).execute(test)
 
         assertEquals(listOf("com.acme.*"), jacoco.includes)
         StartScope.complete(map, null)

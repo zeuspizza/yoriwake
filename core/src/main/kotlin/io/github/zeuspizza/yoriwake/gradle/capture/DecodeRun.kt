@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
@@ -190,6 +191,12 @@ internal class DecodeRun(
     }
 
     fun run() {
+        // Whatever lies beside the map is another build's, which may still be running, or a killed one's.
+        if (!BuildsAtOnce.began(mapDir)) {
+            deleteLeftHandOff(mapDir)
+            if (observing) observe(taskPath, null, NO_WORK, null)
+            return didNoWork()
+        }
         // A declined run wrote no lists and leaves the map exactly as it was.
         val declined = develocityRefusalMarker(CoverageDecoder.recordsDir(mapDir)).isFile
         try {
@@ -198,8 +205,36 @@ internal class DecodeRun(
             // This run's test JVMs' lists of loaded classes: scratch the decode reads, or not;
             // the union is what the map keeps.
             if (!declined) CoverageDecoder.loadedDir(mapDir).deleteRecursively()
+            BuildsAtOnce.end(mapDir)
         }
     }
+
+    private fun didNoWork() {
+        // A build tool runs no task that has no test class, and the audit would then ask for a run that cannot help.
+        val none = runCatching { Audit.TaskFacts.noTestClasses(facts.testOutputFiles()) }.getOrDefault(false)
+        runCatching { Audit.TaskFacts.recordNoTests(mapDir, none) }
+        val why = if (none) "has no test classes, so there is nothing to record" else "did no work; the map is left as it is"
+        logger.info("[yoriwake] $taskPath $why")
+    }
+
+    /**
+     * After a run beside [other] that did not pass: which tests failed may have gone with the records the
+     * other build cleared, and one the map says passed could be left out next.
+     */
+    private fun forgetMap(other: String) {
+        val had = SettingsTable.currentSchema(mapDir)
+        File(mapDir, AgentContract.MAP_DIGEST_FILE).delete()
+        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).delete()
+        logger.lifecycle(
+            "[yoriwake] $taskPath: ${besideAnother(other)}, so this run's coverage was not kept" +
+                if (had) "; as it did not pass, the next run runs every test." else "."
+        )
+    }
+
+    private fun besideAnother(other: String) =
+        "another build ran this test task in this checkout at the same time ($other)" +
+            if (!BuildsAtOnce.isElsewhere(other)) ""
+            else ", or was killed on another machine or in a container: then delete ${ChangeSetFile.running(mapDir, other)}"
 
     private fun decodeRun() {
         val hadMap = SettingsTable.currentSchema(mapDir)
@@ -254,9 +289,9 @@ internal class DecodeRun(
             file.takeIf(File::isFile)?.let { runCatching { it.readText().trim().toDouble() }.getOrNull() }
                 .also { runCatching { file.delete() } }
         }
-        // Here too, for a test task that was up to date.
-        deleteLeftHandOff(mapDir)
-        val datesTheMap = undatedAtExecution == null && this.datesTheMap
+        // What was read above may be the other build's.
+        val other = BuildsAtOnce.other(mapDir)
+        val datesTheMap = undatedAtExecution == null && other == null && this.datesTheMap
         val wholeTask = undatedAtExecution == null && this.wholeTask
         val undatedReason = undatedAtExecution ?: this.undatedReason
         // Before every return below, and only for a run that did work: one per task, every fork's rows summed.
@@ -292,15 +327,21 @@ internal class DecodeRun(
                 parallelRefused.isFile -> "in-JVM parallel execution is enabled, so nothing was captured" to explain
                 unconfirmed.isNotEmpty() ->
                     "a test JVM found its tests may run concurrently, so nothing was captured" to explain
-                !marker.isFile -> "the test task did no work" to null
+                // The verdicts and outcomes it would join may be the other's, or have gone with what that one cleared.
+                other != null -> besideAnother(other) to null
+                !marker.isFile -> NO_WORK to null
                 else -> null to null
             }
             observe(taskPath, pending, note, instead)
         }
+        if (asksSelection && other != null) runCatching { SelectionRecord.afterOverlappedRun(mapDir) }
         // Before every return below. A run that did no work leaves the record of the run that did.
         if (asksSelection && marker.isFile) {
             recordSelection(taskPath, selecting, fullRunMarker.isFile)
         }
+        // Before any marker below, which may be the other build's. A complement run marks no failure alone either.
+        val complemented = ChangeSetFile.complementRecord(mapDir)
+        if (other != null && !BuildsAtOnce.passed(mapDir) && !(complementing && complemented.isFile)) return forgetMap(other)
         // First: Develocity ran or chose this run's tests, and nothing of ours acted on it.
         if (develocityDeclined.delete()) {
             marker.delete()
@@ -337,7 +378,6 @@ internal class DecodeRun(
         }
         // A complement run that left out what its record lists captured nothing on purpose, and the map
         // and the record stay as they are.
-        val complemented = File(mapDir, AgentContract.COMPLEMENT_RECORD_FILE)
         if (complementing && complemented.isFile) {
             val commit = runCatching { SelectionRecord.stampOf(SelectionRecord.read(complemented.readText())).commit }.getOrNull()
             complemented.delete()
@@ -348,15 +388,8 @@ internal class DecodeRun(
                 return
             }
         }
-        // The marker exists only when the test task actually executed; see ranMarker.
-        if (!marker.delete()) {
-            // A build tool runs no task that has no test class, and the audit would then ask for a run that cannot help.
-            val none = runCatching { Audit.TaskFacts.noTestClasses(facts.testOutputFiles()) }.getOrDefault(false)
-            runCatching { Audit.TaskFacts.recordNoTests(mapDir, none) }
-            val why = if (none) "has no test classes, so there is nothing to record" else "did no work; the map is left as it is"
-            logger.info("[yoriwake] $taskPath $why")
-            return
-        }
+        // The marker exists only when the test task actually executed; see ranMarker. Another build's decode takes it too.
+        if (!marker.delete() && other == null) return didNoWork()
         // A declined run that left a map recorded in isolation alone captured nothing on purpose.
         val leftAlone = declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir))
         if (leftAlone.isFile) {
@@ -405,7 +438,8 @@ internal class DecodeRun(
         // Keyed on running everything, not on the decode stamping the map: a full run with no worker
         // records returns before any stamp, and the count must still reset there.
         recordSchedule(taskPath, fullRun = datesMap)
-        val hasWorkerRecords = CoverageDecoder.recordsDir(mapDir).listFiles().orEmpty()
+        // Another build may have cleared this run's, or left its own.
+        val hasWorkerRecords = other != null || CoverageDecoder.recordsDir(mapDir).listFiles().orEmpty()
             .any { it.isDirectory && it.name.startsWith(AgentContract.WORKER_DIR_PREFIX) }
         // Merged undated, these records would describe code the stamp's commit does not hold, and a
         // later change that undoes it would be in no diff. Kept, the map stays at one commit.
@@ -413,6 +447,7 @@ internal class DecodeRun(
             val reason = when {
                 // A narrowed selecting run is not a capture; it never meant to write the map.
                 selecting && !executedEverything -> null
+                other != null -> besideAnother(other)
                 !datesTheMap -> undatedReason.ifEmpty { "the run was filtered" }
                 unfinished.isNotEmpty() -> "${CoverageDecoder.describeUnfinished(mapDir, unfinished)} did not finish"
                 headMoved -> "HEAD moved from ${startHead ?: "nothing"} to ${headNow ?: "something unreadable"} during the run"
@@ -598,11 +633,26 @@ internal class DecodeRun(
                 jacocoVersion = runCatching { facts.capturingJacocoVersion() }.getOrNull(),
                 ownPackages = patterns,
                 protection = protection,
+                // One that began since the look above cleared the records this decode was reading.
+                requireAlone = { BuildsAtOnce.other(mapDir)?.let { throw CoverageDecoder.NotAlone(besideAnother(it)) } },
             )
+        }
+        .let { result ->
+            // No record, or one that cannot be read, may be what is left of those the other build cleared.
+            val began = if (result.getOrNull() == null) BuildsAtOnce.other(mapDir) else null
+            if (began == null) result else Result.failure(CoverageDecoder.NotAlone(besideAnother(began)))
         }
         // A map we cannot write leaves the previous one alone; it never fails someone
         // else's tests from inside a finalizer.
         outcome.onFailure {
+            if (it is CoverageDecoder.NotAlone) {
+                if (!BuildsAtOnce.passed(mapDir)) return forgetMap(BuildsAtOnce.other(mapDir).orEmpty())
+                logger.lifecycle(
+                    "[yoriwake] $taskPath: ${it.message}, so this run's coverage was not kept" +
+                        if (hadMap && !SettingsTable.currentSchema(mapDir)) ", and the next run records the map again." else "."
+                )
+                return
+            }
             // Recorded for `yoriwakeAudit`, not only warned: the kept map looks healthy
             // while it ages.
             Audit.TaskFacts.recordDecodeRefusal(mapDir, it.toString())
@@ -803,6 +853,8 @@ internal class DecodeRun(
     }
 
     companion object {
+        private const val NO_WORK = "the test task did no work"
+
         /** Where the reference says what a record is, and what becomes of one no class could be matched to. */
         const val RECORDS_EXPLAINED = "https://github.com/zeuspizza/yoriwake/blob/main/docs/reference.md#what-a-recording-counts"
 

@@ -37,6 +37,8 @@ internal class CompiledScope(
     private val jacoco: JacocoTaskExtension?,
     /** Whether [jacoco]'s includes are still the ones yoriwake set, once the build is configured. */
     private val untouched: Provider<Boolean>,
+    /** Told that the task runs, before any other action of yoriwake's touches a file beside the map. */
+    private val running: Provider<RunningTasks>,
 ) : Action<Task> {
 
     /** The modules that may have output on the test classpath; null when they could not be told. */
@@ -60,6 +62,9 @@ internal class CompiledScope(
 
     override fun execute(task: Task) {
         val test = task as Test
+        // Nothing this run records is kept then, as where another build runs the task too.
+        runCatching { running.get().begin(mapDir) }
+            .onFailure { test.logger.info("[yoriwake] ${test.path}: that it runs could not be noted beside the map ($it)") }
         val compiled = runCatching {
             val present = onClasspath(checkNotNull(modules) { "its modules are not known" }, test.classpath.files)
             present.filter { it.classes == null }.takeIf { it.isNotEmpty() }?.let { unlisted ->
@@ -104,7 +109,7 @@ internal class CompiledScope(
             // the list in place no longer holds what [derived] says.
             val given: List<String>? = jacoco?.includes
             val untouched = project.provider { derived != null && jacoco?.includes === given }
-            val action = CompiledScope(mapDir, derived, jacoco, untouched)
+            val action = CompiledScope(mapDir, derived, jacoco, untouched, RunningTasks.of(project).also(test::usesService))
             test.doFirst(YORIWAKE_ACTION, action)
             val facts = projectFacts(project, memo)
             // Once every task is configured, and before the configuration cache stores the action.

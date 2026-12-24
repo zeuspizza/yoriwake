@@ -14,8 +14,7 @@ import java.io.Writer
 internal fun writeAtomically(target: File, content: String) = writeAtomically(target) { it.write(content) }
 
 /** As above, for content too large to hold as one text. */
-internal fun writeAtomically(target: File, content: (Writer) -> Unit) {
-    val temporary = File(target.parentFile, target.name + ".tmp")
+internal fun writeAtomically(target: File, temporary: File = File(target.parentFile, target.name + ".tmp"), content: (Writer) -> Unit) {
     temporary.bufferedWriter().use(content)
     if (temporary.renameTo(target)) {
         return

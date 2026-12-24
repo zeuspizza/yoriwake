@@ -1,20 +1,26 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.parallelRefusalMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.fullRunMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.testWallMarker
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** The decode leaves `last-run.json` for every run that executed, wherever it then stops. */
 class LastRunBeforeReturnTest {
@@ -24,10 +30,10 @@ class LastRunBeforeReturnTest {
 
     private val said = mutableListOf<String>()
 
-    private fun decode(mapDir: File, selecting: Boolean = false, complementing: Boolean = false) {
+    private fun decode(mapDir: File, selecting: Boolean = false, complementing: Boolean = false, observing: Boolean = false) {
         said.clear()
         DecodeRun(
-            taskPath = ":test", patterns = emptyList(), selecting = selecting, observing = false, asksSelection = selecting,
+            taskPath = ":test", patterns = emptyList(), selecting = selecting, observing = observing, asksSelection = selecting,
             complementing = complementing, wholeTask = false, loadedScope = emptyList(), datesTheMap = !selecting, undatedReason = "",
             effectiveScope = null, isolated = false, scheduleSet = false, rootDir = dir, mapDir = mapDir, facts = NoClasspath(dir),
             taskArtifacts = { error("no classes here") }, junitXml = null, unionDiscarded = "",
@@ -42,6 +48,7 @@ class LastRunBeforeReturnTest {
 
     private fun executed(name: String): File = File(dir, "maps/$name").also { mapDir ->
         CoverageDecoder.recordsDir(mapDir).mkdirs()
+        BuildsAtOnce.begin(mapDir)
         ranMarker(CoverageDecoder.recordsDir(mapDir)).writeText(ChangeSetFile.process)
     }
 
@@ -59,7 +66,7 @@ class LastRunBeforeReturnTest {
         executed("develocity").let { develocityRefusalMarker(CoverageDecoder.recordsDir(it)).writeText("on"); assertLeft(it, "Develocity declined this run") }
         executed("parallel").let { parallelRefusalMarker(CoverageDecoder.recordsDir(it)).writeText("on"); assertLeft(it, "in-JVM parallelism") }
         executed("unconfirmed").let { File(worker(it), AgentContract.PARALLEL_UNCONFIRMED_FILE).writeText("why\n"); assertLeft(it, "so nothing was captured") }
-        executed("complement").let { File(it, AgentContract.COMPLEMENT_RECORD_FILE).writeText("#!commit\tabc\n"); assertLeft(it, "complemented", complementing = true) }
+        executed("complement").let { ChangeSetFile.complementRecord(it).writeText("#!commit\tabc\n"); assertLeft(it, "complemented", complementing = true) }
         executed("left-alone").let { declinedLeftAloneMarker(CoverageDecoder.recordsDir(it)).writeText("recorded alone"); assertLeft(it, "recorded alone") }
         executed("narrowed").let { worker(it); assertLeft(it, "selected part of the suite", selecting = true) }
         executed("nothing").let { assertLeft(it, "selected no tests", selecting = true) }
@@ -79,6 +86,136 @@ class LastRunBeforeReturnTest {
         val mapDir = executed("killed").also { ranMarker(CoverageDecoder.recordsDir(it)).writeText("another-1") }
         decode(mapDir, selecting = true)
         assertFalse(LastRun.fileIn(mapDir).exists())
+    }
+
+    private fun beside(name: String) = executed(name).also { mapDir ->
+        worker(mapDir)
+        ChangeSetFile.overlapped(mapDir).writeText("another-1")
+        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
+        BuildsAtOnce.ended(mapDir, passed = true)
+        // As the other build's own decision to run everything leaves it.
+        fullRunMarker(CoverageDecoder.recordsDir(mapDir)).writeText("full")
+        File(mapDir, AgentContract.SELECTION_FILE).writeText("a record\n")
+    }
+
+    @Test
+    fun `a run beside another build's keeps no coverage, whatever the other's files say`() {
+        for (selecting in listOf(false, true)) {
+            val mapDir = beside("beside-$selecting")
+            val start = File(mapDir, SelectionRecord.START_FILE).apply { writeText("a start\n") }
+            decode(mapDir, selecting)
+            assertEquals(!selecting, start.exists(), "a selecting run leaves no start")
+            assertContains(said.joinToString("\n"), "another build ran this test task in this checkout at the same time (another-1)")
+            assertTrue(File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile, "the map is as it was")
+            assertEquals(!selecting, File(mapDir, AgentContract.SELECTION_FILE).exists(), "a selecting run leaves no record")
+            assertFalse(BuildsAtOnce.began(mapDir))
+        }
+    }
+
+    @Test
+    fun `a run beside another build's that did not pass leaves no map to select from`() {
+        for (selecting in listOf(false, true)) {
+            val mapDir = beside("beside-red-$selecting")
+            BuildsAtOnce.ended(mapDir, passed = false)
+            // The other build named its tests, and so left a map alone; that says nothing of this one's.
+            declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir)).writeText("recorded alone")
+            decode(mapDir, selecting)
+            assertContains(said.joinToString("\n"), "the next run runs every test")
+            assertFalse(File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).exists())
+        }
+    }
+
+    @Test
+    fun `a run beside another build's says so where the other took its marker and its records`() {
+        val mapDir = beside("beside-taken")
+        ranMarker(CoverageDecoder.recordsDir(mapDir)).delete()
+        worker(mapDir).delete()
+
+        decode(mapDir)
+
+        assertContains(said.joinToString("\n"), "another build ran this test task")
+    }
+
+    /** What the test JVM of [build] that ran `dev.<test>` left, whose one test ended [status]; [runner] is empty on the JUnit Platform. */
+    private fun journal(mapDir: File, test: String, status: String, build: String = ChangeSetFile.process, runner: String = "") {
+        val method = if (runner.isEmpty()) "a()" else "a"
+        File(CoverageDecoder.recordsDir(mapDir), "${AgentContract.OUTCOMES_DIR}/$test${AgentContract.JOURNAL_SUFFIX}").apply { parentFile.mkdirs() }.writeText(
+            listOf(
+                listOf("jvm", "1", build), listOf("plan-start", runner).filter(String::isNotEmpty),
+                listOf("start", "1", "test", "[engine:${runner.ifEmpty { "junit-jupiter" }}]/[class:dev.$test]/[method:$method]"),
+                listOf("end", "1", status), listOf("plan-end"), listOf("exit", "2"),
+            ).joinToString("") { Tsv.join(*it.toTypedArray()) + "\n" },
+        )
+    }
+
+    /** One of the journals could not be deleted as this run began, as Windows keeps what a test JVM still writes. */
+    @Test
+    fun `a run beside another build's lists the tests that failed in its own test JVMs, and says that more may have`() {
+        for (runner in listOf("", AgentContract.RUNNER_JUNIT4)) {
+            val mapDir = beside("beside-journals-$runner")
+            journal(mapDir, "LeftTest", "FAILED", runner = runner)
+            Outcomes.noteLeft(CoverageDecoder.recordsDir(mapDir))
+            journal(mapDir, "ATest", "FAILED", runner = runner)
+            journal(mapDir, "BTest", "SUCCESSFUL", runner = runner)
+            journal(mapDir, "OtherTest", "FAILED", build = "another-1", runner = runner)
+            BuildsAtOnce.ended(mapDir, passed = false)
+
+            decode(mapDir)
+
+            assertContains(said.joinToString("\n"), "the next run runs every test")
+            val written = LastRun.fileIn(mapDir).readText()
+            assertEquals(listOf("dev.ATest"), Regex("""\[class:([^]]+)]""").findAll(written).map { it.groupValues[1] }.toList(), written)
+            assertContains(written, "\"complete\": false")
+            assertContains(written, "OtherTest${AgentContract.JOURNAL_SUFFIX} is of another build")
+            assertContains(written, "LeftTest${AgentContract.JOURNAL_SUFFIX} is of an earlier run")
+        }
+    }
+
+    @Test
+    fun `an observing run beside another build's claims nothing of what selection would have done`() {
+        val mapDir = beside("beside-observing")
+
+        decode(mapDir, observing = true)
+
+        val line = said.single { "observed" in it }
+        assertContains(line, "observed nothing, because another build ran this test task in this checkout at the same time (another-1)")
+        assertContains(File(mapDir, AgentContract.OBSERVATION_FILE).readText(), "\"outcomesRecorded\": false")
+    }
+
+    @Test
+    fun `a budgeted recording beside another build's leaves the next pick what the map was recorded with`() {
+        val stamp = IsolatedPick.Stamp(2.0, 1.0, 0.0, mapOf("dev.ATest" to 1L)).encode()
+        for (passed in listOf(true, false)) {
+            val mapDir = beside("beside-budget-$passed")
+            BuildsAtOnce.ended(mapDir, passed)
+            File(mapDir, IsolatedPick.STAMP_FILE).writeText(stamp)
+            for (build in listOf(ChangeSetFile.process, "another-1")) {
+                ChangeSetFile.isolatedPick(mapDir, build).writeText(IsolatedPick.Stamp(3.0, 1.0, 0.0, mapOf("dev.BTest" to 1L)).encode())
+            }
+            testWallMarker(mapDir).writeText("9.0")
+
+            decode(mapDir)
+
+            assertEquals(stamp, File(mapDir, IsolatedPick.STAMP_FILE).readText())
+            assertFalse(File(mapDir, IsolatedPick.WALL_FILE).exists(), "the seconds of tests run beside another build")
+            assertFalse(ChangeSetFile.isolatedPick(mapDir).exists())
+            assertTrue(ChangeSetFile.isolatedPick(mapDir, "another-1").isFile, "the other build's isolated task still reads its own")
+        }
+    }
+
+    @Test
+    fun `a build whose task did not run takes nothing another one left`() {
+        val mapDir = beside("up-to-date-beside")
+        BuildsAtOnce.end(mapDir)
+        val pending = File(mapDir, "environment.pending").apply { writeText("DB\tpg\n") }
+        val loaded = File(CoverageDecoder.loadedDir(mapDir).apply { mkdirs() }, "worker-1.txt").apply { writeText("a.B\n") }
+
+        decode(mapDir)
+
+        assertContains(said.joinToString("\n"), "did no work")
+        for (file in listOf(pending, loaded, ranMarker(CoverageDecoder.recordsDir(mapDir)), fullRunMarker(CoverageDecoder.recordsDir(mapDir)))) {
+            assertTrue(file.exists(), "$file is gone")
+        }
     }
 
     private class NoClasspath(override val rootDir: File) : ClasspathView {

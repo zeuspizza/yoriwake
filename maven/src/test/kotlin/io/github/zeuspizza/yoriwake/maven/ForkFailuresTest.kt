@@ -44,6 +44,15 @@ class ForkFailuresTest {
         assertFalse(ForkFailures.hidesATimeout("false", "30"))
     }
 
+    @Test
+    fun `a goal that succeeds says its tests passed only where it would have failed over one`() {
+        assertTrue(ForkFailures.successMeansPassed(failsafe = false, ignores = null))
+        assertTrue(ForkFailures.successMeansPassed(failsafe = false, ignores = "false"))
+        assertFalse(ForkFailures.successMeansPassed(failsafe = false, ignores = "true"))
+        assertFalse(ForkFailures.successMeansPassed(failsafe = false, ignores = "\${some.switch}"))
+        assertFalse(ForkFailures.successMeansPassed(failsafe = true, ignores = null))
+    }
+
     @TempDir
     lateinit var dir: File
 

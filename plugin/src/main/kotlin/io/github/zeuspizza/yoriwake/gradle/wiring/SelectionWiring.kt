@@ -375,7 +375,7 @@ internal fun TestTaskWiring.configureSelection(
         // Named here, not while configuring: the file is this process's own. Before the step below, so
         // one it could not write reads as a refusal in the test JVM.
         test.systemProperty(CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(mapDir).absolutePath)
-        runCatching { LastLook.handOver(mapDir).delete() }
+        LastLook.forget(mapDir)
         val filters = normalization?.filters()
         if (normalization != null && filters == null) {
             test.logger.lifecycle(
@@ -544,7 +544,6 @@ internal fun TestTaskWiring.configureComplement(
         File(File(from).let { if (it.isAbsolute) it else File(project.rootDir, from) }, "${mapDir.name}/${AgentContract.SELECTION_FILE}")
     }
     val where = if (from.isEmpty()) "this build's map directory" else from
-    val copy = File(mapDir, AgentContract.COMPLEMENT_RECORD_FILE)
     // A record that cannot be read is no record: it costs a full run, never the build. Asked before
     // Gradle reads it, since a read that fails is a configuration cache problem however it is caught;
     // a missing record is still Gradle's to read, so a record written later is not missed.
@@ -583,7 +582,7 @@ internal fun TestTaskWiring.configureComplement(
         val (kind, reason) = unusable
         refuse(test, kind, reason)
         test.doFirst(YORIWAKE_ACTION) {
-            copy.delete()
+            ChangeSetFile.complementRecord(mapDir).delete()
             if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone)) return@doFirst
             test.logger.lifecycle("[yoriwake] ${test.path}: $reason, so every test runs and the map is recorded.")
         }
@@ -605,8 +604,9 @@ internal fun TestTaskWiring.configureComplement(
     test.doFirst(YORIWAKE_ACTION) {
         // Named here, not while configuring, as the change set is.
         val lastLook = LastLook.handOver(mapDir)
+        val copy = ChangeSetFile.complementRecord(mapDir)
         copy.delete()
-        runCatching { lastLook.delete() }
+        LastLook.forget(mapDir)
         if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone) || refusedAtExecution(test)) return@doFirst
         val mismatch = identity.observe(test, again = true).mismatchWith(recorded)
             ?: runCatching { copy.parentFile.mkdirs(); writeAtomically(copy, validated) }

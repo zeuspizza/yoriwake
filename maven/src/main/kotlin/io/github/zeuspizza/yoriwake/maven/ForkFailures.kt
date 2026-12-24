@@ -32,6 +32,13 @@ internal object ForkFailures {
     fun hidesATimeout(ignores: String?, limit: String?): Boolean =
         ignores.isSet { it.equals("true", ignoreCase = true) } && limit.isSet { (it.toIntOrNull() ?: 0) > 0 }
 
+    /**
+     * Whether an execution whose goal succeeded saw no test fail: Failsafe leaves a failure to `verify`,
+     * and Surefire, told to ignore failures ([ignores]), only logs it.
+     */
+    fun successMeansPassed(failsafe: Boolean, ignores: String?): Boolean =
+        !failsafe && !ignores.isSet { !it.equals("false", ignoreCase = true) && it.isNotEmpty() }
+
     /** One that names a value nobody resolved here counts as set. */
     private fun String?.isSet(set: (String) -> Boolean) = this?.trim()?.let { "\${" in it || set(it) } == true
 

@@ -214,6 +214,12 @@ internal object SelectionRecord {
     /** After a run asked to select that declined: it ran everything, so no record describes it. */
     fun afterDeclinedRun(mapDir: File): Outcome = remove(mapDir, "the run declined to select")
 
+    /** After a selecting run beside another build's: the start may be the other's, or hold what its last look added. */
+    fun afterOverlappedRun(mapDir: File): Outcome {
+        File(mapDir, START_FILE).delete()
+        return remove(mapDir, "another build ran the test task meanwhile")
+    }
+
     fun read(text: String?): SelectionRecordFile.Result = SelectionRecordFile.read(text)
 
     /** What a complement run's test JVMs noted: the tests they left out and ran, or why one ran all. */

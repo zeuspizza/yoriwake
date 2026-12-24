@@ -81,6 +81,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.WORKER_DIR_PREF
 import io.github.zeuspizza.yoriwake.agent.contract.TestClassIds
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.bytecode.ClassFileSupport
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
@@ -358,6 +359,12 @@ internal object CoverageDecoder {
         withReadsByPath: (Map<String, String>?, List<String>) -> Map<String, String>? = { table, _ -> table },
         /** How the values this decode records are stored; see [ValueDigests]. */
         protection: ValueDigests.Protection = ValueDigests.Protection.NONE,
+        /**
+         * Throws [NotAlone] once another build runs the task, which clears the records read here. Asked
+         * when the map is about to change, and again before it is marked complete: stopped there, it
+         * stays without its version, which selects nothing.
+         */
+        requireAlone: () -> Unit = {},
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -405,6 +412,7 @@ internal object CoverageDecoder {
 
         // Read before any write: its stamp names the records this capture merges with.
         val recordedJacoco = readJacocoVersion(mapDir)
+        requireAlone()
         mapDir.mkdirs()
         // Version marker off first, back on last: each write is atomic but the set is not, and
         // MapReader refuses an unversioned map, so an interrupted decode forces a full run. The digest
@@ -491,6 +499,7 @@ internal object CoverageDecoder {
                 moved.delete()
             }
         }
+        requireAlone()
         writeAtomically(File(mapDir, MAP_SCHEMA_VERSION_FILE), "$MAP_SCHEMA_VERSION\n")
         val unattributable = captured.count { line ->
             val parts = line.split('	')
@@ -514,6 +523,9 @@ internal object CoverageDecoder {
             workers = jvmCount(workers),
         )
     }
+
+    /** Another build ran the test task while this one's records were read. */
+    class NotAlone(message: String) : RuntimeException(message)
 
     /**
      * The JVMs behind these record directories: a JVM that ran several test plans has one
@@ -584,7 +596,10 @@ internal object CoverageDecoder {
                 }
         } + failed.filterKeys { it !in held }.map { (id, outcome) -> Tsv.join(outcome, "0", "", id) }
         if (failed.isEmpty() && reportedOnly == 0) return 0
-        writeAtomically(File(mapDir, COVERAGE_FILE), marked.joinToString("\n", postfix = "\n"))
+        // A name of this build's: two that ran at once may both come here.
+        writeAtomically(File(mapDir, COVERAGE_FILE), File(mapDir, ChangeSetFile.overlapped(mapDir).name + ".tmp")) {
+            it.write(marked.joinToString("\n", postfix = "\n"))
+        }
         return failed.size + reportedOnly
     }
 
