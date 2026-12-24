@@ -78,8 +78,17 @@ internal abstract class BuildMemo : BuildService<BuildServiceParameters.None> {
         return Payback.ConfigureCost(nanos, tasks)
     }
 
+    @Volatile
+    private var countsFile: File? = null
+
+    /** Writes again, where [writeCountsTo] was asked to: for what is counted once the task graph is ready. */
+    fun writeCountsAgain() {
+        countsFile?.let(::writeCountsTo)
+    }
+
     /** Writes the counts for a test to read, overwriting so the last task leaves the totals. */
     fun writeCountsTo(file: File) {
+        countsFile = file
         runCatching {
             file.parentFile?.mkdirs()
             file.writeText(counts().toSortedMap().entries.joinToString("\n") { "${it.key}\t${it.value}" })

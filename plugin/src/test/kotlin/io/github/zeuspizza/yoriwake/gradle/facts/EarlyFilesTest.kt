@@ -1,14 +1,17 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
 import org.gradle.api.file.FileCollection
+import org.gradle.api.tasks.util.PatternSet
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class EarlyFilesTest {
 
@@ -45,6 +48,66 @@ class EarlyFilesTest {
         assertEquals(setOf("a", "a/b"), held(project.fileTree("a")))
         assertEquals(setOf("a", "a/b"), held(project.fileTree(".") { it.include("**/*.txt") }))
         assertEquals(modules.keys, held(project.fileTree(".") { it.include("**/*.txt"); it.exclude { each -> each.size == 0L } }))
+    }
+
+    @Test
+    fun `a tree is read once for all of its names, and again for others, a condition and the next build`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val modules = listOf("a", "b", "c/in").associateWith { it }
+        file(dir, "a/one.txt")
+        var read = 0
+        fun build() = ModuleDirectories(modules.keys.map(project::file).toSet()) { read++ }
+        fun ModuleDirectories.held(collection: FileCollection) = modulesHolding(assertNotNull(earlyFiles(collection, this)).files, project.projectDir, modules)
+        fun texts() = project.fileTree(".") { it.include("**/*.txt") }
+        val first = build()
+        val changing = texts()
+        assertEquals(setOf("a"), first.held(changing))
+        assertEquals(setOf("a"), first.held(texts()))
+        assertEquals(1, read)
+
+        // Two more modules have a file only now, which tells whether a tree is read again.
+        listOf("b/two.txt", "c/in/two.txt").forEach { file(dir, it) }
+        assertEquals(setOf("a"), first.held(texts()))
+        assertEquals(1, read)
+        listOf(
+            project.fileTree("."),
+            project.fileTree(".") { it.include("**/*.txt", "**/*.md") },
+            project.fileTree(".") { it.include("**/*.txt"); it.exclude("**/*.md") },
+            project.fileTree(".").matching(PatternSet().include("**/*.txt").apply { isCaseSensitive = false }),
+            project.fileTree(".") { it.include("**/t*") },
+            texts().matching { it.include("**/t*") },
+            changing.apply { include("**/two.*") },
+        ).forEach { assertEquals(setOf("b", "c/in"), first.held(it) - "a", "$it") }
+        assertEquals(setOf("c/in"), first.held(project.fileTree("c") { it.include("**/*.txt") }))
+        assertEquals(9, read)
+
+        fun conditional() = texts().matching { it.exclude { each -> each.name == "one.txt" } }
+        repeat(2) { first.held(conditional()) }
+        assertEquals(11, read)
+
+        assertEquals(modules.keys, build().held(texts()))
+    }
+
+    @Test
+    fun `a tree told before is told again where it holds files of other modules, or its names have changed`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val modules = ModuleDirectories(listOf("a", "b").map(project::file).toSet())
+        file(dir, "a/one.txt")
+        val tree = project.fileTree(".") { it.include("**/*.txt") }
+        fun ask() = assertNotNull(earlyFiles(tree, modules))
+        ask()
+        file(dir, "a/two.txt")
+        assertFalse(modules.moved())
+        ask()
+        file(dir, "b/one.txt")
+        assertTrue(modules.moved())
+        ask()
+        assertFalse(modules.moved())
+        ask()
+        // It finds the same, but what it stood for is asked for no more.
+        tree.include("**/*.md")
+        assertTrue(modules.moved())
+        assertFalse(modules.moved())
     }
 
     @Test

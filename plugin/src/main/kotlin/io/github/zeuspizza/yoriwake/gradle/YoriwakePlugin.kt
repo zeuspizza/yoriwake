@@ -330,6 +330,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         internal const val WORKTREE_LISTING_COUNTER = "worktreeListing"
         /** The working tree hashed where a capture starts: once per build, however many tasks capture. */
         internal const val WORKTREE_SNAPSHOT_COUNTER = "worktreeSnapshot"
+        /** The trees gone through to tell which modules the tasks before a test read: twice per build, or per test task one with a condition of its own. */
+        internal const val INPUT_TREES_COUNTER = "inputTrees"
 
         /** Where `yoriwakeExplain` writes the decision for a machine to read. */
         internal const val EXPLANATION_FILE = io.github.zeuspizza.yoriwake.gradle.report.EXPLANATION_FILE
