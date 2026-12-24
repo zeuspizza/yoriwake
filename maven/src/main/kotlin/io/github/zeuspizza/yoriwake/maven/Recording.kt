@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.JUnitXmlFailures
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.StrictCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
@@ -122,6 +123,8 @@ internal class Recording(
         val failurePolicy: Outcomes.Policy,
         /** Whether Surefire would pass over a test JVM it killed at its time limit: with failures ignored, it only logs it. */
         val hidesATimeout: Boolean,
+        /** Whether no test failed where the goal succeeds; see [ForkFailures.successMeansPassed]. */
+        val successMeansPassed: Boolean,
         /** Whether `narrowPlainRunners` can leave out its plain JUnit 4 classes. */
         val judgesPlainRunners: Boolean,
     )
@@ -231,6 +234,8 @@ internal class Recording(
         }
         if (outcome is ScopeOutcome.NotApplied || !isTestGoal(execution)) return
         runCatching { wire(event.project, execution, key, outcome) }.onFailure {
+            // No decode follows, and Maven's process may live on, as a daemon.
+            runCatching { BuildsAtOnce.end(MapLocation.forTask(home, key)) }
             log.warn("[yoriwake] ${nameOf(event.project, execution)}: could not wire the run ($it); nothing is captured and the map is left as it was")
         }
     }
@@ -256,6 +261,7 @@ internal class Recording(
         val run = running.remove(key) ?: return
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
+        BuildsAtOnce.ended(run.mapDir, passed = succeeded && run.successMeansPassed)
         decode(event.project, execution, key, run, succeeded, event.exception)
     }
 
@@ -277,9 +283,6 @@ internal class Recording(
         ChangeSetFile.runFile(mapDir).delete()
         ChangeSetFile.of(mapDir).delete()
         ChangeSetFile.sweep(mapDir)
-        // An earlier run's, killed before its decode, would make this run's decode leave the map alone.
-        val parallelMarker = parallelRefusalMarker(CoverageDecoder.recordsDir(mapDir))
-        parallelMarker.delete()
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
         if (skipsTests(project, execution, configuration)) return
         if (testsHere(project, session, configuration).noneCompiled()) {
@@ -313,6 +316,10 @@ internal class Recording(
         }
         ensureHome()
         val recordsDir = CoverageDecoder.recordsDir(mapDir)
+        BuildsAtOnce.begin(mapDir)
+        // An earlier run's, killed before its decode, would make this run's decode leave the map alone.
+        val parallelMarker = parallelRefusalMarker(recordsDir)
+        parallelMarker.delete()
         discardPrevious(mapDir, recordsDir, name)
         undatedRunMarker(recordsDir).delete()
         // Every run, recording or not, so an earlier run's lists never pass for this one's.
@@ -503,6 +510,9 @@ internal class Recording(
             ),
             hidesATimeout = ForkFailures.hidesATimeout(
                 written("testFailureIgnore", "maven.test.failure.ignore"), written("forkedProcessTimeoutInSeconds", "surefire.timeout"),
+            ),
+            successMeansPassed = ForkFailures.successMeansPassed(
+                execution.artifactId == FAILSAFE, written("testFailureIgnore", "maven.test.failure.ignore"),
             ),
             judgesPlainRunners = facts.judgesPlainRunners,
         )

@@ -348,7 +348,7 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
                     @Override public FileVisitResult visitFileFailed(Path file, IOException gone) { return FileVisitResult.CONTINUE; }
                     @Override public FileVisitResult postVisitDirectory(Path dir, IOException gone) { return FileVisitResult.CONTINUE; }
                 });
-                assertTrue(read.contains("isolated-pick.pending"), "no pick under way: " + read);
+                assertTrue(read.stream().anyMatch(name -> name.startsWith("isolated-pick.pending-")), "no pick under way: " + read);
                 assertEquals(java.util.List.of(), holding);
             }
             """.trimIndent(),

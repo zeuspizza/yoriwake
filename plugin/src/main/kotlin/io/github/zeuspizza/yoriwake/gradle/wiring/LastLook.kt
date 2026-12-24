@@ -91,6 +91,7 @@ internal class LastLook(
             if (late.isEmpty() && unseen == null) finishStart(test, strict) else runCatching { File(mapDir, SelectionRecord.START_FILE).delete() }
         }
         val handed = handOver(mapDir)
+        val wasHanded = HANDED.remove(handed)
         val configured = if (complementing && late.isEmpty() && unseen == null) {
             val copy = runCatching { File(test.systemProperties[AgentContract.COMPLEMENT_RECORD_PROPERTY].toString()).readText() }
                 .getOrNull()
@@ -102,7 +103,9 @@ internal class LastLook(
         if (configured != null || differs != null || late.isNotEmpty() || unseen != null) runCatching { handed.delete() }
         val moved = configured ?: unseen?.second ?: differs?.second ?: run {
             if (late.isNotEmpty()) return@run lateActions(late)
-            if (!handed.isFile) return
+            // None where nothing was compared, as in a run that already runs every test. One that is
+            // gone, as a build on another machine can delete it, reads as null and forces.
+            if (!wasHanded && !handed.isFile) return
             val compared = runCatching { read(handed.readText()) }.getOrNull()
             runCatching { handed.delete() }
             whatMoved(compared, test.classpath.files) { again(test.classpath.files, it) }
@@ -249,6 +252,16 @@ internal class LastLook(
             "${late.size} of the test task's actions (${late.distinct().joinToString()}) run after yoriwake last looked at " +
                 "the task's configuration and its classpath files, and may change either unseen"
 
+        /** What this process's comparing actions wrote and no last look has read: the file alone cannot say it was there. */
+        private val HANDED: MutableSet<File> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /** Before a comparing action: what an earlier run of this daemon's handed over, and no last look read. */
+        fun forget(mapDir: File) {
+            val file = handOver(mapDir)
+            HANDED -= file
+            runCatching { file.delete() }
+        }
+
         /** Where a comparing action leaves what it compared, for this action to look at again: this build's own file. */
         fun handOver(mapDir: File) = ChangeSetFile.compared(mapDir)
 
@@ -374,7 +387,9 @@ internal class LastLook(
                 normalization?.attributes.orEmpty().map { "normalized-attribute\t${Tsv.escape(it)}" } +
                 listOfNotNull("line-endings-strict\ttrue".takeIf { lineEndingsStrict }) +
                 digests.map { (path, digest) -> "file\t${Tsv.escape(path)}\t$digest" }
-            writeAtomically(handOver(mapDir), lines.joinToString("\n", postfix = "\n$END\n"))
+            val file = handOver(mapDir)
+            writeAtomically(file, lines.joinToString("\n", postfix = "\n$END\n"))
+            HANDED += file
         }
 
         /** What [write] wrote, or null for anything else, which forces. */

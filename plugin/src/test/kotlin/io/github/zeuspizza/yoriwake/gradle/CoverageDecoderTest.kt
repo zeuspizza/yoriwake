@@ -199,6 +199,27 @@ class CoverageDecoderTest {
     }
 
     @Test
+    fun `a decode another build overtakes keeps the map, or leaves one that selects nothing`(@TempDir dir: File) {
+        records(dir, "1", Triple("one", "SUCCESSFUL", execData("com.acme.A" to booleanArrayOf(true))))
+        CoverageDecoder.decode(dir, listOf("com.acme"), datesTheMap = true)
+        val coverage = File(dir, AgentContract.COVERAGE_FILE)
+        val before = coverage.readText()
+        fun overtakenAt(look: Int) {
+            var looks = 0
+            assertFailsWith<CoverageDecoder.NotAlone> {
+                CoverageDecoder.decode(dir, listOf("com.acme"), datesTheMap = true, requireAlone = { if (++looks == look) throw CoverageDecoder.NotAlone("another build") })
+            }
+        }
+
+        overtakenAt(1)
+        assertEquals(before, coverage.readText())
+        assertTrue(File(dir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile)
+
+        overtakenAt(2)
+        assertFalse(File(dir, AgentContract.MAP_SCHEMA_VERSION_FILE).exists())
+    }
+
+    @Test
     fun `a test that passed and then failed is flaky too, whichever JVM ran first`(@TempDir dir: File) {
         records(dir, "1", Triple("flip", "SUCCESSFUL", execData("com.acme.A" to booleanArrayOf(true))))
         records(dir, "2", Triple("flip", "FAILED", execData("com.acme.B" to booleanArrayOf(true))))

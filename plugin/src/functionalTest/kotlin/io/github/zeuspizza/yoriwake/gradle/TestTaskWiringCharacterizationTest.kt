@@ -175,6 +175,7 @@ class TestTaskWiringCharacterizationTest {
         result = result.replace(Regex("[0-9a-f]{64}"), "<sha256>")
         result = result.replace(Regex("""change-set-[A-Za-z0-9._]+-\d+"""), "change-set-<process>")
         result = result.replace(Regex("""classpath-files\.compared-[A-Za-z0-9._]+-\d+"""), "classpath-files.compared-<process>")
+        result = result.replace(Regex("""running-[A-Za-z0-9._]+-\d+"""), "running-<process>")
         result = result.replace(Regex("[0-9a-f]{40}"), "<sha>")
         result = result.replace(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "<token>")
         result = result.replace(Regex("""worker-\d+"""), "worker-<n>")
@@ -236,6 +237,7 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.tally.decode=true
               jvmArgs []
             #0 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/running-<process>
               +file .gradle/yoriwake/test-7f007aca/start-scope.pending
             #1 Execute yoriwake
               prop yoriwake.internal.build=<process>
@@ -294,6 +296,7 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.tally.decode=true
               jvmArgs []
             #0 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/running-<process>
               +file .gradle/yoriwake/test-7f007aca/start-scope.pending
             #1 Execute yoriwake
               prop yoriwake.internal.build=<process>

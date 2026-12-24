@@ -235,6 +235,8 @@ CONTENT_INPUTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wir
 CHANGED_CONTENT = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangedContentSource.kt"
 IGNORED_DIRECTORY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/IgnoredDirectorySource.kt"
 CHANGE_SET_FILE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeSetFile.kt"
+RUNNING_TASKS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/RunningTasks.kt"
+BUILDS_AT_ONCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/BuildsAtOnce.kt"
 JDK_INSTALL = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JdkInstall.kt"
 NATIVE_TEST_IDS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/NativeTestIds.kt"
 ACTION_ORIGIN = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ActionOrigin.kt"
@@ -780,7 +782,7 @@ def unit_suite():
          # Which source files looseSourcesUnread leaves out, by which facts of the build.
          "--tests", "*LooseSourcesTest*", "--tests", "*LooseSourceFactsTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
-         "--tests", "*ChangeSetFileNameTest*",
+         "--tests", "*ChangeSetFileNameTest*", "--tests", "*BuildsAtOnceTest*", "--tests", "*LastRunBeforeReturnTest*", "--tests", "*RunningTasksTest*",
          # One decision record out of every test JVM's, and what is told to the build of a run that ran none.
          "--tests", "*DecisionPartsTest*", "--tests", "*LeftOutEverythingTest*", "--tests", "*DeleteLeftExecutionFileTest*",
          # Where a changed path stands once its links are followed.
@@ -2777,11 +2779,76 @@ MUTATIONS = [
      'File(mapDir, "${AgentContract.CHANGE_SET_FILE}-$process")',
      'File(mapDir, "${AgentContract.CHANGE_SET_FILE}-shared-1")',
      functional_suite, "an edit between two builds running at once leaves the first the test whose tag names its own edit"),
-    # The last look before the tests start then found nothing to compare again, and said nothing.
+    # The last look before the tests start then finds another build's comparison, or none.
     ("two builds of a task share what the last look compares again", CHANGE_SET_FILE,
      'File(mapDir, "$COMPARED-$process")',
      'File(mapDir, "$COMPARED-shared-1")',
-     functional_suite, "a classpath file the test task writes runs every test though another build of the task ended meanwhile"),
+     unit_suite, "two processes never share a file"),
+    ("a last look that finds nothing to compare again says nothing", LAST_LOOK,
+     "            if (!wasHanded && !handed.isFile) return",
+     "            if (!handed.isFile) return",
+     functional_suite, "a classpath file the test task writes runs every test though what it was compared with is gone"),
+    ("a complement run's test JVM reads the record another complement run copied", CHANGE_SET_FILE,
+     'File(mapDir, "${AgentContract.COMPLEMENT_RECORD_FILE}-$process")',
+     'File(mapDir, "${AgentContract.COMPLEMENT_RECORD_FILE}-shared-1")',
+     functional_suite, "a complement run leaves out what its own record lists though another complement runs beside it"),
+    ("a budgeted recording's isolated task runs another build's pick", CHANGE_SET_FILE,
+     'File(mapDir, "${IsolatedPick.PENDING_FILE}-$process")',
+     'File(mapDir, "${IsolatedPick.PENDING_FILE}-shared-1")',
+     functional_suite, "a budgeted recording runs every class it picked though another build picks beside it"),
+    ("a failure another build cleared is left out of the next run", DECODE_RUN,
+     "        if (other != null && !BuildsAtOnce.passed(mapDir) && ",
+     "        if (other != null && mapDir.name.isEmpty() && ",
+     unit_suite, "a run beside another build's that did not pass leaves no map to select from"),
+    ("an observing run beside another build's tells of what that one ran", DECODE_RUN,
+     "                other != null -> besideAnother(other) to null\n",
+     "",
+     unit_suite, "an observing run beside another build's claims nothing of what selection would have done"),
+    ("a Failsafe run beside another build's counts as passed with a failing test", FORK_FAILURES,
+     "        !failsafe && !ignores.isSet",
+     "        !ignores.isSet",
+     maven_unit_suite, "a goal that succeeds says its tests passed only where it would have failed over one"),
+    # Two recordings at once: the map then holds the tests of one under the environment of the other.
+    ("a recording beside another build's changes the map", BUILDS_AT_ONCE,
+     "        ChangeSetFile.overlapped(mapDir).takeIf(File::exists)",
+     "        ChangeSetFile.overlapped(mapDir).takeIf { false }",
+     functional_suite, "a recording that ends while another runs is not taken for the other's environment"),
+    ("a Maven build does not say that its test execution runs", MAVEN_RECORDING,
+     "        BuildsAtOnce.begin(mapDir)\n",
+     "        File(mapDir.apply { mkdirs() }, \"running-${ChangeSetFile.process}\").writeText(\"\")\n",
+     maven_suite, "a recording that ends while another runs is not taken for the other's environment"),
+    ("a selecting run beside another build's leaves a record", DECODE_RUN,
+     "        if (asksSelection && other != null) ",
+     "        if (false) ",
+     functional_suite, "a selection record never names the configuration of another build's test JVM"),
+    ("the decode of a task that did not run takes another build's files", DECODE_RUN,
+     "        if (!BuildsAtOnce.began(mapDir)) {",
+     "        if (false) {",
+     unit_suite, "a build whose task did not run takes nothing another one left"),
+    ("a run whose marker another build's decode took says it did no work", DECODE_RUN,
+     "        if (!marker.delete() && other == null) return didNoWork()",
+     "        if (!marker.delete()) return didNoWork()",
+     unit_suite, "a run beside another build's says so where the other took its marker and its records"),
+    ("the decode task of a test task that did not run takes another build's start", DECODE_TASK,
+     "        val began = BuildsAtOnce.began(mapDir)",
+     "        val began = true",
+     functional_suite, "a build whose test task is up to date leaves the recording of another alone"),
+    ("a cancelled build counts as running for as long as its daemon", RUNNING_TASKS,
+     "    override fun close() = begun.forEach(BuildsAtOnce::end)",
+     "    override fun close() = Unit",
+     unit_suite, "a build that ends without its decode no longer counts as running"),
+    ("a Maven complement run copies its record where another build reads it", MAVEN_SELECTION,
+     "        val copy = ChangeSetFile.complementRecord(mapDir)",
+     "        val copy = File(mapDir, AgentContract.COMPLEMENT_RECORD_FILE)",
+     maven_suite, "a complement run leaves out what its own record lists though another complement runs beside it"),
+    ("a decode another build overtakes completes the map", COVERAGE_DECODER,
+     '        requireAlone()\n        writeAtomically(File(mapDir, MAP_SCHEMA_VERSION_FILE)',
+     '        writeAtomically(File(mapDir, MAP_SCHEMA_VERSION_FILE)',
+     decoder_suite, "a decode another build overtakes keeps the map, or leaves one that selects nothing"),
+    ("of two builds at once, only the later one knows", BUILDS_AT_ONCE,
+     "            runCatching { ChangeSetFile.overlapped(mapDir, other).writeText(ChangeSetFile.process) }\n",
+     "",
+     unit_suite, "whichever began first, both know of the other"),
     ("the run file is shared by every build of an execution again", CHANGE_SET_FILE,
      'File(mapDir, "$RUN-$process.properties")',
      'File(mapDir, AgentContract.RUN_FILE)',
@@ -4835,8 +4902,8 @@ MUTATIONS = [
     # The test task's own doFirst actions run after the selecting comparison, and a manifest's
     # Class-Path puts jars on the class path no listed entry is: both reach a test unseen.
     ("the last look before the test JVM never forces", LAST_LOOK,
-     "        if (!handed.isFile) return",
-     "        if (!handed.isFile || true) return",
+     "            if (!wasHanded && !handed.isFile) return",
+     "            if (true) return",
      functional_suite, "a resource the test task's own doFirst writes runs the test that reads it"),
     ("the last look stays before doFirst actions added ahead of the plugin", LAST_LOOK,
      "                if (own < 0 || look < 0 || look == own - 1) return",

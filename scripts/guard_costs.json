@@ -7,8 +7,10 @@
   "functional/InJvmParallelismCharacterizationTest",
   "functional/AgentInPlaceFunctionalTest",
   "functional/ConfigurationCacheAfterEditFunctionalTest",
+  "functional/BuildsAtOnceFunctionalTest",
   "functional/KoverFunctionalTest",
-  "functional/LooseSourcesFunctionalTest"
+  "functional/LooseSourcesFunctionalTest",
+  "maven/BuildsAtOnceFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -75,6 +77,7 @@
   "functional/BranchPolicyFunctionalTest": {"baseline": 39, "guard": 34},
   "functional/BuildEditByEffectFunctionalTest": {"baseline": 42, "guard": 36},
   "functional/BuildOutputReadByPathFunctionalTest": {"baseline": 69, "guard": 55},
+  "functional/BuildsAtOnceFunctionalTest": {"baseline": 60, "guard": 45},
   "functional/CaptureFunctionalTest": {"baseline": 39, "guard": 38},
   "functional/ChangeShapesFunctionalTest": {"baseline": 60, "guard": 58},
   "functional/ChangedBytesFunctionalTest": {"baseline": 40, "guard": 36},
@@ -146,6 +149,7 @@
   "maven/AuditAndExplainFunctionalTest": {"baseline": 29, "guard": 38},
   "maven/BuildCacheFunctionalTest": {"baseline": 42, "guard": 28},
   "maven/BuildEditByEffectFunctionalTest": {"baseline": 99, "guard": 53},
+  "maven/BuildsAtOnceFunctionalTest": {"baseline": 40, "guard": 40},
   "maven/CaptureFunctionalTest": {"baseline": 31, "guard": 31},
   "maven/DeclineFunctionalTest": {"baseline": 26, "guard": 22},
   "maven/DefaultBaseFunctionalTest": {"baseline": 50, "guard": 48},

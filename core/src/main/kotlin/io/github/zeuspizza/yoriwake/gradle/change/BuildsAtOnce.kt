@@ -1,0 +1,79 @@
+package io.github.zeuspizza.yoriwake.gradle.change
+
+import java.io.File
+import java.time.Duration
+
+/**
+ * Whether another build ran a test task while this one did. Both leave their decode the same files
+ * beside the one map: the environment a recording started in, the test JVMs' records, the markers of
+ * what the run did. Neither can tell its own from the other's, so what those files say counts only for
+ * a build that ran the task alone, and a build whose task did not run reads none of them.
+ *
+ * Each build that finds another running marks both. Of two that start together, the one that lists
+ * the files last sees the other's, as each writes its own first.
+ */
+internal object BuildsAtOnce {
+
+    /** Before the test task reads, writes or deletes any other file beside the map. */
+    fun begin(mapDir: File) {
+        mapDir.mkdirs()
+        ChangeSetFile.overlapped(mapDir).delete()
+        val own = ChangeSetFile.running(mapDir)
+        own.writeText(BEGUN)
+        // For a build that is killed: its machine may be a container, whose processes no other can look up.
+        own.deleteOnExit()
+        for (other in ChangeSetFile.othersRunning(mapDir)) {
+            if (outlived(ChangeSetFile.running(mapDir, other), other)) continue
+            ChangeSetFile.overlapped(mapDir).writeText(other)
+            // Another user's file, or on Windows one its build is deleting: this build knows all the same.
+            runCatching { ChangeSetFile.overlapped(mapDir, other).writeText(ChangeSetFile.process) }
+        }
+    }
+
+    /** Whether this build's test task ran, and [end] has not been called since. */
+    fun began(mapDir: File): Boolean = ChangeSetFile.running(mapDir).isFile
+
+    /** The build that ran the test task while this one did, or null when none has so far. */
+    fun other(mapDir: File): String? =
+        ChangeSetFile.overlapped(mapDir).takeIf(File::exists)?.let { runCatching { it.readText() }.getOrDefault("unknown") }
+
+    /**
+     * Told as this build's test JVMs end. What they saw fail is in files another build may clear, so
+     * this build says for itself whether all of them [passed].
+     */
+    fun ended(mapDir: File, passed: Boolean) = say(mapDir) { said -> if (passed && said != FAILED) PASSED else FAILED }
+
+    /** More test JVMs of this build's run follow those that ended. */
+    fun goesOn(mapDir: File) = say(mapDir) { said -> if (said == PASSED) BEGUN else said }
+
+    /** Never fails the build: a run that said nothing counts as one that did not pass. */
+    private fun say(mapDir: File, next: (String) -> String) {
+        val own = ChangeSetFile.running(mapDir)
+        if (own.isFile) runCatching { own.writeText(next(own.readText())) }
+    }
+
+    /** Whether every test JVM of this build ended without a failure; false where nobody said so. */
+    fun passed(mapDir: File): Boolean = runCatching { ChangeSetFile.running(mapDir).readText() == PASSED }.getOrDefault(false)
+
+    /** After the decode's last read or write beside the map, or where the build ends without one. */
+    fun end(mapDir: File) {
+        ChangeSetFile.running(mapDir).delete()
+        ChangeSetFile.overlapped(mapDir).delete()
+    }
+
+    private const val BEGUN = "begun"
+    private const val PASSED = "passed"
+    private const val FAILED = "failed"
+
+    /** Whether [other] runs where this build cannot ask if it still does. */
+    fun isElsewhere(other: String): Boolean = other != ChangeSetFile.idOf(other.substringAfterLast('-').toLongOrNull() ?: -1)
+
+    /** Whether [file] is of a process that ended, and whose number another one of this machine now has. */
+    private fun outlived(file: File, process: String): Boolean {
+        if (isElsewhere(process)) return false
+        val pid = process.substringAfterLast('-').toLong()
+        val started = ProcessHandle.of(pid).flatMap { it.info().startInstant() }.orElse(null) ?: return false
+        // A clock set right while the process ran moves the start it reports.
+        return started.minus(Duration.ofHours(1)).toEpochMilli() > file.lastModified()
+    }
+}

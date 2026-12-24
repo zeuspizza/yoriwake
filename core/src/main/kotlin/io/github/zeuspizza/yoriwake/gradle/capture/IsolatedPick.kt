@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.TestClassIds
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
@@ -19,6 +20,7 @@ internal object IsolatedPick {
     const val STAMP_FILE = "isolated-pick"
 
     /** This run's pick, until its decode makes it the map's [STAMP_FILE]. */
+    /** The start of [ChangeSetFile.isolatedPick]'s name. */
     const val PENDING_FILE = "isolated-pick.pending"
 
     /** What one more test JVM is taken to cost until a budgeted recording has measured it. */
@@ -663,7 +665,7 @@ internal object IsolatedPick {
      * written ([commit]); any other outcome leaves the stamp the map had.
      */
     fun takePending(mapDir: File): Stamp? {
-        val file = File(mapDir, PENDING_FILE)
+        val file = ChangeSetFile.isolatedPick(mapDir)
         return Stamp.read(file).also { runCatching { file.delete() } }
     }
 
