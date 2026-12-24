@@ -766,4 +766,26 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
 
         assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
     }
+
+    @Test
+    fun `a test is left out under includes written with slashes`(@TempDir dir: File) {
+        build(
+            dir,
+            "build.gradle.kts" to minimalBuild + "\ntasks.test { extensions.configure<JacocoTaskExtension> { " +
+                "includes = listOf(\"dev/sample/**\") } }",
+            oneClass, oneTest, secondClass, secondTest, classOrderByName,
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        assertEquals(listOf("dev.sample"), File(mapDir, "scope").readLines())
+        assertEquals(listOf("yoriwake-effective-scope 1", "include\tdev/sample/**"), File(mapDir, "effective-scope").readLines())
+        changeBeta(dir)
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir).toSet(), output)
+    }
 }

@@ -227,6 +227,9 @@ class ChangeSelectionTest {
         assertEquals(null, droppedInclude("com.acme.app\norg.gen\n", scope(listOf("com.acme.app.*", "org.gen.*"))))
         assertEquals(null, droppedInclude(null, scope(listOf("com.acme.app.*", "*.core.*"))))
         assertEquals(null, droppedInclude("com.acme.app\n", null))
+        // Slashes read as dots now; the prefix an earlier release cut from them kept no class.
+        assertEquals(null, droppedInclude("com.acme.app\n", scope(listOf("com/acme/app/**"))))
+        assertEquals("com/acme/app/*", droppedInclude("com/acme/app/\n", scope(listOf("com/acme/app/*"))))
         // JaCoCo matches nothing for an include that starts with a space, and its map must not refuse for ever.
         assertEquals(null, droppedInclude("com.acme.app\n org.gen\n", scope(listOf("com.acme.app.*", " org.gen.*"))))
 

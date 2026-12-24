@@ -59,7 +59,7 @@ internal class StartScope(val packages: Set<String>, val effective: EffectiveSco
         fun patterns(configured: List<String>, start: StartScope?): List<String> {
             val effective = start?.effective ?: return configured
             if (configured.isEmpty()) return emptyList()
-            val had = effective.includes.map { it.removeSuffix("*").removeSuffix("?").removeSuffix(".") }
+            val had = effective.includes.map(EffectiveScope::prefixOf)
                 .filter { name -> name.isNotEmpty() && name.none { it in "*?:" } }
             return (configured + had.filter { name -> configured.none { name == it || name.startsWith("$it.") } }).distinct()
         }

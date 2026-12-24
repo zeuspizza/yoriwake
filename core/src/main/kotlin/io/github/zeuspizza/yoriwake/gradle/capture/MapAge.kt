@@ -44,7 +44,7 @@ internal fun widenToMapAge(
     if (mapPresent && dropped != null) {
         return MapAge.Unknown(
             RefusalKind.MAP_RECORDS_INCOMPLETE,
-            "the map was recorded by yoriwake 0.10.0 or earlier, which did not keep every class JaCoCo's include " +
+            "the map was recorded by an earlier yoriwake, which did not keep every class JaCoCo's include " +
                 "`$dropped` matches, so a test that read such a class cannot be told",
         )
     }
@@ -75,7 +75,8 @@ internal fun readCaptureStamp(mapDir: File): String? = validCaptureStamp(
  * The first include of the scopes a map records ([effectiveScope], as its file holds them) whose
  * records its [scope] file's prefixes do not stand for, or null when it kept them all. Releases up to
  * 0.10.0 cut every include to a prefix, so `*.core.*` kept nothing; a map recorded since keeps every
- * class then, and has no scope file.
+ * class then, and has no scope file. Up to 0.12.0 an include with slashes was cut to a prefix no class
+ * name begins with.
  */
 internal fun droppedInclude(scope: String?, effectiveScope: String?): String? {
     val prefixes = scope?.lines()?.filter(String::isNotBlank).orEmpty()

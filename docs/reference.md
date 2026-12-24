@@ -238,8 +238,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 - the map is missing, empty, unfinished, or from a different format version;
 - the map's age cannot be established (no capture stamp, or one that cannot be related to the
   base);
-- the map was recorded by 0.10.0 or earlier under JaCoCo `includes` it did not keep every class of
-  (`map-records-incomplete`), see [From 0.10.0 to 0.11.0](#from-0100-to-0110);
+- the map was recorded by an earlier release under JaCoCo `includes` it did not keep every class of
+  (`map-records-incomplete`): 0.10.0 or earlier, see [From 0.10.0 to 0.11.0](#from-0100-to-0110), or
+  0.12.0 or earlier with an include such as `org/acme/*`;
 - a changed build file whose edit changes what the test task runs its tests with, or that the map
   cannot compare (`build-edit-inputs-changed`, `build-edit-task-actions`,
   `build-edit-dependency-outputs`, `build-edit-inputs-unrecorded`); one that leaves it as recorded
@@ -1139,10 +1140,11 @@ same.
     is not told where its classes reach the tests only inside another module's jar, or where its own
     jar lies outside its build directory and the task does not run on its suite's classpath: name its
     generated packages there too.
-  - `includes` the build sets are never changed. The map records the scope JaCoCo's agent starts
-    with, those a `doFirst` of the build sets among them. Where the build adds an action that runs
-    after yoriwake last looks at the task, the map records none, and a change to a class no test ran
-    runs every test.
+  - `includes` the build sets are never changed. One written with slashes (`org/acme/**`) counts as
+    the same one with dots, as in JaCoCo, `excludes` too and on Maven. The map records the scope
+    JaCoCo's agent starts with, those a `doFirst` of the build sets among them. Where the build adds
+    an action that runs after yoriwake last looks at the task, the map records none, and a change to
+    a class no test ran runs every test.
 - **On Gradle, a run yoriwake does not instrument** leaves no execution file, with or without `clean`:
   the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So
   `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data. A skipped

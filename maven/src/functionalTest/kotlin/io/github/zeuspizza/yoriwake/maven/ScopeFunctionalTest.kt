@@ -354,4 +354,26 @@ class ScopeFunctionalTest {
         val next = selectingLib(project)
         assertFalse("did not keep every class" in next, next)
     }
+
+    @Test
+    fun `a test is left out under Maven includes written with slashes`(@TempDir dir: File) {
+        val project = committed(dir) {
+            File(it, "pom.xml").edit { pom ->
+                pom.replace(
+                    "<id>prepare-agent</id>",
+                    "<id>prepare-agent</id>\n<configuration><includes><include>dev/demo/lib/**</include></includes></configuration>",
+                )
+            }
+            // By name, so that CounterTest ends before GreeterTest loads the class the edit is in.
+            configureLib(it, "<runOrder>alphabetical</runOrder>")
+        }
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        assertEquals(setOf("CounterTest", "GreeterTest"), ranInLib(project))
+        assertEquals(listOf("yoriwake-effective-scope 1", "include\tdev/demo/lib/**"), libScope(project))
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \" + name", "\"Hello, \".concat(name)") }
+
+        val output = selectingLib(project)
+
+        assertEquals(setOf("GreeterTest"), ranInLib(project), output)
+    }
 }

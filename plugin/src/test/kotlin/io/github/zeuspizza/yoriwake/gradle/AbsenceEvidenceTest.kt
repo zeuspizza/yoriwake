@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.change.AbsenceEvidence
 import org.junit.jupiter.api.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -305,5 +306,34 @@ class AbsenceEvidenceTest {
         assertTrue(waived(kotlin).provable)
         assertFalse(waived(kotlin, elsewhere).provable, "a class outside the scope had no probe to fire")
         assertFalse(waived(constant).provable, "a constant is copied into consumers whatever the inliners say")
+    }
+
+    @Test
+    fun `patterns with slashes match the classes JaCoCo's agent matches`() {
+        val fixtures = "io.github.zeuspizza.yoriwake.gradle.fixtures"
+        fun scope(includes: List<String>, vararg excludes: String) = listOf(EffectiveScope(includes, excludes.toList()))
+        for (pattern in listOf("$fixtures.*", "$fixtures.**").flatMap { listOf(it, it.replace('.', '/')) } + "io/github.zeuspizza/**") {
+            assertTrue(assess(logic, scopes = scope(listOf(pattern))).provable, pattern)
+            assertTrue(assess(logic, scopes = scope(listOf("com.elsewhere.*", pattern))).provable, pattern)
+            val excluded = assess(logic, scopes = scope(emptyList(), "com.elsewhere.*", pattern))
+            assertFalse(excluded.provable, pattern)
+            assertContains(excluded.reason!!, "excluded from instrumentation")
+        }
+        // A wildcard before the name, as builds exclude one class in any package.
+        assertFalse(assess(logic, scopes = scope(listOf("io/**"), "**/HasLog*")).provable)
+        assertFalse(assess(logic, scopes = scope(listOf("com/elsewhere/**"))).provable)
+        assertFalse(assess(logic, scopes = scope(listOf("io/github/zeuspizza/yoriwake/gradle/fixtures"))).provable)
+    }
+
+    @Test
+    fun `a nested class is matched by its binary name, with slashes too`() {
+        val nested = "$logic\$Nested"
+        val file = AbsenceEvidence.CompiledClasses { listOf(logic to bytesOf(logic), nested to bytesOf(logic)) }
+        fun provable(include: String, vararg excludes: String) =
+            assess(logic, scopes = listOf(EffectiveScope(listOf(include), excludes.toList())), compiled = file).provable
+
+        assertTrue(provable("io/github/**"))
+        assertFalse(provable("io/github/**", "**/HasLogic$*"))
+        assertFalse(provable(logic.replace('.', '/')))
     }
 }

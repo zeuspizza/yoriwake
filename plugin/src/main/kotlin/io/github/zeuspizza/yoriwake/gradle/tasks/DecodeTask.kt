@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
+import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
@@ -249,7 +250,7 @@ internal abstract class DecodeTask : DefaultTask() {
                         is ScopeOutcome.Applied -> scope.patterns
                         is ScopeOutcome.AdoptedFromHost -> scope.patterns
                         is ScopeOutcome.NotApplied -> emptyList()
-                    }.map { it.removeSuffix("*").removeSuffix(".") }.filter(String::isNotEmpty)
+                    }.map(EffectiveScope::prefixOf).filter(String::isNotEmpty)
                 )
                 task.selecting.set(wired.selecting)
                 task.observing.set(wired.observing)
