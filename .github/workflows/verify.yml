@@ -280,7 +280,7 @@ jobs:
           key: maven-distributions-${{ hashFiles('maven/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/maven/FunctionalMaven.kt') }}
           restore-keys: maven-distributions-
       # What an earlier run on main downloaded for this shard's fixtures, read behind each build's own
-      # local repository so Central is asked only for what it lacks; the guard jobs read all three.
+      # local repository so Central is asked only for what it lacks; the guard jobs read every shard's.
       # A seed only grows: to drop one that holds a bad file, bump v1 here and in guards.yml.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
