@@ -8,16 +8,23 @@ import org.gradle.jvm.toolchain.JavaInstallationMetadata
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.testfixtures.ProjectBuilder
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.KeyStore
+import java.time.Duration
+import java.util.Optional
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class TestInputsViewTest {
 
@@ -246,5 +253,129 @@ class TestInputsViewTest {
         assertEquals("x", named("system-properties", "db.password"))
         assertEquals("y", named("property:settings", "token"))
         assertEquals("z", named("jvm-args", "secret"))
+    }
+
+    /** A new object of [make] whose identity hash prints with four digits or fewer, as about one in 32,768 does. */
+    private fun <T : Any> withShortHash(make: () -> T): T =
+        generateSequence(make).take(5_000_000).first { System.identityHashCode(it) in 1..0xffff }
+
+    @Test
+    fun `an object printed by its identity is no input, however short its hash is`(@TempDir root: File) {
+        val plain = withShortHash { Any() }
+
+        val components = view(root) {
+            // The framework's own options, an input of every test task: made anew with each framework.
+            val shortHashed = withShortHash {
+                useJUnit()
+                useJUnitPlatform()
+                options
+            }
+            // Gradle hands over a nested input in a wrapper, which prints its class name before it.
+            assertContains(inputs.properties["options"].toString(), "@${Integer.toHexString(System.identityHashCode(shortHashed))}")
+            inputs.property("provided", project.provider { plain })
+            inputs.property("listed", listOf("a", plain))
+            inputs.property("mapped", mapOf("a" to "b", "c" to plain, plain to "d"))
+        }
+
+        assertFalse("property:options" in components, components["property:options"])
+        assertFalse("property:provided" in components, components["property:provided"])
+        // What is held beside it stays compared.
+        assertEquals("[a]", components["property:listed"])
+        assertEquals("[a=b]", components["property:mapped"])
+    }
+
+    @Test
+    fun `a text that only looks like an object's identity stays compared`(@TempDir root: File) {
+        val components = view(root) {
+            inputs.property("short", "user@1a")
+            inputs.property("long", "user@1a2b3c")
+            inputs.property("many", listOf("mail@abc", "mail@abcdef"))
+        }
+
+        assertEquals("user@1a", components["property:short"])
+        assertEquals("user@1a2b3c", components["property:long"])
+        assertEquals("[mail@abc, mail@abcdef]", components["property:many"])
+    }
+
+    @Test
+    fun `an array is compared by its elements`(@TempDir root: File) {
+        val components = view(root) {
+            inputs.property("modes", arrayOf("a", "b"))
+            inputs.property("sizes", intArrayOf(1, 2))
+            inputs.property("held", listOf(arrayOf("a", Any())))
+        }
+
+        assertEquals("[a, b]", components["property:modes"])
+        assertEquals("[1, 2]", components["property:sizes"])
+        assertEquals("[[a]]", components["property:held"])
+    }
+
+    /** Prints as the JVM would print an object with the identity hash [hash]. */
+    private class Hashed(val hash: Int) {
+        override fun toString() = "${javaClass.name}@${Integer.toHexString(hash)}"
+    }
+
+    private fun contentWithHashes(value: Any?) = contentOf(value) { (it as? Hashed)?.hash ?: System.identityHashCode(it) }
+
+    @Test
+    fun `an identity hash of any length is told from the object that has it`() {
+        (1..8).map { digits -> Hashed("1a2b3c4d".take(digits).toInt(16)) }.forEach { value ->
+            assertSame(NO_CONTENT, contentWithHashes(value), "$value")
+            assertEquals(emptyList<Any>(), contentWithHashes(listOf(value)), "[$value]")
+        }
+    }
+
+    @Test
+    fun `an identity hash inside another text is told by the class name before it`() {
+        listOf(
+            "made by dev.sample.Options@1a2b3c", Optional.of("Options@1a2b3c"), "[Ljava.lang.String;@1a2b3c", "[I@1a2b3c",
+            "Build_gradle$1@1a2b3c", "dev.sample.Main$\$Lambda/0x000001@1a2b3c", "org.gradle.Options_Decorated@1a",
+            Optional.of(Hashed(0x1a2b3c)),
+        ).forEach { assertSame(NO_CONTENT, contentOf(it), "$it") }
+        listOf(
+            // A hash this short may be anything without the object.
+            "dev.sample.Options@1a", "app@1a2b3c", "image@sha256:1a2b3c", "git@github.com:Some/thing.git", "actions/Checkout@1a2b3c4d",
+            "Some.Name@abcdef.example.com", "Admin@12345", "[Admin@12345]", File("lib/dev.Some@1a2b3c"), Path.of("lib/a\$b@1a2b3c"), URI("ssh://git@abcdef.example.com/r"), Optional.of("user@1a2b3c"),
+        ).forEach { assertSame(it, contentOf(it), "$it") }
+        assertNull(contentOf(null))
+    }
+
+    @Test
+    fun `a text that is long or computed is read once`() {
+        var computed = 0
+        val lazy = object : CharSequence by "abc" {
+            override fun toString() = "abc".also { computed++ }
+        }
+
+        assertEquals("abc", contentOf(lazy))
+        assertEquals(1, computed)
+        val long = "a.b".repeat(300_000)
+        assertTimeoutPreemptively(Duration.ofSeconds(20)) { assertSame(long, contentOf(long)) }
+    }
+
+    @Test
+    fun `a collection that prints by its identity is compared by its elements, and one that holds itself by its text`() {
+        class Bare(private val held: List<String>) : Collection<String> by held
+        assertEquals(listOf("a"), contentOf(Bare(listOf("a"))))
+
+        val own = mutableListOf<Any>("a")
+        own.add(own)
+        assertSame(own, contentOf(own))
+    }
+
+    @Test
+    fun `a set whose order comes from identity hashes is recorded in one order`() {
+        repeat(20) {
+            val set = setOf("c", "a", "b").mapTo(HashSet<Any>()) { arrayOf(it) }
+            assertEquals("[[a], [b], [c]]", contentOf(set).toString())
+        }
+    }
+
+    @Test
+    fun `a container of Gradle's creates nothing the build declared lazily`(@TempDir root: File) {
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        project.configurations.register("lazy") { error("created") }
+
+        contentOf(project.configurations)
     }
 }
