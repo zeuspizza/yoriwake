@@ -130,7 +130,8 @@ internal class TaskArtifacts(
 
     private val jars = classpath.filter { it.isFile && it.name.endsWith(".jar") }
 
-    private val ownJars = jars.filter { file ->
+    /** The jars of this build's own modules on the classpath. */
+    val ownJars = jars.filter { file ->
         moduleBuildDirs.any { file.absolutePath.startsWith(it + File.separator) }
     }
 
@@ -497,8 +498,15 @@ internal class TaskArtifacts(
         val packageDir = name.substringBeforeLast('.', "").replace('.', '/')
         val file = name.substringAfterLast('.') + ".class"
         directories.filter { root -> packageDirs(root, packageDir).any { File(it, file).isFile } } +
-            ownJars.filter { jar -> classesInJar(jar, packageDir, name.substringAfterLast('.')).any { it.first == name } }
+            ownJars.filter { jar -> name in classNamesOf(jar) }
     }.getOrDefault(emptyList())
+
+    /** Read once: every own jar is asked for each new class that is judged by its absence. */
+    private fun classNamesOf(jar: File): Set<String> = jarClasses.getOrPut(jar) {
+        ZipFile(jar).use { zip -> zip.entries().asSequence().filter { it.name.endsWith(".class") }.mapTo(HashSet()) { binaryNameOf(it.name) } }
+    }
+
+    private val jarClasses = mutableMapOf<File, Set<String>>()
 
     /**
      * Whether in every output directory and own jar that holds [name], versioned directories apart, some

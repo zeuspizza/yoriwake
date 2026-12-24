@@ -117,6 +117,7 @@ class LetterCaseTest {
             read("build/Fixture/stamp.txt") to changed().withMovedFiles(listOf("build/fixture/stamp.txt")),
             read("build/Libs/a.jar!/x") to changed().withMovedFiles(listOf("build/libs/a.jar")),
             listed("SRC/test") to changed().withMovedFiles(listOf("./", "src/", "src/test/")),
+            (AgentContract.LISTING_TOUCH_FILE to "${AgentContract.LISTING_ARCHIVE}\tBuild/Tests.jar") to changed().withMovedFiles(listOf("./", "build/tests.jar!/")),
             (AgentContract.FIRST_TOUCH_FILE to "com.acme.newtest") to
                 changed("com.acme.NewTest").withOwnTestClasses(listOf("com.acme.NewTest")),
             (AgentContract.FIRST_TOUCH_FILE to "com.acme.new.JVM") to

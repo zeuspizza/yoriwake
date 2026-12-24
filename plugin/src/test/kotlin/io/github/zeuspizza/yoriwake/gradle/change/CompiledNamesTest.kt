@@ -277,18 +277,21 @@ class CompiledNamesTest {
         val project = ProjectBuilder.builder().withProjectDir(dir).build()
         val facts = ClasspathFacts(
             rootDir = dir,
-            moduleDirs = mapOf("app" to ":app", "lib" to ":lib"),
+            moduleDirs = mapOf("app" to ":app", "lib" to ":lib", "off" to ":off"),
             buildDirs = mapOf(":app" to File(dir, "app/build").absolutePath, ":lib" to File(dir, "lib/build").absolutePath),
             declared = project.provider { setOf(":lib") },
             compileTime = project.files(),
             ownPath = ":app",
             testOutputs = project.files(),
             classpath = project.files(classpath),
+            handed = project.provider { emptySet() },
+            closure = project.provider { emptySet() },
         )
 
-        val scoped = scopedChange(listOf("app/src/main/java/dev/Util.java"), facts)
+        val scoped = scopedChange(listOf("app/src/main/java/dev/Util.java", "off/src/main/java/dev/Off.java"), facts)
 
         assertEquals(setOf("dev.Util", "dev.Util\$Mine"), scoped.change.classPrefixes)
+        assertEquals(listOf("off/src/main/java/dev/Off.java"), scoped.offClasspath, "a class source no class path entry carries is still told")
     }
 
     @Test

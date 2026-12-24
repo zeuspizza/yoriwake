@@ -380,13 +380,15 @@ internal class InlineWidening private constructor(
     }
 }
 
-/** [ListedDirectories.changed] once [widening] compared the classes; empty when it forces. */
-internal fun changedDirectories(mapDir: File, facts: ClasspathView, change: ChangeDetection.Change, widening: InlineWidening): Set<String> =
+/** [ListedDirectories.changed] once [widening] compared the classes with those of the map, recorded at [stamp]; empty when it forces. */
+internal fun changedDirectories(mapDir: File, facts: ClasspathView, scoped: ScopedChange, widening: InlineWidening, stamp: String): Set<String> =
     if (widening.forces) emptySet()
     else ListedDirectories.changed(
-        change, widening.digest?.takeIf { it.silence == null }?.added,
-        TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles()),
-        facts.rootDir, CoverageDecoder.readClassDigests(mapDir)?.keys.orEmpty(),
+        ListedDirectories.Changes(
+            scoped.change, scoped.offClasspath, widening.digest?.takeIf { it.silence == null },
+            CoverageDecoder.readClassDigests(mapDir)?.keys.orEmpty(), WorkingTree.atCapture(facts.rootDir, mapDir, stamp, scoped.change.prefixesByPath.keys + scoped.offClasspath),
+        ),
+        facts, TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles()), MapReader.listingsOf(mapDir),
     )
 
 /** What the bytes comparison compares against on this call. */
@@ -409,6 +411,8 @@ internal class DigestRule(
 internal data class DigestWidening(
     /** Classes whose current digest differs from the recorded one, or that one side does not hold. */
     val added: Set<String> = emptySet(),
+    /** Of [added], those the recorded side alone holds. */
+    val gone: Set<String> = emptySet(),
     /** Why nothing was compared, as a [DigestSilence] token. Null when the comparison actually ran. */
     val silence: String? = null,
     /** What the silence happened to: a file, a directory, a throwable. */
@@ -926,11 +930,11 @@ internal fun compareDigests(rule: DigestRule, artifacts: TaskArtifacts): DigestW
             }
             // A recorded class this output no longer holds is not evidence of anything unchanged,
             // so it is added. Refusing on a deletion is left to the rules that already do.
-            for (name in recorded.keys) {
-                if (name !in scan.digests) added += name
-            }
+            val gone = recorded.keys - scan.digests.keys
+            added += gone
             DigestWidening(
                 added = added,
+                gone = gone,
                 considered = scan.counts.considered,
                 digested = scan.counts.digested,
                 unreadable = scan.counts.unreadable,
@@ -1233,6 +1237,8 @@ internal data class ScopedChange(
     val unloadable: Int = 0,
     /** How the file system the change was judged on tells names apart; the test JVM and an explanation compare alike. */
     val letterCase: LetterCase = LetterCase.TOLD_APART,
+    /** Every class source dropped, since the task's classpath carries no class of it: a test can still list where one lies. */
+    val offClasspath: List<String> = emptyList(),
 ) {
     /** Whether every path was dropped as off-classpath, as opposed to an empty change set. */
     val everythingWasOffClasspath: Boolean
@@ -1294,7 +1300,7 @@ private fun runtimeModules(facts: ClasspathView): Set<String> = runCatching {
  * The build directory of the module whose directory holds [path] (the longest match; the root
  * module only for a path under its own `src`), or null when none does.
  */
-private fun compiledOutputOf(path: String, facts: ClasspathView): String? {
+internal fun compiledOutputOf(path: String, facts: ClasspathView): String? {
     val module = ClasspathScope.ownerOf(path, facts.moduleDirs)?.second
         ?: facts.moduleDirs[""]?.takeIf { path.startsWith("src/") }
         ?: return null
@@ -1594,6 +1600,7 @@ internal fun scopedChange(
         restriction.dropped.size,
         ideState = ideState,
         unloadable = unloadable.size,
+        offClasspath = (restriction.dropped - restriction.droppedFiles.toSet() + unloadable).distinct(),
         notReadByTests = paths.size - read.size - ideState,
         ignore = restriction.dropped.toSet().let { dropped ->
             PathIgnore.Applied(applied.kept, applied.ignored, applied.notIgnored.filterNot { looseSource(it) && it.path in dropped })

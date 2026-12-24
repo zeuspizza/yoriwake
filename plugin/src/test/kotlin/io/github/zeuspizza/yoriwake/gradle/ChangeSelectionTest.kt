@@ -1273,6 +1273,16 @@ class ChangeSelectionTest {
     }
 
     @Test
+    fun `a class the build no longer holds is told apart from one that changed`(@TempDir dir: File) {
+        val output = File(dir, "classes").also { it.mkdirs() }
+
+        val compared = compareDigests(DigestRule(mapOf("com.acme.Gone" to "recorded"), bytesAreFresh = true), TaskArtifacts(listOf(output), emptyList(), listOf(output)))
+
+        assertEquals(setOf("com.acme.Gone"), compared.added)
+        assertEquals(setOf("com.acme.Gone"), compared.gone)
+    }
+
+    @Test
     fun `a walk that could not finish is told apart from a missing table, and neither adds anything`(
         @TempDir dir: File,
     ) {

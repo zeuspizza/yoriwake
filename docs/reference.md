@@ -281,7 +281,7 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   [Properties and tasks](commands.md#properties-and-tasks);
 - a changed class the map has never recorded (`no-coverage-for-changed`), because uncovered and
   unrecordable look the same. A test class this task runs is one exception: discovery runs it
-  whatever the map knows, and [the tests that listed its directory](#a-new-class) run with it. A class a capturing test JVM loaded or read but never executed (an
+  whatever the map knows, and [the tests that listed where it came to](#a-new-class) run with it. A class a capturing test JVM loaded or read but never executed (an
   interface, a mocked collaborator, an exception never thrown) is another: it runs the tests that
   ran from that JVM's first load or read of it on, in each JVM that loaded or read it. A first load
   or read between two tests also runs the tests of the class before it, whose teardown may have
@@ -923,18 +923,40 @@ capture held still forces. A new class of another module that declares a test co
 annotations. The run says which of these it was.
 
 A new class in the task's own test output keeps [its own rule](#when-it-refuses-to-select), since its own
-tests run anyway. Beside them run the tests of each JVM that listed a directory holding its class file or
-its source file, or one above it, from that listing on (`shares-jvm-moved-classpath-file`): a naming check
-over the test classes, an ArchUnit import, a Spring scan. Every test runs when that cannot be told: the
-map was recorded before 0.12.0, or the classes are compiled to a place outside the root project. A class
-source deleted or moved since the capture, main or test, runs the tests that listed its directory the same way,
-and so does a nested class added to or removed from a test class. An anonymous class or a lambda compiled to
-a class (`OrderTest$1`) does not, so a test that only counts class files is not run for one. A test that asked
-for the new class's file as a resource, and did not find it, runs with those after it.
+tests run anyway. Beside them run the tests that listed where it came to: a naming check over the test
+classes, an ArchUnit import, a Spring scan. The same holds for every class and class source, main or test,
+that was added, deleted or moved since the capture, and for a class moved to a file of its own. In each test
+JVM that listed one of these, the tests from that listing on run (`shares-jvm-moved-classpath-file`):
 
-Two listings are not seen: one of a copy of the test classes elsewhere (a directory the build copies them to,
-a jar of them) does not run for a new test class, and one of the main classes' directory does not run when a
-nested class is added to, or removed from, a main class the capture held. Pin such a test with `alwaysRun`.
+- a directory above the source file;
+- in any module's build directory, a directory of the class's package or one leading to it, one that holds
+  the package's top directory, or one above the compiled classes, whichever output the class was or is in:
+  a copy the build makes counts too, and once a class was deleted or moved, any other directory there that
+  is no output of the task's class path and no temporary one;
+- a jar in a build directory that holds a class of the package or another jar, or that cannot be read; once
+  a class was deleted or moved, any jar there;
+- for a source in a source set that is not on the task's class path, only what lies in its own module's
+  build directory.
+
+A test that asked for the class file or the source file as a resource, found or not, runs from that request
+on, with those after it in its JVM. An edit that adds or removes no class and no source file runs none of
+these. Every test runs when it cannot be told: the map was recorded before 0.12.0, or the classes on
+the task's class path are compiled to a place outside the root project.
+
+A named class nested in a test class counts as a class of its own when it is added or removed. These do
+not count, so pin a test that lists them with `alwaysRun`:
+
+- a class nested in a main class that stays: ordinary edits add and remove these, and each would run every
+  test after a Spring scan;
+- a class the compiler names, such as an anonymous class, a lambda or a Groovy closure (`OrderTest$1`): a
+  test that only counts class files is not run for one;
+- the first class of a package a scan looked for and found nowhere, when it comes to the test classes: such a
+  scan lists nothing;
+- a class moved from one source file to another that both stay, one main and one test or in two modules: the
+  map does not say which output held it;
+- a class added to or removed from a source file that stays, in a source set that is not on the task's class
+  path;
+- a class in a copy the build makes outside its build directories, or without the package's directories.
 
 What the rule cannot see, each closed by [`loadedClassesStrict`](#closing-the-known-gaps):
 
@@ -1514,17 +1536,6 @@ What a default setup can meet comes first. 0.11.0 has these too.
   it is a module's directory in the settings script, or a path or class written as text in a resource, a
   build script or a file a test reads: it is not found. Write it as git does, or pin the tests with
   `alwaysRun`.
-- **A test lists your classes or sources, or asks for one by name, and a class moves, goes or comes.**
-  Pin such a test with `alwaysRun`: it can be left out in these cases, found by reading the code and
-  not seen in a run:
-  - a test class moves to another output directory, rewritten in Kotlin or moved from `src/main` to
-    `src/test`;
-  - a class moves out of a source file that stays, to a new file of its own;
-  - the test only checks that a class can be found, and that class is deleted;
-  - a main class is deleted in a module that is on the test classpath as a jar;
-  - a new class comes to a source set that is not on the test classpath.
-
-  Two more such cases are in [A new class](#a-new-class).
 
 **Can leave out a test, only with a setting you turned on:**
 

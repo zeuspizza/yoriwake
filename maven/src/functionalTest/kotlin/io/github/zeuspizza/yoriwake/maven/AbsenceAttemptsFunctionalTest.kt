@@ -508,4 +508,64 @@ class AbsenceAttemptsFunctionalTest {
         assertContains(selecting.output, "a test JVM listed")
         assertFalse("Running dev.demo.lib.CounterTest" in selecting.output, selecting.output)
     }
+
+    /** Records the demo with [target] and [files], each test class in a fork of its own, applies [change] and runs with selection. */
+    private fun afterChange(dir: File, target: Pair<String, String>, vararg files: Pair<String, String>, change: (File) -> Unit): String {
+        val project = committed(dir, "<reuseForks>false</reuseForks><includes><include>**/*Test.java</include><include>**/*Check.java</include></includes>", target, *files)
+        capture(project).succeeded()
+        change(project)
+        git(project, "add", ".")
+        editOrphan(project)
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").output
+        assertFalse("Running dev.demo.lib.CounterTest" in output, output)
+        return output
+    }
+
+    private fun test(name: String, body: String) = "lib/src/test/java/dev/demo/lib/$name.java" to
+        "package dev.demo.lib;\nimport java.nio.file.*;\nclass $name {\n    @org.junit.jupiter.api.Test void runs() throws Exception {\n$body\n    }\n}\n"
+
+    private fun walks(directory: String, condition: String) = test(
+        "WalkTest",
+        "        try (var files = Files.walk(Path.of(\"$directory\"))) {\n" +
+            "            org.junit.jupiter.api.Assertions.assertTrue(files.$condition);\n        }",
+    )
+
+    @Test
+    fun `a main class moved to the test sources runs the test that lists the main classes`(@TempDir dir: File) {
+        val body = "package dev.demo.lib;\npublic class Fixture { public int one() { return 1; } }\n"
+        val moved = "lib/src/main/java/dev/demo/lib/Fixture.java" to body
+
+        val output = afterChange(
+            dir, walks("target/classes", "anyMatch(file -> file.endsWith(\"Fixture.class\"))"), moved, test("UsesFixtureTest", "        new Fixture().one();"),
+        ) {
+            File(it, moved.first).delete()
+            File(it, "lib/src/test/java/dev/demo/lib/Fixture.java").writeText(body)
+        }
+
+        assertContains(output, "Running dev.demo.lib.WalkTest")
+    }
+
+    @Test
+    fun `a held test class split into a file of its own runs the test that lists the test sources`(@TempDir dir: File) {
+        val second = "class PeekCheck { @org.junit.jupiter.api.Test void runs() {} }\n"
+        val pair = test("PairTest", "")
+
+        val output = afterChange(dir, walks("src/test/java", "noneMatch(file -> file.endsWith(\"PeekCheck.java\"))"), pair.first to pair.second + second) {
+            File(it, pair.first).writeText(pair.second)
+            File(it, "lib/src/test/java/dev/demo/lib/PeekCheck.java").writeText("package dev.demo.lib;\n$second")
+        }
+
+        assertContains(output, "Running dev.demo.lib.WalkTest")
+    }
+
+    @Test
+    fun `a deleted test class runs the test that found its class file as a resource`(@TempDir dir: File) {
+        val gone = test("GoneTest", "")
+
+        val output = afterChange(
+            dir, test("FindsTest", "        org.junit.jupiter.api.Assertions.assertNotNull(getClass().getResource(\"Gone\" + \"Test.class\".trim()));"), gone,
+        ) { File(it, gone.first).delete() }
+
+        assertContains(output, "Running dev.demo.lib.FindsTest")
+    }
 }

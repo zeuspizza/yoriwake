@@ -292,12 +292,12 @@ internal object SelectingStep {
             .let { if (writtenByTests.isEmpty()) it else it.withMovedFiles((it.movedFiles + writtenByTests).distinct().sorted()) }
             .let { if (movedReads.isEmpty() || it.forces) it else it.withMovedFiles((it.movedFiles + movedReads).distinct().sorted()) }
             .let {
-                directories = changedDirectories(mapDir, classpathFacts, scoped.change, it)
+                directories = changedDirectories(mapDir, classpathFacts, scoped, it, inputs.stamp ?: against)
                 if (directories.isEmpty() || it.forces) it else it.withMovedFiles((it.movedFiles + directories).distinct().sorted())
             }
         if (!widening.forces && !noMap) {
-            ListedDirectories.reason(mapDir, directories, scoped.letterCase)?.let {
-                host.lifecycle("[yoriwake] ${host.name}: a class is new, or a class or its source is gone, and $it")
+            ListedDirectories.reason(mapDir, directories)?.let {
+                host.lifecycle("[yoriwake] ${host.name}: a class or its source came, went or moved, and $it")
             }
         }
         if (writtenByTests.isNotEmpty() && !widening.forces) host.lifecycle("[yoriwake] ${host.name}: ${ReadByPath.writtenLine(writtenByTests)}")

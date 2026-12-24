@@ -59,7 +59,8 @@ internal object UntrackedUnread {
         return paths.filterTo(LinkedHashSet()) { letterCase.fold(it).let { path -> path in above || upwards(path).any(rows::contains) } }
     }
 
-    private fun upwards(path: String): List<String> =
+    /** [path] and every directory above it. */
+    fun upwards(path: String): List<String> =
         generateSequence(path) { it.substringBeforeLast('/', "").ifEmpty { null } }.toList()
 
     private fun readByPath(rootDir: File, path: String): Boolean {

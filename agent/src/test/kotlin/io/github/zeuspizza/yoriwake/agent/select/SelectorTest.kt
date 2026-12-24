@@ -1599,6 +1599,19 @@ class SelectorTest {
     }
 
     @Test
+    fun `a changed archive runs the tests from its first listing on`(@TempDir dir: File) {
+        fun after(archive: String) = afterListings(
+            File(dir, archive.filter(Char::isLetter) + "-map"), listOf(listingsOf("j"), listingsOf("k"), "j\t4\t${AgentContract.LISTING_ARCHIVE}\t$archive"), "./", "build/tests.jar!/",
+        )
+
+        for (archive in listOf("build/tests.jar", AgentContract.FIRST_TOUCH_ANY)) {
+            assertFalse(after(archive).includes(placed("com.acme.EarlierTest")), archive)
+            assertTrue(after(archive).includes(placed("com.acme.ReaderTest")), archive)
+        }
+        assertFalse(after("build/other.jar").includes(placed("com.acme.ReaderTest")))
+    }
+
+    @Test
     fun `a JVM that could have listed any directory runs from there`(@TempDir dir: File) {
         val decision = afterListings(dir, listOf(listingsOf("j"), listingsOf("k"), listed("j", 6, AgentContract.FIRST_TOUCH_ANY)), "src/test/java/")
 

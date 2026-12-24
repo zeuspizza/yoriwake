@@ -557,4 +557,181 @@ class AbsenceAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    /** A test in a JVM of its own that walks [directory] and looks at the file names below it, a Java expression over `names`. */
+    private fun walking(directory: String, expected: String) = source(
+        "src/test/java/dev/sample/A5WalkTest.java",
+        """
+        package dev.sample;
+        import java.nio.file.*;
+        import java.util.List;
+        import java.util.stream.Collectors;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+        class A5WalkTest {
+            @Test void namesAreAsExpected() throws Exception {
+                try (var files = Files.walk(Path.of("$directory"))) {
+                    List<String> names = files.map(file -> file.getFileName().toString()).collect(Collectors.toList());
+                    assertTrue($expected, names.toString());
+                }
+            }
+        }
+        """,
+    )
+
+    private fun testClass(name: String) = "package dev.sample;\nclass $name { @org.junit.jupiter.api.Test void runs() {} }\n"
+
+    private fun walkAttempt(dir: File, sources: List<Pair<String, String>>, script: String, target: String = "dev.sample.A5WalkTest", change: (File) -> Unit) {
+        val result = attempt(
+            dir, target, Aim.Row("shares-jvm-moved-classpath-file"), listOf(orphan, other, first) + sources, buildScript = script, change = change,
+        )
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a class the capture held is no new one, but its file came to another
+    // output, and the test in another JVM listed the one it left.
+    @Test
+    fun `a test class rewritten in Kotlin runs the test that walks the Java test classes`(@TempDir dir: File) {
+        val rewritten = "src/test/java/dev/sample/B9RewrittenTest.java" to testClass("B9RewrittenTest")
+        // A copy of an inline function, without which a build that holds Kotlin runs everything.
+        val inlined = "src/main/kotlin/dev/sample/Twice.kt" to
+            "package dev.sample\n\ninline fun twice(value: () -> Int) = value() + value()\n\nfun four() = twice { 2 }\n"
+        // One is there before, or the first adds a `.kotlin_module` file to the test classes.
+        val kotlin = "src/test/kotlin/dev/sample/B8KotlinTest.kt" to
+            "package dev.sample\n\nclass B8KotlinTest {\n    @org.junit.jupiter.api.Test\n    fun runs() {}\n}\n"
+        walkAttempt(
+            dir, listOf(inlined, kotlin, rewritten, walking("build/classes/java/test", "names.contains(\"B9RewrittenTest.class\")")),
+            kotlinBuild + "\ntasks.test { setForkEvery(1) }\n",
+        ) {
+            File(it, rewritten.first).delete()
+            File(it, "src/test/kotlin/dev/sample/B9RewrittenTest.kt").writeText(kotlin.second.replace("B8KotlinTest", "B9RewrittenTest"))
+        }
+    }
+
+    // Track: code reading. Boundary: as above, for a class that moved from the main sources to the test sources.
+    @Test
+    fun `a main class moved to the test sources runs the test that walks the main classes`(@TempDir dir: File) {
+        val body = "package dev.sample;\npublic class Fixture { public int one() { return 1; } }\n"
+        val moved = "src/main/java/dev/sample/Fixture.java" to body
+        val using = "src/test/java/dev/sample/B9FixtureTest.java" to
+            "package dev.sample;\nclass B9FixtureTest { @org.junit.jupiter.api.Test void runs() { new Fixture().one(); } }\n"
+        walkAttempt(
+            dir, listOf(moved, using, walking("build/classes/java/main", "names.contains(\"Fixture.class\")")), buildWith("setForkEvery(1)"),
+        ) {
+            File(it, moved.first).delete()
+            File(it, "src/test/java/dev/sample/Fixture.java").writeText(body)
+        }
+    }
+
+    // Track: code reading. Boundary: a class the capture held came out of a file that stays, so no class is
+    // new or gone, but a source file is.
+    @Test
+    fun `a held test class split into a file of its own runs the test that walks the test sources`(@TempDir dir: File) {
+        val second = "class BetaCheck { @org.junit.jupiter.api.Test void runs() {} }\n"
+        val both = "src/test/java/dev/sample/B9PairTest.java" to testClass("B9PairTest") + second
+        walkAttempt(
+            dir, listOf(both, walking("src/test/java", "names.stream().noneMatch(name -> name.endsWith(\"Check.java\"))")), buildWith("setForkEvery(1)"),
+        ) {
+            File(it, both.first).writeText(testClass("B9PairTest"))
+            File(it, "src/test/java/dev/sample/BetaCheck.java").writeText("package dev.sample;\n$second")
+        }
+    }
+
+    // Track: code reading. Boundary: a test asked for a class file as a resource and found it, which loads no
+    // class; gone, the class is judged in the JVMs that loaded it.
+    @Test
+    fun `a deleted test class runs the test that found its class file as a resource from another JVM`(@TempDir dir: File) {
+        val gone = "src/test/java/dev/sample/B9GoneTest.java" to testClass("B9GoneTest")
+        val finds = source(
+            "src/test/java/dev/sample/A5FindsTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertNotNull;
+            class A5FindsTest {
+                @Test void aB9TestIsThere() { assertNotNull(getClass().getResource("B9Gone" + "Test.class".trim())); }
+            }
+            """,
+        )
+        walkAttempt(dir, listOf(gone, finds), buildWith("setForkEvery(1)"), target = "dev.sample.A5FindsTest") { File(it, gone.first).delete() }
+    }
+
+    // Track: code reading. Boundary: the module is on the class path as a jar, so its class directory is no
+    // output this task knows, and the test walks it by path.
+    @Test
+    fun `a main class deleted in a module that is a jar here runs the test that walks its classes`(@TempDir dir: File) {
+        // Else no test covers the class, and its deletion runs everything.
+        val using = "src/test/java/dev/sample/B9GoneTest.java" to
+            "package dev.sample;\nclass B9GoneTest { @org.junit.jupiter.api.Test void runs() { new dev.sample.lib.Gone().one(); } }\n"
+        val gone = "lib/src/main/java/dev/sample/lib/Gone.java" to "package dev.sample.lib;\npublic class Gone { public int one() { return 1; } }\n"
+        walkAttempt(
+            dir,
+            listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"lib\")\n",
+                "lib/build.gradle.kts" to "plugins { `java-library` }\n",
+                "lib/src/main/java/dev/sample/lib/Kept.java" to "package dev.sample.lib;\npublic class Kept { public int one() { return 1; } }\n",
+                gone, using, walking("lib/build/classes/java/main", "names.contains(\"Gone.class\")"),
+            ),
+            buildWith("setForkEvery(1)") + "\ndependencies { testImplementation(project(\":lib\")) }\n",
+        ) { listOf(gone, using).forEach { (path) -> File(it, path).delete() } }
+    }
+
+    // Track: code reading. Boundary: the module is on the class path, but the source set is not, so its new
+    // class is no change of this task, and no comparison of classes sees it. The walk starts above the module,
+    // whose build directory no class names: a test that names it keeps the module's sources as changes.
+    @Test
+    fun `a new class in a source set off the class path runs the test that walks from above its module`(@TempDir dir: File) {
+        fun kept(directory: String, name: String) =
+            "$directory/dev/sample/lib/$name.java" to "package dev.sample.lib;\npublic class $name { public int one() { return 1; } }\n"
+        walkAttempt(
+            dir,
+            listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"parts:lib\")\n",
+                "parts/lib/build.gradle.kts" to "plugins { `java-library` }\nval more by sourceSets.creating\ntasks.jar { dependsOn(more.output) }\n",
+                kept("parts/lib/src/main/java", "Kept"), kept("parts/lib/src/more/java", "More"),
+                walking("parts", "names.stream().noneMatch(name -> name.startsWith(\"Forb\"))"),
+            ),
+            buildWith("setForkEvery(1)") + "\ndependencies { testImplementation(project(\":parts:lib\")) }\n",
+        ) { kept("parts/lib/src/more/java", "Forbidden").let { (path, body) -> File(it, path).writeText(body) } }
+    }
+
+    // Track: code reading. Boundary: the build copies the test classes elsewhere, and the test lists the copy.
+    @Test
+    fun `a new test class runs the test that walks a copy of the test classes`(@TempDir dir: File) {
+        walkAttempt(
+            dir, listOf(walking("build/checked", "names.stream().noneMatch(name -> name.endsWith(\"Checks.class\"))")),
+            buildWith("setForkEvery(1)") +
+                "\nval copied by tasks.registering(Sync::class) { from(sourceSets.test.get().output.classesDirs); into(layout.buildDirectory.dir(\"checked\")) }" +
+                "\ntasks.test { dependsOn(copied) }\n",
+        ) { addExtraChecks(it) }
+    }
+
+    // Track: code reading. Boundary: as above, for a jar of the test classes.
+    @Test
+    fun `a new test class runs the test that lists a jar of the test classes`(@TempDir dir: File) {
+        val listsJar = source(
+            "src/test/java/dev/sample/A5JarTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A5JarTest {
+                @Test void everyTestClassIsNamedTest() throws Exception {
+                    try (var jar = new java.util.jar.JarFile("build/checked/tests.jar")) {
+                        assertTrue(jar.stream().noneMatch(entry -> entry.getName().endsWith("Checks.class")));
+                    }
+                }
+            }
+            """,
+        )
+        walkAttempt(
+            dir, listOf(listsJar),
+            buildWith("setForkEvery(1)") +
+                "\nval packed by tasks.registering(Jar::class) { from(sourceSets.test.get().output.classesDirs); " +
+                "destinationDirectory.set(layout.buildDirectory.dir(\"checked\")); archiveFileName.set(\"tests.jar\") }" +
+                "\ntasks.test { dependsOn(packed) }\n",
+            target = "dev.sample.A5JarTest",
+        ) { addExtraChecks(it) }
+    }
 }

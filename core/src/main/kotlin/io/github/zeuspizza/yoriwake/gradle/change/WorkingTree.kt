@@ -487,6 +487,26 @@ internal object WorkingTree {
         })
     }
 
+    private const val MOST_ASKED = 100
+
+    /**
+     * Whether each of [paths] was in the tree the map in [mapDir] was recorded on: as its snapshot says, or for one
+     * the snapshot leaves to git, as the commit [stamp] holds it. Null when git cannot answer.
+     */
+    fun atCapture(
+        rootDir: File,
+        mapDir: File,
+        stamp: String,
+        paths: Collection<String>,
+        git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
+    ): (String) -> Boolean? {
+        val seen by lazy { File(mapDir, SNAPSHOT_FILE).takeIf(File::isFile)?.readText()?.let(::parse)?.entries.orEmpty() }
+        // The whole tree for many: a path each could overrun the command line.
+        val asked = if (paths.size <= MOST_ASKED) listOf("--") + paths else emptyList()
+        val tracked by lazy { git(listOf("ls-tree", "-r", "-z", "--name-only", stamp) + asked)?.split('\u0000')?.toHashSet() }
+        return { path -> seen[path]?.let { it !== Absent } ?: tracked?.contains(path) }
+    }
+
     /** What a [Hidden] path's component is named by, before the path. */
     private const val HIDDEN_PATH = "worktree:"
 
