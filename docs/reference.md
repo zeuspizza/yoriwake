@@ -1488,10 +1488,6 @@ What a default setup can meet comes first. 0.11.0 has these too.
   uncommitted edit there can leave the tests out. Make the task that writes the file part of the build,
   or, once the file is there, delete `.gradle/configuration-cache` so that a new entry is stored; a run
   with `--no-configuration-cache` is not affected.
-- **Gradle: a build edit changes only an input property of the test task whose value is an array, or
-  holds `@` and five to eight characters `0-9a-f` (`user@1a2b3c`).** Such a value is taken for an
-  object without content and not compared, so the edit counts as none and can leave the tests out. Hand
-  an array over as a list, and after an edit to the other kind run once without `-Pyoriwake.select`.
 
 **Can leave out a test, only with a setting you turned on:**
 

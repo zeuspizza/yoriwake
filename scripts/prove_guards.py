@@ -296,6 +296,7 @@ MAVEN_COMPILED_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven
 MAVEN_JACOCO_ADOPTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/JacocoAdoption.kt"
 MAVEN_AGENT_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentScope.kt"
 MAVEN_HOST_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/HostCoverage.kt"
+PRINTED_IDENTITY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/PrintedIdentity.kt"
 MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
 MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/UnionTrust.kt"
@@ -9536,6 +9537,24 @@ MUTATIONS = [
      '                } ?: return Verdict.Refused(path, after, "not a version change of a shape this rule knows")',
      "                } ?: Bump(path, shape)",
      functional_suite, "a build script edit that is no version bump runs every test, flag or not"),
+    # An input with no content of its own prints by its identity hash, a random number of up to eight
+    # digits. Taken for content, it runs every test; a value taken for one hides that value's change.
+    ("an object whose identity hash is short is taken for a setting", PRINTED_IDENTITY,
+     "if (printsIdentity(value, it) || namesObject(it, bareName = true)) NO_CONTENT",
+     "if (namesObject(it, bareName = true)) NO_CONTENT",
+     unit_suite, "an object printed by its identity is no input, however short its hash is"),
+    ("a setting such as user@1a2b3c is taken for an object's identity", PRINTED_IDENTITY,
+     "        ('$' in type || named && (bareName || '.' in type || array))\n",
+     "        true\n",
+     unit_suite, "a text that only looks like an object's identity stays compared"),
+    ("a change to an array a build gives its tests as an input is not seen", PRINTED_IDENTITY,
+     "        value.javaClass.isArray -> ",
+     "        value is Thread -> ",
+     unit_suite, "an array is compared by its elements"),
+    ("an object in a list hides the values beside it", PRINTED_IDENTITY,
+     "                else -> held.withContent()\n",
+     "                else -> NO_CONTENT\n",
+     unit_suite, "an object printed by its identity is no input, however short its hash is"),
     # A build file's edit is accepted by its effect only on what every record compares: the test
     # task's actions, settings, environment and dependency outputs, the Surefire configuration, the
     # files the build writes that tests read, and a map that holds the record at all.

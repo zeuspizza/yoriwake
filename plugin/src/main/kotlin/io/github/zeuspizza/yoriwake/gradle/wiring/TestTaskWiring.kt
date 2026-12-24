@@ -1893,13 +1893,14 @@ internal fun testInputsSettings(
         if (text.spans.isNotEmpty()) named[component] = text.spans
     }
     // A task path a nested input's description names: an isolated capture runs a companion task.
-    fun text(value: Any?): String = (if (value is Provider<*>) value.orNull else value).toString().replace(test.path, "<task>")
+    fun text(value: Any?): String = value.toString().replace(test.path, "<task>")
     components[GRADLE_VERSION] = org.gradle.util.GradleVersion.current().version
-    test.inputs.properties.forEach { (name, value) ->
+    test.inputs.properties.forEach { (name, given) ->
         if (name.startsWith("yoriwake.") || name in LEFT_OUT_PROPERTIES || name.startsWith("jvmArgumentProviders")) return@forEach
+        val value = contentOf(if (given is Provider<*>) given.orNull else given)
+        // Of a nested input, its own properties carry what it holds.
+        if (value === NO_CONTENT) return@forEach
         val shown = text(value)
-        // An object without content of its own: its nested properties carry what it holds.
-        if (IDENTITY.containsMatchIn(shown)) return@forEach
         put("property:$name", NamedText.read(if (name == LAUNCHER_METADATA) byJdkFiles(test, shown, jdk) else shown))
     }
     components["setting:workingDir"] = test.workingDir.absoluteFile.normalize().let { if (it.startsWith(root)) it.relativeTo(root).invariantSeparatorsPath else it.path }
@@ -2030,9 +2031,6 @@ internal fun readsState(mapDir: File, rootDir: File, buildOutput: Boolean, lineE
     val text = "$built $tracked"
     return " " + EnvironmentFingerprint.hex(java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 }
-
-/** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */
-private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
 
 /** A `-javaagent` argument of yoriwake's own agent or of JaCoCo's, which yoriwake attaches and swaps. */
 private fun ownAgent(argument: String) =
