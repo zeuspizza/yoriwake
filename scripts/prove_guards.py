@@ -1487,7 +1487,8 @@ MUTATIONS = [
     ("a task that did no work rewrites its decision record", DECODE_RUN,
      "        if (mergesDecisions && marker.isFile) mergeDecisions()",
      "        if (mergesDecisions) mergeDecisions()",
-     functional_suite, "a selecting run that did no work leaves the record and prints no summary"),
+     # Where the task never began, the decode returns before this line: a guard of its own holds that.
+     unit_suite, "a task that began and ran no test leaves the decision record of the run before"),
     # Gradle 8 takes a test task yoriwake emptied for one without tests, and `--warning-mode=fail` fails on it.
     ("Gradle 8 is not told that yoriwake left out every test", SELECTION_WIRING,
      "    if (mapDir != null) test.addTestListener(LeftOutEverything(test, mapDir, answersNotice = absent))\n", "",

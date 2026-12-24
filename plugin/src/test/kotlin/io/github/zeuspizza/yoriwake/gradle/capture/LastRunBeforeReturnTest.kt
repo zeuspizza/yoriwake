@@ -81,6 +81,19 @@ class LastRunBeforeReturnTest {
         assertEquals(emptyList(), said.filter { "could not" in it })
     }
 
+    /** As where an action of the build's own failed before the tests started: the task began, and marked no run. */
+    @Test
+    fun `a task that began and ran no test leaves the decision record of the run before`() {
+        val mapDir = executed("began").also { ranMarker(CoverageDecoder.recordsDir(it)).delete() }
+        val record = File(mapDir, AgentContract.DECISIONS_FILE).apply { writeText("the run before\n") }
+        File(mapDir, "${AgentContract.DECISIONS_FILE}.1-a${AgentContract.DECISIONS_PART_SUFFIX}")
+            .writeText("${AgentContract.NOTE_PREFIX}${AgentContract.ROWS_NOTE}\t1\ndev.ATest#a\trun\n")
+
+        decode(mapDir)
+
+        assertEquals("the run before\n", record.readText())
+    }
+
     @Test
     fun `what a killed build left makes no file for a later one`() {
         val mapDir = executed("killed").also { ranMarker(CoverageDecoder.recordsDir(it)).writeText("another-1") }
