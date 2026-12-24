@@ -2117,6 +2117,66 @@ class SelectionFilterTest {
         assertTrue(SelectionFilter(false).apply(skipped).included())
     }
 
+    /**
+     * Whether `other()`, which the change does not reach, runs beside [container], which lists no test:
+     * the map holds two it made as it ran, and the second covers [covered]. [container] is in the same
+     * class, or in a nested class of it.
+     */
+    private fun runsBeside(container: String, dir: File, covered: String = "com.acme.A", nested: Boolean = false): Boolean {
+        val cls = "[engine:junit-jupiter]/[class:Alpha]"
+        val inner = Descriptor("$cls/[nested-class:Holder]", test = false)
+        val leaf = if (nested) "${inner.uniqueId}/$container" else "$cls/$container"
+        val other = Descriptor("$cls/[method:other()]", test = true)
+        writeMap(
+            dir, methodRecord("Alpha", "other()", "com.acme.B"),
+            record("Elsewhere", "com.acme.A"), // a change no record covers runs everything
+            "SUCCESSFUL\t1000000\tcom.acme.B\t$leaf/[made:#1]", "SUCCESSFUL\t1000000\t$covered\t$leaf/[made:#2]",
+        )
+        selectingAgainst(dir, "com.acme.A")
+        Descriptor(cls, test = false).apply {
+            addChild(other)
+            if (nested) addChild(inner)
+            (if (nested) inner else this).addChild(Descriptor(leaf, test = false))
+        }
+        return SelectionFilter(false).apply(other).included()
+    }
+
+    @Test
+    fun `class granularity includes a skipped test beside a selected container of each kind`(@TempDir dir: File) {
+        val kinds = listOf(
+            "[test-template:cases(int)]", // @ParameterizedTest, @RepeatedTest, @TestTemplate
+            "[test-factory:cases()]",
+            "[method:cases(int)]", // TestNG, with a data provider
+            "[nested-class:Inner]",
+        )
+        for (kind in kinds) {
+            assertFalse(runsBeside(kind, dir), "$kind without the flag")
+            System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+            assertTrue(runsBeside(kind, dir), kind)
+            assertTrue(runsBeside(kind, dir, nested = true), "$kind in a nested class")
+            System.clearProperty(AgentContract.CLASS_GRANULARITY_PROPERTY)
+        }
+    }
+
+    @Test
+    fun `class granularity does not include a test beside a container nothing selects`(@TempDir dir: File) {
+        System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+
+        assertFalse(runsBeside("[test-template:cases(int)]", dir, covered = "com.acme.B"))
+        assertFalse(runsBeside("[test-factory:cases()]", dir, covered = "com.acme.B"))
+    }
+
+    @Test
+    fun `class granularity asks a class's listed tests, not one the map still holds`(@TempDir dir: File) {
+        writeMap(dir, methodRecord("Alpha", "deleted()", "com.acme.A"), methodRecord("Alpha", "other()", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+        val other = Descriptor("[engine:junit-jupiter]/[class:Alpha]/[method:other()]", test = true)
+        Descriptor("[engine:junit-jupiter]/[class:Alpha]", test = false).addChild(other)
+
+        assertTrue(SelectionFilter(false).apply(other).excluded())
+    }
+
     @Test
     fun `without the flag the same test is still excluded`(@TempDir dir: File) {
         // Proves the flag, not something else, included it above.
@@ -2210,6 +2270,25 @@ class SelectionFilterTest {
         System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
         assertEquals(listOf(flips), retried(tree(), flips))
         assertEquals(listOf(template), retried(tree(), template))
+    }
+
+    @Test
+    fun `class granularity runs a failed test again after its selected template or factory left the tree`(@TempDir dir: File) {
+        val cls = "[engine:junit-jupiter]/[class:Flip]"
+        val flips = "$cls/[method:flips()]"
+        for (selected in listOf("$cls/[test-template:cases(int)]", "$cls/[test-factory:cases()]")) {
+            writeMap(dir, "SUCCESSFUL\t1000000\tcom.acme.A\t$selected/[made:#1]", "SUCCESSFUL\t1000000\tcom.acme.B\t$flips")
+            selectingAgainst(dir, "com.acme.A")
+            fun tree() = Descriptor(cls, test = false).apply {
+                addChild(Descriptor(selected, test = false))
+                addChild(Descriptor(flips, test = true))
+            }
+
+            assertEquals(emptyList(), retried(tree(), flips), "$selected without the flag")
+            System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+            assertEquals(listOf(flips), retried(tree(), flips), selected)
+            System.clearProperty(AgentContract.CLASS_GRANULARITY_PROPERTY)
+        }
     }
 
     @Test

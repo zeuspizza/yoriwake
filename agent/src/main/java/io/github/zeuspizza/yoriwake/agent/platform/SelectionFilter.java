@@ -862,10 +862,13 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return found;
     }
 
-    /** Whether any test in this subtree is something other than SKIPPED. */
+    /**
+     * Whether anything in this subtree is other than SKIPPED: a test, or a leaf container such as a
+     * parameterized test or a test factory, whose tests appear only at execution.
+     */
     private boolean subtreeSelects(TestDescriptor at, Selector.Decision current) {
-        if (at.isTest()
-                && current.reasonForTest(at.getUniqueId().toString())
+        if ((at.isTest() || at.getChildren().isEmpty())
+                && FilterRule.reasonOf(current, at.getUniqueId().toString(), at.isTest())
                         != Selector.Decision.Reason.SKIPPED) {
             return true;
         }

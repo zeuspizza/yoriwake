@@ -119,10 +119,14 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
 
     /**
      * `aSibling` comes first and reaches no more than the other test: only a failure in the recording
-     * selects it alone. By name both classes run before anything loads Zeta, so a Zeta change selects
+     * selects it alone. By name these classes run before anything loads Zeta, so a Zeta change selects
      * none of their tests.
      */
-    private fun siblingFirst(name: String, flips: String) = "src/test/java/dev/sample/$name.java" to """
+    private fun siblingFirst(
+        name: String,
+        flips: String,
+        aSibling: (body: String) -> String = { "@Test void aSibling() throws Exception { $it }" },
+    ) = "src/test/java/dev/sample/$name.java" to """
         package dev.sample;
         import org.junit.jupiter.api.MethodOrderer;
         import org.junit.jupiter.api.Nested;
@@ -132,23 +136,39 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         import static org.junit.jupiter.api.Assertions.fail;
         @TestMethodOrder(MethodOrderer.MethodName.class)
         class $name {
-            @Test void aSibling() throws Exception {
-                assertEquals(2, new Alpha().twice(1));
-                if (Script.failsNow("$name.aSibling")) fail("armed to fail this execution");
-            }
+            ${aSibling("""assertEquals(2, new Alpha().twice(1)); if (Script.failsNow("$name.aSibling")) fail("armed");""")}
             $flips
         }
     """.trimIndent()
 
-    private val flipLastTest = siblingFirst(
-        "FlipLastTest",
-        """
+    private fun flipsLast(name: String) = """
             @Test void flips() throws Exception {
                 assertEquals(2, new Alpha().twice(1));
-                if (Script.failsNow("FlipLastTest.flips")) fail("armed to fail this execution");
+                if (Script.failsNow("$name.flips")) fail("armed to fail this execution");
             }
-        """.trim(),
-    )
+        """.trim()
+
+    private val flipLastTest = siblingFirst("FlipLastTest", flipsLast("FlipLastTest"))
+
+    private val flipAfterParameterizedTest = siblingFirst(
+        "FlipAfterParameterizedTest",
+        flipsLast("FlipAfterParameterizedTest"),
+    ) { body ->
+        """
+            @org.junit.jupiter.params.ParameterizedTest
+            @org.junit.jupiter.params.provider.ValueSource(ints = {1, 2})
+            void aSibling(int n) throws Exception { $body }
+        """.trim()
+    }
+
+    private val flipAfterFactoryTest = siblingFirst("FlipAfterFactoryTest", flipsLast("FlipAfterFactoryTest")) { body ->
+        """
+            @org.junit.jupiter.api.TestFactory
+            java.util.stream.Stream<org.junit.jupiter.api.DynamicTest> aSibling() {
+                return java.util.stream.Stream.of(org.junit.jupiter.api.DynamicTest.dynamicTest("one", () -> { $body }));
+            }
+        """.trim()
+    }
 
     /** Its one failing test is nested, so the retry names the inner class alone. */
     private val flipInsideTest = siblingFirst(
@@ -425,6 +445,34 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals("CLASS_GRANULARITY", reasons[nested], output)
         assertEquals(2, executions(dir, "FlipLastTest", "flips"), output)
         assertEquals(2, executions(dir, "FlipInsideTest\$Inner", "flips"), output)
+    }
+
+    @Test
+    fun `a selected parameterized test or test factory keeps its class, and a failed test there runs again`(
+        @TempDir dir: File,
+    ) {
+        sample(dir, extra = arrayOf(flipAfterParameterizedTest, flipAfterFactoryTest))
+        // Each class, its container and how many tests that one makes.
+        val siblings = listOf(
+            Triple("FlipAfterParameterizedTest", "[test-template:aSibling(int)]", 2),
+            Triple("FlipAfterFactoryTest", "[test-factory:aSibling()]", 1),
+        )
+        siblings.forEach { arm(dir, "${it.first}.aSibling") }
+        run(dir)
+        changeZeta(dir)
+        siblings.forEach { arm(dir, "${it.first}.flips") }
+
+        val output = run(dir, "-Pyoriwake.select", "-P${Settings.CLASS_GRANULARITY}=true").output
+
+        val reasons = decisionReasons(dir)
+        for ((testClass, sibling, made) in siblings) {
+            val siblingId = "[engine:junit-jupiter]/[class:dev.sample.$testClass]/$sibling"
+            assertEquals("NOT_KNOWN_TO_PASS", reasons[siblingId], output)
+            val report = File(dir, "build/test-results/test/TEST-dev.sample.$testClass.xml").readText()
+            assertEquals(made + 2, Regex("<testcase ").findAll(report).count(), "each sibling once, flips twice: $report")
+            assertEquals("CLASS_GRANULARITY", reasons[id(testClass, "flips")], output)
+            assertEquals(2, executions(dir, testClass, "flips"), output)
+        }
     }
 
     @Test
