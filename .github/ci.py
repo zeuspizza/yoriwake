@@ -224,7 +224,7 @@ VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
                 ".github/run_warnings.py", ".github/recorded-warnings.txt",
                 ".github/check_release_signing.sh", ".github/progress.init.gradle",
-                ".github/pin_dependencies.py"}
+                ".github/pin_dependencies.py", ".github/central-mirror.init.gradle"}
 # The Maven suite compiles the Gradle plugin's break-suite verdicts (maven/build.gradle.kts), so a
 # change to them is not the plugin's alone.
 PLUGIN_SHARED_WITH_MAVEN = ("plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/",)

@@ -720,6 +720,72 @@ def case_every_job_running_the_maven_suite_reads_a_seed():
     return problems
 
 
+def guard_seed_problems(guards, verify):
+    """Each guard job that does not restore, and hand to its suites, the seed of every Maven shard
+    verify.yml runs: what only a missing shard resolves, every guard job asks of Central. The steps
+    are compared as a whole, so one with a condition, or a list that is not set, does not pass."""
+    suite = _job_block(verify, "maven-shard") or ""
+    matrix = re.search(r"^        shard: \[([\d, ]+)\]$", suite, re.M)
+    saved = re.search(r"cache/save@.*\n(?:        .*\n)*?          key: (maven-repo-v\d+)-", suite)
+    if not matrix or not saved:
+        return ["verify.yml's maven-shard has no matrix of shards, or saves no seed, to compare with"]
+    shards = [shard.strip() for shard in matrix.group(1).split(",")]
+    steps = "".join(f"      - uses: actions/cache/restore@\n        with:\n          path: ~/.m2/yoriwake-seed-{shard}\n"
+                    f"          key: {saved.group(1)}-{shard}-${{{{ github.run_id }}}}\n"
+                    f"          restore-keys: {saved.group(1)}-{shard}-\n" for shard in shards)
+    seeds = ",".join(f"$HOME/.m2/yoriwake-seed-{shard}" for shard in shards)
+    steps += f'      - run: echo "YORIWAKE_MAVEN_REPO_TAIL={seeds}" >> "$GITHUB_ENV"\n      '
+    problems = []
+    jobs = [name for name in re.findall(r"^  ([\w-]+):$", guards.partition("\njobs:\n")[2], re.M)
+            if "YORIWAKE_MAVEN_REPO_TAIL" in _job_block(guards, name)]
+    if not jobs:
+        problems.append("no guard job reads a Maven seed")
+    for name in jobs:
+        block = re.sub(r"(?<=cache/restore@).*", "", _job_block(guards, name))
+        before, found, after = block.partition(steps)
+        # What follows the last step's line is the next step or a comment, not more of that step.
+        if not found or not after.startswith(("- ", "#")):
+            problems.append(f"job {name} does not restore the {saved.group(1)} seeds of the Maven shards {shards}, "
+                            f"each on every run, and then name them all in YORIWAKE_MAVEN_REPO_TAIL")
+        elif "YORIWAKE_MAVEN_REPO_TAIL" in before + after:
+            problems.append(f"job {name} sets YORIWAKE_MAVEN_REPO_TAIL twice")
+        elif "prove_guards.py --mode" in before:
+            problems.append(f"job {name} restores the Maven seeds after its guards")
+    return problems
+
+
+def case_the_guard_jobs_read_the_seed_of_every_maven_shard():
+    with open(os.path.join(WORKFLOWS, "guards.yml"), encoding="utf-8") as handle:
+        guards = handle.read()
+    with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
+        verify = handle.read()
+    problems = sum(fail(f"guards.yml: {problem}") for problem in guard_seed_problems(guards, verify))
+    matrix = re.search(r"^        shard: \[.*\]$", _job_block(verify, "maven-shard"), re.M).group(0)
+    last = re.search(r"      - uses: actions/cache/restore@.*\n        with:\n          path: ~/\.m2/yoriwake-seed-6\n"
+                     r"(?:          .*\n)*", guards).group(0)
+    tail = re.search(r"      - run: echo \"YORIWAKE_MAVEN_REPO_TAIL=.*\n", guards).group(0)
+    for what, edited, shards in (
+            ("a seventh Maven shard", guards, verify.replace(matrix, matrix[:-1] + ", 7]")),
+            ("a seed one job does not restore", guards.replace(last, "", 1), verify),
+            ("a seed restored from another shard's cache",
+             guards.replace(last, re.sub(r"key: maven-repo-(v\d+)-6-", r"key: maven-repo-\1-5-", last), 1), verify),
+            ("a seed restored only on some runs",
+             guards.replace(last, last.replace("- uses:", "- if: github.event_name == 'push'\n        uses:"), 1), verify),
+            ("a seed not handed to one job's suites", guards.replace(",$HOME/.m2/yoriwake-seed-6", "", 1), verify),
+            ("the seeds' list commented out", guards.replace(tail, tail.replace("- run", "# - run"), 1), verify),
+            ("the seeds' list set only on some runs",
+             guards.replace(tail, tail + "        if: github.event_name == 'push'\n", 1), verify),
+            ("a shorter list set after the full one",
+             guards.replace(tail, tail + tail.replace(",$HOME/.m2/yoriwake-seed-6", ""), 1), verify),
+            ("a new version of the seeds only in verify.yml", guards,
+             re.sub(r"maven-repo-v(\d+)-", r"maven-repo-v\g<1>0-", verify))):
+        if (edited, shards) == (guards, verify):
+            problems += fail(f"{what}: the edit changed nothing")
+        elif not guard_seed_problems(edited, shards):
+            problems += fail(f"{what} passed")
+    return problems
+
+
 def case_a_maven_suite_job_without_a_seed_is_reported():
     problems = 0
     restore = ("      - uses: actions/cache/restore@0123456789012345678901234567890123456789 # v6.1.0\n"
@@ -2263,6 +2329,7 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         ("llms.txt",): (True, False, False),
         (".github/workflows/verify.yml",): every,
         (".github/ci.py",): every,
+        (".github/central-mirror.init.gradle",): every,
         (".github/functional-shards.json",): every,
         (".github/functional-shards.json", "plugin/src/functionalTest/kotlin/A.kt"): every,
         ("scripts/yoriwake.init.gradle.kts",): every,
@@ -2741,6 +2808,7 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
         ("bench/checkout.py",): False,
         ("README.md",): False,
         (".github/ci.py",): False,
+        (".github/central-mirror.init.gradle",): False,
         ("maven/src/main/kotlin/A.kt",): True,
         ("plugin/src/main/kotlin/A.kt", "plugin/src/test/kotlin/ATest.kt", "README.md"): True,
         ("plugin/src/main/kotlin/A.kt", "bench/run.py"): True,
@@ -9144,6 +9212,7 @@ CASES = (
     case_a_workflow_without_the_switch_or_a_writing_job_without_the_stop_is_reported,
     case_every_job_running_the_maven_suite_restores_its_distributions,
     case_every_job_running_the_maven_suite_reads_a_seed,
+    case_the_guard_jobs_read_the_seed_of_every_maven_shard,
     case_a_maven_suite_job_without_a_seed_is_reported,
     case_verify_reuses_compiled_outputs_but_not_the_samples,
     case_a_build_without_the_cache_or_a_sample_with_it_is_reported,
