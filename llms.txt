@@ -2,7 +2,7 @@
 
 > A Gradle plugin and a Maven build extension that record which code each test executes, then run
 > only the tests a change can affect; when skipping cannot be proved safe, they run the whole suite
-> and say why. Local, inside the build: no service, no account. This page is current for 0.11.0
+> and say why. Local, inside the build: no service, no account. This page is current for 0.12.0
 > and self-contained; the reference holds every rule behind it.
 
 ## What it does
@@ -23,7 +23,7 @@ or Kotlin Multiplatform with a JVM target:
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.11.0"
+    id("io.github.zeuspizza.yoriwake") version "0.12.0"
 }
 ```
 
@@ -34,7 +34,7 @@ the build extension beside JaCoCo's `prepare-agent` (`prepare-agent-integration`
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.11.0</version>
+  <version>0.12.0</version>
   <extensions>true</extensions>
 </plugin>
 ```
