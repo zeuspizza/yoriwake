@@ -78,8 +78,24 @@ internal class Outcomes(
         const val STOPPED_EARLY = "stopped-early"
         const val TASK_FAILED = "task-failed"
 
+        /** The journals in [AgentContract.OUTCOMES_DIR] that were there before the run and could not be deleted, a name a line. */
+        private const val LEFT_FILE = "left-by-earlier-runs"
+
         /**
-         * Reads the journals under [recordsDir]. One last written before [since] is an earlier run's and
+         * Notes the journals still under [recordsDir] once it was cleared for a run: Windows deletes none that
+         * a test JVM has open. That JVM may write on, and [read] would take it for one of the run's.
+         */
+        fun noteLeft(recordsDir: File) {
+            val directory = File(recordsDir, AgentContract.OUTCOMES_DIR)
+            val left = directory.list().orEmpty().filter { AgentContract.JOURNAL_SUFFIX in it }
+            if (left.isNotEmpty()) File(directory, LEFT_FILE).writeText(left.joinToString("\n", transform = ::nameOf))
+        }
+
+        /** A journal's name, whether or not it was lost since. */
+        private fun nameOf(file: String) = file.removeSuffix(AgentContract.JOURNAL_LOST_SUFFIX)
+
+        /**
+         * Reads the journals under [recordsDir]. One last written before [since], or [noteLeft], is an earlier run's and
          * adds nothing but the doubt, as does one of a build other than [build]. [unaccounted] is what the
          * build tool said, or could not say, that failing tests do not explain; null when it is nothing.
          */
@@ -89,7 +105,8 @@ internal class Outcomes(
             val files = File(recordsDir, AgentContract.OUTCOMES_DIR).listFiles { file ->
                 file.isFile && file.name.removeSuffix(AgentContract.JOURNAL_LOST_SUFFIX).endsWith(AgentContract.JOURNAL_SUFFIX)
             }.orEmpty().sortedBy(File::getName)
-            val (current, older) = files.partition { it.lastModified() >= since }
+            val left = File(recordsDir, "${AgentContract.OUTCOMES_DIR}/$LEFT_FILE").takeIf(File::isFile)?.readLines().orEmpty().toSet()
+            val (current, older) = files.partition { it.lastModified() >= since && nameOf(it.name) !in left }
             val (journals, others) = current.map(::parse).sortedWith(compareBy({ it.started }, { it.name }))
                 .partition { it.build.isEmpty() || it.build == build }
             val incomplete = mutableListOf<Incomplete>()

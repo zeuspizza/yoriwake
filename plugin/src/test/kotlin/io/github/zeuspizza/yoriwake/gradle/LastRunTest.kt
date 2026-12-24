@@ -283,6 +283,20 @@ class LastRunTest {
     }
 
     @Test
+    fun `a journal that could not be deleted before the run is an earlier run's, however late its JVM writes`() {
+        journal("0-1", 10, *failed("$betaTest/[method:old()]"))
+        journal("0-2", 10, *failed("$betaTest/[method:older()]"))
+        Outcomes.noteLeft(raw)
+        File(raw, "outcomes/0-2.journal").renameTo(File(raw, "outcomes/0-2.journal.lost"))
+        journal("1-1", 1000, *failed("$alphaTest/[method:a()]"))
+
+        val run = written()
+
+        assertEquals(listOf("journal-unreadable", "journal-unreadable"), run.incomplete())
+        assertEquals(listOf("$alphaTest/[method:a()]"), run.failures().map { it["id"] })
+    }
+
+    @Test
     fun `a class only the host's report names as failed is said, but not from an old report or beside an id without a class`() {
         journal("1-1", 1000, *failed("$alphaTest/[method:a()]"))
         report("alpha", "dev.AlphaTest\$In", failed = true)

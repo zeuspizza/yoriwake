@@ -47,11 +47,16 @@ class TouchRecorderTest {
         )
         // A thread for each, its stack small so that it overflows soon.
         for ((name, sink) in sinks) for (round in 1..20) {
+            // A database is looked up on disk at each call, some 10 ms on Windows, and a stack holds
+            // thousands of them: called at every twentieth level, another one of the twenty in each round.
+            val every = if (name == "database") 20 else 1
             val thread = Thread(null, {
                 val recorder = TouchRecorder(root.path)
                 recorder.incomplete = null
                 val later = File(root, "later.txt").apply { writeText("a") }
-                below(round) { runCatching { overflow { sink(recorder) } } }
+                var level = round
+                // The levels differ by round already, and calls above them would even that out.
+                below(if (every == 1) round else 0) { runCatching { overflow { if (level++ % every == 0) sink(recorder) } } }
                 recorder.read(later)
                 if (recorder.incomplete() == null && drained(recorder).none { it.second == later.absolutePath }) lost += "$name $round"
             }, "overflow", 256L * 1024)

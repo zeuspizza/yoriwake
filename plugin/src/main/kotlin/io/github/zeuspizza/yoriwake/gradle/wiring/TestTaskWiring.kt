@@ -81,6 +81,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
+import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
@@ -586,6 +587,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // A worker directory that cannot be deleted (a file held open on Windows) makes
             // ExecRecordWriter refuse it, so that worker captures nothing. Said out loud.
             if (!recordsDir.deleteRecursively() && recordsDir.exists()) {
+                runCatching { Outcomes.noteLeft(recordsDir) }
                 task.logger.warn(
                     "[yoriwake] ${task.path}: could not clear $recordsDir, so this run may capture " +
                         "nothing and may merge records left by an earlier one. Delete it by hand " +

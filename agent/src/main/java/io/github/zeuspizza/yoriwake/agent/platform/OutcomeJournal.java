@@ -139,6 +139,15 @@ public final class OutcomeJournal {
         write(AgentContract.JOURNAL_EXIT, String.valueOf(System.currentTimeMillis()));
     }
 
+    /** Gives the file up, which Windows lets nobody delete while it is open. A test JVM's own stays open until the JVM ends. */
+    synchronized void close() throws IOException {
+        FileOutputStream open = out;
+        out = null;
+        if (open != null) {
+            open.close();
+        }
+    }
+
     private void write(String... fields) {
         if (out == null) {
             return;
