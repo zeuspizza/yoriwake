@@ -1823,6 +1823,16 @@ MUTATIONS = [
      '            if (TestClassIds.scopeOf(at.getUniqueId().toString()) != null) {',
      '            if (found == null && TestClassIds.scopeOf(at.getUniqueId().toString()) != null) {',
      agent_suite, "rounding is to the outermost class, so a nested sibling is included"),
+    # A retry's filter takes a selected sibling off the tree before the failed test is judged, so the
+    # class is answered as JUnit visits it, before its tests, or the failed test never runs again.
+    ("a class is rounded up only from the tests a retry left in it", SELECTION_FILTER,
+     "        if (run.classGranularity()) {",
+     "        if (false) {",
+     agent_suite, "class granularity runs a failed test again after its selected sibling left the tree"),
+    ("a class is rounded up only from the tests another filter left in it", SELECTION_FILTER,
+     "        if (run.classGranularity()) {",
+     "        if (run.classGranularity() && !judgedThroughChildren(descriptor)) {",
+     agent_suite, "class granularity runs a failed test again though another filter drops its selected sibling first"),
     # Surefire discovers a class it runs twice in one JVM. Judged again, each test would have two
     # rows and count twice.
     ("a test discovered again is judged and recorded again", SELECTION_FILTER,
