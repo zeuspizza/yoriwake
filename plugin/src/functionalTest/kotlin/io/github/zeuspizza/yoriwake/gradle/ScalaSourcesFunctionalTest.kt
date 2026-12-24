@@ -342,6 +342,42 @@ class ScalaSourcesFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.alpha.ReadsTest"), ranIn(dir, "alpha"), output)
     }
 
+    /**
+     * No source set holds them, so no class stands for them, and their modules are off the task's classpath.
+     * The proto's path is joined from single names, which no class shows: only the recorded read holds it.
+     */
+    @Test
+    fun `another project's Scala script or proto file outside its source sets runs the test that reads it`(@TempDir dir: File) {
+        val script = "beta/tools/gen.scala" to "object gen { val version = 1 }\n"
+        val proto = "delta/api/order.proto" to "message Order { int32 id = 1; }\n"
+        val unread = "gamma/tools/other.scala" to "object other { val version = 1 }\n"
+        fun reads(name: String, path: String) =
+            javaTest("alpha", name, "assertTrue(java.nio.file.Files.readString(java.nio.file.Path.of($path)).length() > 0);")
+        modules(
+            dir,
+            "alpha/build.gradle.kts" to "plugins { java; jacoco; id(\"io.github.zeuspizza.yoriwake\") }\n$junit",
+            "beta/build.gradle.kts" to scalaModule,
+            "gamma/build.gradle.kts" to scalaModule,
+            "delta/build.gradle.kts" to "plugins { java }\n",
+            thing("alpha"), thing("beta"), thing("gamma"), thingTest, script, proto, unread,
+            reads("ReadsScriptTest", "\"../${script.first}\""),
+            reads("ReadsProtoTest", "\"..\", " + proto.first.split('/').joinToString { "\"$it\"" }),
+        )
+        runner(dir, ":alpha:test").build()
+
+        edit(dir, unread.first, "= 1", "= 2")
+        val without = selectAlpha(dir)
+        assertEquals(emptySet(), ranIn(dir, "alpha"), without)
+        File(dir, unread.first).writeText(unread.second)
+
+        for ((file, reader) in listOf(script to "ReadsScriptTest", proto to "ReadsProtoTest")) {
+            edit(dir, file.first, "= 1", "= 2")
+            val output = selectAlpha(dir)
+            assertContains(ranIn(dir, "alpha"), "dev.alpha.$reader", output)
+            File(dir, file.first).writeText(file.second)
+        }
+    }
+
     /** The test holds no path of two segments, which is all a class can show; the map holds the read. */
     @Test
     fun `another project's Scala source a test reads by a path joined from single names runs that test`(@TempDir dir: File) {

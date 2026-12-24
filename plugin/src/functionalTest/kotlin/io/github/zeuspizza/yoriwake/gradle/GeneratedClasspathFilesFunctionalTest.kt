@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -537,12 +538,24 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a generated resource that changed runs everything when the last look cannot be handed it`(@TempDir dir: File) {
-        fixture(dir)
+        // A directory where the hand-over file of the build's own process goes: writing it fails, so no last look can follow.
+        val machine = ChangeSetFile.idOf(0).removeSuffix("0")
+        fixture(
+            dir,
+            """
+            val block = tasks.register("block") {
+                val maps = rootDir.resolve(".gradle/yoriwake")
+                doLast {
+                    maps.listFiles().orEmpty().filter { it.name.startsWith("app-test") }.forEach {
+                        File(it, "classpath-files.compared-$machine${'$'}{ProcessHandle.current().pid()}/blocked").mkdirs()
+                    }
+                }
+            }
+            tasks.test { dependsOn(block) }
+            """.trimIndent(),
+        )
         capture(dir, "-Pinfo=a")
         editLegacy(dir)
-        // A directory where the hand-over file goes: writing it fails, so no last look can follow.
-        val mapDir = File(dir, ".gradle/yoriwake").listFiles().orEmpty().single { it.name.startsWith("app-test") }
-        File(mapDir, "classpath-files.compared/blocked").mkdirs()
 
         val output = select(dir, "-Pinfo=x")
 

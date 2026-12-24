@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -559,6 +560,153 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "configured=null")
         assertFalse(shared.exists(), "the shared change set is still there")
         assertContains(changeSetFile(mapDir).readText(), "yoriwake.change.classes=dev.sample.Alpha")
+    }
+
+    /** [script], whose test task waits, under `-Pheld`, before its test JVM starts: it leaves `reached` in [signals] and goes on at `go`. */
+    private fun holding(signals: File, script: String) = minimalBuild + "\n" + """
+        class Hold(private val signals: File, private val held: Boolean) : Action<Task> {
+            override fun execute(task: Task) {
+                if (!held) return
+                File(signals, "reached").writeText("")
+                val until = System.nanoTime() + 300_000_000_000
+                while (!File(signals, "go").exists()) { check(System.nanoTime() < until) { "never released" }; Thread.sleep(50) }
+            }
+        }
+        val held = providers.gradleProperty("held").isPresent
+        tasks.test { setForkEvery(1) }
+    """.trimIndent() + "\n" + script + "\n" +
+        // Yoriwake's own first actions are registered later, so they run before this one.
+        "tasks.test { doFirst(Hold(File(\"${signals.invariantSeparatorsPath}\"), held)) }\n"
+
+    /** The output of a selecting build held while [meanwhile] ran. */
+    private fun heldWhile(dir: File, signals: File, vararg args: String, meanwhile: () -> Unit): String {
+        val first = CompletableFuture.supplyAsync { runner(dir, *selecting, "-Pheld", *args).build().output }
+        try {
+            while (!File(signals, "reached").exists()) {
+                check(!first.isDone) { "the build ended before it was held: ${first.get()}" }
+                Thread.sleep(50)
+            }
+            meanwhile()
+        } finally {
+            File(signals, "go").writeText("")
+            // Ended before the directories go, also where the block failed.
+            first.handle { _, _ -> }.join()
+        }
+        return first.get()
+    }
+
+    private val selecting = arrayOf("test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+
+    /** The second build begins after another edit of the file a tag names, so its change set is narrower. */
+    @Test
+    fun `an edit between two builds running at once leaves the first the test whose tag names its own edit`(
+        @TempDir dir: File,
+        @TempDir signals: File,
+    ) {
+        val tagged = secondTest.first to
+            secondTest.second.replace("class BetaTest", "@org.junit.jupiter.api.Tag(\"yoriwake-depends-on:/notes/**\") class BetaTest")
+        val notes = File(dir, "notes/plan.txt")
+        build(
+            dir, "build.gradle.kts" to holding(signals, "yoriwake { notReadByTests.add(\"notes/*\") }"),
+            oneClass, oneTest, secondClass, tagged, "notes/plan.txt" to "one\n",
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        File(dir, oneClass.first).writeText(oneClass.second.replace("n * 2", "n + n"))
+        notes.writeText("two\n")
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = heldWhile(dir, signals) {
+            assertContains(changeSetFile(mapDir).readText(), "notes/plan.txt")
+            notes.writeText("one\n")
+            val second = runner(dir, *selecting).build().output
+            assertEquals(setOf("dev.sample.AlphaTest"), ranTests(dir), second)
+            assertFalse("notes/plan.txt" in changeSetFile(mapDir).readText(), second)
+        }
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
+    }
+
+    /** What the first build compared its classpath files with is still there when its own action has written one. */
+    @Test
+    fun `a classpath file the test task writes runs every test though another build of the task ended meanwhile`(
+        @TempDir dir: File,
+        @TempDir signals: File,
+    ) {
+        val stamping = """
+            tasks.test {
+                val stamp = providers.gradleProperty("stamp").orElse("a")
+                val info = layout.buildDirectory.file("resources/test/info.txt")
+                // Added before the one that waits, so it runs after it.
+                doFirst { info.get().asFile.writeText(stamp.get()) }
+            }
+        """.trimIndent()
+        val reads = "src/test/java/dev/sample/BetaTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertNotNull;
+            class BetaTest { @Test void reads() { assertNotNull(getClass().getResource("/info.txt")); } }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to holding(signals, stamping), oneClass, oneTest, reads, "src/test/resources/info.txt" to "a")
+        committed(dir)
+        runner(dir, "test").build()
+        File(dir, oneClass.first).writeText(oneClass.second.replace("n * 2", "n + n"))
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = heldWhile(dir, signals, "-Pstamp=b") {
+            val second = runner(dir, *selecting).build().output
+            assertEquals(setOf("dev.sample.AlphaTest"), ranTests(dir), second)
+        }
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
+        assertEquals("classpath-files-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+    }
+
+    @Test
+    fun `a JUnit 3 suite class added after the capture runs whole and is not counted as skipped`(@TempDir dir: File) {
+        fun case(name: String, type: String) = "src/test/java/dev/sample/$name.java" to """
+            package dev.sample;
+            public class $name extends junit.framework.TestCase {
+                public void test$type() throws Exception {
+                    assertNotNull(new $type());
+                    try (java.io.FileWriter ran = new java.io.FileWriter("build/ran.txt", true)) { ran.write("$type\n"); }
+                }
+            }
+        """.trimIndent()
+        build(
+            dir, oneClass, secondClass, case("AlphaCase", "Alpha"), case("BetaCase", "Beta"),
+            "build.gradle.kts" to minimalBuild.replace(
+                "testRuntimeOnly(\"org.junit.platform",
+                "testImplementation(\"junit:junit:4.13.2\")\ntestRuntimeOnly(\"org.junit.vintage:junit-vintage-engine\")\n" +
+                    "testRuntimeOnly(\"org.junit.platform",
+            ) + "\ntasks.test { setForkEvery(1) }\n",
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        val ran = File(dir, "build/ran.txt")
+        assertTrue(ran.delete())
+        File(dir, "src/test/java/dev/sample/NewSuite.java").writeText(
+            """
+            package dev.sample;
+            public class NewSuite {
+                public static junit.framework.Test suite() {
+                    junit.framework.TestSuite suite = new junit.framework.TestSuite(AlphaCase.class);
+                    suite.addTestSuite(BetaCase.class);
+                    return suite;
+                }
+            }
+            """.trimIndent(),
+        )
+        File(dir, oneClass.first).writeText(oneClass.second.replace("n * 2", "n + n"))
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        // Each case once in the suite; of the two on their own, only the one the change reaches.
+        assertEquals(listOf("Alpha", "Alpha", "Beta"), ran.readLines().sorted(), output)
+        val skipped = decisionReasons(dir).filterValues { it == "SKIPPED" }.keys
+        assertTrue(skipped.size == 1 && "BetaCase" in skipped.single() && "NewSuite" !in skipped.single(), "$skipped")
+        assertContains(output, "skipped=1")
     }
 
     private val orphanClass = "src/main/java/dev/sample/Orphan.java" to """

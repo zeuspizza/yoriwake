@@ -668,6 +668,26 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         assertContains(rotated, "which is another key here")
     }
 
+    /** Without a key an unlisted secret is kept in the form every release up to 0.11.0 wrote. */
+    @Test
+    fun `a map recorded before the key was set still compares the secret, and is kept under the key from the next recording`(@TempDir dir: File) {
+        recorded(dir, "-Pinclude=SAMPLE_PASSWORD", environment = withPassword("hunter2", null))
+        assertContains(fingerprints(dir).readText(), Regex("env:SAMPLE_PASSWORD\t[0-9a-f]{64}\n"))
+
+        val same = selecting(dir, withPassword("hunter2", key))
+        assertEquals(narrowed, ranTests(dir), same)
+
+        changeBetaAgain(dir)
+        val changed = selecting(dir, withPassword("hunter3", key))
+        assertEquals(both, ranTests(dir), changed)
+        assertContains(refusalLine(changed), "env:SAMPLE_PASSWORD")
+        assertContains(fingerprints(dir).readText(), "env:SAMPLE_PASSWORD\thmac:")
+
+        changeBeta(dir)
+        val again = selecting(dir, withPassword("hunter3", key))
+        assertEquals(narrowed, ranTests(dir), again)
+    }
+
     @Test
     fun `a listed secret without a key narrows whatever its value, and runs everything once it is empty`(@TempDir dir: File) {
         val listed = arrayOf("-Psecret=SAMPLE_PASSWORD")

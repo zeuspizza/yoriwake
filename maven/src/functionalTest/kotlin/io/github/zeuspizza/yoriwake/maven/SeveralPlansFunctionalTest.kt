@@ -144,6 +144,24 @@ class SeveralPlansFunctionalTest {
     }
 
     @Test
+    fun `a new class widens no selection in a JVM of several plans, and runs every test once that JVM has no listings row`(@TempDir dir: File) {
+        val project = planPerClass(dir)
+        listOf("A", "B", "C").forEach { junit4(project, "Use${it}Test", calls(it)) }
+        recorded(project)
+        val jvm = rows(project, "positions.tsv").map { it[0] }.distinct().single()
+        val listings = File(downMap(project), "listing-touch.tsv")
+        assertEquals(1, listings.readLines().count { it.startsWith("$jvm\t") && "\trecorded\t" in it }, listings.readText())
+        val callsNew = { text: String -> text.replace("return 1", "return new Added().v()") }
+        main(project, "Added")
+
+        assertRan(setOf("UseCTest"), project, source("C"), callsNew)
+
+        listings.writeText(listings.readLines().filterNot { it.startsWith("$jvm\t") }.joinToString("") { "$it\n" })
+        assertRan(setOf("UseATest", "UseBTest", "UseCTest"), project, source("C"), callsNew)
+        assertContains(said, "every test ran: the map has no coverage for acme.Added")
+    }
+
+    @Test
     fun `no plan of a test JVM prints into the result file of its own class or the next one`(@TempDir dir: File) {
         val project = planPerClass(dir)
         listOf("A", "B", "C").forEach { junit4(project, "Use${it}Test", calls(it)) }
