@@ -126,7 +126,7 @@ class LastRunFunctionalTest : FunctionalTestSupport() {
             run.failures().map { it["id"] },
         )
         val doubles = run.failure("$alphaTest/[method:aDoubles()]")
-        assertEquals(listOf("coverage", "SUCCESSFUL", true, "org.opentest4j.AssertionFailedError"), listOf("link", "outcomeAtCapture", "inMap", "throwable").map(doubles::get))
+        assertEquals(listOf("coverage", null, "SUCCESSFUL", true, "org.opentest4j.AssertionFailedError"), listOf("link", "linkUnjudged", "outcomeAtCapture", "inMap", "throwable").map(doubles::get))
         assertEquals(listOf("dev.sample.Alpha" to alphaFile), doubles.classes("changedClasses"))
         val other = run.failure("$alphaTest/[method:other()]")
         assertEquals(listOf("class", emptyList<Any>()), listOf("link", "changedClasses").map(other::get))
@@ -334,7 +334,8 @@ class LastRunFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test", *select).buildAndFail()
 
         val run = lastRun(dir)
-        assertEquals("coverage", run.failure("$alphaTest/[method:aDoubles()]")["link"])
-        assertEquals("unknown", run.failure("$betaTest/[method:thrice()]")["link"])
+        val said = { id: String -> run.failure(id).let { it["link"] to it["linkUnjudged"] } }
+        assertEquals("coverage" to "change-incomplete", said("$alphaTest/[method:aDoubles()]"))
+        assertEquals("unknown" to "change-incomplete", said("$betaTest/[method:thrice()]"))
     }
 }

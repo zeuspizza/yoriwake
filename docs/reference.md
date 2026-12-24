@@ -3401,6 +3401,7 @@ Each failure:
 | `inMap` | Whether the map knows it. A new invocation of a parameterized test or a factory counts as known when the test is; null when the map could not be read |
 | `outcomeAtCapture` | How it ended when the map was recorded: `SUCCESSFUL`, `FLAKY`, `FAILED`, `SKIPPED` or another status, null when the map does not say. For a container, the best among its tests |
 | `link` | What it has to do with the change, below |
+| `linkUnjudged` | Why something else in the change may reach it that `link` cannot show, below; null when every change that counts for this task was judged, but for the files in `alsoChangedUnlinked` |
 | `changedClasses[]` | The changed classes it ran: `name`, and `file`, the one changed file the class came from, from the repository's top level. Null when the class is in the change for another reason, such as an inlined body, or came from more than one. The first 50 by name |
 | `changedClassCount` | How many there are |
 | `classChangedClasses[]`, `classChangedClassCount` | The same for every test of its outermost class, itself included |
@@ -3422,6 +3423,26 @@ in which a dependency or a classpath file moved that no list holds, says `unknow
 may hold and not show. In place of `none`, so does one that runs everything because the map cannot say
 which tests a changed class reaches. So does a failure whose id names no class, as
 an engine's or a Cucumber scenario's, and every failure when the map could not be read.
+
+`linkUnjudged` stands beside any `link`, so a test that ran a changed class can still be reached by a
+change nobody could judge. Take `none` and `shared-jvm` as "no link found" only where it is null, and
+beside the files in `alsoChangedUnlinked`, which it does not count. It is the first of these that holds:
+
+- `no-map`, `not-in-map`: there is no map, or it does not know the test.
+- `map-unreadable`: the map could not be read.
+- `no-change-set`: the run computed no change.
+- `no-class-in-id`: the failure's id names no class.
+- `rules-not-computed`: what the change reaches could not be worked out.
+- `change-incomplete`: the run was refused while it computed the change, or a dependency or a classpath
+  file moved that no list holds.
+- `class-not-named`: a changed class reaches it, and which one could not be told.
+- `changed-class-not-recorded`: the map cannot say which tests one of the changed classes reaches.
+- `change-set-empty`: no change that counts for this task was found, which cannot be told from one that
+  was missed.
+- `declarations-not-read`: what a test of its class, or the build for it, [declares that it depends
+  on](#what-coverage-does-not-record) was not held against the change: the run was refused, one of
+  them always runs, the class is a parameterized class in a JUnit Platform `@Suite`, which hides its
+  tests' tags, or the test JVM left no decision record.
 
 `complete` is false for any of these:
 

@@ -133,7 +133,7 @@ class LastRunTest {
         assertEquals(
             mapOf(
                 "id" to "$alphaTest/[method:doubles()]", "type" to "test", "outcome" to "FAILED", "passedOnRetry" to false,
-                "throwable" to "org.opentest4j.AssertionFailedError", "inMap" to true, "outcomeAtCapture" to "SUCCESSFUL", "link" to "coverage",
+                "throwable" to "org.opentest4j.AssertionFailedError", "inMap" to true, "outcomeAtCapture" to "SUCCESSFUL", "link" to "coverage", "linkUnjudged" to null,
                 "changedClasses" to listOf(file("dev.Alpha", "src/main/java/dev/Alpha.java")),
                 "changedClassCount" to 1.0,
                 "classChangedClasses" to listOf(file("dev.Alpha", "src/main/java/dev/Alpha.java")),
@@ -462,6 +462,69 @@ class LastRunTest {
     }
 
     @Test
+    fun `what could not be judged is said beside whatever link was found`() {
+        val a = "$alphaTest/[method:a()]"
+        val b = "$betaTest/[method:b()]"
+        val engine = "[engine:junit-jupiter]"
+        journal("1-1", 1000, *failed(a), *failed(b), *failed("$betaTest/[method:new()]"), *failed(engine, "container"))
+        fun said(): Map<Any?, Pair<Any?, Any?>> = written().failures().associate { it["id"] to (it["link"] to it["linkUnjudged"]) }
+
+        assertEquals(setOf<Pair<Any?, Any?>>("not-in-map" to "no-map"), said().values.toSet())
+        map(Triple("SUCCESSFUL", "dev.Alpha", a), Triple("SUCCESSFUL", "dev.Beta", b))
+        assertEquals("no-change-set" to "no-change-set", said()[a])
+
+        changeSet(listOf("dev.Alpha"), "app.yml" to "")
+        assertEquals(listOf("coverage", "shared-jvm").map { it to "declarations-not-read" }, listOf(said()[a], said()[b]))
+        decisions("#+$a\treaches-change", "#+$b\tshares-jvm-changed-class")
+        val whole = said()
+        assertEquals(listOf("coverage" to null, "shared-jvm" to null), listOf(whole[a], whole[b]))
+        assertEquals("not-in-map" to "not-in-map", whole["$betaTest/[method:new()]"])
+        assertEquals("unknown" to "no-class-in-id", whole[engine])
+
+        // Settled before what they declare is read: every test of a refused run, and one that always runs.
+        decisions("#!refusal-kind\tdeclared-path-changed", "#+$a\treaches-change", "#+$b\tnone")
+        assertEquals(listOf("coverage", "shared-jvm").map { it to "declarations-not-read" }, listOf(said()[a], said()[b]))
+        decisions("#+$a\treaches-change", "#+$b\talways-run")
+        assertEquals(listOf("coverage" to null, "shared-jvm" to "declarations-not-read"), listOf(said()[a], said()[b]))
+        decisions("#+$a\treaches-change", "#+$b\tchanged-bytes")
+        assertEquals("unknown" to "class-not-named", said()[b])
+        decisions("#+$a\treaches-change", "#+$b\tnone")
+
+        decisions("#+$a\tnone", "#+$b\tnone")
+        changeSet(emptyList())
+        assertEquals("none" to "change-set-empty", said()[a])
+        changeSet(emptyList(), "app.yml" to "")
+        assertEquals("none" to null, said()[a])
+        decisions("#+$a\treaches-change", "#+$b\tnone")
+
+        // A class no test recorded, beside one that is told: the first may reach either test.
+        changeSet(listOf("dev.Alpha", "dev.Unseen"))
+        assertEquals(listOf("coverage", "shared-jvm").map { it to "changed-class-not-recorded" }, listOf(said()[a], said()[b]))
+        changeSet(listOf("dev.Alpha"), emptied = true)
+        assertEquals(listOf("coverage", "unknown").map { it to "change-incomplete" }, listOf(said()[a], said()[b]))
+
+        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("999999\n")
+        assertEquals("unknown" to "map-unreadable", said()[a])
+    }
+
+    @Test
+    fun `a class template that lists no test hides what its tests declare`() {
+        val template = "[engine:junit-platform-suite]/[suite:dev.All]/[engine:junit-jupiter]/[class-template:dev.T]"
+        val test = "$template/[class-template-invocation:#1]/[method:x()]"
+        map(Triple("SUCCESSFUL", "dev.Beta", test))
+        changeSet(emptyList(), "app.yml" to "")
+        journal("1-1", 1000, *failed(test))
+        fun said() = written().failures().single().let { it["link"] to it["linkUnjudged"] }
+
+        for (hiding in listOf(template, "$template/[nested-class-template:In]", "$template/[fq-nested-class-template:dev.In]")) {
+            decisions("#+$hiding\tclass-runs-whole")
+            assertEquals("none" to "declarations-not-read", said(), hiding)
+        }
+        decisions("#+$template/[method:x()]\tnone")
+        assertEquals("none" to null, said())
+    }
+
+    @Test
     fun `a failure over a large change names some of its classes and counts them all`() {
         val classes = (100..180).map { "dev.C$it" }
         map(Triple("SUCCESSFUL", classes.joinToString(","), "$alphaTest/[method:a()]"))
@@ -569,7 +632,7 @@ class LastRunTest {
             .flatMap { row -> Regex("`([A-Za-z]+)(?:\\[])?`").findAll(row.split('|')[1]).map { it.groupValues[1] } }.toSet()
         assertEquals((run.keys + run.failures().single().keys).toSortedSet(), documented.toSortedSet())
         for (kind in listOf("jvm-did-not-finish", "journal-unreadable", "reported-class-missing", "task-failed", "stopped-early", "runner-not-journaled", "develocity") +
-            LastRun.Link.entries.map { it.token }) {
+            LastRun.Link.entries.map { it.token } + LastRun.Unjudged.entries.map { it.token }) {
             assertContains(section, "`$kind`")
         }
     }

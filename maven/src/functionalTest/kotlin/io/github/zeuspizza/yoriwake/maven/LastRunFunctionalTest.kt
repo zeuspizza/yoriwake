@@ -105,7 +105,7 @@ class LastRunFunctionalTest : SelectionFunctionalFixture() {
         assertEquals(listOf("select", true, true), listOf("kind", "changeSet", "complete").map(run::get), run.toString())
         assertEquals(listOf("$thingTest/[method:aReaches()]", "$thingTest/[method:bHalts()]"), run.failures().map { it["id"] })
         val first = run.failures().first()
-        assertEquals(listOf("coverage", "SUCCESSFUL"), listOf("link", "outcomeAtCapture").map(first::get))
+        assertEquals(listOf("coverage", null, "SUCCESSFUL"), listOf("link", "linkUnjudged", "outcomeAtCapture").map(first::get))
         assertEquals(listOf(mapOf("name" to "acme.Thing", "file" to "src/main/java/acme/Thing.java")), first["changedClasses"])
 
         thing(project, "2 - 1")
@@ -124,6 +124,16 @@ class LastRunFunctionalTest : SelectionFunctionalFixture() {
             listOf(listOf("$thingTest/[method:bHalts()]", "DID_NOT_FINISH", "coverage")),
             halted.failures().map { listOf(it["id"], it["outcome"], it["link"]) },
         )
+
+        // Its test JVM left no word of what its tests declare.
+        assertEquals("declarations-not-read", halted.failures().single()["linkUnjudged"])
+
+        // A class no test recorded, beside the one the failing tests ran.
+        arm(dir)
+        thing(project, "2 - 0")
+        write(project, "src/main/java/acme/Unseen.java", "package acme;\npublic class Unseen { public int two() { return 2; } }\n")
+        assertTrue(mvn(project, "test", *select).exitCode != 0)
+        assertEquals(setOf<Any?>("coverage" to "changed-class-not-recorded"), lastRun(project).failures().map { it["link"] to it["linkUnjudged"] }.toSet())
     }
 
     /** Fails, and leaves the next JVM an option it does not know: it ends before any agent starts in it. */

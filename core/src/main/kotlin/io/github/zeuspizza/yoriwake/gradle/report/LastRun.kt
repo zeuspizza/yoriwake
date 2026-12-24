@@ -60,6 +60,25 @@ internal object LastRun {
         UNKNOWN("unknown"),
     }
 
+    /**
+     * Why what a failing test has to do with the change could not be judged whole; the first that
+     * holds. Told beside whatever link was found: the classes a test ran say nothing of a change
+     * that no list holds. The changed files no test can be linked to are listed instead, for the run.
+     */
+    enum class Unjudged(val token: String) {
+        NO_MAP("no-map"),
+        NOT_IN_MAP("not-in-map"),
+        MAP_UNREADABLE("map-unreadable"),
+        NO_CHANGE_SET("no-change-set"),
+        NO_CLASS_IN_ID("no-class-in-id"),
+        RULES_NOT_COMPUTED("rules-not-computed"),
+        CHANGE_INCOMPLETE("change-incomplete"),
+        CLASS_NOT_NAMED("class-not-named"),
+        CHANGED_CLASS_NOT_RECORDED("changed-class-not-recorded"),
+        CHANGE_SET_EMPTY("change-set-empty"),
+        DECLARATIONS_NOT_READ("declarations-not-read"),
+    }
+
     private const val REPORTED_CLASS_MISSING = "reported-class-missing"
     private const val RUNNER_NOT_JOURNALED = "runner-not-journaled"
     private const val DEVELOCITY = "develocity"
@@ -174,7 +193,24 @@ internal object LastRun {
             rulesById.filterValues { AgentContract.RULE_DECLARES_CHANGED_PATH in it }.keys.mapNotNullTo(HashSet(), Outcomes::classPrefixOf)
         }
 
+        private val rulesByClass by lazy { rulesById.entries.groupBy { Outcomes.classPrefixOf(it.key) } }
+
+        /**
+         * Whether the test JVM held what the tests of a class declare, by a tag or in the build, against
+         * the change. It does so for each test it writes a rule line for, but not on a run that was
+         * refused, nor for a test that always runs, which it settles first, nor for those of a class
+         * template that lists none, whose own line stands for them.
+         */
+        fun readsDeclarationsOf(classPrefix: String): Boolean {
+            if (AgentContract.REFUSAL_KIND_NOTE in notes) return false
+            val lines = rulesByClass[classPrefix] ?: return false
+            return lines.none { (id, rules) -> Rule.ALWAYS_RUN.token() in rules || TEMPLATE_ALONE.containsMatchIn(id) }
+        }
+
         companion object {
+            /** An id whose last segment is a class template, so no test of it. */
+            private val TEMPLATE_ALONE = Regex("""\[(fq-)?(nested-)?class-template:[^]]*]$""")
+
             fun of(mapDir: File): Record {
                 val notes = HashMap<String, String>()
                 val rules = HashMap<String, Set<String>>()
@@ -207,6 +243,9 @@ internal object LastRun {
         }.getOrNull()
         // The map does not say which test a changed class reached, so every test runs for it.
         val unlinked = rules != null && rules.forcingKinds().split(',').any(CANNOT_LINK::contains)
+        // The selector runs everything then: no change cannot be told from one that was not seen.
+        val emptyChange = rules != null && change?.sources?.unlinked.isNullOrEmpty() &&
+            Selector.Decision.FullRunKind.EMPTY_CHANGE_SET.token() in rules.forcingKinds().split(',')
         return failures.asSequence().map { failure ->
             val own = known?.standIns(failure.id)
             // Without one, such as a whole engine's, the id has the whole suite beneath it, which says
@@ -219,15 +258,27 @@ internal object LastRun {
             if (named) own.orEmpty().forEach { held += rules?.rulesFor(it, null).orEmpty() }
             held += record.rulesById[failure.id].orEmpty().mapNotNull(BY_TOKEN::get)
             if (classPrefix in record.declaring) held += Rule.DECLARES_CHANGED_PATH
+            val unjudged = when {
+                noMap -> Unjudged.NO_MAP
+                own != null && own.isEmpty() -> Unjudged.NOT_IN_MAP
+                known == null -> Unjudged.MAP_UNREADABLE
+                change == null -> Unjudged.NO_CHANGE_SET
+                !named -> Unjudged.NO_CLASS_IN_ID
+                rules == null -> Unjudged.RULES_NOT_COMPUTED
+                // Emptied lists, or a class that could not be named: a link may be there and not show.
+                change.listsEmptied -> Unjudged.CHANGE_INCOMPLETE
+                ofClass.isEmpty() && held.any { it in NAMES_CLASSES } -> Unjudged.CLASS_NOT_NAMED
+                unlinked -> Unjudged.CHANGED_CLASS_NOT_RECORDED
+                emptyChange -> Unjudged.CHANGE_SET_EMPTY
+                !record.readsDeclarationsOf(classPrefix) -> Unjudged.DECLARATIONS_NOT_READ
+                else -> null
+            }
             val link = when {
-                noMap || own != null && own.isEmpty() -> Link.NOT_IN_MAP
-                known == null -> Link.UNKNOWN
-                change == null -> Link.NO_CHANGE_SET
-                !named || rules == null -> Link.UNKNOWN
+                unjudged == Unjudged.NO_MAP || unjudged == Unjudged.NOT_IN_MAP -> Link.NOT_IN_MAP
+                unjudged == Unjudged.NO_CHANGE_SET -> Link.NO_CHANGE_SET
                 changed.isNotEmpty() -> Link.COVERAGE
                 ofClass.isNotEmpty() -> Link.CLASS
-                // Emptied lists, or a class that could not be named: a link may be there and not show.
-                change.listsEmptied || held.any { it in NAMES_CLASSES } -> Link.UNKNOWN
+                unjudged != null && unjudged !in WEAKER_THAN_A_RULE -> Link.UNKNOWN
                 Rule.DECLARES_CHANGED_PATH in held -> Link.DECLARES
                 held.any { it in SHARES_JVM } -> Link.SHARED_JVM
                 unlinked -> Link.UNKNOWN
@@ -246,6 +297,7 @@ internal object LastRun {
                     "inMap" to (if (noMap) "false" else own?.isNotEmpty() ?: "null"),
                     "outcomeAtCapture" to Json.string(own?.let { known?.outcomeOf(it, beneath = named) }),
                     "link" to Json.string(link.token),
+                    "linkUnjudged" to Json.string(unjudged?.token),
                     "changedClasses" to classes(changed),
                     "changedClassCount" to changed.size,
                     "classChangedClasses" to classes(ofClass),
@@ -264,6 +316,9 @@ internal object LastRun {
         Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED, Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED_BYTES,
         Selector.Decision.FullRunKind.STARTUP_COVERAGE,
     ).mapTo(HashSet()) { it.token() }
+
+    /** What leaves the rules that did match to give the link. */
+    private val WEAKER_THAN_A_RULE = EnumSet.of(Unjudged.CHANGED_CLASS_NOT_RECORDED, Unjudged.CHANGE_SET_EMPTY, Unjudged.DECLARATIONS_NOT_READ)
 
     /** The rules that match a changed class, whose names then say which. */
     private val NAMES_CLASSES = EnumSet.of(Rule.REACHES_CHANGE, Rule.OWN_CLASS_CHANGED, Rule.CHANGED_BYTES, Rule.CLASS_SETUP)
