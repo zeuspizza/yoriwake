@@ -1774,6 +1774,9 @@ What a default setup can meet comes first. 0.11.0 has these too.
   after it runs every test. An observing run observes nothing. On Gradle a recording that kept
   nothing stays up to date; `--rerun` records it. A build killed on another machine, or in a
   container, counts as running for two days: delete the `running-` file it left beside the map.
+  Gradle 9 itself can fail in such a build, whatever yoriwake does: both builds write their test
+  results to `build/test-results/test`, and the test task then ends with a `java.io.EOFException`,
+  even where its tests passed. Run it again alone.
 - **A working directory the complement stamp does not see.** The record's stamp does not include
   the test task's `workingDir`, so a [complement run](#running-what-a-selection-skipped) whose task
   differs from the selecting run's only there uses its record, unless
