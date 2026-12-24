@@ -119,6 +119,30 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `documentation a test asked for in vain in another letter case runs that test where the file system finds it so`(@TempDir dir: File) {
+        val asking = "src/test/java/dev/sample/NewsTest.java" to """
+            package dev.sample;
+            import java.io.IOException;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import org.junit.jupiter.api.Test;
+            class NewsTest {
+                @Test void asks() throws Exception {
+                    try { Files.readString(Path.of("docs", "news".toUpperCase() + ".md")); } catch (IOException missing) { }
+                }
+            }
+        """.trimIndent()
+        captured(dir, declaring("docs/**"), guide, asking)
+        File(dir, "docs/news.md").writeText("# News\n")
+        val found = File(dir, "docs/NEWS.md").exists()
+
+        val output = selecting(dir)
+
+        assertEquals(found, "NewsTest" in ranTests(dir).joinToString(), output)
+        assertEquals(if (found) "true" else null, decisionNotes(dir)["input.yoriwake.change.ignoresCase"]?.ifEmpty { null }, output)
+    }
+
+    @Test
     fun `a build that still sets notReadByTests is told it is deprecated`(@TempDir dir: File) {
         build(dir, "build.gradle.kts" to minimalBuild + "\nyoriwake { notReadByTests.add(\"docs/*\") }\n", oneClass, oneTest)
 

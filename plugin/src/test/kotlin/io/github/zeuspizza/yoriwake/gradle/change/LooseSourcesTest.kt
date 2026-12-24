@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore.Protection
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -89,6 +90,7 @@ class LooseSourcesTest {
         outside: Set<String> = emptySet(),
         unobserved: Boolean = false,
         listed: List<String>? = emptyList(),
+        letterCase: LetterCase = LetterCase.TOLD_APART,
         git: (List<String>) -> String? = { ChangeDetection.rawGit(root, it) },
     ): PathIgnore.Applied {
         val mapDir = map(root, reads, listed)
@@ -97,7 +99,7 @@ class LooseSourcesTest {
             PathIgnore.apply(
                 changed, declaration, { emptyList() },
                 judged = { null },
-                loose = { sources?.judge(root, bases, it, mapDir, git).orEmpty() },
+                loose = { sources?.judge(root, bases, it, mapDir, git, letterCase = letterCase).orEmpty() },
             ) { candidates -> candidates.filterTo(mutableSetOf()) { it in named } },
             { PathIgnore.recordsEveryJvm(mapDir) },
             { taskInputs },
@@ -256,6 +258,16 @@ class LooseSourcesTest {
     }
 
     @Test
+    fun `a listing counts under another letter case where the file system ignores case`(@TempDir root: File) {
+        repository(root)
+        File(root, script).delete()
+        val listed = listOf(".JBANG")
+
+        assertStays(applied(root, listed = listed, letterCase = LetterCase.IGNORED), Protection.READ_AT_CAPTURE)
+        assertLeftOut(applied(root, listed = listed, letterCase = LetterCase.TOLD_APART))
+    }
+
+    @Test
     fun `a deleted file stays where a test JVM listed a directory above it, or its listings are unknown`(@TempDir root: File) {
         repository(root)
         assertLeftOut(applied(root, listed = listOf(".jbang")), case = "edited, which no listing shows")
@@ -381,7 +393,7 @@ class LooseSourcesTest {
     fun `a file a test JVM read is left out with the read as its evidence`(@TempDir root: File) {
         repository(root)
         assertLeftOut(applied(root, reads = listOf(script)))
-        assertEquals(mapOf(script to PathIgnore.Evidence.READ), PathIgnore.evidence(listOf(script), map(root, listOf(script))))
+        assertEquals(mapOf(script to PathIgnore.Evidence.READ), PathIgnore.evidence(listOf(script), map(root, listOf(script)), LetterCase.TOLD_APART))
     }
 
     @Test

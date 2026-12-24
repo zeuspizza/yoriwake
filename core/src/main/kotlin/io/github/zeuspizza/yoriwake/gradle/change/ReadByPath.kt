@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
@@ -123,17 +124,20 @@ internal object ReadByPath {
         buildDirs: Collection<String>,
         classpath: Collection<File>,
         rootDir: File,
+        letterCase: LetterCase = LetterCase.of(rootDir),
     ): List<String> {
         val root = rootDir.absoluteFile.normalize()
-        val dirs = buildDirs.map { File(it).absoluteFile.normalize() }
-        val entries = classpath.map { it.absoluteFile.normalize() }
+        // One that was missing is known by the name asked for alone, whose directories a test may spell in another letter case.
+        fun folded(file: File) = File(letterCase.fold(file.normalize().path))
+        val dirs = buildDirs.map { folded(File(it).absoluteFile) }
+        val entries = classpath.map { folded(it.absoluteFile) }
         val jars = table.keys.mapNotNullTo(hashSetOf()) { key -> key.indexOf("!/").takeIf { it > 0 }?.let { key.substring(0, it) } }
         return reads.distinct().filter { read ->
             val path = read.substringBefore("!/")
             read != AgentContract.FIRST_TOUCH_ANY && read !in table && path !in table && path !in jars && !FORK_FILES.containsMatchIn(path) &&
                 // Gradle unpacks JaCoCo's agent under the build directory, as late as the test JVM's start.
                 !JavaAgents.trusted(File(path)) &&
-                File(root, path).normalize().let { file -> dirs.any(file::startsWith) && entries.none(file::startsWith) }
+                folded(File(root, path)).let { file -> dirs.any(file::startsWith) && entries.none(file::startsWith) }
         }.sorted()
     }
 

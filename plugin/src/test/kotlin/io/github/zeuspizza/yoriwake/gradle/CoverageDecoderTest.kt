@@ -1238,6 +1238,26 @@ class CoverageDecoderTest {
     }
 
     @Test
+    fun `a file asked for by its package's name in another letter case is kept, a class of another package is not`(@TempDir dir: File) {
+        records(dir, "1", a, b)
+        touches(
+            dir, "1",
+            "0\t${AgentContract.TOUCH_PLAN_STARTED}\t",
+            "1\t${AgentContract.TOUCH_READ}\t/work/src/main/java/com/Acme/Source.java",
+            "1\t${AgentContract.TOUCH_READ}\t/work/src/main/java/org/elsewhere/Source.java",
+            "1\t${AgentContract.TOUCH_LOADED}\tcom.Acme.Loaded",
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        CoverageDecoder.decode(dir, listOf("com.acme"))
+
+        val touched = firstTouches(dir)
+        assertEquals(1, touched["com.Acme.Source"])
+        assertNull(touched["org.elsewhere.Source"])
+        assertNull(touched["com.Acme.Loaded"])
+    }
+
+    @Test
     fun `a metadata read dates the class and is kept apart with the class's first other touch`(@TempDir dir: File) {
         records(dir, "1", a, b)
         touches(

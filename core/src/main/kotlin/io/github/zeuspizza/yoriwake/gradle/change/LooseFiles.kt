@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.capture.ZipContent
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import java.io.File
 
@@ -22,12 +23,13 @@ internal class LooseFiles(
     /** Whether a test JVM opened this class source, which [recordedReads] may leave out; null when it is not known. */
     private val sourceRead: (path: String) -> Boolean?,
     private val read: (String) -> String? = BuildFileReach.reader(view.rootDir),
+    private val letterCase: LetterCase = LetterCase.of(view.rootDir),
 ) {
     private val exists: (String) -> Boolean = { File(view.rootDir, it).isFile }
 
     private val scripts by lazy { BuildFileReach.scriptsConfiguring(present, view, read, exists) }
 
-    private val reads: List<String>? by lazy(recordedReads)
+    private val reads: List<String>? by lazy { recordedReads()?.map(letterCase::fold) }
 
     /** Why [path], a file of [module] at [dir] outside its `src`, keeps forcing; null lets it drop. */
     fun refusal(path: String, module: String, dir: String): String? {
@@ -55,7 +57,9 @@ internal class LooseFiles(
         val rows = reads.takeUnless { path.endsWith(".class") || isArchive(path) } ?: return NOT_KNOWN_UNREAD
         val source = if (SOURCE_SUFFIXES.any(path::endsWith)) sourceRead(path) ?: return NOT_KNOWN_UNREAD else false
         // Rows below the path are the files of a submodule, which git names by its directory alone.
-        val read = source || PathIgnore.readLocations(rows, listOf(path)).isNotEmpty() || rows.any { it.startsWith("$path/") }
+        val read = source || letterCase.fold(path).let { place ->
+            PathIgnore.readLocations(rows, listOf(place), LetterCase.TOLD_APART).isNotEmpty() || rows.any { it.startsWith("$place/") }
+        }
         return if (read) "a test JVM read it" else null
     }
 

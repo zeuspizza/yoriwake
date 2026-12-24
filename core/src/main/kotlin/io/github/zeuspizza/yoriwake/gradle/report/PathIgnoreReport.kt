@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import java.io.File
 
@@ -9,11 +10,11 @@ import java.io.File
 internal object PathIgnoreReport {
 
     /** What the map at [mapDir] says about each path [applied] left out, as [PathIgnore.evidence] reads it. */
-    fun evidence(applied: PathIgnore.Applied, mapDir: File): Map<String, PathIgnore.Evidence> =
-        PathIgnore.evidence(applied.ignored.map { it.path }, mapDir)
+    fun evidence(applied: PathIgnore.Applied, mapDir: File, letterCase: LetterCase): Map<String, PathIgnore.Evidence> =
+        PathIgnore.evidence(applied.ignored.map { it.path }, mapDir, letterCase)
 
     /** The console's lines for one task, none when the build declares nothing that matched. */
-    fun lines(applied: PathIgnore.Applied, mapDir: File): List<String> = buildList {
+    fun lines(applied: PathIgnore.Applied, mapDir: File, letterCase: LetterCase): List<String> = buildList {
         if (applied.ignored.isNotEmpty()) {
             val perEntry = applied.ignored.groupingBy { it.label }.eachCount().entries
                 .joinToString(", ") { (entry, count) -> "$count by '$entry'" }
@@ -24,7 +25,7 @@ internal object PathIgnoreReport {
             applied.ignored.mapNotNull { it.nestedRoot }.distinct().take(NAMED).forEach { root ->
                 add("$root holds a build of its own that this build neither includes nor builds, so its files are left out")
             }
-            val evidence = evidence(applied, mapDir)
+            val evidence = evidence(applied, mapDir, letterCase)
             applied.ignored.filter { evidence[it.path] == PathIgnore.Evidence.READ }.take(NAMED).forEach { ignored ->
                 add(
                     "${ignored.path} was read at capture, or by a test JVM whose reads were not all seen, despite " +

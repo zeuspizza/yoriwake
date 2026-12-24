@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.LooseFiles
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
@@ -34,10 +35,11 @@ class LooseFilesTest {
         outsideRoot: Set<String> = emptySet(),
         declared: Boolean = true,
         gone: Boolean = false,
+        letterCase: LetterCase = LetterCase.TOLD_APART,
     ): String? {
         if (!gone) File(dir, path).apply { parentFile.mkdirs() }.let { if (!it.exists()) it.writeText("text") }
         val declaration = PathIgnore.Declaration(emptyList(), dir, emptyList(), listOf("beta/logic"), outsideRoot)
-        return LooseFiles(view(dir), present, declaration.takeIf { declared }, protectedPaths, { reads }, { sourceRead }).refusal(path, ":beta", "beta")
+        return LooseFiles(view(dir), present, declaration.takeIf { declared }, protectedPaths, { reads }, { sourceRead }, letterCase = letterCase).refusal(path, ":beta", "beta")
     }
 
     @Test
@@ -47,6 +49,16 @@ class LooseFilesTest {
         assertNull(refusal(dir))
         assertNull(refusal(dir, path = "beta/data/new.json"))
         assertNull(refusal(dir, reads = listOf("beta/data/y.json", "alpha/src/test/resources/x.json")))
+    }
+
+    @Test
+    fun `where the file system ignores case, a file read under another letter case stays`(@TempDir dir: File) {
+        build(dir)
+
+        listOf("Beta/data/X.json", "beta/DATA", "$path/Below".uppercase()).forEach { row ->
+            assertNull(refusal(dir, reads = listOf(row)), row)
+            assertNotNull(refusal(dir, reads = listOf(row), letterCase = LetterCase.IGNORED), row)
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
 import org.gradle.api.file.ConfigurableFileCollection
@@ -46,7 +47,7 @@ internal abstract class WrittenContentSource : ValueSource<String, WrittenConten
             { extraTaskInputs(rootDir, parameters.taskInputs.files, classpath + testOutputs) },
         ) { candidates ->
             TaskArtifacts(classpath, parameters.buildDirs.get(), testOutputs)
-                .pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME)
+                .pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME, ignoringCase = LetterCase.of(rootDir).ignored())
         }
         return ChangedContentSource.digest(rootDir, parameters.repositoryDir.orNull?.let(::File), paths - unread)
     }

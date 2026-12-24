@@ -1510,9 +1510,10 @@ What a default setup can meet comes first. 0.11.0 has these too.
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
-- **A file that was missing is added in another letter case than a test asked for it in,** on a file
-  system that ignores case, as on macOS and Windows. The two names count as two files. Pin the test
-  with `alwaysRun`.
+- **A name in another letter case than git's, where the file system ignores case** (macOS, Windows), when
+  it is a module's directory in the settings script, or a path or class written as text in a resource, a
+  build script or a file a test reads: it is not found. Write it as git does, or pin the tests with
+  `alwaysRun`.
 - **A test lists your classes or sources, or asks for one by name, and a class moves, goes or comes.**
   Pin such a test with `alwaysRun`: it can be left out in these cases, found by reading the code and
   not seen in a run:
@@ -3747,8 +3748,10 @@ JVM that read the path at capture, a directory above it, a file below it (throug
 directory), or every file (from a child process or an unreviewed native library on), runs every
 test from that read on, and the tests of the class before a first read outside every test
 (`shares-jvm-ignored-path`), and the
-console says the path was read despite its entry. A changed source file left out runs every test
-of a test JVM whose record does not include the source files it opened, which a map recorded before
+console says the path was read despite its entry. Where the project's file system ignores letter
+case, as on macOS and Windows, a read of `Notes.md` counts as one of `notes.md`, also when
+the file was missing at the time; entries still match in the case git reports. A changed source file left out runs
+every test of a test JVM whose record does not include the source files it opened, which a map recorded before
 this release does not. A map recorded before the plugin recorded reads,
 or a test JVM whose reads were not recorded, leaves the declaration as made, and `explain.json`
 says `no-read-evidence`. A file the build copies from a declared path onto the test

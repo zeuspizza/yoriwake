@@ -31,6 +31,7 @@ public final class ChangeSet {
     private final Collection<String> metadataUnchanged;
     private final Collection<String> metadataAbsenceProvable;
     private final Map<String, String> absenceRefused;
+    private final LetterCase letterCase;
 
     private ChangeSet(
             Collection<String> changedClasses,
@@ -50,7 +51,8 @@ public final class ChangeSet {
             Collection<String> linesOnly,
             Collection<String> metadataUnchanged,
             Collection<String> metadataAbsenceProvable,
-            Map<String, String> absenceRefused) {
+            Map<String, String> absenceRefused,
+            LetterCase letterCase) {
         this.changedClasses = changedClasses;
         this.unmappablePaths = unmappablePaths;
         this.accountedFor = accountedFor;
@@ -69,6 +71,7 @@ public final class ChangeSet {
         this.metadataUnchanged = metadataUnchanged;
         this.metadataAbsenceProvable = metadataAbsenceProvable;
         this.absenceRefused = absenceRefused;
+        this.letterCase = letterCase;
     }
 
     /**
@@ -80,7 +83,7 @@ public final class ChangeSet {
                 Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String>emptySet(),
                 Collections.<String>emptySet(), Collections.<String>emptySet(), null, null, null,
                 Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String>emptySet(),
-                Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String, String>emptyMap());
+                Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String, String>emptyMap(), LetterCase.TOLD_APART);
     }
 
     /**
@@ -90,13 +93,13 @@ public final class ChangeSet {
      */
     public ChangeSet withAccountedFor(boolean accountedFor) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /** Prefixes for which the daemon's AbsenceEvidence holds; see {@code Selector.refusingAbsence}. */
     public ChangeSet withAbsenceProvable(Collection<String> absenceProvable) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /**
@@ -106,7 +109,7 @@ public final class ChangeSet {
      */
     public ChangeSet withOwnTestClasses(Collection<String> ownTestClasses) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /**
@@ -116,7 +119,7 @@ public final class ChangeSet {
      */
     public ChangeSet withExemptTestClasses(Collection<String> exemptTestClasses) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /**
@@ -127,7 +130,7 @@ public final class ChangeSet {
      */
     public ChangeSet withChangedBytes(Collection<String> changedBytes) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /**
@@ -137,7 +140,7 @@ public final class ChangeSet {
      */
     public ChangeSet withMovedFiles(Collection<String> movedFiles) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /**
@@ -146,7 +149,7 @@ public final class ChangeSet {
      */
     public ChangeSet withIgnoredPaths(Collection<String> ignoredPaths) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     /**
@@ -155,7 +158,7 @@ public final class ChangeSet {
      */
     public ChangeSet withDaemonRefusal(String daemonRefusal) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public Collection<String> changedClasses() {
@@ -204,7 +207,7 @@ public final class ChangeSet {
      */
     public ChangeSet withTestJvmUnsupported(String testJvmUnsupported) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public String testJvmUnsupported() {
@@ -217,7 +220,7 @@ public final class ChangeSet {
      */
     public ChangeSet withBaseFlag(String baseFlag) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public String baseFlag() {
@@ -231,7 +234,7 @@ public final class ChangeSet {
      */
     public ChangeSet withChangedJars(Collection<String> changedJars, Collection<String> missDirectories) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public Collection<String> changedJars() {
@@ -250,7 +253,7 @@ public final class ChangeSet {
      */
     public ChangeSet withLinesOnly(Collection<String> linesOnly) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public Collection<String> linesOnly() {
@@ -265,7 +268,7 @@ public final class ChangeSet {
      */
     public ChangeSet withMetadata(Collection<String> metadataUnchanged, Collection<String> metadataAbsenceProvable) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public Collection<String> metadataUnchanged() {
@@ -282,10 +285,20 @@ public final class ChangeSet {
      */
     public ChangeSet withAbsenceRefused(Map<String, String> absenceRefused) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
     }
 
     public Map<String, String> absenceRefused() {
         return absenceRefused;
+    }
+
+    /** How the file system the run selects on tells names apart, which its reads and changed paths are compared by. */
+    public ChangeSet withLetterCase(LetterCase letterCase) {
+        return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable, absenceRefused, letterCase);
+    }
+
+    public LetterCase letterCase() {
+        return letterCase;
     }
 }

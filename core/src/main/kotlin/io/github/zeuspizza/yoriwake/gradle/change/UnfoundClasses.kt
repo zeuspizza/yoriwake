@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
@@ -43,13 +44,16 @@ internal object UnfoundClasses {
         unionFilter: String?,
         /** The class digests the capture recorded. */
         held: Map<String, String>,
+        letterCase: LetterCase = LetterCase.of(facts.rootDir),
     ): Verdict {
         val new = prefixes.associateWith { prefix ->
             artifacts.classesFor(prefix).orEmpty().filter { (name, _) -> change.movedFrom(name) !in held }
         }.filterValues { it.isNotEmpty() }
         if (new.isEmpty()) return Verdict.NONE
         if (new.size > MOST_JUDGED) return Verdict(emptySet(), emptySet(), new.mapValues { "the change adds more than $MOST_JUDGED such files" })
-        val map = runCatching { MapReader.read(mapDir, unionFilter) }.getOrNull()
+        // A class or source file asked for in vain is touched by the class name it was asked for by, whose letter case may differ.
+        val names = new.values.flatMapTo(mutableSetOf()) { classes -> classes.map { it.first } }
+        val map = runCatching { MapReader.read(mapDir, unionFilter).comparedIn(letterCase, names) }.getOrNull()
         val everywhere = whatCouldFindAnything(mapDir, map, artifacts, facts)
         // The class's own reason first: what the map holds may be mended, and it would still force.
         val annotated = new.mapNotNull { (prefix, classes) -> annotationReason(classes)?.let { prefix to it } }.toMap()
@@ -62,7 +66,7 @@ internal object UnfoundClasses {
             TaskArtifacts.Mention(classes.mapTo(sortedSetOf()) { it.first }, filesOf(classes, artifacts).orEmpty())
         }
         reasons += artifacts.mentionsOutside(left) { isOf(it, change.classPrefixes) }
-        reasons += mentionsRead(left - reasons.keys, map, artifacts, change, facts.rootDir)
+        reasons += mentionsRead(left - reasons.keys, map, artifacts, change, facts.rootDir, letterCase)
         val unfound = new - reasons.keys
         return Verdict(unfound.keys, unfound.values.flatten().mapTo(mutableSetOf()) { it.first }, reasons)
     }
@@ -163,11 +167,14 @@ internal object UnfoundClasses {
         artifacts: TaskArtifacts,
         change: ChangeDetection.Change,
         rootDir: File,
+        letterCase: LetterCase,
     ): Map<String, String> {
         // A changed source is no list of classes, and the caller of the new class names it.
         val read = map.resourceReads().reads().mapTo(sortedSetOf()) { it.className() } - change.prefixesByPath.keys
         val files = read.map { path -> readFrom(rootDir, path).path + path.removePrefix(path.substringBefore("!/")) }
-        fun held(forms: Collection<String>) = read.any { path -> forms.any(path::contains) } || artifacts.anyHolds(files, forms)
+        val paths = read + read.map(letterCase::fold)
+        fun held(forms: Collection<String>) =
+            (forms + letterCase.fold(forms)).let { names -> paths.any { path -> names.any(path::contains) } } || artifacts.anyHolds(files, forms)
         if (mentions.isEmpty() || !held(mentions.values.flatMap { it.forms })) return emptyMap()
         return mentions.filterValues { held(it.forms) }.mapValues { "a file a test read names it, or could not be searched" }
     }

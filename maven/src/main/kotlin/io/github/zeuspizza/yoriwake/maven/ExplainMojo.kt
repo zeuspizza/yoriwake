@@ -284,7 +284,7 @@ internal class Explaining(private val session: MavenSession, private val project
             )
             writeExplanation(
                 mapDir, name, base, step.scoped, step.established, decision, step.widening, step.capture, step.forcing,
-                ignoredEvidence = PathIgnoreReport.evidence(step.scoped.ignore, mapDir),
+                ignoredEvidence = PathIgnoreReport.evidence(step.scoped.ignore, mapDir, step.scoped.letterCase),
                 mode = strictness.token(),
                 loosened = loosened,
                 reachedBy = reachedByTests(map, decision),

@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.bytecode.DigestScan
@@ -65,6 +66,7 @@ internal fun establish(
     recordedAs: (String) -> String = { it },
     /** Whether `editedTestClassStrict` is on: no edited test class is exempt. */
     editedTestClassStrict: Boolean = false,
+    letterCase: LetterCase = LetterCase.of(facts.rootDir),
 ): Established {
     val artifacts = runCatching {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
@@ -119,7 +121,7 @@ internal fun establish(
             .filterValues { it.provable }.keys
             .let { it - unheldAtCapture(mapDir, it, artifacts, recordedAs).keys }
         if (candidates.isEmpty()) emptySet() else runCatching {
-            val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir, unionFilter)
+            val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir, unionFilter).comparedIn(letterCase, change.classPrefixes)
             candidates.filterTo(sortedSetOf()) { prefix ->
                 io.github.zeuspizza.yoriwake.agent.select.Selector.leftNoTrace(map, prefix, change.classPrefixes)
             }
@@ -556,9 +558,10 @@ internal fun stampedFilesLine(
     mapDir: File,
     by: String = "stampedFiles",
     why: String = "declared to change on every build with no test depending on them",
+    letterCase: LetterCase = LetterCase.TOLD_APART,
 ): String {
     val readers = runCatching {
-        MapReader.read(mapDir).takeIf { it.isUsable }?.let { Selector.movedFileReaders(it, leftOut.keys) }?.takeIf { it >= 0 }
+        MapReader.read(mapDir).comparedIn(letterCase, emptyList()).takeIf { it.isUsable }?.let { Selector.movedFileReaders(it, leftOut.keys) }?.takeIf { it >= 0 }
     }.getOrNull()
     val files = leftOut.entries.take(STAMPED_NAMED).joinToString { (path, digests) ->
         "$path (${digests.first.take(DIGEST_SHOWN)} -> ${digests.second.take(DIGEST_SHOWN)})"
@@ -576,10 +579,10 @@ internal fun stampedFilesLine(
  * names what `stampedFiles` did: the build's own up-to-date check of the test task ignores the
  * same change.
  */
-internal fun normalizedFilesLine(leftOut: Map<String, Pair<String, String>>, mapDir: File): String =
+internal fun normalizedFilesLine(leftOut: Map<String, Pair<String, String>>, mapDir: File, letterCase: LetterCase = LetterCase.TOLD_APART): String =
     stampedFilesLine(
         leftOut, mapDir, "the build's runtime classpath normalization",
-        "which it leaves out of the test task's up-to-date check",
+        "which it leaves out of the test task's up-to-date check", letterCase,
     )
 
 /** What a run whose build output moved with no change behind it can do about a file stamped on every build. */
@@ -1174,6 +1177,7 @@ internal fun changeSet(
         .withChangedBytes(changedBytes.sorted())
         .withMovedFiles(movedFiles.sorted())
         .withIgnoredPaths(scoped.ignore.ignored.map { it.path })
+        .withLetterCase(scoped.letterCase)
         .withMetadata(metadata.unchanged.sorted(), metadata.absenceProvable.sorted())
 
 /** What the daemon can say about the run the test JVM is about to perform. */
@@ -1227,6 +1231,8 @@ internal data class ScopedChange(
     val droppedFiles: List<String> = emptyList(),
     /** Class sources of modules on the classpath whose classes no classpath entry carries ([ClasspathScope.unloadable]). */
     val unloadable: Int = 0,
+    /** How the file system the change was judged on tells names apart; the test JVM and an explanation compare alike. */
+    val letterCase: LetterCase = LetterCase.TOLD_APART,
 ) {
     /** Whether every path was dropped as off-classpath, as opposed to an empty change set. */
     val everythingWasOffClasspath: Boolean
@@ -1300,9 +1306,10 @@ private fun compiledOutputOf(path: String, facts: ClasspathView): String? {
  * `pkg/utils.kt` touched `pkg.utils`, which no compiled class carries. All of them when the map
  * cannot say: no map, no touches recorded, or a JVM whose touches are incomplete.
  */
-private fun readAsSource(mapDir: File?, pathNames: Collection<String>): Set<String> = runCatching {
-    val touched = touchedNames(mapDir) ?: return pathNames.toSet()
-    pathNames.filterTo(mutableSetOf()) { name ->
+private fun readAsSource(mapDir: File?, pathNames: Collection<String>, letterCase: LetterCase): Set<String> = runCatching {
+    val touched = touchedNames(mapDir)?.mapTo(HashSet(), letterCase::fold) ?: return pathNames.toSet()
+    pathNames.filterTo(mutableSetOf()) {
+        val name = letterCase.fold(it)
         // A dotted Kotlin file name: `Platform.jvm.kt` is read as `pkg.Platform.jvm`, named `pkg.Platform_jvm`.
         val fileStart = name.lastIndexOf('.') + 1
         name in touched || touched.any { touch ->
@@ -1332,7 +1339,7 @@ private fun touchedNames(mapDir: File?): Set<String>? = runCatching {
  * [mapDir], which recorded every JVM's reads; no file a JVM did read holds one of the names now;
  * and no test runs code in a JVM the agent cannot see. Empty when any of that is unknown.
  */
-private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArtifacts, rootDir: File, mapDir: File?): Set<String> {
+private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArtifacts, rootDir: File, mapDir: File?, letterCase: LetterCase): Set<String> {
     if (namings.isEmpty() || mapDir == null || artifacts.runsCodeInUnobservedJvms()) return emptySet()
     val found = artifacts.ownResourceLocations(namings.values.flatten().distinct()) ?: return emptySet()
     val root = rootDir.absoluteFile.toPath().normalize()
@@ -1353,7 +1360,7 @@ private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArt
         names.flatMap { name -> found[name]?.takeIf { it.isNotEmpty() } ?: return emptySet() }.map { relative(it) ?: return emptySet() }
     }
     val reads = PathIgnore.recordedReads(mapDir) ?: return emptySet()
-    val read = PathIgnore.readLocations(reads, locations.values.flatten().distinct())
+    val read = PathIgnore.readLocations(reads, locations.values.flatten().distinct(), letterCase)
     val unread = locations.filterValues { it.none(read::contains) }
     // A test can read another copy of the same text: the resource's source, a root file the build
     // copies, an archive's entry. Any file a JVM read that holds one of the names keeps them all.
@@ -1397,6 +1404,8 @@ internal fun scopedChange(
     otherModulesStrict: Boolean = false,
     /** Which paths are an IDE's state, no change; see [NotRead.ideStateFilter]. */
     isIdeState: (String) -> Boolean = NotRead::isIdeState,
+    /** How the project's file system tells names apart, which decides whether a read is one of a changed path. */
+    letterCase: LetterCase = LetterCase.of(facts.rootDir),
 ): ScopedChange {
     // The same artifacts `establish` builds, so a path this task's classes name is kept. Lazy: most
     // change sets have no path to ask about.
@@ -1406,9 +1415,14 @@ internal fun scopedChange(
     val applied = PathIgnore.gated(
         PathIgnore.apply(
             changed, ignore, facts::handedPaths,
-            judged = { candidates -> mapDir?.let { UntrackedUnread.judge(facts.rootDir, it, bases, changed, candidates) } },
-            loose = { candidates -> ignore?.looseSources?.judge(facts.rootDir, bases, candidates, mapDir).orEmpty() },
-        ) { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) },
+            judged = { candidates -> mapDir?.let { UntrackedUnread.judge(facts.rootDir, it, bases, changed, candidates, letterCase = letterCase) } },
+            loose = { candidates -> ignore?.looseSources?.judge(facts.rootDir, bases, candidates, mapDir, letterCase = letterCase).orEmpty() },
+        ) { candidates ->
+            // A changed file a class names is found under another letter case too; a directory's or a tool's name would be in too many classes.
+            val inAnyCase = if (letterCase.ignored()) candidates.intersect(changed.toSet()) else emptySet()
+            artifacts.pathsNamedInClasses(candidates - inAnyCase, TaskArtifacts.Naming.FILE_NAME) +
+                artifacts.pathsNamedInClasses(inAnyCase, TaskArtifacts.Naming.FILE_NAME, ignoringCase = true)
+        },
         { mapDir?.let { PathIgnore.recordsEveryJvm(it) } ?: false },
         taskInputs,
         unobservedJvms = { artifacts.runsCodeInUnobservedJvms() },
@@ -1420,13 +1434,14 @@ internal fun scopedChange(
     // No module counts as present under otherModulesStrict, so neither scope below leaves a path out.
     val present = if (otherModulesStrict) emptySet() else modulesOnClasspath(facts)
     val rootDir = facts.rootDir
-    val sourcesOpened by lazy { PathIgnore.sourcesRead(mapDir, read.filter { path -> SOURCE_SUFFIXES.any(path::endsWith) }) }
+    val sourcesOpened by lazy { PathIgnore.sourcesRead(mapDir, read.filter { path -> SOURCE_SUFFIXES.any(path::endsWith) }, letterCase) }
     val looseFiles = LooseFiles(
         // A loose source kept by its own rule may still be no change by this one, which asks stricter questions.
         facts, present, ignore, applied.notIgnored.filterNot(::looseSource).mapTo(mutableSetOf()) { it.path },
         // A JVM the agent cannot see reads files no map holds.
         recordedReads = { mapDir?.takeUnless { artifacts.runsCodeInUnobservedJvms() }?.let(PathIgnore::recordedReads) },
         sourceRead = { path -> sourcesOpened?.contains(path) },
+        letterCase = letterCase,
     )
     val others = ClasspathScope.Others(
         buildFiles = facts.buildFiles,
@@ -1440,10 +1455,10 @@ internal fun scopedChange(
                 (artifacts.needles(path, TaskArtifacts.Naming.CLASS_SOURCE, looseIn(path)) + path.substringAfterLast('/')).filter { it.isNotEmpty() }
             }
             val inResources = artifacts.namedInOwnResources(forms.values.flatten().distinct())
-            val inClasses = artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE, ::looseIn) +
-                artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME)
+            val inClasses = artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE, letterCase.ignored(), ::looseIn) +
+                artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME, ignoringCase = letterCase.ignored())
             val byResources = candidates.filter { path -> path !in inClasses && forms.getValue(path).any { it in inResources } }
-            val unread = unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir)
+            val unread = unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir, letterCase)
             inClasses + (byResources - unread)
         },
         refusal = { path, module, buildFile ->
@@ -1461,7 +1476,7 @@ internal fun scopedChange(
     fun opened(candidates: Collection<String>): Set<String> {
         val sources = groovyOrScala(candidates)
         if (sources.isEmpty()) return emptySet()
-        PathIgnore.sourcesRead(mapDir, sources)?.let { return it }
+        PathIgnore.sourcesRead(mapDir, sources, letterCase)?.let { return it }
         val forms = sources.associateWith { path ->
             (artifacts.needles(path, TaskArtifacts.Naming.CLASS_SOURCE) + path.substringAfterLast('/')).filter { it.isNotEmpty() }
         }
@@ -1469,7 +1484,7 @@ internal fun scopedChange(
         return forms.filterValues { it.any(named::contains) }.keys
     }
     val restriction = ClasspathScope.restrict(read, facts.moduleDirs, present, { candidates ->
-        artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) + opened(candidates)
+        artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE, ignoringCase = letterCase.ignored()) + opened(candidates)
     }, others)
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
@@ -1482,19 +1497,19 @@ internal fun scopedChange(
                 else CompiledNames.classesOf(rootDir, path) { _, packageName, fileName -> artifacts.classesCompiledUnder(buildDir, packageName, fileName) }
             },
             carried = artifacts::carried,
-            namedInClasses = { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) },
+            namedInClasses = { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE, ignoringCase = letterCase.ignored()) },
             namedInResources = { names ->
                 val found = artifacts.namedInResources(names + names.map { it.replace('.', '/') })
                 names.filterTo(mutableSetOf()) { it in found || it.replace('.', '/') in found }
             },
-            loaded = { names -> readAsSource(mapDir, names) },
+            loaded = { names -> readAsSource(mapDir, names, letterCase) },
             readAsSource = { candidates ->
                 val names = candidates.associateWith { ChangeDetection.readNames(it) }
                 if (names.values.any { it.isEmpty() }) null
-                else readAsSource(mapDir, names.values.flatten()).let { read ->
+                else readAsSource(mapDir, names.values.flatten(), letterCase).let { read ->
                     val sources = groovyOrScala(candidates)
                     names.filterValues { it.any(read::contains) }.keys +
-                        if (sources.isEmpty()) emptySet() else PathIgnore.sourcesRead(mapDir, sources) ?: sources.toSet()
+                        if (sources.isEmpty()) emptySet() else PathIgnore.sourcesRead(mapDir, sources, letterCase) ?: sources.toSet()
                 }
             },
             handsOver = { moduleDir ->
@@ -1555,11 +1570,11 @@ internal fun scopedChange(
         { path, packageName, fileName ->
             compiledOutputOf(path, facts)?.let { buildDir -> artifacts.classesCompiledFrom(buildDir, packageName, fileName) }
         },
-        { pathNames -> readAsSource(mapDir, pathNames) },
+        { pathNames -> readAsSource(mapDir, pathNames, letterCase) },
         movedFrom,
         { pathName -> movedNamePairable(pathName, artifacts::classesFor, mapDir?.let(CoverageDecoder::readClassDigests)) },
         compileRoots = compileRoots,
-        opened = { path -> PathIgnore.sourcesRead(mapDir, listOf(path))?.contains(path) ?: true },
+        opened = { path -> PathIgnore.sourcesRead(mapDir, listOf(path), letterCase)?.contains(path) ?: true },
     )
     if (resolved.replaced + resolved.routed > 0) {
         report(
@@ -1584,6 +1599,7 @@ internal fun scopedChange(
             PathIgnore.Applied(applied.kept, applied.ignored, applied.notIgnored.filterNot { looseSource(it) && it.path in dropped })
         },
         droppedFiles = restriction.droppedFiles,
+        letterCase = letterCase,
     )
 }
 
