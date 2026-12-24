@@ -849,6 +849,7 @@ internal class Recording(
             file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
         }?.forEach(File::delete)
         if (!recordsDir.deleteRecursively() && recordsDir.exists()) {
+            runCatching { Outcomes.noteLeft(recordsDir) }
             log.warn("[yoriwake] $name: could not clear $recordsDir, so this run may capture nothing and may merge records left by an earlier one")
         }
         mapDir.mkdirs()
