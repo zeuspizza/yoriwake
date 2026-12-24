@@ -35,7 +35,7 @@ class InJvmParallelismCharacterizationTest : FunctionalTestSupport() {
      */
     private fun mapDigest(dir: File): Map<String, String> {
         val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
-        val perRun = Regex("""raw/.*|decisions\.tsv.*|task-facts|change-set-.*|classpath-files\.compared|.*\.(pending|part|marker)""")
+        val perRun = Regex("""raw/.*|decisions\.tsv.*|task-facts|change-set-.*|(classpath-files\.compared|complement\.record|running|overlapped)-.*|.*\.(pending(-.*)?|part|marker)""")
         return mapDir.walk().filter(File::isFile).filterNot { perRun.matches(it.relativeTo(mapDir).invariantSeparatorsPath) }.associate { file ->
             file.relativeTo(mapDir).invariantSeparatorsPath to
                 MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }

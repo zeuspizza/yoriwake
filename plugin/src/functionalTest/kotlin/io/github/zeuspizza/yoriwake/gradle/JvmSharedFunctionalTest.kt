@@ -1789,7 +1789,8 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptyList(), advice(queried), queried)
 
         val observed = runner(dir, "test", "--rerun", "-Pyoriwake.observe", "-Pyoriwake.base=HEAD~1").build().output
-        assertEquals(emptyList(), advice(observed), observed)
+        // It runs every test itself, and says why a selecting run would too.
+        assertContains(advice(observed).single(), "[yoriwake] :test: 60 of the 61 tests that would run were")
 
         runner(dir, "test", "--rerun", "-Pyoriwake.isolatedCaptureBudget=100x").build()
         val narrowed = afterChange(dir, 3, "test", "-Pyoriwake.select")

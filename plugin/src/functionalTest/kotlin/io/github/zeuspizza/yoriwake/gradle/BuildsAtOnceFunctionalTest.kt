@@ -23,7 +23,9 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
 
     /**
      * [extra], whose test task waits before its last look and its test JVM under `-Pheld=<name>`, and
-     * once its test JVMs ended, before its decode, under `-Pended=<name>`.
+     * once its test JVMs ended, before its decode, under `-Pended=<name>`. A build given [beside]
+     * writes Gradle's own test results elsewhere: Gradle 9 reads them back, and fails over those
+     * another build is writing.
      */
     private fun holding(extra: String) = minimalBuild.replace("testRuntimeOnly(\"org.junit.platform", "testImplementation(\"org.junit.platform") + "\n" + """
         class Hold(private val signals: File, private val held: String?, private val ended: String?) : Action<Task> {
@@ -45,6 +47,11 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
         val held = providers.gradleProperty("held").orNull
         val ended = providers.gradleProperty("ended").orNull
         tasks.test { setForkEvery(1) }
+        if (providers.gradleProperty("beside").isPresent) tasks.withType<Test>().configureEach {
+            binaryResultsDirectory.set(layout.buildDirectory.dir("beside/" + name + "/binary"))
+            reports.junitXml.outputLocation.set(layout.buildDirectory.dir("beside/" + name + "/xml"))
+            reports.html.outputLocation.set(layout.buildDirectory.dir("beside/" + name + "/html"))
+        }
     """.trimIndent() + "\n" + extra + "\n" +
         // Yoriwake's own first actions are registered later, so they run before this one.
         "tasks.test { doFirst(Hold(File(\"${signals.invariantSeparatorsPath}\"), held, ended)) }\n"
@@ -53,6 +60,9 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
         "src/${if (test) "test" else "main"}/java/dev/sample/$name.java" to "package dev.sample;\npublic class $name { $body }\n"
 
     private fun test(name: String, body: String) = java(name, "@org.junit.jupiter.api.Test void runs() { $body }", test = true)
+
+    /** For the build that starts while the one a test is about is held: its results are not those [ranTests] reads. */
+    private val beside = "-Pbeside"
 
     private val three = arrayOf(
         oneClass, oneTest, secondClass, secondTest,
@@ -106,7 +116,7 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
 
         overlapping("one", "two") { builds ->
             val one = started("test", "--rerun", "-Pdb=h2", "-Pheld=one").also(builds::add).reaches("one-reached")
-            val two = started("test", "--rerun", "-Pheld=two").also(builds::add).reaches("two-reached")
+            val two = started("test", "--rerun", "-Pheld=two", beside).also(builds::add).reaches("two-reached")
             go("one")
             assertContains(one.get(), "another build ran this test task")
             go("two")
@@ -130,7 +140,7 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
 
         overlapping("one", "two") { builds ->
             val one = started("test", anyLength, "-Pheld=one").also(builds::add).reaches("one-reached")
-            val two = started("test", anyLength, "-Pheld=two").also(builds::add).reaches("two-reached")
+            val two = started("test", anyLength, "-Pheld=two", beside).also(builds::add).reaches("two-reached")
             for ((name, held) in listOf("one" to one, "two" to two)) {
                 go(name)
                 val output = held.get()
@@ -153,7 +163,7 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test").build()
 
         overlapping("two") { builds ->
-            val two = started("test", "--rerun", "-Pheld=two").also(builds::add).reaches("two-reached")
+            val two = started("test", "--rerun", "-Pheld=two", beside).also(builds::add).reaches("two-reached")
             val one = runner(dir, "test").build().output
             assertContains(one, "> Task :test UP-TO-DATE")
             assertTrue(File(mapDir(), "start-scope.pending").isFile, "the held build's start is gone")
@@ -173,7 +183,7 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
 
         overlapping("one", "two") { builds ->
             val one = started("test", "-Pyoriwake.complement=$narrow", "-Pheld=one").also(builds::add).reaches("one-reached")
-            started("test", "-Pyoriwake.complement=$wide", "-Pheld=two").also(builds::add).reaches("two-reached")
+            started("test", "-Pyoriwake.complement=$wide", "-Pheld=two", beside).also(builds::add).reaches("two-reached")
             go("one")
             val output = one.get()
 
@@ -214,7 +224,7 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
 
         overlapping("one", "two") { builds ->
             val one = started("test", *selecting("HEAD~1"), "-Pflag=one", "-Pheld=one").also(builds::add).reaches("one-reached")
-            val two = started("test", *selecting("HEAD~2"), "-Pflag=two", "-Pended=two").also(builds::add).reaches("two-reached")
+            val two = started("test", *selecting("HEAD~2"), "-Pflag=two", "-Pended=two", beside).also(builds::add).reaches("two-reached")
             File(signals, "pause").writeText("")
             go("one")
             one.reaches("paused")
@@ -250,7 +260,7 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
 
         overlapping("one", "two") { builds ->
             val one = started("test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pheld=one").also(builds::add).reaches("one-reached")
-            started("test", "-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1", "-Pheld=two").also(builds::add).reaches("two-reached")
+            started("test", "-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1", "-Pheld=two", beside).also(builds::add).reaches("two-reached")
             go("one")
             val output = one.get()
 
