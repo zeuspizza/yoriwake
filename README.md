@@ -173,7 +173,7 @@ and the default both measured:
 | Default | 100.0% | 4 of 5,332 | 1x |
 | `-Pyoriwake.isolatedCapture` | 45.3% | 9 of 4,928 | 5.44x |
 | `-Pyoriwake.isolatedCaptureBudget=2x` | 77.6% | 0 of 4,773 | 1.66x |
-| `-Pyoriwake.mode=optimistic` | 27.9% | 47 of 4,053 | 1x |
+| `-Pyoriwake.mode=optimistic` | 35.3% | 46 of 4,053 | 1x |
 
 - The default missed 4 failures; at 0.11.0, on the same projects, 0 of 5,320. All 4 tests pass alone
   on the changed code: two ran into a time limit of their own, one met what another failed test had
@@ -184,8 +184,11 @@ and the default both measured:
 - The misses of isolated recording are those 4 and 5 more that pass alone too. No setting protects a
   test that depends on what ran before it. The budget has no result for kafka, where 3 of the
   default's 4 are.
-- Optimistic mode's other 43 misses are the cost it is chosen for; 25 are in one Spring Boot
+- Optimistic mode's other 42 misses are the cost it is chosen for; 25 are in one Spring Boot
   application.
+- Optimistic mode's share was first published as 27.9%, which was too good: on 43 of its 389 edits it
+  runs the whole suite, and our replay had not counted that
+  ([why](docs/reference.md#optimistic-mode)).
 
 [Per project](docs/reference.md#real-commits-per-project),
 [each setting](docs/reference.md#what-each-setting-buys-measured), and
@@ -222,10 +225,10 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
 |---|---|---|---|---|---|
 | `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.66 times as long as a normal one; more than twice on 7 of 31 projects | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
 | `isolatedCapture` | Gives every test class its own process | Recording took 5.44 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You use Maven, or a nightly job has the time | The run that records has to be quick. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
-| `mode=optimistic` | Records nothing new. The run that selects skips most of these tests | No extra time, but **it can miss a failing test**: it missed 47 of 4,053 failures, the default 4 | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
+| `mode=optimistic` | Records nothing new. The run that selects usually skips most of these tests | No extra time, but **it can miss a failing test**: it missed 46 of 4,053 failures, the default 4 | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
 
 - **How many tests still ran** after a typical edit: 77.6% of the suite with the budget, 45.3% with
-  every class in its own process, 27.9% in optimistic mode. By default it was the whole suite.
+  every class in its own process, 35.3% in optimistic mode. By default it was the whole suite.
 - **Where the figures come from:** edits we generated in open-source projects, at 0.12.0
   ([Generated edits](#generated-edits)). Shares are the median edit, recording times the median
   project, and each setting has its own set of edits. The first two settings were measured on Gradle

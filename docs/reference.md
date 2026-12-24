@@ -4325,13 +4325,19 @@ What it cannot see, until [`complementStampStrict`](#closing-the-known-gaps) is 
 
 ## Optimistic mode
 
-`-Pyoriwake.mode=optimistic` beside `-Pyoriwake.select` runs fewer tests than the safe rule, and
+`-Pyoriwake.mode=optimistic` beside `-Pyoriwake.select` usually runs fewer tests than the safe rule, and
 only because that invocation asked for it. It drops the two windows a change opens in a shared test
 JVM (`shares-jvm-changed-class` and `shares-jvm-changed-bytes`): a test that ran after the changed
 class or its recompiled bytes first reached its JVM, and that reaches the change by no other rule,
 is left out. Every other rule still runs its test: coverage of the change, a test the map has never
 seen or does not record as passing, a pin, the unobserved and unpositioned windows. Every full run
 and refusal stays.
+
+The mode adds one full run of its own. Where tests loaded a changed class and none executed it (a
+nested interface, a class that only holds constants), or where the change touches code that ran as the
+test JVM started, only the dropped windows could say which tests to run. The mode then runs every
+test, even where the safe rule would leave some out. An edited file counts with all its classes, so
+one such nested class is enough.
 
 ```
 ./gradlew test -Pyoriwake.select -Pyoriwake.mode=optimistic
@@ -4350,19 +4356,31 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured at 0.12.0 (`1d12b54`): replayed offline from the per-test rules recorded on
-389 narrowed generated edits in 39 open-source projects, it would have missed 43 of the 4,044
-failures the two windows put at risk (1.06%; 40 of 4,043 at 0.11.0), 25 of them in one Spring Boot
+What it misses, measured at 0.12.0 (`1d12b54`): replayed offline, with the release's own selector over
+the maps and per-test records kept of 389 narrowed generated edits in 39 open-source projects, it would
+have missed 42 of the 4,044 failures the two windows put at risk (1.04%), 25 of them in one Spring Boot
 application, realworld-springboot-java (of its 88). With it, dubbo, opentelemetry-java and
-spring-framework are the suites over 5%: suites not to use it on. How far it narrows: it ran 256,889
-of the 680,677 tests the safe rule ran on those edits (62.3% fewer); on the 254 of them in
-single-JVM suites the median ran 52.7 percentage points less of the suite, but the answer is per
-suite: 66 to 94 points on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security,
-moshi, realworld-springboot-java, mockito and spring-framework; at most 6 on kestra, micronaut-core,
-conductor, armeria, iceberg, junit5, kotlinx-serialization, spring-boot-webmvc-test and
-spring-petclinic. Shares of tests, not of time. On the 17 real commits measured, 1 failure was at
-risk and the mode would have run that test, which says little: few real commits break a test. [What
-each setting buys](#what-each-setting-buys-measured) sets it beside the other settings.
+spring-framework are the suites over 5%: suites not to use it on. How far it narrows: on 43 of the
+edits it ran the whole suite. Over all 389 it ran 319,707 tests where the safe rule ran 680,677 (53.0%
+fewer). On the 254 of them in single-JVM suites the median ran 44.6 percentage points less of the
+suite, but the answer is per suite: 63 to 93 points on grpc-java, spring-test, spring-boot, mockk,
+dubbo, spring-security, moshi, realworld-springboot-java, mockito, camel and spring-framework; at most
+6 on kestra, micronaut-core, jsoup, conductor, armeria, iceberg, junit5, kotlinx-serialization,
+spring-boot-webmvc-test and spring-petclinic. Shares of tests, not of time. On the 17 real commits
+measured, 1 failure was at risk and the mode would have run that test, which says little: few real
+commits break a test. [What each setting buys](#what-each-setting-buys-measured) sets it beside the
+other settings.
+
+**These figures were corrected after the release.** Those first published for 0.12.0 (62.3% fewer
+tests, a median share of 27.9%, 52.7 points) were too good. The replay behind them read only the rules
+recorded for each test and did not know the mode's own full runs, so it counted those 43 edits as
+narrowed. The misses hardly change: 43 of 4,044 before. The shares published for 0.7.0 to 0.11.0 come
+from the same replay and are too good for the same reason; they were not computed again
+([history](history.md)).
+
+One thing the records leave open: some JUnit 4 runners cannot leave out a single test of a class. Of
+the 373,704 tests the mode left out, up to 19,295 may run after all for that reason, beside another
+test of their class. If all of them did, the median share would be 44.5% instead of 35.3%.
 
 What the run says and keeps:
 
@@ -4622,7 +4640,7 @@ no rule that selects tests changed, and the edits were not measured again.
 | &nbsp;&nbsp;default on the same rows |  | 444 (356 narrowed) | 4 of 4,928 (4 order-dependent) | 1,523 | 100.0% |  |  |  |
 | Isolated-capture budget (`isolatedCaptureBudget`), 2x | 31 | 385 (349 narrowed) | 0 of 4,773 | 969 | 77.6% | 1.66x (median of 31 projects) | not measured | not measured |
 | &nbsp;&nbsp;default on the same rows |  | 385 (322 narrowed) | 1 of 4,773 (1 order-dependent) | 1,292 | 100.0% |  |  |  |
-| Optimistic mode (`mode=optimistic`) | 39 | 389 (389 narrowed) | 47 of 4,053 | 174 | 27.9% | same as default (records nothing of its own) | 77.9% | 0 of 1 |
+| Optimistic mode (`mode=optimistic`) | 39 | 389 (346 narrowed) | 46 of 4,053 | 253 | 35.3% | same as default (records nothing of its own) | 77.9% | 0 of 1 |
 | &nbsp;&nbsp;default on the same rows |  | 389 (389 narrowed) | 4 of 4,053 | 1,199 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
@@ -4642,8 +4660,8 @@ no rule that selects tests changed, and the edits were not measured again.
 - **The other settings:** the isolated recording's 9 misses are the default's 4 and 5 more that pass
   alone too: one test of spring-framework on three changes, one of kafka, and micrometer's test once
   more. The budget missed none, but has no result for kafka; on its changes the default missed 1. An
-  [order-dependent test](#what-is-not-supported) is one no setting protects. Optimistic mode's 47
-  hold the default's 4; the other 43 are the cost it is chosen for.
+  [order-dependent test](#what-is-not-supported) is one no setting protects. Optimistic mode's 46
+  hold the default's 4; the other 42 are the cost it is chosen for.
 - **Each setting is compared on the changes both it and the default measured**, with the default's
   figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
   camel, dubbo, jsoup and spring-petclinic-maven are Maven projects. Isolated recording was not
@@ -4652,7 +4670,9 @@ no rule that selects tests changed, and the edits were not measured again.
   stalled has no result. The budget has no result for anki-android, duckduckgo-android, iceberg and
   kafka, whose recordings ran out of the job's time, was not tried on kafka-core, and picked no
   class to isolate on kotest and okhttp. The budget row is the first budgeted recording after a
-  shared one. Optimistic mode is replayed offline from each narrowed change's decision record.
+  shared one. Optimistic mode is replayed offline from each change the default narrowed: the
+  release's own selector decides again over the kept map and record. Its row was [corrected after the
+  release](#optimistic-mode): it read 47 missed, 174 tests and 27.9%.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
   changes still ran the whole suite: 176 of the 513 ran less, and the median of those ran 92.5% of
   it. A narrowed run also keeps its fixed costs (configuration, compilation, JVM start).
