@@ -91,6 +91,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
     private List<TestDescriptor> judgedRunner;
     private boolean judgedRunnerRuns;
 
+    /** The filters libraries registered, once a JUnit 3 suite left out needed them asked. */
+    private List<PostDiscoveryFilter> registered;
+
     /** Required by {@link java.util.ServiceLoader}: JUnit instantiates filters with no arguments. */
     public SelectionFilter() {
         this(PlatformEvents.planExecuting() || PlatformEvents.nestedInDiscovery(), PlatformEvents::place);
@@ -696,8 +699,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             verdicts.add(verdict);
         }
         // Asked before the runner leaves the tree: a test off it has lost the tags the class above gave it.
-        boolean theBuildRunsOne = tests.stream()
-                .anyMatch(test -> RequestFilters.keep(test) || vintageRunners.runsExcluded(test));
+        boolean theBuildRunsOne = theBuildRunsOneOf(tests);
         List<TestDescriptor> forTheImage = Collections.emptyList();
         if (nativeTestIds != null && !run.observing()) {
             forTheImage = VintageRunners.runWithoutSelection(runner, tests);
@@ -722,6 +724,30 @@ public class SelectionFilter implements PostDiscoveryFilter {
             nativeTestIds.leaveOut(forTheImage);
         }
         return true;
+    }
+
+    /**
+     * Whether the build would run one of {@code tests}, which the launcher has asked no filter about;
+     * false when that cannot be told. Asks only where the answer is used: a library's filter may keep
+     * count of what it is asked, and an observing run must run what a full one does.
+     */
+    private boolean theBuildRunsOneOf(List<TestDescriptor> tests) {
+        if (run.observing() || run.leftOutOfTheBuild()) {
+            return false;
+        }
+        if (tests.stream().anyMatch(vintageRunners::runsExcluded)) {
+            return true;
+        }
+        try {
+            if (registered == null) {
+                registered = RequestFilters.registered();
+            }
+            return tests.stream().anyMatch(test -> RequestFilters.keep(test)
+                    && registered.stream().noneMatch(filter -> filter.apply(test).excluded()));
+        } catch (Throwable unknown) {
+            // Gradle then fails the task if nothing ran, as it does for a filter that matches no test.
+            return false;
+        }
     }
 
     /**

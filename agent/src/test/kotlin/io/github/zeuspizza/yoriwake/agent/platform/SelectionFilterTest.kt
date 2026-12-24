@@ -23,6 +23,7 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder
 import org.junit.platform.launcher.core.LauncherFactory
 import org.junit.vintage.engine.VintageTestEngine
 import java.io.File
+import java.net.URLClassLoader
 import java.util.Optional
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -1150,16 +1151,18 @@ class SelectionFilterTest {
         assertContains(recordOf(reachingOnly(dir, null, listOf(engine)).also { it.visit(engine) }, dir), "[engine:archunit]\texcluded")
     }
 
+    /** Takes the tests out of their sub-suite: the runner drops such a test when the build excludes it. */
+    private fun flatten(runner: TestDescriptor) {
+        val sub = runner.children.single()
+        runner.removeChild(sub)
+        sub.children.toList().forEach(runner::addChild)
+    }
+
     @Test
     fun `a JUnit 3 suite left out counts for the build unless the build excludes every test in it`(@TempDir dir: File) {
         fun noted(name: String, vararg excluded: String, flat: Boolean = true): Boolean {
             val runner = suiteTree(*twoTests)
-            if (flat) {
-                // In no sub-suite: the runner drops such a test when the build excludes it.
-                val sub = runner.children.single()
-                runner.removeChild(sub)
-                sub.children.toList().forEach(runner::addChild)
-            }
+            if (flat) flatten(runner)
             val own = PostDiscoveryFilter { test -> FilterResult.includedIf(excluded.none { it in "${test.uniqueId}" }) }
             return notesABuiltTest(File(dir, name), runner, leavesOf(runner), own)
         }
@@ -1167,6 +1170,117 @@ class SelectionFilterTest {
         assertTrue(noted("one", "testOne"))
         assertFalse(noted("both", "testOne", "testTwo"))
         assertTrue(noted("sub", "testOne", "testTwo", flat = false))
+    }
+
+    class ExcludesOne : PostDiscoveryFilter {
+        override fun apply(test: TestDescriptor): FilterResult = FilterResult.includedIf("testOne" !in "${test.uniqueId}")
+    }
+
+    class ExcludesAll : PostDiscoveryFilter {
+        override fun apply(test: TestDescriptor): FilterResult = FilterResult.excluded("")
+    }
+
+    /** Excludes the first test each instance is asked about. */
+    class ExcludesFirst : PostDiscoveryFilter {
+        private var mine = 0
+
+        init {
+            made++
+        }
+
+        override fun apply(test: TestDescriptor): FilterResult {
+            asked++
+            return FilterResult.includedIf(mine++ > 0)
+        }
+
+        companion object {
+            var made = 0
+            var asked = 0
+        }
+    }
+
+    class CannotBeMade : PostDiscoveryFilter {
+        init {
+            error("cannot be made")
+        }
+
+        override fun apply(test: TestDescriptor): FilterResult = FilterResult.included("")
+    }
+
+    /** Runs [block] where the launcher would find [registered] beside yoriwake's own filter, which the agent's resources register. */
+    private fun <T> withRegistered(dir: File, vararg registered: Class<*>, block: () -> T): T {
+        val services = File(dir, "META-INF/services").apply { mkdirs() }
+        File(services, PostDiscoveryFilter::class.java.name).writeText(registered.joinToString("\n") { it.name })
+        val thread = Thread.currentThread()
+        val before = thread.contextClassLoader
+        return URLClassLoader(arrayOf(dir.toURI().toURL()), before).use { loader ->
+            thread.contextClassLoader = loader
+            try {
+                block()
+            } finally {
+                thread.contextClassLoader = before
+            }
+        }
+    }
+
+    @Test
+    fun `a JUnit 3 suite left out counts for the build unless a filter a library registered excludes every test in it`(@TempDir dir: File) {
+        fun noted(name: String, vararg registered: Class<*>): Boolean {
+            val runner = suiteTree(*twoTests).also { flatten(it) }
+            return withRegistered(File(dir, "$name-registered"), *registered) {
+                notesABuiltTest(File(dir, name), runner, leavesOf(runner))
+            }
+        }
+
+        assertTrue(noted("none"))
+        assertTrue(noted("one", ExcludesOne::class.java))
+        assertFalse(noted("all", ExcludesOne::class.java, ExcludesAll::class.java))
+        assertFalse(noted("broken", CannotBeMade::class.java))
+        // Yoriwake's own is registered here too, by the agent's resources.
+        val asked = withRegistered(File(dir, "registered"), ExcludesOne::class.java) { RequestFilters.registered() }
+        assertEquals(listOf<Class<*>>(ExcludesOne::class.java), asked.map { it.javaClass })
+    }
+
+    @Test
+    fun `a retry's filter and a library's together can leave a JUnit 3 suite no test, with and without class granularity`(@TempDir dir: File) {
+        fun noted(name: String, retried: String): Boolean {
+            val runner = suiteTree(*twoTests).also { flatten(it) }
+            val retry = PostDiscoveryFilter { test -> FilterResult.includedIf(retried in "${test.uniqueId}") }
+            return withRegistered(File(dir, "$name-registered"), ExcludesOne::class.java) {
+                notesABuiltTest(File(dir, name), runner, leavesOf(runner), retry)
+            }
+        }
+
+        for (whole in listOf(false, true)) {
+            if (whole) System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+            // The library's filter leaves testOne out, the retry's testTwo.
+            assertFalse(noted("one-$whole", "testOne"), "class granularity $whole")
+            assertTrue(noted("two-$whole", "testTwo"), "class granularity $whole")
+        }
+    }
+
+    @Test
+    fun `a library's filter is made once, and asked nothing by an observing run or once a test counted`(@TempDir dir: File) {
+        fun asked(name: String, observing: Boolean): Pair<Int, Int> {
+            ExcludesFirst.made = 0
+            ExcludesFirst.asked = 0
+            val runners = List(3) { suiteTree(case to "test$it").also(::flatten) }
+            val filter = reachingOnly(File(dir, name), null, runners.flatMap(::leavesOf))
+            val request = LauncherDiscoveryRequestBuilder.request().build()
+            if (observing) System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
+            RequestFilters().launcherDiscoveryStarted(request)
+            try {
+                withRegistered(File(dir, "$name-registered"), ExcludesFirst::class.java) { runners.forEach { filter.apply(it) } }
+            } finally {
+                RequestFilters().launcherDiscoveryFinished(request)
+                System.clearProperty(AgentContract.OBSERVE_PROPERTY)
+            }
+            return ExcludesFirst.made to ExcludesFirst.asked
+        }
+
+        // The first suite's only test is excluded, the second's counts, the third's is not asked about.
+        assertEquals(1 to 2, asked("selecting", observing = false))
+        assertEquals(0 to 0, asked("observing", observing = true))
     }
 
     @Test
