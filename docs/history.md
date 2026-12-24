@@ -1,7 +1,7 @@
 # History
 
-Figures and notes of releases before 0.11.0, moved out of the [README](../README.md) and the
-[reference](reference.md), which describe the current release and keep 0.10.0's real-commit total
+Figures and notes of releases before 0.12.0, moved out of the [README](../README.md) and the
+[reference](reference.md), which describe the current release and keep 0.11.0's headline figures
 beside it. Nothing here is current: each
 figure names the release that produced it, and rows of different releases do not compare.
 
@@ -11,6 +11,7 @@ The README shows the release it ships with; the headline figures of the earlier 
 
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
+| 0.11.0 (`f469328`), commits chosen by kind of change | 6 | 17 | 20.8% pooled | 0 of 1 |
 | 0.10.0 (`aaad2f9`), latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
 | 0.9.0 (`f924ecf`), latest commits | 34 | 634 | 15.7% pooled, 7.2% median | 0 of 21 |
 | 0.7.0, consecutive commits | 8 | — | 23.2% pooled | 0 of 370 |
@@ -138,6 +139,118 @@ At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
 commons-io's commits follow its first-parent history. A commit whose parent did not build is left
 out (httpcomponents-client 34, shenyu 10), as are 23 of commons-io's. grpc-java with isolated
 recording: 33 of 50 narrowed, 27,500 / 75,619 (63.6% fewer), 0 of 0 at risk.
+
+## What each setting bought at 0.11.0
+
+Measured at 0.11.0 (`2b528a8`) on two samples, on GitHub's shared runners. Generated edits: 502
+single-file changes, 234 of which broke a test, in 42 open-source Gradle and Maven projects, each
+selected against a map recorded with each setting. Real commits: 17 commits of 6 projects, chosen by
+kind of change ([by kind](#real-commits-at-0110-by-kind-of-change)), each selected against its parent's map and
+checked against its own full run; the real-commit columns do not compare with earlier releases'. Rows of one sample, not rates.
+
+The release holds fixes made after that commit. With them (`9c20398`) a smaller sample was
+measured, eight projects, one of them this project's own demo: selection could have missed a test
+on 14 edits, which provoked 185 failures, and missed none. The table's other figures were not
+measured again.
+
+| Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
+|---|--:|--:|--:|--:|--:|---|--:|--:|
+| Default (shared recording) | 42 | 502 (379 narrowed) | 0 of 5,320 | 1,464 | 100.0% | 1x | 79.2% | 0 of 1 |
+| Isolated recording (`isolatedCapture`), forks 2, 4 | 36 | 431 (382 narrowed) | 6 of 4,915 (6 order-dependent) | 648 | 52.6% | 4.20x (median of 36 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 431 (346 narrowed) | 0 of 4,915 | 1,523 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 28 | 346 (316 narrowed) | 0 of 3,432 | 1,013 | 80.6% | 1.06x (median of 28 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 346 (293 narrowed) | 0 of 3,432 | 1,452 | 100.0% |  |  |  |
+| Optimistic mode (`mode=optimistic`) | 39 | 379 (379 narrowed) | 40 of 4,050 | 172 | 28.7% | same as default (records nothing of its own) | 77.9% | 0 of 1 |
+| &nbsp;&nbsp;default on the same rows |  | 379 (379 narrowed) | 0 of 4,050 | 1,137 | 100.0% |  |  |  |
+
+- **Failures missed:** the induced failures a setting's selection did not run, of those induced on
+  the same changes; only a change that narrowed could miss one. The default and the budget missed
+  none. Every miss of the isolated recording is an [order-dependent test](reference.md#what-is-not-supported):
+  it passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses
+  are the cost it is chosen for.
+- **Each setting is compared on the changes both it and the default measured**, with the default's
+  figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
+  camel, dubbo, jsoup and spring-petclinic-maven are Maven projects. Isolated recording was not
+  tried on bitwarden-android (its test classes, each in a JVM of its own, need more time than the
+  job has) and kotest (one of its tests hangs in a JVM of its own), and one kafka change that
+  stalled has no result. The budget has no result for anki-android, duckduckgo-android, iceberg,
+  kafka and kestra, whose recordings ran out of the job's time, was not tried on kafka-core, and
+  picked no class to isolate on kotest, kotlinx-serialization, moshi and okhttp. The budget row is
+  the first budgeted recording after a shared one. Optimistic mode is replayed offline from each
+  narrowed change's decision record.
+- **Tests and shares count tests, not time.** The default's median share is 100% because most
+  changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
+  compilation, JVM start).
+- **Recording time** is each project's recording with the setting over its shared recording in the
+  same job, the median of those ratios.
+- **Real commits** rarely break a test: 1 failure was at risk on these 17, in jsoup, on a commit
+  that ran every test. "0 missed" there says next to nothing; the generated edits stay the figure
+  for what a setting misses. The isolated recording was not measured on them, and optimistic mode's
+  row counts all 17.
+- **Where a miss was possible:** over the 48 projects of the same run, the default's selections left
+  out tests on 96 changes that broke tests; 1,016 failures were induced there and none was seen
+  missed. 2 of them could not be judged, since two tests share the failing test's name.
+
+What optimistic mode misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test rules recorded on
+379 narrowed generated edits in 39 open-source projects, it would have missed 40 of the 4,043
+failures the two windows put at risk (0.99%), 25 of them in one Spring Boot application,
+realworld-springboot-java (of its 88). With it, dubbo, kafka and opentelemetry-java are the suites
+over 5%: suites not to use it on. How far it narrows: it ran 252,156 of the 640,562 tests the safe
+rule ran on those edits (60.6% fewer); on the 242 of them in single-JVM suites the median ran 52.7
+percentage points less of the suite, but the answer is per suite: 66 to 94 points on grpc-java,
+camel, spring-test, spring-boot, mockk, dubbo, spring-security, moshi, realworld-springboot-java,
+mockito and spring-framework; at most 6 on kestra, micronaut-core, conductor, armeria, iceberg,
+junit5, kotlinx-serialization, spring-boot-webmvc-test and spring-petclinic. Shares of tests, not of
+time. On the 17 real commits measured, 1 failure was at risk and the mode would have run that test,
+which says little: few real commits break a test.
+
+### Real commits at 0.11.0, by kind of change
+
+The default setting's real-commit figures above, by kind of change and per project, at 0.11.0
+(`f469328`, the same plugin as `2b528a8`): commits picked from the projects' histories for the kind
+of change each makes, each selected against its parent's map and checked against its own full run.
+Fewer executions is the share of test executions the selection did not run, pooled; at risk is the
+tests that fail at a commit and passed at its parent. One run each, and one or two commits per kind:
+a row says what happened on those commits, not what a kind of change usually does.
+
+At 0.10.0 (`aaad2f9`, released 2026-12-13), over the 20 latest commits of 12 projects, 224 of them
+measured, selection skipped 26.9% of test executions and missed 0 of 6 failures at risk
+([its table](#real-commits-per-project)). That figure and those below do not compare:
+0.10.0 took the latest commits as they came, 0.11.0 a few chosen for the kind of change each makes.
+
+| Kind of change | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| leaf body | 2 | 0 | 9,146 / 9,146 | 0.0% | none at risk |
+| central class | 2 | 0 | 3,437 / 3,437 | 0.0% | 0 of 1 |
+| constant or interface | 2 | 1 | 3,052 / 4,568 | 33.2% | none at risk |
+| kotlin move | 1 | 0 | 1,253 / 1,253 | 0.0% | none at risk |
+| resource | 2 | 0 | 5,873 / 5,873 | 0.0% | none at risk |
+| build script | 2 | 2 | 0 / 2,328 | 100.0% | none at risk |
+| dependency bump | 2 | 1 | 1,688 / 2,952 | 42.8% | none at risk |
+| docs only | 2 | 2 | 0 / 3,686 | 100.0% | none at risk |
+| test only | 2 | 0 | 9,034 / 9,034 | 0.0% | none at risk |
+| All kinds | 17 | 6 | 33,483 / 42,277 | 20.8% | 0 of 1 |
+| armeria's commits, added outside the pick | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
+
+| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| armeria | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
+| commons-io | 2 | 0 | 12,218 / 12,218 | 0.0% | none at risk |
+| grails-core | 1 | 1 | 0 / 632 | 100.0% | none at risk |
+| grpc-java | 1 | 1 | 0 / 1,516 | 100.0% | none at risk |
+| jsoup | 6 | 3 | 5,125 / 10,507 | 51.2% | 0 of 1 |
+| moshi | 2 | 1 | 1,253 / 2,517 | 50.2% | none at risk |
+| shenyu | 5 | 0 | 14,887 / 14,887 | 0.0% | none at risk |
+
+No commit was left out. The one failure at risk, on a jsoup commit, was in a test the commit left
+alone; that commit ran every test. In the builds of commons-io's two commits JaCoCo's agent did not
+reach the test JVM, so yoriwake declined them and every test ran; shenyu's five and armeria's six
+ran every test too. Isolated recording was not measured on these commits.
+
+Two more commits were walked because each broke tests it left unchanged; they are in no row above.
+commons-io `6c9f737d` narrowed and missed 0 of 179 failures at risk. resilience4j `a8a33164` ran every
+test with the default setting; on the isolated map it ran 234 of 252 and missed 0 of 1. (The 0.11.0
+reference said that it ran every test there too, which was wrong.)
 
 ## What each setting bought at 0.10.0
 
