@@ -19,11 +19,18 @@ internal class CompiledScope(private val session: MavenSession) {
 
     /**
      * The includes JaCoCo's agent has in the JVMs of an execution of [project] wired with [outcome],
-     * whose arguments the fork's [options] name. Those yoriwake derived are widened first; those the
-     * build set never are. A scope that cannot be widened stays as it was, and the build goes on.
+     * whose arguments the fork's [options] name. Those yoriwake derived are widened first, to the
+     * packages of [compiled]; those the build set never are. A scope that cannot be widened stays as
+     * it was, and the build goes on.
      */
-    fun of(project: MavenProject, outcome: ScopeOutcome, options: List<String?>, warn: (String) -> Unit): List<String> = when (outcome) {
-        is ScopeOutcome.Applied -> runCatching { widen(project, outcome.patterns, options, warn) }.getOrElse {
+    fun of(
+        project: MavenProject,
+        outcome: ScopeOutcome,
+        compiled: InstrumentationScope.Compiled,
+        options: List<String?>,
+        warn: (String) -> Unit,
+    ): List<String> = when (outcome) {
+        is ScopeOutcome.Applied -> runCatching { widen(project, outcome.patterns, compiled, options, warn) }.getOrElse {
             warn("[yoriwake] ${project.artifactId}: could not add the compiled packages to JaCoCo's scope ($it)")
             outcome.patterns
         }
@@ -31,9 +38,15 @@ internal class CompiledScope(private val session: MavenSession) {
         is ScopeOutcome.NotApplied -> emptyList()
     }
 
-    private fun widen(project: MavenProject, derived: List<String>, options: List<String?>, warn: (String) -> Unit): List<String> {
-        val compiled = InstrumentationScope.widened(derived, outputs(project))
-        val fits = compiled == null || compiled.sumOf { it.length + 1 } <= MAX_INCLUDES
+    private fun widen(
+        project: MavenProject,
+        derived: List<String>,
+        compiled: InstrumentationScope.Compiled,
+        options: List<String?>,
+        warn: (String) -> Unit,
+    ): List<String> {
+        val widened = InstrumentationScope.widened(derived, compiled)
+        val fits = widened == null || widened.sumOf { it.length + 1 } <= MAX_INCLUDES
         if (!fits) {
             warn(
                 "[yoriwake] ${project.artifactId}: its compiled classes are in more packages than a command line may hold, so " +
@@ -41,7 +54,7 @@ internal class CompiledScope(private val session: MavenSession) {
             )
         }
         // Back to the derived scope when nothing is left to add but an earlier execution widened the agent.
-        val wider = compiled?.takeIf { fits } ?: derived
+        val wider = widened?.takeIf { fits } ?: derived
         val known = setOfNotNull(derived, given[project.id], wider)
         if (known.size == 1) return derived
         // Only the properties the options name: another may hold an agent whose includes the build set itself.
@@ -54,6 +67,13 @@ internal class CompiledScope(private val session: MavenSession) {
         given[project.id] = wider
         return wider
     }
+
+    /** The main classes compiled in [project] and in the reactor modules it depends on; none, with a warning, where that cannot be told. */
+    fun compiled(project: MavenProject, warn: (String) -> Unit): InstrumentationScope.Compiled =
+        runCatching { InstrumentationScope.compiled(outputs(project)) }.getOrElse {
+            warn("[yoriwake] ${project.artifactId}: could not list its compiled packages ($it), so only those the sources declare count")
+            InstrumentationScope.Compiled(emptyMap())
+        }
 
     /** Where [project]'s own main classes are compiled, and those of the reactor modules it depends on. */
     private fun outputs(project: MavenProject): List<File> {

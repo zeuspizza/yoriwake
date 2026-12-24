@@ -22,8 +22,8 @@ internal class ReactorFacts(session: MavenSession) {
     val scope: List<String>? by lazy { InstrumentationScope.toIncludePatterns(packageRoots) }
 
     /**
-     * The packages the loaded-class union may speak for: those the reactor's main sources declare,
-     * even where a default-package source widens [scope] to everything.
+     * The packages the reactor's main sources declare, without the default one, which widens [scope]
+     * to everything. The loaded-class union may speak for them, and for those compiled as the tests start.
      */
     val packages: List<String> by lazy { InstrumentationScope.ownedPackages(packageRoots) }
 

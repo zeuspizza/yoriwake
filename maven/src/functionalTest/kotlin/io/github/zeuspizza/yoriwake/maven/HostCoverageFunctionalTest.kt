@@ -367,17 +367,147 @@ class HostCoverageFunctionalTest {
         assertFalse("running everything" in result.output, result.output)
     }
 
-    /** The map's loaded-class list speaks for the packages the module's own sources declared, and this one was not among them. */
-    @Test
-    fun `a new class written into a generated package runs every test`(@TempDir dir: File) {
-        val project = generating(dir)
-        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+    private fun writeLater(project: File) =
         File(project, "lib/src/main/java/org/gen/Later.java").run { parentFile.mkdirs(); writeText(mainClass("org.gen", "Later")) }
+
+    /** The test classes that ran in a build that recorded, and then selected over `org.gen.Later`, and what it printed. */
+    private fun ranOverLater(project: File, vararg arguments: String): Pair<Set<String>, String> {
+        writeLater(project)
+        val output = FunctionalMaven.run(maven, project, "test", *arguments, "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+        return Regex("""Running dev\.sample\.(\S+)""").findAll(output).map { it.groupValues[1] }.toSet() to output
+    }
+
+    private fun loadedScopes(project: File) = File(project, ".yoriwake/yoriwake").listFiles()!!.map { File(it, "loaded-scope") }.filter(File::isFile)
+
+    @Test
+    fun `a new class written into a generated package leaves out every test when none could have found it`(@TempDir dir: File) {
+        val project = generating(dir)
+        FunctionalMaven.run(maven, project, "test").succeeded()
+
+        // `app` compiles nothing into the package: `lib`, which it depends on, does.
+        assertEquals(List(2) { listOf("dev.sample.app", "dev.sample.lib", "org.gen") }, loadedScopes(project).map(File::readLines))
+        val (ran, output) = ranOverLater(project)
+
+        assertEquals(emptySet(), ran, output)
+        assertContains(output, "lib surefire:test (default-test) of 3 tests discovered: skipped=3")
+        assertContains(output, "app surefire:test (default-test) of 2 tests discovered: skipped=2")
+    }
+
+    @Test
+    fun `a new class written into a generated package runs every test after a listing, and only the test that asked for it by name`(@TempDir dir: File) {
+        // A listing could have found any class; a name asked for in vain says which test would.
+        val every = setOf("lib.AlphaTest", "lib.BetaTest", "lib.MadeTest")
+        val finds = mapOf(
+            "ListsTest" to "new java.io.File(\"target/classes/org/gen\").list();",
+            "ScansTest" to "new java.io.File(getClass().getResource(\"/org/gen\").toURI()).list();",
+            "AsksTest" to "try { Class.forName(\"org.gen.\" + new StringBuilder(\"retaL\").reverse()); } catch (ClassNotFoundException none) { }",
+        )
+        for ((name, body) in finds) {
+            val project = generating(File(dir, name).apply { mkdirs() })
+            writeFinder(project, name, body)
+            // A test JVM per class: in a shared one the classes after it run too.
+            FunctionalMaven.run(maven, project, "test", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
+
+            val (ran, output) = ranOverLater(project, "-pl", "lib")
+
+            assertEquals(if (name == "AsksTest") setOf("lib.$name") else every + "lib.$name", ran, output)
+            if (name != "AsksTest") assertContains(output, "a test JVM listed lib/target/classes/org/gen, ")
+        }
+    }
+
+    /** `app` compiles nothing into the package, and reads it in `lib`'s output directory. */
+    @Test
+    fun `a new class written into a module's generated package runs every test of the module whose test scanned it`(@TempDir dir: File) {
+        val project = generating(dir)
+        writeFinder(project, "ScansTest", "new java.io.File(getClass().getResource(\"/org/gen\").toURI()).list();", "app")
+        FunctionalMaven.run(maven, project, "test").succeeded()
+
+        val (ran, output) = ranOverLater(project)
+
+        assertEquals(setOf("AppTest", "MadeAppTest", "ScansTest").map { "app.$it" }.toSet(), ran, output)
+        assertContains(output, "app surefire:test (default-test): a class or its source came, went or moved, and a test JVM listed lib/target/classes/org/gen, ")
+    }
+
+    /** No changed source stands for it, so it is not judged as a class nothing could have found. */
+    @Test
+    fun `a new generated class runs every test`(@TempDir dir: File) {
+        val project = generating(dir)
+        // Outside the repository: a new file in it runs every test itself.
+        File(project, "lib/pom.xml").run {
+            writeText(readText().replace("<resources>", "<resources><resource><directory>${File(dir, "outside")}</directory></resource>"))
+        }
+        git(project, "commit", "-q", "-am", "outside")
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        File(dir, "outside/org/gen/Later.java").run { parentFile.mkdirs(); writeText(mainClass("org.gen", "Later")) }
+        // A change that alone runs no test: with none at all every test runs, whatever the class.
+        File(project, "lib/src/main/java/dev/sample/lib/Idle.java").writeText(mainClass("dev.sample.lib", "Idle", "return n * 3;"))
 
         val output = FunctionalMaven.run(maven, project, "test", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
 
         for (test in listOf("AlphaTest", "BetaTest", "MadeTest")) assertContains(output, "Running dev.sample.lib.$test")
-        assertContains(output, "the map has no coverage for org.gen.Later")
+        assertContains(output, "no test recorded org.gen.Later, whose compiled bytes changed with no source change behind them")
+    }
+
+    /** A source directory a plugin adds as the build runs is not read for its packages, as a generated one is not. */
+    @Test
+    fun `a change to a class no test loaded, in a package only an added source directory declares, runs no test`(@TempDir dir: File) {
+        val project = generating(dir)
+        val idle = File(project, "lib/src/added/java/org/added/Idle.java").apply { parentFile.mkdirs() }
+        idle.writeText(mainClass("org.added", "Idle"))
+        File(project, "lib/pom.xml").run {
+            writeText(readText().replace("<sources>", "<sources><source>src/added/java</source>"))
+        }
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "added")
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        idle.writeText(mainClass("org.added", "Idle", "return n * 3;"))
+
+        val output = FunctionalMaven.run(maven, project, "test", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+
+        assertContains(output, "lib surefire:test (default-test) of 3 tests discovered: skipped=3")
+    }
+
+    private fun writeFinder(project: File, name: String, body: String, module: String = "lib") {
+        File(project, "$module/src/test/java/dev/sample/$module/$name.java")
+            .writeText("package dev.sample.$module;\nclass $name {\n    @org.junit.jupiter.api.Test void finds() throws Exception { $body }\n}\n")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", name)
+    }
+
+    /** As one recorded before the list held the packages only generated sources declare: the map says which it speaks for. */
+    @Test
+    fun `a new class written into a generated package runs every test over a map whose list leaves the package out`(@TempDir dir: File) {
+        val project = generating(dir)
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        loadedScopes(project).single().run { writeText(readText().replace("org.gen\n", "")) }
+
+        val (ran, output) = ranOverLater(project, "-pl", "lib")
+
+        assertEquals(setOf("lib.AlphaTest", "lib.BetaTest", "lib.MadeTest"), ran, output)
+        assertContains(output, "the map has no coverage for org.gen.Later (the map was recorded without it)")
+    }
+
+    /** JaCoCo watched no class of it, so nothing says which test asked for the new one. */
+    @Test
+    fun `a new class written into a generated package the build's own includes leave out runs every test`(@TempDir dir: File) {
+        val project = generating(dir, agent = "<includes><include>dev.sample.app.*</include><include>dev.sample.lib.*</include></includes>")
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+
+        val (ran, output) = ranOverLater(project, "-pl", "lib")
+
+        assertEquals(setOf("lib.AlphaTest", "lib.BetaTest", "lib.MadeTest"), ran, output)
+        assertContains(output, "the map has no coverage for org.gen.Later (JaCoCo was not instrumenting it)")
+    }
+
+    @Test
+    fun `a source in the default package leaves the list to speak for the generated package`(@TempDir dir: File) {
+        val project = generating(dir)
+        File(project, "lib/src/main/java/Top.java").writeText("public class Top { }\n")
+
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+
+        assertEquals(listOf(listOf("include\t*")), effectiveScopes(project))
+        assertEquals(listOf("dev.sample.app", "dev.sample.lib", "org.gen"), loadedScopes(project).single().readLines())
     }
 
     @Test

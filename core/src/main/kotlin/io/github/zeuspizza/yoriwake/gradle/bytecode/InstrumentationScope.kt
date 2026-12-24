@@ -166,16 +166,13 @@ internal object InstrumentationScope {
     }
 
     /**
-     * [patterns], as [toIncludePatterns] gave them, widened to the packages of the classes compiled
-     * into [outputs]; null when they cover those already. A package only a generated source declares
+     * [patterns], as [toIncludePatterns] gave them, widened to the packages of the [compiled]
+     * classes; null when they cover those already. A package only a generated source declares
      * is in no source directory when the scope is derived, but its classes are here once compiled.
      *
      * A class compiled into the default package joins by its own name, where a source there gives
      * `*`: one generated class would otherwise have every library class instrumented.
      */
-    fun widened(patterns: List<String>, outputs: Collection<File>): List<String>? = widened(patterns, compiled(outputs))
-
-    /** The same for a caller that reads [compiled] for more than the scope. */
     fun widened(patterns: List<String>, compiled: Compiled): List<String>? {
         val roots = patterns.mapTo(mutableSetOf()) { it.removeSuffix(".*") }
         if ("*" in roots) return null
