@@ -283,15 +283,17 @@ internal object Recordability {
      * or type use. Null when the bytes cannot be read. The declaration annotations of the closed
      * list kotlinc writes unasked ([COMPILER_WRITTEN_ANNOTATIONS]: `kotlin.Metadata` on every class,
      * `DebugMetadata` on every coroutine lambda) are left out, wherever they were written: no framework registers a class from them, and counting them
-     * would refuse Kotlin on a second rule beside the one in [of].
+     * would refuse Kotlin on a second rule beside the one in [of]. With [runtimeOnly], only those a
+     * program can read by reflection, as the compiler marked them in this class.
      */
-    fun classAnnotations(classBytes: ByteArray): List<String>? = runCatching {
+    fun classAnnotations(classBytes: ByteArray, runtimeOnly: Boolean = false): List<String>? = runCatching {
         val found = mutableListOf<String>()
         ClassReader(classBytes).accept(object : ClassVisitor(Opcodes.ASM9) {
             override fun visitAnnotation(
                 descriptor: String,
                 visible: Boolean,
             ): org.objectweb.asm.AnnotationVisitor? {
+                if (runtimeOnly && !visible) return null
                 if (descriptor !in COMPILER_WRITTEN_ANNOTATIONS) found += descriptor
                 return null
             }
@@ -302,7 +304,7 @@ internal object Recordability {
                 descriptor: String,
                 visible: Boolean,
             ): org.objectweb.asm.AnnotationVisitor? {
-                found += descriptor
+                if (!runtimeOnly || visible) found += descriptor
                 return null
             }
         }, ClassReader.SKIP_CODE or ClassReader.SKIP_FRAMES)

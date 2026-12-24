@@ -2,8 +2,10 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
+import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
@@ -32,6 +34,7 @@ class UnfoundClassesTest {
     private val map get() = File(root, "map")
     private var classpath = listOf<File>()
     private var buildDirs = mapOf<String, String>()
+    private var moduleDirs = mapOf("" to ":")
     private var held = setOf("a.Held")
     private var unionFilter: String? = null
     private var letterCase = LetterCase.TOLD_APART
@@ -89,7 +92,7 @@ class UnfoundClassesTest {
 
     private fun facts(testOutputs: Set<File> = emptySet()): ClasspathView = object : ClasspathView {
         override val rootDir = root
-        override val moduleDirs = mapOf("" to ":")
+        override val moduleDirs = this@UnfoundClassesTest.moduleDirs
         override val buildDirs = this@UnfoundClassesTest.buildDirs
         override val dependencyHomes = emptyMap<String, File>()
         override val ownPath = ":"
@@ -128,8 +131,11 @@ class UnfoundClassesTest {
 
     @Test
     fun `any directory listed below the root could have found it, one that is gone now included`() {
+        listed(AgentContract.LISTING_DIRECTORY, "gen/exploded")
+        assertFound("listed the directory gen/exploded")
+
         listed(AgentContract.LISTING_DIRECTORY, "build/exploded")
-        assertFound("listed the directory build/exploded")
+        assertFound("listed build/exploded, which the build writes")
     }
 
     @Test
@@ -140,8 +146,8 @@ class UnfoundClassesTest {
         assertFound("listed the entries of")
 
         table(AgentContract.LISTING_TOUCH_FILE, "j\t0\trecorded\t")
-        listed(AgentContract.LISTING_ARCHIVE, "build/libs/own-1.2.jar")
-        assertFound("listed the entries of build/libs/own-1.2.jar")
+        listed(AgentContract.LISTING_ARCHIVE, "libs/own-1.2.jar")
+        assertFound("listed the entries of libs/own-1.2.jar")
     }
 
     @Test
@@ -428,6 +434,185 @@ class UnfoundClassesTest {
     @Test
     fun `a new class of this task's own test output is not asked`() {
         assertEquals(emptySet(), established(facts(testOutputs = setOf(output))).unfound.unfound)
+    }
+
+    private fun marker(visible: Boolean = false, value: Int = 1): ClassWriter.() -> Unit =
+        { visitAnnotation("Lorg/x/Marker;", visible).run { visit("value", value); visitEnd() } }
+
+    private val kotlinMetadata: ClassWriter.() -> Unit = { visitAnnotation("Lkotlin/Metadata;", true).visitEnd() }
+
+    /**
+     * What is made of an edited class the capture held and no test loaded: [captured] is what it declared
+     * then, [now] what it does, under the name [recordedAs] says.
+     */
+    private fun edited(
+        captured: ClassWriter.() -> Unit = marker(),
+        now: ClassWriter.() -> Unit = captured,
+        testOutputs: Set<File> = emptySet(),
+        recordedAs: String = "a.Marked",
+    ): Established {
+        table(AgentContract.EFFECTIVE_SCOPE_FILE, EffectiveScope(listOf("a.*"), emptyList()).serialize())
+        table(CoverageDecoder.CLASS_DIGESTS_FILE, "a.Held\tdigest", "$recordedAs\tdigest")
+        if (captured !== unrecorded) {
+            val digest = Recordability.annotationDigest(bytes("a.Marked", body = captured)).value
+            table(CoverageDecoder.ANNOTATION_DIGESTS_FILE, "a.Held\tdigest", "$recordedAs\t$digest")
+        }
+        compile("a.Marked") { now(); literal("edited")() }
+        change = ChangeDetection.Change(
+            setOf("a.Marked"), emptyList(), prefixesByPath = mapOf("src/main/java/a/Marked.java" to setOf("a.Marked")),
+            movedNames = if (recordedAs == "a.Marked") emptyMap() else mapOf("a.Marked" to recordedAs),
+        )
+        return judgedAgain(testOutputs)
+    }
+
+    /** What is made of the change [edited] left, before the inline scan and after it. */
+    private fun judgedAgain(testOutputs: Set<File> = emptySet()): Established = establishAfterWidening(
+        establish({}, map, change, facts(testOutputs), unionFilter, recordedAs = change::movedFrom),
+        map, facts(testOutputs), InlineWidening.widened(listOf("a.Marked"), emptySet()), inlineOnly = emptySet(),
+        recordedAs = change::movedFrom, change = change, unionFilter = unionFilter,
+    )
+
+    /** Stands for a map with no annotation digests. */
+    private val unrecorded: ClassWriter.() -> Unit = {}
+
+    private fun assertJudgedByAbsence(established: Established) =
+        assertEquals(setOf("a.Marked") to emptyMap(), established.provable to established.refusals)
+
+    private fun assertRefused(why: String, established: Established) {
+        assertEquals(emptySet(), established.provable)
+        assertContains(established.refusals.getValue("a.Marked"), why)
+        assertEquals(AbsenceCheck.ANNOTATED, established.refusedBy["a.Marked"])
+    }
+
+    @Test
+    fun `an edited class annotated in its class file only is judged by its absence, a moved one and a Kotlin one too`() {
+        assertJudgedByAbsence(edited())
+        assertJudgedByAbsence(edited(captured = { visitTypeAnnotation(0x10000000, null, "Lorg/x/Marker;", false).visitEnd() }))
+        assertJudgedByAbsence(edited(recordedAs = "a.Before"))
+        assertJudgedByAbsence(edited({ kotlinMetadata(); marker()() }))
+    }
+
+    @Test
+    fun `an annotation a program can read holds an edited class back, beside one it cannot too`() {
+        assertRefused("@org.x.Marker, which a framework can act on", edited(marker(visible = true)))
+        val both: ClassWriter.() -> Unit = { visitAnnotation("Lorg/x/Internal;", false).visitEnd(); marker(visible = true)() }
+        assertRefused("@org.x.Marker, which a framework can act on", edited(both))
+    }
+
+    @Test
+    fun `annotations that differ from the capture's hold an edited class back`() {
+        val differ = "its annotations, or those of its members, differ from the capture's"
+        assertRefused(differ, edited(captured = {}, now = marker()))
+        assertRefused(differ, edited(now = marker(value = 2)))
+        assertRefused(differ, edited(captured = marker(visible = true), now = marker()))
+        val member: ClassWriter.() -> Unit =
+            { marker()(); visitField(0, "f", "I", null, null).run { visitAnnotation("Lorg/x/Inject;", true).visitEnd(); visitEnd() } }
+        assertRefused(differ, edited(now = member))
+        assertRefused(differ, edited(captured = { kotlinMetadata(); marker()() }, now = marker()))
+    }
+
+    @Test
+    fun `a map without the class's annotations holds it back`() {
+        assertRefused("the map records no annotations", edited(captured = unrecorded, now = marker()))
+        table(CoverageDecoder.ANNOTATION_DIGESTS_FILE, "a.Held\tdigest")
+        assertRefused("recorded without this class", edited(captured = unrecorded, now = marker()))
+    }
+
+    @Test
+    fun `an annotated class of this task's own test output is held back, since nothing asks who loaded it`() {
+        assertRefused("a class of the test output", edited(testOutputs = setOf(output)))
+    }
+
+    @Test
+    fun `a build file a test read, or could have, holds an edited class with an annotation back`(@TempDir elsewhere: File) {
+        val reads = File(map, AgentContract.RESOURCE_TOUCH_FILE).readText()
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "docs/notes.txt")
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "build/classes/application.properties")
+        assertJudgedByAbsence(edited())
+
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "build/contracts.txt")
+        assertRefused("a test JVM read build/contracts.txt, which the build writes", edited())
+
+        File(map, AgentContract.RESOURCE_TOUCH_FILE).writeText(reads)
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "*")
+        assertRefused("a test JVM could have seen every class", edited())
+
+        File(map, AgentContract.RESOURCE_TOUCH_FILE).delete()
+        assertRefused("does not record what the test JVMs read", edited())
+        File(map, AgentContract.RESOURCE_TOUCH_FILE).writeText(reads)
+        add(AgentContract.JVM_MODE_FILE, "k", "shared")
+        add(AgentContract.LISTING_TOUCH_FILE, "k", "0", "recorded", "")
+        assertRefused("a test JVM's listings or reads were not recorded", edited())
+        File(map, AgentContract.JVM_MODE_FILE).delete()
+        assertRefused("which test JVMs it holds", edited())
+        table(AgentContract.JVM_MODE_FILE, "j\tshared")
+
+        buildDirs = buildDirs + (":lib" to File(elsewhere, "lib").path)
+        assertRefused("lies outside the root project", edited())
+    }
+
+    @Test
+    fun `a build directory or jar a test listed holds an edited class with an annotation back, and a source directory does not`() {
+        val listings = File(map, AgentContract.LISTING_TOUCH_FILE).readText()
+        listed(AgentContract.LISTING_DIRECTORY, "src/main/java")
+        listed(AgentContract.LISTING_DIRECTORY, "build/classes/a")
+        listed(AgentContract.LISTING_DIRECTORY, "build/surefire")
+        assertJudgedByAbsence(edited())
+
+        listed(AgentContract.LISTING_DIRECTORY, "build/stubs")
+        assertRefused("a test JVM listed build/stubs, which the build writes", edited())
+
+        File(map, AgentContract.LISTING_TOUCH_FILE).writeText(listings)
+        listed(AgentContract.LISTING_ARCHIVE, "build/libs/stubs.jar")
+        assertRefused("a test JVM listed build/libs/stubs.jar, which the build writes", edited())
+    }
+
+    @Test
+    fun `what a test read or listed in no module this run knows holds the class back, but for what lies outside the root`(@TempDir elsewhere: File) {
+        moduleDirs = mapOf("app" to "app")
+        buildDirs = mapOf("app" to File(root, "app/target").path)
+        val reads = File(map, AgentContract.RESOURCE_TOUCH_FILE).readText()
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "app/src/test/resources/a.txt")
+        listed(AgentContract.LISTING_ARCHIVE, File(elsewhere, "tool.jar").absolutePath)
+        assertJudgedByAbsence(edited())
+
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "target/contracts.txt")
+        assertRefused("a test JVM read target/contracts.txt, which the build writes", edited())
+
+        File(map, AgentContract.RESOURCE_TOUCH_FILE).writeText(reads)
+        listed(AgentContract.LISTING_DIRECTORY, "lib/target/stubs")
+        assertRefused("a test JVM listed lib/target/stubs, which the build writes", edited())
+    }
+
+    @Test
+    fun `an annotated nested class that is gone holds the class it was in back`() {
+        fun withNested(nested: ClassWriter.() -> Unit): Established {
+            edited()
+            val digest = Recordability.annotationDigest(bytes("a.Marked\$Inner", body = nested)).value
+            add(CoverageDecoder.ANNOTATION_DIGESTS_FILE, "a.Marked\$Inner", digest!!)
+            return judgedAgain()
+        }
+        assertRefused("a.Marked\$Inner, which carried an annotation, is gone or carries another", withNested(marker()))
+        assertJudgedByAbsence(withNested {})
+        compile("a.Marked\$Inner") { literal("x")() }
+        assertRefused("a.Marked\$Inner, which carried an annotation, is gone or carries another", withNested(marker()))
+
+        table(CoverageDecoder.CLASS_DIGESTS_FILE, "a.Held\tdigest", "a.Marked\tdigest", "a.Marked\$Inner\tdigest")
+        compile("a.Marked\$Inner") { marker()(); literal("x")() }
+        add(CoverageDecoder.ANNOTATION_DIGESTS_FILE, "a.Marked\$Inner", Recordability.annotationDigest(bytes("a.Marked", body = marker())).value!!)
+        assertJudgedByAbsence(judgedAgain())
+    }
+
+    @Test
+    fun `a file of only inline functions annotated in its class file only is not left to the classes that inlined it`() {
+        val annotated: ClassWriter.() -> Unit = { kotlinMetadata(); marker()() }
+        edited(annotated)
+        change = change.copy(inlineOnly = setOf("a.Marked"))
+        fun inlinedAway() = establish({}, map, change, facts()).inlinedAway
+        assertEquals(emptySet(), inlinedAway())
+
+        compile("a.Marked") { kotlinMetadata(); literal("edited")() }
+        assertEquals(setOf("a.Marked"), inlinedAway(), "the annotation is what kept it")
     }
 
     @Test

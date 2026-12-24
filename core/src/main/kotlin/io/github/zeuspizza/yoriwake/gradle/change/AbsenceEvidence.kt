@@ -142,17 +142,24 @@ internal object AbsenceEvidence {
      * [verdicts] with every provable prefix refused that compiles to a class carrying a
      * class-level annotation. A framework can act on the annotation alone, a Dagger module whose
      * `@Binds` are abstract or a bean a scan registers, so no test need load the class for one to
-     * depend on it.
+     * depend on it. One kept in the class file only is refused as [classFileOnlyRefusal] says.
      *
      * A class in this task's test output that declares a test method is exempt: discovery runs it,
      * so it never narrows on absence. A helper beside it, or nested in it, is not. So is a class of
      * [unfound], new since the capture: no test could have found it to read an annotation of.
+     *
+     * Reflection never returns an annotation kept only in the class file, and whoever opens that file
+     * leaves a read the test JVM asks for later. So a class whose class-level annotations are all of that
+     * kind passes when [classFileOnlyRefusal] gives no reason against it. A class of the test output never does:
+     * the test JVM asks neither for a read nor for a load of one.
      */
     fun unannotated(
         verdicts: Map<String, Verdict>,
         compiled: CompiledClasses,
         testOutput: TestOutput,
         unfound: Set<String> = emptySet(),
+        /** Why a class annotated in its class file only is refused all the same, by name and bytes; null when it is not. */
+        classFileOnlyRefusal: (String, ByteArray) -> String? = { _, _ -> "a tool that reads class files can act on it" },
     ): Map<String, Verdict> = verdicts.mapValues { (prefix, verdict) ->
         if (!verdict.provable) return@mapValues verdict
         val classes = compiled.of(prefix)
@@ -163,16 +170,20 @@ internal object AbsenceEvidence {
         classes.forEach { (name, bytes) ->
             if (name in unfound) return@forEach
             val annotations = Recordability.classAnnotations(bytes)
-                ?: return@mapValues Verdict.no(AbsenceCheck.UNREADABLE, "the annotations of $name could not be read")
+            val runtime = Recordability.classAnnotations(bytes, runtimeOnly = true)
+            if (annotations == null || runtime == null) {
+                return@mapValues Verdict.no(AbsenceCheck.UNREADABLE, "the annotations of $name could not be read")
+            }
             if (annotations.isEmpty() || (discovered && Recordability.declaresTestMethod(bytes))) {
                 return@forEach
             }
-            val first = annotations.first().removePrefix("L").removeSuffix(";").replace('/', '.')
-            return@mapValues Verdict.no(
-                AbsenceCheck.ANNOTATED,
-                "$name carries the class-level annotation @$first, which a framework can act on " +
-                    "without any test loading the class",
-            )
+            val why = when {
+                runtime.isNotEmpty() -> "which a framework can act on without any test loading the class"
+                discovered -> "and it is a class of the test output, whose loading is not judged"
+                else -> "kept in the class file only, and " + (classFileOnlyRefusal(name, bytes) ?: return@forEach)
+            }
+            val first = (runtime.ifEmpty { annotations }).first().removePrefix("L").removeSuffix(";").replace('/', '.')
+            return@mapValues Verdict.no(AbsenceCheck.ANNOTATED, "$name carries the class-level annotation @$first, $why")
         }
         verdict
     }

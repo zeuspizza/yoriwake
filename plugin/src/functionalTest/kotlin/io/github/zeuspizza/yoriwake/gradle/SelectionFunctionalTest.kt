@@ -972,6 +972,123 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(forced, "of 1 tests discovered: full-run=1")
     }
 
+    private val marker = "src/main/java/dev/sample/Marker.java" to """
+        package dev.sample;
+        import java.lang.annotation.*;
+        @Retention(RetentionPolicy.CLASS)
+        public @interface Marker { }
+    """.trimIndent()
+
+    private fun marked(value: Int, annotations: String = "@Marker") =
+        "package dev.sample;\n$annotations public class Marked { public int once() { return $value; } }\n"
+
+    private fun edit(dir: File, value: Int, annotations: String = "@Marker") =
+        File(dir, "src/main/java/dev/sample/Marked.java").writeText(marked(value, annotations))
+
+    /** Reflection never returns such an annotation, and a program that opens the class file leaves a read. */
+    @Test
+    fun `an edited class annotated in its class file only, that nothing loads, runs no test`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, marker,
+            "src/main/java/dev/sample/Marked.java" to marked(1),
+            "src/main/java/dev/sample/Orphan.java" to marked(1, "").replace("Marked", "Orphan"))
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "sample")
+        runner(dir, "test").build()
+
+        edit(dir, 2)
+        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "of 1 tests discovered: skipped=1")
+
+        // The annotation is new with the edit: a tool of the build may write now what it did not at the capture.
+        edit(dir, 1)
+        File(dir, "src/main/java/dev/sample/Orphan.java").writeText(marked(2).replace("Marked", "Orphan"))
+        val added = runner(dir, "test", "-Pyoriwake.select").build().output
+        assertContains(added, "of 1 tests discovered: full-run=1")
+        assertEquals("dev.sample.Orphan=annotated", decisionNotes(dir)["uncovered"], added)
+
+        edit(dir, 2)
+        assertContains(
+            runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.loadedClassesStrict").build().output,
+            "of 1 tests discovered: full-run=1",
+        )
+    }
+
+    /** The build reads the annotation and a test reads what it wrote, off the class path. */
+    @Test
+    fun `an edited class the build lists by an annotation in its class file runs the tests that read the list`(@TempDir dir: File) {
+        val listing = """
+            tasks.test {
+                val classes = layout.buildDirectory.dir("classes/java/main/dev/sample").get().asFile
+                val list = layout.buildDirectory.file("contracts.txt").get().asFile
+                doFirst {
+                    list.writeText(classes.listFiles()!!.filter { "Ldev/sample/Marker;" in it.readText(Charsets.ISO_8859_1) }
+                        .sorted().joinToString("\n") { it.name + " " + it.readBytes().contentHashCode() })
+                }
+            }
+        """.trimIndent()
+        val reader = "src/test/java/dev/sample/ContractsTest.java" to """
+            package dev.sample;
+            import java.nio.file.*;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class ContractsTest {
+                @Test void listsTheContracts() throws Exception {
+                    assertTrue(new String(Files.readAllBytes(Paths.get("build/contracts.txt"))).startsWith("Marked.class "));
+                }
+            }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to minimalBuild + "\n" + listing, oneClass, marker, reader,
+            "src/main/java/dev/sample/Marked.java" to marked(1))
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "sample")
+        runner(dir, "test").build()
+
+        edit(dir, 2)
+        File(dir, "build/contracts.txt").delete()
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertContains(output, "of 1 tests discovered: full-run=1")
+        assertEquals("dev.sample.Marked=annotated", decisionNotes(dir)["uncovered"], output)
+    }
+
+    /** A test that opens the class file reads the annotation, and only what ran before it in its JVM is skipped. */
+    @Test
+    fun `a test that reads an annotation from the class file runs, and an earlier one is skipped`(@TempDir dir: File) {
+        val reader = "src/test/java/dev/sample/MarkTest.java" to """
+            package dev.sample;
+            import java.io.InputStream;
+            import org.junit.jupiter.api.*;
+            import static org.junit.jupiter.api.Assertions.*;
+            @TestMethodOrder(MethodOrderer.MethodName.class)
+            class MarkTest {
+                @Test void a() { }
+                @Test void b() throws Exception {
+                    try (InputStream file = getClass().getResourceAsStream("Marked.class")) {
+                        byte[] bytes = new byte[4096];
+                        int read = file.read(bytes);
+                        assertTrue(new String(bytes, 0, read, "ISO-8859-1").contains("Ldev/sample/Marker;"));
+                    }
+                }
+            }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, marker, reader,
+            "src/main/java/dev/sample/Marked.java" to marked(1))
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "sample")
+        runner(dir, "test").build()
+
+        edit(dir, 2)
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertContains(output, "of 2 tests discovered: ")
+        assertContains(output, "skipped=1")
+        val ran = File(dir, "build/test-results/test/TEST-dev.sample.MarkTest.xml").readText()
+        assertContains(ran, "name=\"b()\"")
+        assertFalse("name=\"a()\"" in ran, ran)
+    }
+
     /**
      * The bytes comparison names a consumer whose source did not change.
      *
