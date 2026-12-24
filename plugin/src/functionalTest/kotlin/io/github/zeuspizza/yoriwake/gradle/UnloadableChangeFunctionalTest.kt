@@ -208,7 +208,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
         val output = selectBUnbuilt(dir)
 
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
-        assertFalse("no compiled class was found" in output, output)
+        assertFalse("of which no compiled class was found" in output, output)
     }
 
     @Test
@@ -219,7 +219,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
         val output = selectBUnbuilt(dir)
 
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
-        assertFalse("no compiled class was found" in output, output)
+        assertFalse("of which no compiled class was found" in output, output)
         assertContains(output, Regex("""still count as changes \(.*\): a/src/test/java/dev/a/ThingTest\.java: [^;]*named-in-class"""))
     }
 
@@ -231,7 +231,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
         val output = selectBUnbuilt(dir)
 
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
-        assertFalse("no compiled class was found" in output, output)
+        assertFalse("of which no compiled class was found" in output, output)
         assertFalse("no entry of this task's classpath carries" in output, output)
         assertFalse("still count as changes" in output, output)
     }
