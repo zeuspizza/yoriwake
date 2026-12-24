@@ -275,7 +275,7 @@ def _projected(selection, count):
 
 
 def case_shards_are_the_fewest_whose_projected_jobs_fit_the_target():
-    """A narrowed pull request runs a handful of guard jobs, never more than sixteen."""
+    """A narrowed pull request runs a handful of guard jobs, never more than twenty."""
     problems = 0
     functional = [m for m in pg.MUTATIONS if pg.SUITE_NAMES[m[4]] == "functional"]
     if gc.shard_count([], 3600) != 0:
@@ -290,8 +290,8 @@ def case_shards_are_the_fewest_whose_projected_jobs_fit_the_target():
             problems += fail(f"a selection projected past two jobs' target got {gc.shard_count(functional, target)}")
     else:
         problems += fail("the functional guards' projections no longer shrink from two shards to three")
-    if gc.shard_count(list(pg.MUTATIONS), 1) != 16:
-        problems += fail("a selection no shard count fits was not left at sixteen shards")
+    if gc.shard_count(list(pg.MUTATIONS), 1) != 20:
+        problems += fail("a selection no shard count fits was not left at twenty shards")
     # The warm-up counts: without it the same target would fit one shard.
     step = pg.step_projection(one, "full", first=True)
     if step["warm_up"] <= 0:
