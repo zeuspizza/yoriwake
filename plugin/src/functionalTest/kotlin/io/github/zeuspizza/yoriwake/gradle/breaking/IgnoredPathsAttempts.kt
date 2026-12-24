@@ -1189,6 +1189,34 @@ class IgnoredPathsAttempts : BreakAttempt() {
         }
     }
 
+    // Track: code reading. Boundary: `looseSourcesUnread` leaves out a tracked source file in no source
+    // set that no test JVM opened. This test asks only whether it exists, which opens nothing, so its
+    // deletion skips it. A limit of the setting; without it the file runs every test.
+    @Test
+    fun `a script a test only asks for is skipped under looseSourcesUnread once deleted, and forces without it`(@TempDir dir: File) {
+        val exists = source(
+            "src/test/java/dev/sample/A1ExistsTest.java",
+            """
+            package dev.sample;
+            import java.io.File;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1ExistsTest {
+                @Test void exists() { assertTrue(new File(${builtAtRunTime(".jbang/Launcher.java")}).exists()); }
+            }
+            """,
+        )
+        listOf(true to Outcome.GAP, false to Outcome.HELD_BY_FORCE).forEach { (on, expected) ->
+            val result = attempt(
+                File(dir, "$on").apply { mkdirs() }, "dev.sample.A1ExistsTest", Aim.Forced("unmappable-paths"),
+                last + exists + classOrderByName + (".jbang/Launcher.java" to "class Launcher {}\n"),
+                buildScript = minimalBuild + "\nyoriwake { looseSourcesUnread.set($on) }\n",
+            ) { File(it, ".jbang/Launcher.java").delete() }
+
+            assertOutcome(expected, result)
+        }
+    }
+
     // Track: code reading. Boundary: a Node project's build output a task the tests depend on
     // writes into the project, ignored by git, and read by a test. The change to the project's
     // source is left out, but the output counts by content: written after the capture's snapshot,

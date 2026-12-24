@@ -66,6 +66,9 @@ internal object ProjectSettings {
         SettingsCatalog.testWrittenPathsUnread to { s: Source ->
             s.settings.testWrittenPathsUnread ?: s.extension { it.testWrittenPathsUnread.getOrElse(false) } ?: false
         },
+        SettingsCatalog.looseSourcesUnread to { s: Source ->
+            s.settings.looseSourcesUnread ?: s.extension { it.looseSourcesUnread.getOrElse(false) } ?: false
+        },
         SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
         SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
         SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },

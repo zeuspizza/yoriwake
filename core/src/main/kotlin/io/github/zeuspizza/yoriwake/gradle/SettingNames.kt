@@ -43,4 +43,5 @@ internal object SettingNames {
     const val JDK_INTERNALS_STRICT = "yoriwake.jdkInternalsStrict"
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
+    const val LOOSE_SOURCES_UNREAD = "yoriwake.looseSourcesUnread"
 }

@@ -264,6 +264,16 @@ internal object SettingsCatalog {
             "container or a server is skipped",
         replay = Replay.SELECTION,
     )
+    val looseSourcesUnread = Entry(
+        "looseSourcesUnread", Type.Flag, false, SettingNames.LOOSE_SOURCES_UNREAD, narrowing = true, Read.SELECTING,
+        extension = "looseSourcesUnread", mavenElement = "looseSourcesUnread",
+        mavenProperty = SettingNames.LOOSE_SOURCES_UNREAD, keysDigest = true,
+        cost = "a tracked source file in no source set, such as a `.jbang/` script, that no class or build script " +
+            "names no longer runs every test when it changes, only the tests from the first read of it on, so a test " +
+            "that only asks whether it exists or how big it is, or that it reaches through a convention " +
+            "plugin, a container or a server is skipped",
+        replay = Replay.SELECTION,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -595,7 +605,7 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,

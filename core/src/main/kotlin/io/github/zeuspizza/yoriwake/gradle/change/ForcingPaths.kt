@@ -171,6 +171,9 @@ internal object ForcingPaths {
 
         fun tracks(path: String) = "$prefix$path" in files || path in files
 
+        /** Whether [path] is tracked below the build's root and by no path of the repository's top alike: for a rule that would leave it out. */
+        fun tracksBelowRoot(path: String) = "$prefix$path" in files && !outside(path)
+
         fun holds(dir: String) = "$prefix$dir" in held || dir in held
 
         // A path tracked at both places may be either, and counts as outside.

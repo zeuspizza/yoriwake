@@ -54,6 +54,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.Declarations
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.IgnoredDirectorySource
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
@@ -80,6 +81,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.jacocoCeilingNote
 import io.github.zeuspizza.yoriwake.gradle.change.outsideRoot
 import io.github.zeuspizza.yoriwake.gradle.change.reportDigest
 import io.github.zeuspizza.yoriwake.gradle.change.scopedChange
+import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
 import io.github.zeuspizza.yoriwake.gradle.change.trackedPaths
 import io.github.zeuspizza.yoriwake.gradle.change.widenForInlining
 import io.github.zeuspizza.yoriwake.gradle.change.withClasspathFiles
@@ -237,6 +239,7 @@ internal fun TestTaskWiring.configureSelection(
     val ignore = pathIgnoreDeclaration(
         project, pathIgnore, pathIgnoreDefaults, sourceDirs, listOfNotNull(against, stamp), paths, buildMemo,
         untrackedUnread = values[SettingsCatalog.testWrittenPathsUnread],
+        looseSources = { if (values[SettingsCatalog.looseSourcesUnread]) looseSources(project, notReadByTests, buildMemo) else null },
     )
     // Without the entries, so it exists on a build that has none and reads no settings file.
     val protections = pathIgnoreProbe(project, emptyList(), false, sourceDirs, buildMemo)
@@ -270,9 +273,12 @@ internal fun TestTaskWiring.configureSelection(
     // The settings that judge the same change set more widely or more narrowly, each only when on, so
     // a build without them keeps the key it had.
     // A path `untracked-unread` left out stays once git tracks it, with the change set's names as they
-    // were: which of them git tracks is in the key too, only where the setting is on.
-    val trackedKey = if (ignore?.untrackedUnread != true) null else listOfNotNull(against, stamp)
+    // were, and one `loose-source` left out counts once git no longer does: which of them git tracks is
+    // in the key too, only where one of the settings is on.
+    val trackedKey = if (ignore == null || !ignore.untrackedUnread && ignore.looseSources == null) null else listOfNotNull(against, stamp)
         .flatMap { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) ?: listOf("unread") }
+        // Only what the setting judges: any other file git comes to track must not run the task again.
+        .filter { ignore.untrackedUnread || it == "unread" || ignore.looseSources?.mayMatch(rootDir, it) == true }
         .let { ":tracked-" + changedNames(project, it.distinct(), buildMemo).digest }
     val settingsKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
@@ -920,7 +926,8 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
  * [LooseFiles] judges by the declaration too: a build with nothing to leave out asks git nothing
  * more. Plain values, read at configuration: a task action may not touch Project. A path outside
  * the root that git could not place is treated as outside, so it is kept. With [untrackedUnread] on,
- * any changed path may match, which only the run's action can tell.
+ * any changed path may match, which only the run's action can tell. [looseSources] is asked only when
+ * a changed path is a class source under no `src`; null turns `loose-source` off.
  */
 internal fun pathIgnoreDeclaration(
     project: Project,
@@ -931,8 +938,10 @@ internal fun pathIgnoreDeclaration(
     paths: List<String>,
     buildMemo: BuildMemo?,
     untrackedUnread: Boolean = false,
+    looseSources: () -> LooseSources? = { null },
 ): PathIgnore.Declaration? {
-    val probe = pathIgnoreProbe(project, entries, defaults, sourceDirs, buildMemo).let { if (untrackedUnread) it.withUntrackedUnread() else it }
+    val probe = pathIgnoreProbe(project, entries, defaults, sourceDirs, buildMemo)
+        .let { if (untrackedUnread) it.withUntrackedUnread() else it }.withLooseSources(LooseSources.forChange(project.rootDir, paths, looseSources))
     if (paths.none { untrackedUnread || probe.matches(it) || probe.mayBeLoose(it) }) return null
     val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
     return probe.withOutsideRoot(if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet())
@@ -1037,7 +1046,8 @@ internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Decl
     // Each switch only when on, so a build without it keeps the key it had. What `untracked-unread`
     // leaves out is not in by content: a log that only grew must not run the task again.
     (declaration.entries + "\u0000" + declaration.defaults + "\u0000" +
-        listOfNotNull("node-strict".takeIf { declaration.nodeStrict }, "untracked-unread".takeIf { declaration.untrackedUnread }))
+        listOfNotNull("node-strict".takeIf { declaration.nodeStrict }, "untracked-unread".takeIf { declaration.untrackedUnread }) +
+        listOfNotNull("loose-source".takeIf { declaration.looseSources != null }))
         .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
     digest.addContents(project, paths.filter(declaration::matches))
     return digest.digest().joinToString("") { "%02x".format(it) }

@@ -644,6 +644,18 @@ public abstract class YoriwakeExtension {
     public abstract val testWrittenPathsUnread: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Whether a selecting run leaves out a changed `.java`, `.kt`, `.groovy` or `.scala` file git tracks
+     * that lies in no source set, such as a `.jbang/` script: `looseSourcesUnread = true`, or
+     * `-Pyoriwake.looseSourcesUnread` for one invocation. Without it such a file runs every test. A
+     * file a class or a build script names stays in the change set, and the tests from a recorded read
+     * of it on run.
+     *
+     * Off by default, since a test that only asks whether the file exists or how big it is, or
+     * that the file reaches through a convention plugin, a container or a server, is skipped.
+     */
+    public abstract val looseSourcesUnread: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Trusts no list of the classes the test JVMs loaded, and makes a recording keep none:
      * `loadedClassesStrict = true`, or `-Pyoriwake.loadedClassesStrict` for one invocation. Without
      * the list, a change to a class no test executes runs every test instead of none, which a class
@@ -821,6 +833,7 @@ public abstract class YoriwakeExtension {
         narrowLineOnlyChanges.convention(false)
         @Suppress("LeakingThis")
         testWrittenPathsUnread.convention(false)
+        looseSourcesUnread.convention(false)
         @Suppress("LeakingThis")
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")

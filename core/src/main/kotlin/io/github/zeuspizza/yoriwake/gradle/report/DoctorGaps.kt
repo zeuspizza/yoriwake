@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
@@ -197,12 +198,16 @@ internal object DoctorGaps {
         return { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) }
     }
 
-    /** The tracked paths the detectors read: one per directory, and every IDE file. */
-    class Tracked(val dirs: List<String>, val ideFiles: List<String>)
+    /** Whether the task runs code in JVMs the agent cannot see, as a selecting run tells it. */
+    fun unobservedJvms(classpath: Collection<File>, buildDirs: Collection<String>, testOutputs: Collection<File>): () -> Boolean =
+        { TaskArtifacts(classpath, buildDirs, testOutputs).runsCodeInUnobservedJvms() }
+
+    /** The tracked paths the detectors read: one per directory, every IDE file, and every class source under no `src`. */
+    class Tracked(val dirs: List<String>, val ideFiles: List<String>, val sources: List<String> = emptyList())
 
     /** What is tracked below the directory [git] runs in, or null when git could not list it. */
     fun tracked(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner): Tracked? =
-        git.run(listOf("-c", "core.quotePath=false", "ls-files"))?.let { Tracked(perDirectory(it), it.filter(NotRead::isIdeState)) }
+        git.run(listOf("-c", "core.quotePath=false", "ls-files"))?.let { Tracked(perDirectory(it), it.filter(NotRead::isIdeState), it.filter(LooseSources::shaped)) }
 
     /**
      * The tracked files under [roots], root-relative directories, that git keeps with `\n` and this

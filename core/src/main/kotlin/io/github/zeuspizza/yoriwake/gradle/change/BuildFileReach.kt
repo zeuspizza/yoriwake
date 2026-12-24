@@ -112,16 +112,17 @@ internal object BuildFileReach {
 
     /** The scripts a file outside its module's `src` is asked about, or why they cannot all be had. */
     class Scripts internal constructor(
-        private val view: ClasspathView,
+        private val moduleDirs: Map<String, String>,
+        private val buildFiles: Map<String, String>,
         private val read: (String) -> String?,
         private val exists: (String) -> Boolean,
         configuring: Set<String>,
     ) {
-        private val dirs = view.moduleDirs.filterValues { it in configuring }.keys + ""
+        private val dirs = moduleDirs.filterValues { it in configuring }.keys + ""
         private val texts = mutableMapOf<String, Script>()
 
         /** The build scripts of projects below the root, each of which names the files of its own project by their bare names. */
-        private val ownScripts = view.moduleDirs.filterKeys { it.isNotEmpty() }.values.mapNotNull { view.buildFiles[it] }.toSet()
+        private val ownScripts = moduleDirs.filterKeys { it.isNotEmpty() }.values.mapNotNull { buildFiles[it] }.toSet()
         private val unknown: String?
 
         /** The build script of each project the task does not reach, with the scripts it applies, as one text. */
@@ -134,8 +135,8 @@ internal object BuildFileReach {
 
         init {
             val settings = SETTINGS.filter(exists)
-            val known = view.moduleDirs.values.toSet()
-            val missing = configuring.firstOrNull { it in known && it !in view.buildFiles }
+            val known = moduleDirs.values.toSet()
+            val missing = configuring.firstOrNull { it in known && it !in buildFiles }
             unknown = when {
                 settings.isEmpty() -> "the build has no settings script to read"
                 missing != null -> "the build script of $missing is unknown"
@@ -160,7 +161,7 @@ internal object BuildFileReach {
             return null
         }
 
-        private fun scriptsOf(modules: Collection<String>) = modules.mapNotNull { view.buildFiles[it] }.filter(exists)
+        private fun scriptsOf(modules: Collection<String>) = modules.mapNotNull { buildFiles[it] }.filter(exists)
 
         /**
          * [start], each script to whether the settings read it, and every script one of them applies,
@@ -204,6 +205,9 @@ internal object BuildFileReach {
             return others.entries.firstOrNull { (_, text) -> name in text && reachesElsewhere(text) }?.let { "${it.key} names the file and reaches another project" }
         }
 
+        /** Each script read, as written; null when one could not be had. */
+        fun everyText(): List<String>? = if (unknown != null) null else texts.values.map { it.text }
+
         private fun moduleRefusal(module: String, dir: String): String? {
             texts.entries.firstOrNull { (_, script) -> namesModule(script.naming, module, dir) }?.let { return "${it.key} names its module" }
             others.entries.firstOrNull { (_, text) -> namesModule(text, module, dir) && reachesElsewhere(text) }
@@ -220,13 +224,16 @@ internal object BuildFileReach {
      * `"$rootDir/libs"`, `".."`, or a tree of the root's.
      */
     private fun namesModule(text: String, module: String, dir: String): Boolean {
-        if (names(text, module, dir, settings = false) || LISTS_ABOVE.any { it.containsMatchIn(text) }) return true
+        if (names(text, module, dir, settings = false) || listsAbove(text)) return true
         fun trailing(segments: List<String>) = segments.indices.map { Regex.escape(segments.drop(it).joinToString("/")) }
         val segments = dir.split('/')
         val above = (1 until segments.size).flatMap { trailing(segments.take(it)) }
         return Regex("""["'/](?:${trailing(segments).joinToString("|")})(?![\w-])""").containsMatchIn(text) ||
             (above.isNotEmpty() && Regex("""["'/](?:${above.joinToString("|")})/?["']""").containsMatchIn(text))
     }
+
+    /** Whether [text] lists the root, or a directory above a project, whole ([LISTS_ABOVE]). */
+    fun listsAbove(text: String): Boolean = LISTS_ABOVE.any { it.containsMatchIn(text) }
 
     /**
      * Whether [text] uses another project, or what the whole build shares, for more than its path,
@@ -249,7 +256,21 @@ internal object BuildFileReach {
      * nothing else shows a value one of them takes from a file of another module.
      */
     fun scriptsConfiguring(modules: Set<String>, view: ClasspathView, read: (String) -> String?, exists: (String) -> Boolean): Scripts =
-        Scripts(view, read, exists, modules.flatMapTo(mutableSetOf(), ::ancestors))
+        Scripts(view.moduleDirs, view.buildFiles, read, exists, modules.flatMapTo(mutableSetOf(), ::ancestors))
+
+    /**
+     * The whole text of the settings scripts, of every project's build script, of each script one of
+     * these applies, and the values of each `gradle.properties`; null when they cannot all be had.
+     * [moduleDirs] and [buildFiles] are as [ClasspathView] holds them.
+     */
+    fun everyScript(
+        moduleDirs: Map<String, String>,
+        buildFiles: Map<String, String>,
+        read: (String) -> String?,
+        exists: (String) -> Boolean,
+    ): List<String>? =
+        // Two projects can share a directory, which then holds one of them alone.
+        Scripts(moduleDirs, buildFiles, read, exists, moduleDirs.values.toSet() + buildFiles.keys).everyText()
 
     /** What a path an `apply from` names is relative to. */
     private enum class Below { ROOT, PROJECT, SCRIPT }
