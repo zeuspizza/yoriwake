@@ -5,17 +5,19 @@ name: release
 # requires a maintainer's approval and accepts only `v*` tags, so a workflow on any other ref cannot
 # reach them.
 #
-# What ships is what was tested: `verify` builds once and hands its files on; no later job builds
-# anything that ships. On a tag, it first rebuilds the files of version `0.0.0-rehearsal` and asks
-# GitHub whether one run of this workflow attested every one of them: it does so only after every
-# suite passed on them. That run must have been a rehearsal on `main` or `release/*`, at this commit
-# or at an ancestor whose difference from it is only top-level Markdown, `docs/` and changelog
-# fragments (the release pull request's changes). If one was, the suites are not run again, only the
-# tests that read a changed doc, and `verify` builds the release version, which differs from those
-# files only by the version string, with the checks that read the shipped files; otherwise it builds
-# and tests in full. Either way `tested-by.json`, listed and attested with the files, names the run
-# whose tests passed on them. `attest` vouches for the files `verify` hands on. Then, behind one
-# approval and side by side, `publish` signs them and uploads the Gradle plugin to the Portal and
+# What ships is what was tested: `verify` builds once, lists its files and hands them on before any
+# test runs; no later job builds anything that ships, and each that attests, uploads or attaches the
+# files first holds them against that list, read from `verify`'s output. On a tag, it first rebuilds
+# the files of version `0.0.0-rehearsal` and asks GitHub whether one run of this workflow attested
+# every one of them: it does so only after every suite passed on them. That run must have been a
+# rehearsal on `main` or `release/*`, at this commit or at an ancestor whose difference from it is
+# only top-level Markdown, `docs/` and changelog fragments (the release pull request's changes). If
+# one was, the suites are not run again, only the tests that read a changed doc, and `verify` builds
+# the release version, which differs from those files only by the version string, with the checks that
+# read the shipped files; otherwise it builds the same way, then tests in full and compares the files
+# its tests read with the list. Either way `tested-by.json`, listed and attested with the files, names
+# the run whose tests passed on them. `attest` vouches for the files `verify` hands on. Then, behind
+# one approval and side by side, `publish` signs them and uploads the Gradle plugin to the Portal and
 # `publish-maven` signs them and uploads the Maven plugin to Central; either re-runs alone, and a
 # re-run that finds its version published ends green. `github-release` attaches the files to the
 # GitHub release once both are done.
@@ -34,8 +36,8 @@ name: release
 # Every build here asks Google's mirror of Maven Central first: Central refuses hosted runners' shared
 # addresses for minutes at a time. `gradle/verification-metadata.xml` holds the SHA-256 of every file the
 # build resolves, its own plugins included, and Gradle refuses any other bytes, whoever serves them. The
-# fixture builds the functional tests run are not pinned; only a tag that tests in full runs them beside
-# the files it ships.
+# fixture builds the functional tests run are not pinned; only a tag that tests in full runs them on the
+# runner that built its files, once those are listed and uploaded.
 on:
   push:
     tags: ['v*']
@@ -168,25 +170,11 @@ jobs:
           python3 .github/release_reuse.py decide "$dir" "$RUNNER_TEMP/compared" --head "$head" \
             --repo "$GITHUB_REPOSITORY" --record "$RUNNER_TEMP/tested-by.json"
           exit 0
-      # The docs the unit tests compare with the code never reach a shipped file, so the byte comparison
-      # cannot see them: when one changed since the rehearsal, those tests run here. An answer that
-      # does not say "false" runs them.
-      - name: the docs the tests read
-        if: github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && steps.decision.outputs.checked_docs != 'false'
-        run: |
-          python3 .github/test_ci.py case_security_names_the_release_key case_the_reference_table_and_the_matrix_cells_agree
-          ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
-      # A tag no rehearsal vouches for tests here, in one job. `build` leaves the Maven plugin's own suite
-      # out; a tag publishes it only after that suite passed, here or in the rehearsal whose files the
-      # decision matched. A rehearsal's suites run in the jobs below.
-      - name: build and test
-        if: github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'
-        run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
-      # On a tag, the suites ran on the rehearsal's files, which differ from these only by the version
-      # string; the checks that read the shipped files run again on these. On a rehearsal, these are the
-      # files the suite jobs test, so no test code runs beside them.
+      # On every event, and before any test: these files are listed and uploaded first, so nothing a test
+      # or a fixture build runs can change what ships and have the list vouch for it. The checks that read
+      # the shipped files run here. A reused rehearsal's suites ran on files that differ from these only by
+      # the version string.
       - name: build the release files without the suites
-        if: github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision == 'rehearsed'
         run: >-
           ./gradlew :plugin:publishAllPublicationsToBuildLocalRepository
           :maven:publishMavenPluginPublicationToBuildLocalRepository :plugin:bundleAgent :plugin:mergeSbom
@@ -195,8 +183,8 @@ jobs:
       # The local repository the published-plugin test resolved the plugin from, the SBOM, the agent
       # jar as it sits inside the plugin jar, the init script a trial downloads, pinned to this
       # version, and `tested-by.json`, naming the run whose tests passed on these bytes, each listed
-      # with its SHA-256. On a rehearsal it names this run before its suites end; it is attested only
-      # once they all passed.
+      # with its SHA-256. On a rehearsal, or a tag that tests in full, it names this run before its suites
+      # end; it is attested only once they all passed.
       - name: collect the release files
         env:
           DECISION: ${{ steps.decision.outputs.decision }}
@@ -249,15 +237,42 @@ jobs:
         run: >-
           python3 scripts/central_bundle.py release/repository io.github.zeuspizza yoriwake-maven-plugin
           "$VERSION" "$RUNNER_TEMP/central-bundle.zip"
-      # The attest job, publish and github-release read it, and any re-run of them: after an approval
+      # The attest job and the publishing jobs read it, and any re-run of them: after an approval
       # wait, or a failed github-release once the Portal has the version. Both end within
-      # GitHub's 30-day re-run limit.
+      # GitHub's 30-day re-run limit. A run whose tests failed below has uploaded it already; a re-run
+      # of the job replaces it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
           path: release/
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
+      # The docs the unit tests compare with the code never reach a shipped file, so the byte comparison
+      # cannot see them: when one changed since the rehearsal, those tests run here. An answer that
+      # does not say "false" runs them.
+      - name: the docs the tests read
+        if: github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && steps.decision.outputs.checked_docs != 'false'
+        run: |
+          python3 .github/test_ci.py case_security_names_the_release_key case_the_reference_table_and_the_matrix_cells_agree
+          ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
+      # A tag no rehearsal vouches for tests here, in one job. `build` leaves the Maven plugin's own suite
+      # out; a tag publishes it only after that suite passed, here or in the rehearsal whose files the
+      # decision matched. A rehearsal's suites run in the jobs below. The files are listed and uploaded.
+      - name: build and test
+        if: github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'
+        run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
+      # As a rehearsal's suite jobs do: the build above published again, and its tests read those files.
+      # The comparison build's SBOM would be refused as not listed: publishing clears the repositories of
+      # that build's files, not this directory. It never ships.
+      - name: the suites ran on the files to attest
+        if: github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'
+        env:
+          SUMS: ${{ steps.sums.outputs.sums }}
+        run: |
+          rm -f plugin/build/sbom/yoriwake-gradle-plugin-0.0.0-rehearsal.cdx.json
+          python3 .github/release_reuse.py same --suite unit
+          python3 .github/release_reuse.py same --suite maven
 
   # The rehearsal's suites, on a dispatch alone. None can attest, holds a key, restores a cache or
   # reads another's result: GitHub hands each job's own result to `attest-rehearsal`. The shards, their
@@ -575,7 +590,7 @@ jobs:
   # by one registry neither holds up nor undoes the other, and either job re-runs alone.
   publish:
     name: publish to the Gradle Plugin Portal
-    needs: attest
+    needs: [verify, attest]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: release
@@ -606,8 +621,22 @@ jobs:
         with:
           name: release-files
           path: release
+      # Against `verify`'s own output, as `attest` does: another job of the run can replace the artifact with
+      # its list. A file the list does not name is refused too: the upload takes all it finds. Checksum
+      # files are never listed. A name starts at column 67 of the list, behind the hash and two spaces.
+      # No step before this one holds a key.
       - name: check the files against their checksums
-        run: cd release && sha256sum -c SHA256SUMS
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: |
+          [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] ||
+            { echo "the release-files artifact does not hold the list verify made"; exit 1; }
+          cd release
+          sha256sum -c SHA256SUMS
+          [ -z "$(find . -name $'*\n*')" ] || { echo "a file's name holds a newline"; exit 1; }
+          unlisted=$(find . ! -type d ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' \
+            ! -name 'maven-metadata.xml*' ! -path ./SHA256SUMS | sed 's|^\./||' | grep -vxF -f <(cut -c67- SHA256SUMS) || true)
+          [ -z "$unlisted" ] || { echo "the artifact holds files verify did not list: $unlisted"; exit 1; }
       # A re-run after the Portal took the version ends here, green: the Portal refuses a version
       # twice. Its own artifact host serves a published version's pom; for any other version the
       # Portal redirects to Maven Central instead. An unanswered check carries on, and the upload's
@@ -662,7 +691,7 @@ jobs:
   # alive when the token is used.
   publish-maven:
     name: publish to Maven Central
-    needs: attest
+    needs: [verify, attest]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: release
@@ -689,8 +718,22 @@ jobs:
         with:
           name: release-files
           path: release
+      # Against `verify`'s own output, as `attest` does: another job of the run can replace the artifact with
+      # its list. A file the list does not name is refused too: the upload takes all it finds. Checksum
+      # files are never listed. A name starts at column 67 of the list, behind the hash and two spaces.
+      # No step before this one holds a key.
       - name: check the files against their checksums
-        run: cd release && sha256sum -c SHA256SUMS
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: |
+          [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] ||
+            { echo "the release-files artifact does not hold the list verify made"; exit 1; }
+          cd release
+          sha256sum -c SHA256SUMS
+          [ -z "$(find . -name $'*\n*')" ] || { echo "a file's name holds a newline"; exit 1; }
+          unlisted=$(find . ! -type d ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' \
+            ! -name 'maven-metadata.xml*' ! -path ./SHA256SUMS | sed 's|^\./||' | grep -vxF -f <(cut -c67- SHA256SUMS) || true)
+          [ -z "$unlisted" ] || { echo "the artifact holds files verify did not list: $unlisted"; exit 1; }
       # A re-run finds a version Central already published and stops there, green: Central refuses
       # the same version twice. An unanswered check carries on, and the upload's own refusal decides.
       - name: is this version on Central already
@@ -769,7 +812,7 @@ jobs:
   # not exist, and on a runner that holds no key.
   github-release:
     name: github release
-    needs: [publish, publish-maven]
+    needs: [verify, publish, publish-maven]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -790,6 +833,20 @@ jobs:
         with:
           name: central-signatures
           path: release/repository
+      # After the last download: the signatures unpack over the same directory. They alone are not listed.
+      - name: check the files against their checksums
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: |
+          [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] ||
+            { echo "the release-files artifact does not hold the list verify made"; exit 1; }
+          cd release
+          sha256sum -c SHA256SUMS
+          [ -z "$(find . -name $'*\n*')" ] || { echo "a file's name holds a newline"; exit 1; }
+          unlisted=$(find . ! -type d ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' \
+            ! -name 'maven-metadata.xml*' ! -path ./SHA256SUMS \
+            ! -name '*.asc' | sed 's|^\./||' | grep -vxF -f <(cut -c67- SHA256SUMS) || true)
+          [ -z "$unlisted" ] || { echo "the artifact holds files verify did not list: $unlisted"; exit 1; }
       - name: create the release
         env:
           GH_TOKEN: ${{ github.token }}

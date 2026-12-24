@@ -1,14 +1,15 @@
 """Whether files built apart are the same bytes: a rehearsal's suite jobs against the files it
 attests, and a tag's files against a green rehearsal's, so the tag may skip its suites.
 
-A suite job of a rehearsal calls it before and after its suite, with the listed hashes in `SUMS`:
+A suite job of a rehearsal calls it before and after its suite, and a tag that tests in full after its
+tests, with the listed hashes in `SUMS`:
 
     SUMS="$(cat SHA256SUMS)" python3 .github/release_reuse.py same --suite gradle|maven|unit
 
 `same` compares the files this checkout built, the ones the suite read, with the release's list:
 one missing, extra or different fails. Each suite compares the files its tests can read (`SUITES`).
 
-release.yml calls the others on a tag, after building the files of version `0.0.0-rehearsal` again
+release.yml calls the other two on a tag, after building the files of version `0.0.0-rehearsal` again
 at the tagged commit:
 
     python3 .github/release_reuse.py decide <dir> <list> --head SHA --repo OWNER/NAME --record FILE
