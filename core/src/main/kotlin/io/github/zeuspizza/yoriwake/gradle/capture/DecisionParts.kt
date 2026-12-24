@@ -23,7 +23,10 @@ internal object DecisionParts {
         private val unmatchedPins: List<String>,
         private val plain: Plain?,
         private val uncovered: String?,
-        /** What the task ran and why, for [SharedJvmAdvice]; null when the record does not hold the whole task. */
+        /**
+         * What the task ran and why, for [SharedJvmAdvice], or on an observing run what a selecting one would
+         * have run; null when the record does not hold the whole task.
+         */
         val sharedJvm: SharedJvmAdvice.Counts?,
         internal val text: String,
     ) {
@@ -210,10 +213,15 @@ internal object DecisionParts {
                 )
             },
             uncovered = of(AgentContract.UNCOVERED_NOTE).firstOrNull()?.firstOrNull()?.takeIf(String::isNotEmpty),
-            sharedJvm = if (partial == null) sharedJvm(rows, counted) else null,
+            sharedJvm = if (partial == null) sharedJvm(judged(rows, counted), counted) else null,
             text = text,
         )
     }
+
+    /** The rows an observing run's writers [counted] note a selecting run would have written, else [rows]. */
+    private fun judged(rows: Set<String>, counted: List<Part>): Set<String> =
+        counted.asSequence().flatMap { it.marked }.filter { it.startsWith(AgentContract.OBSERVATION_LINE_PREFIX) }
+            .mapTo(LinkedHashSet()) { it.removePrefix(AgentContract.OBSERVATION_LINE_PREFIX) }.ifEmpty { rows }
 
     /**
      * What [rows] say ran, and how much of it only because its JVM had met the change, by the rule lines

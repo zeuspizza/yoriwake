@@ -372,6 +372,7 @@ TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wirin
 TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
 DOCTOR_BUILD_SERVICE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/DoctorBuildService.kt"
 GUESSABLE_DIGESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/GuessableDigests.kt"
+OBSERVATION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Observation.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
 COMMIT_STAMPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CommitStamps.kt"
@@ -777,8 +778,8 @@ def unit_suite():
          "--tests", "*DoctorTest*",
          # Which system properties and generated files it takes for holding the commit id.
          "--tests", "*DoctorCommitStampsTest*",
-         # Which untracked files it says force a run.
-         "--tests", "*DoctorForcingTest*",
+         # Which untracked files it says force a run, and what an observing run's line says.
+         "--tests", "*DoctorForcingTest*", "--tests", "*ObservationTest*",
          # What the doctor recommends from a replay's table, and what it refuses to.
          "--tests", "*DoctorReplayTest*",
          # Which untracked files testWrittenPathsUnread leaves out, and what the settings catalog holds
@@ -9513,6 +9514,19 @@ MUTATIONS = [
     ("the Maven doctor does not read the build's settings for a build-wide one", MAVEN_DOCTOR,
      '                settings = module,\n', '',
      maven_suite, 'what the build ignores is not said to force a run, and strict set for the build is not offered again'),
+    # What an observing run says where selection would have skipped nothing.
+    ("an observing run without a change reads as a fault", OBSERVATION,
+     'if (report.fullRunKind == Selector.Decision.FullRunKind.EMPTY_CHANGE_SET.token()) return nothingChanged(report) + partial', '',
+     unit_suite, 'with no change the line says so in words, and what to do'),
+    ("an observing run that skips nothing does not say why", OBSERVATION,
+     'if (report.complete && counts != null && ranAll(report, counts)) return nothingSkipped(report, counts, advised)', '',
+     unit_suite, 'where selection skips nothing the line says why, once'),
+    ("an observing run counts its own rows and not what selection would have run", DECISION_PARTS,
+     'sharedJvm(judged(rows, counted), counted)', 'sharedJvm(rows, counted)',
+     unit_suite, "an observing run's counts are of what a selecting run would have run"),
+    ("the test JVM of an observing run without a change says it runs everything", SELECTION_RUN,
+     '!observing() || decision.fullRunKind()', 'true || decision.fullRunKind()',
+     maven_suite, 'an observing run runs every test and reports what selection would have done'),
     ("the doctor's line for a secret does not compile in a build script", GUESSABLE_DIGESTS,
      'yoriwake { secretNames.add(\\"$name\\") }', 'secretNames.add(\\"$name\\")',
      unit_suite, 'a digest a guess can be tested against is named with the line that ends it'),

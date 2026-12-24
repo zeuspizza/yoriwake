@@ -134,7 +134,7 @@ guess.
 
 Every line carries the `[yoriwake]` prefix.
 On Maven the test JVM prints `running everything: <reason>` itself where it is the one to find that no
-test may be left out, as when nothing changed, so Surefire and Failsafe write it into the
+test may be left out, as when a selecting run sees no change, so Surefire and Failsafe write it into the
 `<system-out>` of the result file of the test class that ran first. A failure it has to report, such
 as a capture that lost records, lands in the result file of the class that runs then. Otherwise
 yoriwake adds nothing to a result file.
@@ -144,7 +144,7 @@ yoriwake adds nothing to a result file.
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
-| `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran only because they share a test JVM with the change, and which setting can leave more of them out; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
+| `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `First recording done: this full test run (…) is what yoriwake learns from. …` | at the end of the build that recorded for the first time: a table of what each setting would change here. See [What each setting would change](#what-each-setting-would-change) |
@@ -3426,6 +3426,21 @@ summarises it:
 
 ```
 [yoriwake] :test observed: selection would have narrowed; 2 tests failed, 1 of them kept; 1 would-be miss; 41 tests would have been skipped, 12.3 s of recorded test time (instrumented, summed over forks; not a wall-clock saving). observation.json lists them.
+```
+
+Where selection would have skipped no test, the line says why instead. Without a change there is
+nothing to select by, which is no error:
+
+```
+[yoriwake] :test observed: every test ran, no test failed. Git shows no changed file since the last recording, and without one yoriwake skips nothing: a run with yoriwake.select would have run them all too. To see which tests it would skip, change a class and run the same command again.
+```
+
+With a change, tests often run because they share a test JVM with it
+([Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm)). In a small
+suite that is usual and needs no setting:
+
+```
+[yoriwake] :test observed: every test ran, no test failed. For this change a run with yoriwake.select would have run all 4 tests too. 2 of them were not seen to use the code you changed. They share a Java process (a test JVM) with it, so it may still affect them. This is usual in a small suite, where there is little time to save: you need not change anything. More: https://github.com/zeuspizza/yoriwake/blob/main/docs/reference.md#recording-each-test-class-in-its-own-jvm
 ```
 
 | Field | Meaning |

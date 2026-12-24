@@ -209,6 +209,9 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     @Test
     fun `an observing run runs every test and reports what selection would have done`(@TempDir dir: File) {
         val project = captured(dir)
+        val unchanged = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.observe", "-Dyoriwake.base=HEAD").succeeded().output
+        assertContains(unchanged, "[yoriwake] lib surefire:test (default-test) observed: every test ran, no test failed. Git shows no changed file since the last recording")
+        assertFalse("running everything:" in unchanged, unchanged)
         File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \"", "\"Hello,\" + \" \"") }
         git(project, "commit", "-q", "-am", "an edit")
 

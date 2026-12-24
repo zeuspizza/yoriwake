@@ -194,7 +194,7 @@ internal class DecodeRun(
         // Whatever lies beside the map is another build's, which may still be running, or a killed one's.
         if (!BuildsAtOnce.began(mapDir)) {
             deleteLeftHandOff(mapDir)
-            if (observing) observe(taskPath, null, NO_WORK, null)
+            if (observing) observe(taskPath, null, NO_WORK, null, null)
             return didNoWork()
         }
         // A declined run wrote no lists and leaves the map exactly as it was.
@@ -332,7 +332,7 @@ internal class DecodeRun(
                 !marker.isFile -> NO_WORK to null
                 else -> null to null
             }
-            observe(taskPath, pending, note, instead)
+            observe(taskPath, pending, note, instead, decided)
         }
         if (asksSelection && other != null) runCatching { SelectionRecord.afterOverlappedRun(mapDir) }
         // Before every return below. A run that did no work leaves the record of the run that did.
@@ -743,9 +743,9 @@ internal class DecodeRun(
     /**
      * Writes and prints what this observing run shows, against the map the test JVM read: the decode
      * below rewrites it. [note] says why no outcome of this run is read. A report that cannot be
-     * written costs the report, never the map.
+     * written costs the report, never the map. [counts] is what selection would have run, when known.
      */
-    private fun observe(taskPath: String, pending: CaptureStart.Pending?, note: String?, instead: String?) {
+    private fun observe(taskPath: String, pending: CaptureStart.Pending?, note: String?, instead: String?, counts: SharedJvmAdvice.Counts?) {
         runCatching {
             val report = Observation.write(
                 mapDir,
@@ -758,7 +758,10 @@ internal class DecodeRun(
                     explain = instead,
                 ),
             )
-            logger.lifecycle(Observation.line(report))
+            val advice = counts?.takeIf { report.outcomesRecorded && !optimistic }
+                ?.let { SharedJvmAdvice.line(taskPath, it, mapDir, host, wouldRun = true) }?.takeIf { firstToAdvise() }
+            logger.lifecycle(Observation.line(report, counts, advised = advice != null))
+            advice?.let(logger::lifecycle)
         }.onFailure {
             runCatching { File(mapDir, AgentContract.OBSERVATION_FILE).delete() }
             logger.warn("[yoriwake] $taskPath could not write ${AgentContract.OBSERVATION_FILE} ($it)")
@@ -796,11 +799,15 @@ internal class DecodeRun(
         }
     }
 
+    /** What the run's test JVMs decided together; on an observing run, what selection would have. Null until merged. */
+    private var decided: SharedJvmAdvice.Counts? = null
+
     /** Only a report: one that cannot be merged costs the report, never the decode. */
     private fun mergeDecisions() {
         runCatching {
             val token = if (selecting) SelectionRecord.runToken(mapDir) else null
             val merged = DecisionParts.merge(mapDir, token) { logger.warn("[yoriwake] $taskPath $it") } ?: return
+            decided = merged.sharedJvm
             if (!observing) merged.plainLine(taskPath)?.let(logger::lifecycle)
             if (!observing) merged.uncoveredLine(taskPath)?.let(logger::lifecycle)
             // A run that counted no test says nothing of its pins either.

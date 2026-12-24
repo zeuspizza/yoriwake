@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.Selector
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import java.io.File
 import java.util.Locale
@@ -42,6 +44,8 @@ internal object Observation {
         val misses: List<Pair<String, String>>,
         val wouldBeSkipped: Int,
         val skippedNanos: Long,
+        /** Every test's recorded duration, summed over forks. */
+        val testNanos: Long,
     )
 
     // A test its own failed assumption skipped (ABORTED) did not fail, so it is never a would-be miss.
@@ -195,7 +199,7 @@ internal object Observation {
             run, outcomes != null, outcome.getOrNull(0), outcome.getOrNull(1)?.ifEmpty { null },
             outcome.getOrNull(2)?.ifEmpty { null },
             complete = outcomes != null && verdicts.whole && unjudged == 0, testsWithoutVerdict = unjudged,
-            failures = failures, failuresKept = kept, misses = misses, wouldBeSkipped = skipped, skippedNanos = nanos,
+            failures = failures, failuresKept = kept, misses = misses, wouldBeSkipped = skipped, skippedNanos = nanos, testNanos = outcomes.orEmpty().values.sumOf { it.nanos },
         )
     }
 
@@ -233,8 +237,12 @@ internal object Observation {
         append("\n}\n")
     }
 
-    /** The one console line that summarises [report]; never a rate. */
-    fun line(report: Report): String {
+    /**
+     * The one console line that summarises [report]; never a rate. [counts] is what selection would have
+     * run and why, null when the record does not hold the whole task; [advised] whether the line on
+     * [SharedJvmAdvice] follows, which then says why itself.
+     */
+    fun line(report: Report, counts: SharedJvmAdvice.Counts? = null, advised: Boolean = false): String {
         val path = report.run.taskPath
         report.run.note?.let { note ->
             val instead = report.run.explain?.let { " $it shows what selection would do for this change without running tests." }
@@ -243,6 +251,11 @@ internal object Observation {
         if (!report.outcomesRecorded) {
             return "[yoriwake] $path: observed nothing, because this run recorded no test outcome."
         }
+        val partial = if (report.complete) "" else {
+            " Partial: ${report.testsWithoutVerdict} tests ran with no recorded verdict and are not counted as skipped."
+        }
+        if (report.fullRunKind == Selector.Decision.FullRunKind.EMPTY_CHANGE_SET.token()) return nothingChanged(report) + partial
+        if (report.complete && counts != null && ranAll(report, counts)) return nothingSkipped(report, counts, advised)
         val selection = when (report.observedOutcome) {
             AgentContract.RUN_NARROWED -> "selection would have narrowed"
             AgentContract.RUN_FULL ->
@@ -250,18 +263,34 @@ internal object Observation {
                     .joinToString(", ").ifEmpty { AgentContract.RUN_FULL } + ")"
             else -> "selection decided nothing (${report.observedOutcome})"
         }
-        val failed = if (report.failures == 0) {
-            "no test failed"
-        } else {
-            "${report.failures} tests failed, ${report.failuresKept} of them kept"
-        }
+        val failed = failed(report).let { if (report.failures == 0) it else "$it, ${report.failuresKept} of them kept" }
         val misses = if (report.misses.size == 1) "1 would-be miss" else "${report.misses.size} would-be misses"
         val seconds = String.format(Locale.ROOT, "%.1f", report.skippedNanos / 1e9)
-        val partial = if (report.complete) "" else {
-            " Partial: ${report.testsWithoutVerdict} tests ran with no recorded verdict and are not counted as skipped."
-        }
         return "[yoriwake] $path observed: $selection; $failed; $misses; ${report.wouldBeSkipped} tests would have " +
             "been skipped, $seconds s of recorded test time (instrumented, summed over forks; not a wall-clock " +
             "saving). ${AgentContract.OBSERVATION_FILE} lists them.$partial"
+    }
+
+    private fun failed(report: Report) = if (report.failures == 0) "no test failed" else "${report.failures} ${if (report.failures == 1) "test" else "tests"} failed"
+
+    /** Without a change a selecting run has nothing to go by, which a reader could take for a fault. */
+    private fun nothingChanged(report: Report) =
+        "[yoriwake] ${report.run.taskPath} observed: every test ran, ${failed(report)}. Git shows no changed file since the last " +
+            "recording, and without one yoriwake skips nothing: a run with ${SettingNames.SELECT} would have run them all " +
+            "too. To see which tests it would skip, change a class and run the same command again."
+
+    /** Whether selection would have narrowed and still have run every test it was asked about. */
+    private fun ranAll(report: Report, counts: SharedJvmAdvice.Counts) =
+        report.observedOutcome == AgentContract.RUN_NARROWED && report.wouldBeSkipped == 0 && counts.ran > 0 && counts.ran == counts.discovered
+
+    private fun nothingSkipped(report: Report, counts: SharedJvmAdvice.Counts, advised: Boolean): String {
+        val all = if (counts.ran == 1) "the only test" else "all ${counts.ran} tests"
+        val said = "[yoriwake] ${report.run.taskPath} observed: every test ran, ${failed(report)}. For this change a run with " +
+            "${SettingNames.SELECT} would have run $all too."
+        return when {
+            advised -> said
+            counts.shared > 0 -> "$said ${SharedJvmAdvice.why(counts, report.testNanos / 1e9)}"
+            else -> "$said ${AgentContract.DECISIONS_FILE}, beside the map, says why for each test."
+        }
     }
 }

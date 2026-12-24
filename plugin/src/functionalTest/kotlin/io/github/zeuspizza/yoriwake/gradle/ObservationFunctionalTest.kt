@@ -47,6 +47,24 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an observing run that would skip nothing says why, with no change and with one the whole JVM meets`(@TempDir dir: File) {
+        captured(dir)
+
+        val unchanged = observe(dir).output
+
+        assertContains(unchanged, "[yoriwake] :test observed: every test ran, no test failed. Git shows no changed file since the last recording")
+        assertContains(report(dir), "\"fullRunKind\": \"empty-change-set\"")
+
+        val alphaClass = File(dir, "src/main/java/dev/sample/Alpha.java")
+        alphaClass.writeText(alphaClass.readText().replace("return n", "int m = n; return m"))
+        val shared = observe(dir).output
+
+        assertContains(shared, "For this change a run with yoriwake.select would have run all 2 tests too. 1 of them was not seen to use the code you changed.")
+        assertContains(shared, "you need not change anything")
+        assertContains(report(dir), "\"observedOutcome\": \"narrowed\"")
+    }
+
+    @Test
     fun `an observing run decides as a selecting run of the same state does, from the same change set`(@TempDir dir: File) {
         captured(dir)
         changeBeta(dir)

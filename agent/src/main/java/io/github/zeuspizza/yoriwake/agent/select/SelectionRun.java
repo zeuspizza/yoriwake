@@ -651,6 +651,16 @@ public final class SelectionRun {
     }
 
     /**
+     * Says why {@code decision} runs every test. Not on an observing run that saw no change: there the
+     * build says so in words once the tests ran, and this line would read as a fault.
+     */
+    public void reportFullRun(Selector.Decision decision) {
+        if (!observing() || decision.fullRunKind() != Selector.Decision.FullRunKind.EMPTY_CHANGE_SET) {
+            reportOnce("running everything: " + decision.fullRunReason());
+        }
+    }
+
+    /**
      * Says once, on stdout, what the selector decided.
      *
      * <p>Deselected tests are invisible in Gradle's report — they are simply absent rather than

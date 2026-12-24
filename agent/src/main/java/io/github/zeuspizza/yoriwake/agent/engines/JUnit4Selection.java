@@ -188,7 +188,7 @@ public final class JUnit4Selection {
             run.record(row.getKey(), row.getValue());
         }
         if (counted && decision.isFullRun()) {
-            run.reportOnce("running everything: " + decision.fullRunReason());
+            run.reportFullRun(decision);
         }
         if (keepReason != null) {
             wholeCounts.merge(keepReason, 1, Integer::sum);

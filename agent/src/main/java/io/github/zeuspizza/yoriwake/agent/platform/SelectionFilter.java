@@ -597,7 +597,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
         run.count(FilterRule.reasonOf(current, id, descriptor.isTest()));
 
         if (current.isFullRun()) {
-            run.reportOnce("running everything: " + current.fullRunReason());
+            run.reportFullRun(current);
             record(descriptor, verdict);
             return FilterResult.included(current.fullRunReason());
         }
