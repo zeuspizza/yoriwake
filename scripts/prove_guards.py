@@ -363,6 +363,8 @@ MODULE_PATH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/M
 CLASSPATH_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ClasspathRecord.kt"
 SCHEDULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/Schedule.kt"
 ISOLATED_PICK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/IsolatedPick.kt"
+TWO_ROUNDS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TwoRounds.kt"
+TEST_HOLDERS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/TestHolders.kt"
 ISOLATED_COMPANION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/IsolatedCompanion.kt"
 LISTED_DIRECTORIES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ListedDirectories.kt"
 UNFOUND_CLASSES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/UnfoundClasses.kt"
@@ -770,6 +772,8 @@ def unit_suite():
          "--tests", "*DoctorGapsTest*",
          # Which test classes a budgeted recording runs alone, and how many the budget allows.
          "--tests", "*IsolatedPickTest*",
+         # Which class files an isolated recording lets share a JVM, and what Gradle sees of its two rounds.
+         "--tests", "*TestHoldersTest*", "--tests", "*TwoRoundsTest*",
          # The JaCoCo a class is judged by: the map's and this run's, how the map keeps the older
          # one, and when the bundled agent replaces Gradle's default.
          "--tests", "*ClassFileCeilingTest*", "--tests", "*JacocoVersionRecordTest*",
@@ -4084,6 +4088,49 @@ MUTATIONS = [
      "            test.forkEvery = 1",
      "            test.forkEvery = test.forkEvery",
      functional_suite, "with an isolated map a change reached from one test class selects it and not the classes after it"),
+    # Its class files without a test share JVMs in a round before the others'. One that holds a test
+    # all the same must run there, a stop or a crash must not lose the end Gradle fails the task on,
+    # and whatever is in doubt keeps a JVM of its own.
+    ("the class files without a test are never handed over", TWO_ROUNDS,
+     "            copy(spec, rest, directories = true, restForkEvery, restForks),\n",
+     "",
+     unit_suite, "every class file is in one round, the helpers with the build's own forks"),
+    ("a run stopped in its first round never ends the root suite", TWO_ROUNDS,
+     "            events.end()",
+     "            if (!stopped) events.end()",
+     unit_suite, "a stop in the first round starts no other, and the root suite still ends"),
+    ("a stopped run starts its second round", TWO_ROUNDS,
+     "                if (index > 0 && (stopped || cancelled())) break",
+     "                if (index > 0 && cancelled()) break",
+     unit_suite, "a stop in the first round starts no other, and the root suite still ends"),
+    ("a test JVM that crashed in the first round passes the task", TWO_ROUNDS,
+     "        failure?.let { throw it }",
+     "",
+     unit_suite, "a test JVM that crashes in the first round fails the task after the other tests ran"),
+    ("the two rounds replace another plugin's executer", TWO_ROUNDS,
+     '            if (gradles.javaClass.name != GRADLES_EXECUTER) return "${gradles.javaClass.name} runs its tests"\n',
+     "",
+     unit_suite, "an executer already set is left in place"),
+    ("the two rounds are set on a Gradle version not tested", TWO_ROUNDS,
+     '            if (!tested(gradleVersion)) return "this is not tested on Gradle $gradleVersion"\n',
+     "",
+     unit_suite, "a version not tested keeps a JVM per class file"),
+    ("a class whose tests are all nested shares a JVM", TEST_HOLDERS,
+     '            "org/junit/jupiter/api/Nested",\n',
+     "",
+     unit_suite, "a class whose tests are all in nested classes gets its own JVM, inherited ones included"),
+    ("a class that cannot be read shares a JVM", TEST_HOLDERS,
+     "        } catch (_: Exception) {\n            true",
+     "        } catch (_: Exception) {\n            false",
+     unit_suite, "a class that cannot be read to its end gets its own JVM"),
+    ("a class of an engine not known shares a JVM", TEST_HOLDERS,
+     "        if (!knownEnginesOnly) return true\n",
+     "",
+     unit_suite, "with an engine whose rules are not known, or none, only what no engine is handed shares a JVM"),
+    ("a class the last map holds a test for shares a JVM again", TEST_HOLDERS,
+     "        if (name in recorded) return true\n",
+     "",
+     unit_suite, "a class the last map holds a test for gets its own JVM, whatever its bytes show"),
     # A narrowing run has already emptied the records directory by then, so only a selecting run
     # that falls back to capturing shows this.
     ("a selecting run with the isolation flag forks per test class too", TEST_TASK_WIRING,

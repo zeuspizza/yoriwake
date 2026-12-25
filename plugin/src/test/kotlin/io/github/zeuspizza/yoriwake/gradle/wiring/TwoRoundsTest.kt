@@ -1,0 +1,234 @@
+package io.github.zeuspizza.yoriwake.gradle.wiring
+
+import java.io.File
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import org.gradle.api.Project
+import org.gradle.api.internal.tasks.testing.DefaultTestSuiteDescriptor
+import org.gradle.api.internal.tasks.testing.JvmTestExecutionSpec
+import org.gradle.api.internal.tasks.testing.TestCompleteEvent
+import org.gradle.api.internal.tasks.testing.TestDescriptorInternal
+import org.gradle.api.internal.tasks.testing.TestExecuter
+import org.gradle.api.internal.tasks.testing.TestResultProcessor
+import org.gradle.api.internal.tasks.testing.TestStartEvent
+import org.gradle.api.logging.Logging
+import org.gradle.api.tasks.testing.Test as TestTask
+import org.gradle.api.tasks.testing.TestResult.ResultType
+import org.gradle.testfixtures.ProjectBuilder
+import org.junit.jupiter.api.Test
+
+/** What Gradle sees of a test task that ran in two rounds, and what each round was handed. */
+class TwoRoundsTest {
+
+    // In a directory of Gradle's own: it keeps a file open there, which Windows does not let a @TempDir delete.
+    private val project: Project = ProjectBuilder.builder().build().also { it.pluginManager.apply("java") }
+
+    private val test = (project.tasks.getByName("test") as TestTask).apply {
+        useJUnitPlatform()
+        val classes = File(project.projectDir, "classes")
+        listOf("p/ATest", "p/BTest", "p/Helper", "p/sub/Helper").forEach { File(classes, "$it.class").apply { parentFile.mkdirs() }.writeText(it) }
+        testClassesDirs = project.files(classes)
+        maxParallelForks = 4
+        setForkEvery(1L)
+    }
+
+    private val spec: JvmTestExecutionSpec = TestTask::class.java.getDeclaredMethod("createTestExecutionSpec")
+        .apply { isAccessible = true }.invoke(test) as JvmTestExecutionSpec
+
+    private class Round(val classes: Set<String>, val forkEvery: Long, val forks: Int)
+
+    /** Stands in for Gradle's executer: one root suite a call, its events, and what the test plants in a round. */
+    private class Gradles(private val during: Gradles.(round: Int, to: TestResultProcessor) -> Unit = { _, _ -> }) : TestExecuter<JvmTestExecutionSpec> {
+        val rounds = ArrayList<Round>()
+        var stops = 0
+        var end: ResultType? = null
+
+        override fun execute(spec: JvmTestExecutionSpec, processor: TestResultProcessor) {
+            val classes = HashSet<String>()
+            spec.candidateClassFiles.visit { if (!it.isDirectory) classes += it.relativePath.pathString }
+            rounds += Round(classes, spec.forkEvery, spec.maxParallelForks)
+            processor.started(DefaultTestSuiteDescriptor(spec.path, "root"), TestStartEvent(1L))
+            try {
+                during(rounds.size, processor)
+            } finally {
+                processor.completed(spec.path, TestCompleteEvent(rounds.size.toLong(), end))
+            }
+        }
+
+        override fun stopNow() {
+            stops++
+        }
+    }
+
+    private class Seen : TestResultProcessor {
+        val events = ArrayList<String>()
+        override fun started(test: TestDescriptorInternal, event: TestStartEvent) { events += "start ${test.id}" }
+        override fun completed(testId: Any, event: TestCompleteEvent) { events += "end $testId ${event.resultType} ${event.endTime}" }
+        override fun output(testId: Any, event: org.gradle.api.tasks.testing.TestOutputEvent) { events += "output $testId" }
+        override fun failure(testId: Any, result: org.gradle.api.tasks.testing.TestFailure) { events += "failure $testId" }
+    }
+
+    private val tests = setOf("p/ATest.class", "p/BTest.class")
+    private val helpers = setOf("p/Helper.class", "p/sub/Helper.class")
+
+    private fun rounds(
+        gradles: Gradles, cancelled: () -> Boolean = { false }, ownJvm: (JvmTestExecutionSpec) -> Set<String> = { tests },
+    ) = TwoRounds(gradles, ownJvm, restForkEvery = 0, restForks = 2, cancelled, Logging.getLogger(TwoRoundsTest::class.java))
+
+    @Test
+    fun `every class file is in one round, the helpers with the build's own forks`() {
+        val gradles = Gradles()
+
+        rounds(gradles).execute(spec, Seen())
+
+        assertEquals(listOf(helpers, tests), gradles.rounds.map { it.classes })
+        assertEquals(listOf(0L to 2, 1L to 4), gradles.rounds.map { it.forkEvery to it.forks })
+    }
+
+    @Test
+    fun `a class file the split does not name is in the first round`() {
+        val gradles = Gradles()
+
+        rounds(gradles, ownJvm = { setOf("p/ATest.class", "p/Deleted.class") }).execute(spec, Seen())
+
+        assertEquals(listOf(helpers + "p/BTest.class", setOf("p/ATest.class")), gradles.rounds.map { it.classes })
+    }
+
+    @Test
+    fun `Gradle sees one root suite, with the last round's end`() {
+        val seen = Seen()
+
+        rounds(Gradles { round, to ->
+            to.started(DefaultTestSuiteDescriptor("jvm $round", "jvm"), TestStartEvent(1L, ":test"))
+            to.completed("jvm $round", TestCompleteEvent(5L))
+        }).execute(spec, seen)
+
+        assertEquals(
+            listOf("start :test", "start jvm 1", "end jvm 1 null 5", "start jvm 2", "end jvm 2 null 5", "end :test null 2"), seen.events,
+        )
+    }
+
+    @Test
+    fun `a root suite that failed in the first round ends failed`() {
+        val seen = Seen()
+
+        rounds(Gradles { round, _ -> end = if (round == 1) ResultType.FAILURE else null }).execute(spec, seen)
+
+        assertEquals("end :test FAILURE 2", seen.events.last())
+    }
+
+    @Test
+    fun `a stop in the first round starts no other, and the root suite still ends`() {
+        val seen = Seen()
+        lateinit var rounds: TwoRounds
+        val gradles = Gradles { _, _ -> rounds.stopNow() }
+        rounds = rounds(gradles)
+
+        rounds.execute(spec, seen)
+
+        assertEquals(1, gradles.rounds.size)
+        assertEquals(listOf("start :test", "end :test null 1"), seen.events)
+    }
+
+    @Test
+    fun `a stop that comes before a round has begun is repeated once it has`() {
+        lateinit var rounds: TwoRounds
+        val gradles = Gradles()
+        rounds = rounds(gradles, cancelled = { rounds.stopNow(); false })
+
+        rounds.execute(spec, Seen())
+
+        assertEquals(2, gradles.rounds.size)
+        assertEquals(2, gradles.stops)
+    }
+
+    @Test
+    fun `a cancelled build starts no other round`() {
+        val gradles = Gradles()
+
+        rounds(gradles, cancelled = { true }).execute(spec, Seen())
+
+        assertEquals(1, gradles.rounds.size)
+    }
+
+    @Test
+    fun `a test JVM that crashes in the first round fails the task after the other tests ran`() {
+        val gradles = Gradles { round, _ -> if (round == 1) error("crashed") }
+        val seen = Seen()
+
+        val failure = assertFailsWith<IllegalStateException> { rounds(gradles).execute(spec, seen) }
+
+        assertEquals("crashed", failure.message)
+        assertEquals(2, gradles.rounds.size)
+        assertEquals("end :test null 2", seen.events.last())
+    }
+
+    @Test
+    fun `a retry's call goes to Gradle as it is, and a stop before it is forgotten`() {
+        val gradles = Gradles()
+        val rounds = rounds(gradles)
+        rounds.execute(spec, Seen())
+        rounds.stopNow()
+
+        rounds.execute(spec, Seen())
+
+        assertEquals(listOf(helpers, tests, helpers + tests), gradles.rounds.map { it.classes })
+        assertEquals(1L, gradles.rounds.last().forkEvery)
+        assertEquals(1, gradles.stops)
+    }
+
+    @Test
+    fun `where the classes cannot be told apart every class file gets its own JVM`() {
+        val gradles = Gradles()
+        val seen = Seen()
+
+        rounds(gradles, ownJvm = { error("no such jar") }).execute(spec, seen)
+
+        assertEquals(helpers + tests, gradles.rounds.single().classes)
+        assertEquals(1L, gradles.rounds.single().forkEvery)
+        assertEquals(listOf("start :test", "end :test null 1"), seen.events)
+    }
+
+    private fun executer(): Any? = TestTask::class.java.getDeclaredField("testExecuter").apply { isAccessible = true }.get(test)
+
+    private fun install(gradleVersion: String = "8.14", restForkEvery: Long = 0) =
+        TwoRounds.install(test, restForkEvery, 1, project.projectDir, gradleVersion)
+
+    @Test
+    fun `the two rounds are set on a tested version, around Gradle's own executer`() {
+        assertNull(install())
+
+        assertTrue(executer() is TwoRounds)
+    }
+
+    @Test
+    fun `a version not tested keeps a JVM per class file`() {
+        for (version in listOf("9.10.0", "9.1.0", "10.0", "9.9.0-rc-1", "8.14.4-20260101000000+0000", "8.140")) {
+            assertContains(assertNotNull(install(version), version), "Gradle $version")
+        }
+        assertNull(executer())
+        for (version in listOf("8.14", "8.14.5", "9.0.0", "9.9.4")) assertTrue(TwoRounds.tested(version), version)
+    }
+
+    @Test
+    fun `an executer already set is left in place`() {
+        val other = Gradles()
+        TestTask::class.java.getDeclaredMethod("setTestExecuter", TestExecuter::class.java).apply { isAccessible = true }.invoke(test, other)
+
+        assertContains(assertNotNull(install()), "Gradles runs its tests")
+        assertSame<Any?>(other, executer())
+    }
+
+    @Test
+    fun `a build's own JVM per class, and a framework that is handed tests alone, need no second round`() {
+        assertNotNull(install(restForkEvery = 1))
+        test.useJUnit()
+        assertNotNull(install())
+        assertNull(executer())
+    }
+}

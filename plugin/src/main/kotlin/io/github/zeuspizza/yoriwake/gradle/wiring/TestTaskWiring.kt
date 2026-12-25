@@ -455,7 +455,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Registered in this order because `doFirst` prepends: the recorder must run before the
         // parallelism check can throw, so `yoriwakeAudit` can name the cause; the isolation after
         // that check, which may switch capture off.
-        isolateWhileCapturing(test, runPlan)
+        isolateWhileCapturing(test, runPlan, mapDir)
         isolateWithinBudget(project, test, runPlan, mapDir, fromBuildScript, buildMemo)
         refuseInJvmParallelism(
             test, mapDir, runPlan.declines.firstOrNull()?.kind, runPlan.observing,
@@ -944,12 +944,13 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * the map, so its coverage and first touches are its own work. The host's `maxParallelForks`
      * stands unless `-Pyoriwake.isolatedCaptureForks` raises it. A selecting run never gets either,
      * even one that ends up capturing, and neither does a run whose capture is off, so both run the
-     * host's tests as the host configured them.
+     * host's tests as the host configured them. The class files that hold no test share JVMs, where
+     * [TwoRounds] can be set.
      *
      * At execution time because the in-JVM parallelism refusal, which switches capture off, is only
      * decided then; registered before [refuseInJvmParallelism] so it runs after it.
      */
-    private fun isolateWhileCapturing(test: Test, runPlan: RunPlan) {
+    private fun isolateWhileCapturing(test: Test, runPlan: RunPlan, mapDir: File) {
         if (!settings.isolatedCapture || runPlan.selecting) {
             return
         }
@@ -959,6 +960,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) {
                 return@doFirst
             }
+            val forkEvery = test.forkEvery
+            val ownForks = test.maxParallelForks
             test.forkEvery = 1
             // `cores` is resolved here, so a configuration-cache entry never carries one machine's count.
             forks?.let { test.maxParallelForks = maxOf(test.maxParallelForks, it.resolve()) }
@@ -966,6 +969,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 "[yoriwake] ${test.path}: recording with a fresh test JVM per test class " +
                     "(-P${Settings.ISOLATED_CAPTURE}), up to ${test.maxParallelForks} at a time"
             )
+            TwoRounds.install(test, forkEvery, ownForks, mapDir)?.let {
+                test.logger.info("[yoriwake] ${test.path}: a test JVM for every class file, those without a test included: $it")
+            }
         }
     }
 

@@ -394,6 +394,45 @@ class OncePerJvmStateAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
+    /** Records in isolation: a selecting run does not take the setting. */
+    private val isolated = "gradle.properties" to "yoriwake.isolatedCapture=true\n"
+
+    private fun checks(name: String, body: String) = source(
+        "src/test/java/dev/sample/$name.java", "package dev.sample;\nclass $name { void checkIt() { $body } }",
+    )
+
+    private val codecChecks = "if (!\"cba\".equals(new Codec().encode(\"abc\"))) throw new AssertionError(\"changed\");"
+
+    // Track: code reading. Boundary: an isolated recording gives a class file it takes for a helper no JVM of
+    // its own. One that holds a test all the same has to run, and be recorded, in the JVM those classes share.
+    @Test
+    fun `a test class an isolated recording takes for a helper is recorded and selected`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.K1CodecChecks", Aim.Row("reaches-change"),
+            listOf(codec, other, first, isolated, *checksEngine, checks("K0OtherChecks", "new Other().one();"), checks("K1CodecChecks", codecChecks)),
+            buildScript = checksBuild,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: two classes taken for helpers share one JVM, and the second reads what
+    // the first computed there. Its own coverage does not hold the changed class.
+    @Test
+    fun `state a class taken for a helper leaves to the next one runs that one when it changes`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.K2ReadsChecks", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                codec, other, first, isolated, *checksEngine, checks("K0OtherChecks", "new Other().one();"),
+                checks("K1LeavesChecks", "System.setProperty(\"codec.abc\", new Codec().encode(\"abc\"));"),
+                checks("K2ReadsChecks", "if (!\"cba\".equals(System.getProperty(\"codec.abc\"))) throw new AssertionError(\"changed\");"),
+            ),
+            buildScript = checksBuild,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
     // Track: code reading. Boundary: the file is first read once the class's last test is over, by its teardown.
     @Test
     fun `a generated resource only a teardown reads runs that teardown's class`(@TempDir dir: File) {
