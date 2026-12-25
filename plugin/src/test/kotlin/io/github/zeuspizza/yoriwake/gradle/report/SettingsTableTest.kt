@@ -231,6 +231,11 @@ class SettingsTableTest {
             assertEquals("none, as it is now", table.rows.first().name)
             assertTrue(table.rows.none { it.name.startsWith("isolatedCapture") }, "${table.rows}")
             assertEquals(Advice.STARTS_NEXT, table.advice)
+            // A selecting run records in shared JVMs whatever the setting, on either host.
+            assertContains(SettingsTable.lines(table, recording = true).last(), "with the next full run without -Pyoriwake.select.")
+            assertContains(
+                SettingsTable.lines(table.copy(host = Doctor.Host.MAVEN), recording = true).last(), "with the next full run without -Dyoriwake.select.",
+            )
         }
     }
 

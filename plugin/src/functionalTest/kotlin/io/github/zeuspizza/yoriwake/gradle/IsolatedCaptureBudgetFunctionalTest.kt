@@ -527,6 +527,15 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `configuring a test task makes no directory for it`(@TempDir dir: File) {
+        sample(dir)
+
+        runner(dir, "test", "--dry-run", *budget.toTypedArray()).build()
+
+        assertFalse(File(dir, "build/tmp/test").exists())
+    }
+
+    @Test
     fun `classes left out stay owed until a recording ran every class`(@TempDir dir: File) {
         recordedWithinBudget(dir, "-x", "testYoriwakeIsolated")
         val owed = File(dir, "build/tmp/test/yoriwake-left-to-run")

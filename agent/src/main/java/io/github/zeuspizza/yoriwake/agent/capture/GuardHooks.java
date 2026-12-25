@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.capture;
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -35,6 +36,8 @@ import java.util.function.Consumer;
  * allow it, and is only done as each guard class is first defined.
  */
 final class GuardHooks {
+
+    private static final String SQLITE = "org/sqlite/core/NativeDB";
 
     /** What the JVM strips from a native's name to find its symbol. */
     static final String PREFIX = "$yoriwake$";
@@ -497,6 +500,17 @@ final class GuardHooks {
         body.visitInsn(Opcodes.NOP);
     }
 
+    /**
+     * Why {@code className} has no guard. SQLite's names the library too, in the words of a load without
+     * its condition: the driver defines the class just before it loads the library, and only the first
+     * cause of a test JVM is kept.
+     */
+    private static String lost(String className, Throwable t) {
+        String why = className.replace('/', '.') + " was defined without its guard: ";
+        return SQLITE.equals(className) ? AgentContract.NATIVE_WITHOUT_CONDITION + System.mapLibraryName("sqlitejdbc")
+                + AgentContract.NATIVE_CONDITION_UNMET + why + t.getMessage() : why + t;
+    }
+
     /** Wraps each guard class as it is defined, in every loader, and on every retransformation. */
     final class Wrapper implements ClassFileTransformer {
         /** The class whose {@code GUARD} field the wrappers call: the read hooks' holder, or a test's. */
@@ -523,7 +537,7 @@ final class GuardHooks {
                 arm(loader, className);
                 return rewritten;
             } catch (Throwable t) {
-                failures.accept(className.replace('/', '.') + " was defined without its guard: " + t);
+                failures.accept(lost(className, t));
                 return null;
             }
         }

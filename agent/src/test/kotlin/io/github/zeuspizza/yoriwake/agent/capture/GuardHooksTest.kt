@@ -173,6 +173,27 @@ class GuardHooksTest {
     }
 
     @Test
+    fun `an older SQLite driver's lost guard names the library, as its load without the condition would`(@TempDir dir: File) {
+        val lost = mutableListOf<Any>()
+        GuardHooks(null).Wrapper(holder, Consumer { lost.add(it) })
+            .transform(StandInLoader(dir), "org/sqlite/core/NativeDB", null, null, nativeDb(without = "restore"))
+
+        assertContains(
+            lost.single() as String,
+            Regex(
+                "^a reviewed native library was loaded without its condition: (lib)?sqlitejdbc\\.\\w+, since " +
+                    "org\\.sqlite\\.core\\.NativeDB was defined without its guard: org\\.sqlite\\.core\\.NativeDB declares no native restore",
+            ),
+        )
+
+        lost.clear()
+        GuardHooks(null).Wrapper(holder, Consumer { lost.add(it) }).transform(
+            StandInLoader(dir), "net/rubygrapefruit/platform/internal/jni/PosixFileFunctions", null, null, nativeDb(),
+        )
+        assertTrue((lost.single() as String).startsWith("net.rubygrapefruit.platform.internal.jni.PosixFileFunctions was defined without its guard"))
+    }
+
+    @Test
     fun `a guard is armed in a loader that defined its class wrapped, and in no other`(@TempDir dir: File) {
         val hooks = GuardHooks(null)
         val wrapper = hooks.Wrapper(holder, Consumer { })

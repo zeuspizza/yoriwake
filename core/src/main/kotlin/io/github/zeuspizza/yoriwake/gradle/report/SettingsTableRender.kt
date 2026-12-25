@@ -119,7 +119,8 @@ private fun advice(table: SettingsTable.Table): List<String> {
         )
         SettingsTable.Advice.STARTS_NEXT -> listOf(
             "The setting that records test classes in a process of their own is on, and this map was recorded without it: it starts",
-            "with the next full run that records.",
+            // A selecting run records in shared JVMs, one that has to run every test included.
+            "with the next full run without ${table.host.flag}${SettingNames.SELECT}.",
         )
     }
 }

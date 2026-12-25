@@ -633,8 +633,11 @@ internal class TaskArtifacts(
     /** Whether [file] is an entry of the classpath or lies in a directory of it. */
     fun onClasspath(file: File): Boolean = runCatching {
         val path = RealPlace.of(file).toPath()
-        (directories + jars).any { path.startsWith(RealPlace.of(it).toPath()) }
+        realEntries.any(path::startsWith)
     }.getOrDefault(false)
+
+    /** The entries of the classpath once links are followed, resolved once for the thousands of files asked about. */
+    private val realEntries by lazy { (directories + jars).mapNotNull { runCatching { RealPlace.of(it).toPath() }.getOrNull() } }
 
     /**
      * The library on this task's classpath that runs code in child JVMs the agent cannot see, which

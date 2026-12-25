@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import java.io.File
+import java.nio.file.Path
 
 /**
  * Which changed files whose classes the capture did not hold no test could have found. Nothing the map
@@ -71,10 +72,12 @@ internal object UnfoundClasses {
         return Verdict(unfound.keys, unfound.values.flatten().mapTo(mutableSetOf()) { it.first }, reasons)
     }
 
-    /** What could have found any class whatever its name, or null. */
+    /** What could have found any class whatever its name, or null. The reads come last: there can be thousands. */
     private fun whatCouldFindAnything(mapDir: File, map: MapReader.Result?, artifacts: TaskArtifacts, facts: ClasspathView): String? {
-        whatTheBuildCouldTell(mapDir, map, artifacts, facts)?.let { return it }
+        whatWasNotRecorded(mapDir, map, facts)?.let { return it }
+        val written = BuildState(facts, artifacts)
         val listings = map!!.listings()
+        listedInBuild(listings, written)?.let { return it }
         val touches = map.firstTouches().asSequence() + map.namedTouches().asSequence()
         if (touches.any { it.className() == ANY }) return "a test JVM could have seen every class"
         if (map.loadedClasses() == null) return "no loaded-class list this run can trust was recorded"
@@ -83,6 +86,7 @@ internal object UnfoundClasses {
         listings.values(AgentContract.LISTING_DIRECTORY).firstOrNull()?.let { return "a test JVM listed the directory $it" }
         return listings.values(AgentContract.LISTING_ARCHIVE).firstOrNull { !File(it).isAbsolute || File(it).exists() }
             ?.let { "a test JVM listed the entries of $it" }
+            ?: readInBuild(map, written)
     }
 
     /**
@@ -91,6 +95,13 @@ internal object UnfoundClasses {
      * or as one file for each, and do so again after this run was decided, whether or not it is there now.
      */
     fun whatTheBuildCouldTell(mapDir: File, map: MapReader.Result?, artifacts: TaskArtifacts, facts: ClasspathView): String? {
+        whatWasNotRecorded(mapDir, map, facts)?.let { return it }
+        val written = BuildState(facts, artifacts)
+        return listedInBuild(map!!.listings(), written) ?: readInBuild(map, written)
+    }
+
+    /** Why the map cannot say all that its test JVMs read and listed, or null. */
+    private fun whatWasNotRecorded(mapDir: File, map: MapReader.Result?, facts: ClasspathView): String? {
         if (map == null || !map.isUsable) return "the map could not be read"
         val listings = map.listings() ?: return "the map does not record what the test JVMs listed"
         val reads = map.resourceReads() ?: return "the map does not record what the test JVMs read"
@@ -102,28 +113,46 @@ internal object UnfoundClasses {
             return "a test JVM could have seen every class"
         }
         // A listing or a read outside the root leaves no row, so none there says nothing.
-        facts.buildDirs.values.firstOrNull { !beneath(facts.rootDir, File(it)) }
-            ?.let { return "the build directory $it lies outside the root project" }
-        fun written(path: String) = readFrom(facts.rootDir, path).let { file -> isBuildState(file, facts) && !artifacts.onClasspath(file) }
-        reads.reads().map { it.className() }.firstOrNull(::written)?.let { return "a test JVM read $it, which the build writes" }
-        return (listings.values(AgentContract.LISTING_DIRECTORY) + listings.values(AgentContract.LISTING_ARCHIVE)).firstOrNull(::written)
-            ?.let { "a test JVM listed $it, which the build writes" }
+        val root = realPath(facts.rootDir)
+        return facts.buildDirs.values.firstOrNull { !beneath(root, File(it)) }
+            ?.let { "the build directory $it lies outside the root project" }
     }
 
+    private fun listedInBuild(listings: MapReader.Listings, written: BuildState): String? =
+        (listings.values(AgentContract.LISTING_DIRECTORY) + listings.values(AgentContract.LISTING_ARCHIVE)).firstOrNull(written::holds)
+            ?.let { "a test JVM listed $it, which the build writes" }
+
+    private fun readInBuild(map: MapReader.Result, written: BuildState): String? =
+        map.resourceReads().reads().asSequence().map { it.className() }.distinct().firstOrNull(written::holds)
+            ?.let { "a test JVM read $it, which the build writes" }
+
     /**
-     * Whether [file] lies in a module's build directory, but for what the build tool itself puts there
-     * and every test JVM reads: the files of Surefire's own directory, and the JaCoCo agent Gradle
-     * unpacks. A path this system cannot name does, and so does one below the root in no module this run
-     * knows: Maven started in a module's directory keeps the root's map, and knows no build directory but
-     * that module's.
+     * What the build writes off the class path. Each directory of the build is resolved once, since a map
+     * can hold thousands of reads and a build hundreds of modules.
      */
-    private fun isBuildState(file: File, facts: ClasspathView): Boolean = runCatching {
-        file.toPath()
-        file.name != JACOCO_AGENT && (
-            facts.buildDirs.values.any { beneath(File(it), file) && !beneath(File(it, "surefire"), file) } ||
-                beneath(facts.rootDir, file) && facts.moduleDirs.keys.none { beneath(File(facts.rootDir, it), file) }
-            )
-    }.getOrDefault(true)
+    private class BuildState(private val facts: ClasspathView, private val artifacts: TaskArtifacts) {
+        private val root by lazy { realPath(facts.rootDir) }
+        private val modules by lazy { facts.moduleDirs.keys.map { realPath(File(facts.rootDir, it)) } }
+        private val buildDirs by lazy { facts.buildDirs.values.map { realPath(File(it)) to realPath(File(it, "surefire")) } }
+
+        /** Whether the file a recorded read or listing names is one. */
+        fun holds(read: String): Boolean = readFrom(facts.rootDir, read).let { file -> isBuildState(file) && !artifacts.onClasspath(file) }
+
+        /**
+         * Whether [file] lies in a module's build directory, but for what the build tool itself puts there
+         * and every test JVM reads: the files of Surefire's own directory, and the JaCoCo agent Gradle
+         * unpacks. A path this system cannot name does, and so does one below the root in no module this run
+         * knows: Maven started in a module's directory keeps the root's map, and knows no build directory but
+         * that module's.
+         */
+        private fun isBuildState(file: File): Boolean = runCatching {
+            file.toPath()
+            if (file.name == JACOCO_AGENT) return false
+            val path = realPath(file) ?: return false
+            fun below(directory: Path?) = directory != null && path.startsWith(directory)
+            buildDirs.any { (build, surefire) -> below(build) && !below(surefire) } || below(root) && modules.none(::below)
+        }.getOrDefault(true)
+    }
 
     /** The file a recorded read or listing names: a path below the root, an absolute one outside it, or `<archive>!/<entry>`. */
     private fun readFrom(rootDir: File, read: String): File =
@@ -201,8 +230,12 @@ internal object UnfoundClasses {
         name.substringBefore('$').let { outer -> outer in prefixes || outer.removeSuffix("Kt") in prefixes } || name in prefixes
 
     /** Whether [file] lies beneath [root] once links are followed, whether or not it exists. */
-    private fun beneath(root: File, file: File): Boolean =
-        runCatching { RealPlace.of(file).toPath().startsWith(RealPlace.of(root).toPath()) }.getOrDefault(false)
+    private fun beneath(root: File, file: File): Boolean = beneath(realPath(root), file)
+
+    private fun beneath(root: Path?, file: File): Boolean = root != null && realPath(file)?.startsWith(root) == true
+
+    /** Where [file] lies once links are followed; null for a path this system cannot name. */
+    private fun realPath(file: File): Path? = runCatching { RealPlace.of(file).toPath() }.getOrNull()
 
     /** The JVMs of [AgentContract.JVM_MODE_FILE], one that ran no test included; null when it cannot be read. */
     private fun recordedJvms(mapDir: File): Set<String>? = runCatching {

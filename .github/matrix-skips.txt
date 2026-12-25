@@ -20,3 +20,15 @@ ChangedDependenciesFunctionalTest.a symlinked dependency whose manifest names a 
 MultiplatformAndroidFunctionalTest.the plugin attaches to a multiplatform library module whose JVM target has a name of its own | */8.14/* | the shape is the same on either Gradle, so the test runs on Gradle 9 only
 PathIgnoreFunctionalTest.documentation read through a link made where the test found nothing before runs that test | windows/*/* | links need a privilege on Windows, and the test makes one
 SelectionFunctionalTest.a selecting run keeps Gradle's notice on a task whose classes hold no test | */9.8.0/* | the notice exists on Gradle 8 only; Gradle 9 has a setting in its place
+ModuleDirectoryLetterCaseFunctionalTest.an input of the test task | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a system property | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a pattern a task the test depends on copies by | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a tree above the module a task the test depends on copies from | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.an entry of the test classpath | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a jar on the test classpath | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a source directory | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a file the tested project's script reads as it configures | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings that holds a package json | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings below another module's | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
+OptimisticModeFunctionalTest.a disabled build leaves no configuration cache report at the root | */9.8.0/* | Gradle 9 reports every Gradle property a plugin asks for, so only Gradle 8 leaves no report

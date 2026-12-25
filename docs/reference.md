@@ -144,7 +144,7 @@ yoriwake adds nothing to a result file.
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
-| `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
+| `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out. From 50 such tests on, when they are a quarter of the suite or more; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test: <class> failed in a Java process (a test JVM) of its own, …` | a recording with `isolatedCapture` or `isolatedCaptureBudget` had failing tests in classes it ran alone, which may need tests that usually run before them, or be failing anyway; five by name, with the command that tells. See [When a test fails only in its own JVM](#when-a-test-fails-only-in-its-own-jvm) |
 | `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
@@ -920,8 +920,8 @@ variable on that task, the entry of a build that runs the tests holds the whole 
 yoriwake. `yoriwakeExplain<Task>`, `yoriwakeQuery` and `yoriwakeDoctor` store the variables the build
 sets, the system properties, the JVM arguments, the content of the argument files these name and, but for the
 doctor, the task's inputs; of the other variables no value, and where the build sets any, one salted digest
-of them all. A value a script takes from another task's `environment` stays the old one in a reused entry,
-as in Gradle without yoriwake: for the tests, and so for the selection, and for explain and query.
+of them all. Gradle's configuration cache keeps the old value of a variable a script takes from another
+task's `environment`. The tests, the selection, explain and query all see that old value.
 
 The test JVM inherits `YORIWAKE_FINGERPRINT_KEY`, as it does any variable of the job. The most
 private choice stays to let tests read a secret from a variable of the CI job that no build script
@@ -989,8 +989,7 @@ not count, so pin a test that lists them with `alwaysRun`:
   test after a Spring scan;
 - a class the compiler names, such as an anonymous class, a lambda or a Groovy closure (`OrderTest$1`): a
   test that only counts class files is not run for one;
-- the first class of a package a scan looked for and found nowhere, when it comes to the test classes: such a
-  scan lists nothing;
+- a package's first class in the test output, if a scan looked for that package earlier and found nothing;
 - a class moved from one source file to another that both stay, one main and one test or in two modules: the
   map does not say which output held it;
 - a class added to or removed from a source file that stays, in a source set that is not on the task's class
@@ -1027,8 +1026,8 @@ runs every test, and `yoriwakeExplain<Task>` says why, when:
   directory that is not on the test classpath, or one whose place could not be told, or its reads and
   listings were not all recorded, as before 0.12.0: the build can write there what it found in the
   annotations, just before the tests start. What it writes on the classpath is compared. Where Maven runs
-  in one module's directory over the root's map, anything a test read or listed below the root and outside
-  that module counts so;
+  in one module's directory over the root's map, any file a test read, and any directory or jar it listed,
+  below the root and outside that module counts as one the build may write;
 - a module builds outside the root project, where such a read is not recorded;
 - it is in the task's own test output and declares no test;
 - the map records no annotations, or was recorded without the class.
@@ -1597,9 +1596,9 @@ Three things differ:
 
 ## What is not supported
 
-### Known in 0.12.0, not fixed yet
+### Known, not fixed yet
 
-What a default setup can meet comes first. 0.11.0 has these too.
+What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
 
 **Can leave out a test, on default settings:**
 
@@ -1624,8 +1623,9 @@ What a default setup can meet comes first. 0.11.0 has these too.
   reuses the one it has, and so configure the build again. Any build does so when an edit adds or
   removes a package the sources declare, and a run of the tests after a commit or a change of branch. A
   selecting, observing or complement run also stores one when a file joins or leaves the change set, when a
-  changed source declares other types or stops holding code, and when a changed file that
-  `pathIgnore` matches is edited again. Further edits of the same files keep the entry. What configuring
+  changed source declares other types or stops holding code, when a changed file that `pathIgnore` matches
+  is edited again, and, where a task before the tests reads a tree above other modules, when a file or a
+  build directory comes or goes in one of those. Further edits of the same files keep the entry. What configuring
   the build does comes back with it: the tasks of an included build that holds build logic, and a notice
   of deprecated Gradle features.
 
@@ -1841,8 +1841,9 @@ What a default setup can meet comes first. 0.11.0 has these too.
   with Test Distribution run locally; what a remote Test Distribution agent does with the agent jar
   on the classpath is not yet investigated. To use yoriwake on such a task, turn the feature off
   for it; how the two could compose is not yet investigated.
-- **Plain TestNG selection.** Captured, never narrowed. Plain JUnit 4 narrows by whole class with
-  `narrowPlainRunners`; see the next section.
+- **Plain TestNG selection.** Captured from TestNG 6.2 on, never narrowed; with an older one every test
+  runs and nothing is recorded. Plain JUnit 4 narrows by whole class with `narrowPlainRunners`; see the
+  next section.
 - **Changes coverage cannot see.** An edited resource, the Gradle wrapper and a build file whose
   [effect](#build-file-edits) cannot be judged force a full run by design.
 - **Tests that commit, check out or stash.** A capture during which HEAD or its reflog moves is not
@@ -1946,6 +1947,10 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   - One that adapts a JUnit 4 class (`JUnit4TestAdapter`), or holds a test that is no JUnit 3
     `TestCase`, always runs whole: JUnit reports a test an assumption aborted there as passed. So
     does a class whose runner is not `Filterable`, and, on JUnit 5.3, every such class.
+  - Where a library's own JUnit filter leaves out every test of such suites, a selecting run fails as a full
+    run does. Two cases can differ (neither was seen in a run). It can pass where the library joins the class
+    path only as the task starts, after yoriwake's jar. It can fail where it leaves out every test of the
+    task itself and a new instance of that filter answers otherwise than the one JUnit asks.
   - Left out, its `TestSetup` does not run either. A change to a class only that setup or
     `suite()` itself runs still runs it; its teardown has the limit of
     [any class's](#what-is-not-supported).
@@ -2470,8 +2475,8 @@ recording's test task is never from the build cache; a selecting run's still can
   took, with the dropped classes' tests back in it, and the kept classes on the isolated JVMs. Two
   recordings of one pick differ by up to about 5%, so a pick settled there stays within the budget.
   The recording after a pick from scratch settles it there even when it was within the budget.
-  Isolated JVMs that ran no test, as a test retry's round starts for each picked class without a
-  failure, are taken to come back in proportion to the classes kept.
+  A test retry starts a JVM for every picked class even when nothing failed; yoriwake expects fewer of
+  these when it picks fewer classes.
   When it took 15% or more under, it adds a few classes, by score: a tenth of those picked, at
   least one, each costing what it adds to the busiest isolated JVM less its tests' time in your
   task, while it stays 10% under. In between, nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
@@ -3563,7 +3568,7 @@ which tests failed, which changed classes each ran, how each ended when the map 
 whether the list may miss a failure. It is written on Gradle and Maven, whether or not the build
 fails, for a script or a report to read; nothing yoriwake decides depends on it. A build in which
 the task did not execute leaves the last one, and the next run that executes replaces it. A task or
-execution yoriwake declined writes none. Under `-Pyoriwake.disabled`, or `-Dyoriwake.enabled=false` on
+execution yoriwake declined writes none and removes the last one. Under `-Pyoriwake.disabled`, or `-Dyoriwake.enabled=false` on
 Maven, nothing touches the file, so it still describes an older run.
 
 A test JVM that dies before yoriwake's agent starts in it, as for want of memory, writes nothing. The
@@ -5027,6 +5032,12 @@ format versioning.
 
 ### From 0.12.0 to 0.13.0
 
+Your map is left alone. In these cases there is something to do:
+
+- **JaCoCo `includes` written with slashes (`org/acme/**`):** run all tests once without `select`. Until then
+  every test runs.
+- **Tests that open a generated SQLite database:** record the map once more. A map from 0.12.0 does not know
+  which tests opened it, so they can be left out when only that file changes.
 - **A script that reads `doctor.json`:** its `version` is 3. Run the doctor again before its wizard, which
   refuses a file an earlier release wrote.
 - **`buildOutputStrict` with `secretNames`:** where you listed a file after the recording, a complement

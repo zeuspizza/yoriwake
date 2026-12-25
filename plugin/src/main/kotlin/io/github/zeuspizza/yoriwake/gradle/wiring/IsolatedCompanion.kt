@@ -40,9 +40,11 @@ internal object IsolatedCompanion {
     /**
      * There from when [testTask] leaves classes to its companion until the companion has run them.
      * Among the task's own temporary files, so that it goes with the outputs it speaks for and no other
-     * machine's map brings one.
+     * machine's map brings one. By its path: asking the task for the directory makes it, for every test
+     * task a build configures.
      */
-    fun leftToRun(testTask: Test) = File(testTask.temporaryDir, "yoriwake-left-to-run")
+    fun leftToRun(testTask: Test): File =
+        testTask.project.layout.buildDirectory.file("tmp/${testTask.name}/yoriwake-left-to-run").get().asFile
 
     /** Registers the companion of [testName]; [mapDir] answers null for a task the plugin declined. */
     fun register(project: Project, testName: String, forks: IsolatedCaptureForks?, mapDir: (Test) -> File?) {
