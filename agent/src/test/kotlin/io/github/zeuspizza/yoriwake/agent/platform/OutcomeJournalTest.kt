@@ -150,7 +150,7 @@ class OutcomeJournalTest {
         File(dir, "raw").writeText("a file where the directory should be")
         val before = System.out
         System.setOut(object : PrintStream(ByteArrayOutputStream()) {
-            override fun println(line: String?) = throw OutOfMemoryError()
+            override fun println(line: String?) = throw SecurityException()
         })
         try {
             journal().start(type, false)
