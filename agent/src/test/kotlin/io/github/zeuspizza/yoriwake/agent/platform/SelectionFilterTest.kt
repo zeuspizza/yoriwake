@@ -1598,11 +1598,12 @@ class SelectionFilterTest {
     fun `an annotation on a JUnit 3 suite pins the Suite it is a member of`(@TempDir dir: File) {
         val shape = VintageSuites.AnnotatedInSuite::class.java
         val all = ranOf(shape, excluding())
-        assertEquals(emptyList(), ranOf(shape, excluding(), reachingNone(File(dir, "none"), all)))
+        assertEquals(2, all.size)
 
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@org.junit.Ignore")
+        assertEquals(emptyList(), ranOf(shape, excluding(), reachingNone(File(dir, "another"), all)))
         System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@org.junit.FixMethodOrder")
         assertEquals(all, ranOf(shape, excluding(), reachingNone(File(dir, "pinned"), all)))
-        assertEquals(2, all.size)
     }
 
     /** A `Suite` of a JUnit 3 suite and a plain JUnit 4 class, one test each; the runner and the two tests. */

@@ -369,28 +369,25 @@ public class SelectionFilter implements PostDiscoveryFilter {
      * Whether a pin names a JUnit 3 suite the test's vintage runner holds. As a member of a {@code Suite}
      * such a class is in no test's id or source, which show only the name its {@code TestSuite} was
      * given, often that of the one class in it. Which of the runner's tests are its own cannot be told,
-     * so the pin holds for all of them. Doubt pins.
+     * so the pin holds for all of them.
      */
     private boolean isPinnedByAHeldSuite(TestDescriptor descriptor) {
-        try {
-            AlwaysRun alwaysRun = run.alwaysRun();
-            boolean pinned = false;
-            for (Class<?> suite : vintageRunners.suitesHeldBy(descriptor)) {
-                String name = suite.getName();
-                // Every entry is asked, so each that matches counts as matched.
-                pinned |= alwaysRun.matches(name) | alwaysRun.matches(name.replace('$', '.'))
-                        | (alwaysRun.hasAnnotations() && alwaysRun.matchesClass(name, ClassAnnotations.JVM::of));
-            }
-            return pinned;
-        } catch (Throwable unreadable) {
-            return true;
+        AlwaysRun alwaysRun = run.alwaysRun();
+        boolean pinned = false;
+        for (Class<?> suite : vintageRunners.suitesHeldBy(descriptor)) {
+            String name = suite.getName();
+            // Every entry is asked, so each that matches counts as matched.
+            pinned |= alwaysRun.matches(name) | alwaysRun.matches(name.replace('$', '.'))
+                    | (alwaysRun.hasAnnotations() && alwaysRun.matchesClass(name, ClassAnnotations.JVM::of));
         }
+        return pinned;
     }
 
     /**
-     * Whether a container the test runs under is pinned, by tag or by name: a pin on one holds for every
-     * test in it, and the test's own tags and name need not say so, as under a {@code @Suite}. One that
-     * cannot be evaluated pins the test: it only ever adds, so doubt runs it.
+     * Whether a container the test runs under is pinned, by tag or by name, or a JUnit 3 suite its
+     * runner holds: a pin on one holds for every test in it, and the test's own tags and name need not
+     * say so, as under a {@code @Suite}. One that cannot be evaluated pins the test: it only ever adds,
+     * so doubt runs it.
      */
     private boolean isPinnedByAContainer(TestDescriptor descriptor) {
         try {
