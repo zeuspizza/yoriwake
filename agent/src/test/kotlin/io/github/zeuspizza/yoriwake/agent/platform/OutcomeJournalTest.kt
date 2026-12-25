@@ -19,6 +19,8 @@ import org.junit.platform.launcher.listeners.SummaryGeneratingListener
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.time.Instant
+import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.test.assertContains
@@ -155,6 +157,30 @@ class OutcomeJournalTest {
         } finally {
             System.setOut(before)
         }
+    }
+
+    private class Process(private val pid: Long, private val started: Long) : ProcessHandle by ProcessHandle.current() {
+        var above: ProcessHandle? = null
+        override fun pid() = pid
+        override fun parent(): Optional<ProcessHandle> = Optional.ofNullable(above)
+        override fun info() = object : ProcessHandle.Info by ProcessHandle.current().info() {
+            override fun startInstant() = Optional.of(Instant.ofEpochMilli(started))
+        }
+    }
+
+    @Test
+    fun `a process that started after its child is not its parent, and no circle of them is followed`() {
+        val outcomes = File(dir, "outcomes").apply { mkdirs() }
+        File(outcomes, "30-1.journal").writeText("")
+        val daemon = Process(10, started = 100)
+        val self = Process(20, started = 200).apply { above = daemon }
+        // The pid of the client that started the daemon and ended, now another test JVM's.
+        daemon.above = Process(30, started = 300).apply { above = daemon }
+        assertFalse(OutcomeJournal.startedByATest(self, outcomes))
+
+        // Started in the same millisecond, where the order cannot tell.
+        daemon.above = Process(40, started = 100).apply { above = daemon }
+        assertFalse(OutcomeJournal.startedByATest(self, outcomes))
     }
 
     @Test

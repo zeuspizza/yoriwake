@@ -88,6 +88,14 @@ public final class OutcomeJournal {
         }
     }
 
+    /** More processes above a test JVM than any build has. */
+    private static final int MAX_ANCESTORS = 32;
+
+    /** When a process started; one that does not say counts as started last, and so as nobody's parent. */
+    private static long startOf(ProcessHandle process) {
+        return process.info().startInstant().map(java.time.Instant::toEpochMilli).orElse(Long.MAX_VALUE);
+    }
+
     /**
      * Whether a test JVM started this one with its own arguments, itself or through a shell script: what
      * runs here is part of that test.
@@ -97,7 +105,15 @@ public final class OutcomeJournal {
         if (journals == null || journals.length == 0) {
             return false;
         }
-        for (ProcessHandle above = self.parent().orElse(null); above != null; above = above.parent().orElse(null)) {
+        ProcessHandle below = self;
+        for (int depth = 0; depth < MAX_ANCESTORS; depth++) {
+            ProcessHandle above = below.parent().orElse(null);
+            // Windows keeps the pid of a parent that ended, which another process can have by now: one that
+            // started later is no parent, and following it could go round in a circle.
+            if (above == null || startOf(above) > startOf(below)) {
+                return false;
+            }
+            below = above;
             String jvm = above.pid() + "-";
             for (String journal : journals) {
                 if (journal.startsWith(jvm)) {

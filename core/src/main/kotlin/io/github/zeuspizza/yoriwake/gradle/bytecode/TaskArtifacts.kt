@@ -637,7 +637,7 @@ internal class TaskArtifacts(
     }.getOrDefault(false)
 
     /** The entries of the classpath once links are followed, resolved once for the thousands of files asked about. */
-    private val realEntries by lazy { (directories + jars).map { RealPlace.of(it).toPath() } }
+    private val realEntries by lazy { (directories + jars).mapNotNull { runCatching { RealPlace.of(it).toPath() }.getOrNull() } }
 
     /**
      * The library on this task's classpath that runs code in child JVMs the agent cannot see, which
