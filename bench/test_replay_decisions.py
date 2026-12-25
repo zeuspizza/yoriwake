@@ -335,6 +335,35 @@ def case_a_row_that_cannot_be_replayed_leaves_the_others_their_answer():
     return failures
 
 
+def case_an_id_and_an_input_reach_the_agent_with_every_character():
+    """`Beta`'s id holds what a display name may hold; the agent finds it in the map only when none is
+    lost, and then leaves it out. An input's second line would read as an input of its own, and a line
+    break handed over still escaped as a changed class no test ran."""
+    failures = 0
+    odd = "Be\nt\ta\r\\n"
+    with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "sandbox")) as root:
+        rows, _ = rd.rows_to_replay([fixture(root, FAITHFUL[:2], ["Alpha::t"])])
+        for path in [os.path.join(root, "map", name) for name in ("coverage.tsv", "positions.tsv")] + [
+                os.path.join(root, "decisions.parts", name)
+                for name in os.listdir(os.path.join(root, "decisions.parts"))]:
+            with open(path) as handle:
+                text = handle.read()
+            if path.endswith(run.DECISION_PART_SUFFIX):
+                text = text.replace("classes\tcom.acme.A\n", "classes\tcom.acme.A,\\n\n").replace(
+                    "#!outcome", "#!input.yoriwake.zz\tx\\nyoriwake.select\\tfalse\n#!outcome")
+            with open(path, "w") as handle:
+                handle.write(text.replace("Beta", run.escape_decision(odd)))
+        (_, _, _, verdicts, refusal), = rd.decide(rows)
+        record = {"rules": {test_id("Alpha"): (), test_id(odd): ()}, "included": [test_id("Alpha")]}
+        answer, = opt.agent_answers([(*rows[0], record)], ROOT)
+    if refusal is not None or verdicts != {test_id("Alpha"): "included/REACHES_CHANGE",
+                                           test_id(odd): "excluded/SKIPPED"}:
+        failures += fail(f"{refusal}, {verdicts}")
+    if answer != {"included": {test_id("Alpha")}, "full_run": False}:
+        failures += fail(f"the optimistic replay of the row: {answer}")
+    return failures
+
+
 def case_names_are_read_from_each_engine_s_ids():
     failures = 0
     for test, expected in (
@@ -387,6 +416,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_failing_nested_test_is_judged_and_an_ambiguous_one_is_undetermined,
          case_optimistic_mode_runs_everything_for_a_class_loaded_and_never_executed,
          case_a_row_that_cannot_be_replayed_leaves_the_others_their_answer,
+         case_an_id_and_an_input_reach_the_agent_with_every_character,
          case_names_are_read_from_each_engine_s_ids)
 
 

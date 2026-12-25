@@ -195,6 +195,8 @@ def case_what_the_agent_escapes_run_py_unescapes():
         failures += fail(f"the writer's escaping, as read, left a separator in {escaped!r}")
     if run.unescape_decision(escaped) != prose:
         failures += fail(f"run.py did not invert the agent's escaping: {run.unescape_decision(escaped)!r}")
+    if run.escape_decision(prose) != escaped:
+        failures += fail(f"run.py escapes otherwise than the agent: {run.escape_decision(prose)!r}")
     return failures
 
 

@@ -189,10 +189,21 @@ class Arm:
         self.records, self.up_to_date, self.declines, self.floor = records, up_to_date, declines, floor
 
 
+# What a report may not give back as the test's name holds it: read from an attribute, a raw tab is
+# a space and a CRLF one line break. An id keeps both.
+UNSTABLE_BREAK = re.compile(r"\r\n|[\x00-\x1f]")
+
+
+def one_line(name):
+    """A test's name with each control character as a space, so that a report's and an id's agree."""
+    return UNSTABLE_BREAK.sub(" ", name)
+
+
 def key(case):
     """A testcase's `(class, name)`, with any identity hash taken out, as `run.stable_name` does."""
     import run  # noqa: PLC0415
-    return run.stable_name((case.get("classname") or "", (case.get("name") or "").removesuffix("()")))
+    return run.stable_name((case.get("classname") or "",
+                            one_line(case.get("name") or "").removesuffix("()")))
 
 
 def read_reports(paths, since, module_of=lambda path: ""):
@@ -246,6 +257,7 @@ def loosened_keys(explanations, selected):
             if cls not in reported and run.RECORD_NESTED_SEGMENT.search(test):
                 names = nested.get(cls.rpartition("$")[2], set())
             plain = run.record_plain_name(test)
+            plain = plain and one_line(plain)
             keys = {(name, plain) for name in names} & ran
             if len(keys) > 1:
                 unclear.update(keys)
