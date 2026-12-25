@@ -228,7 +228,7 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
             checksBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); testDefinitionDirs.from(\"src/definitions-one\", \"src/definitions-two\")"),
             listOf(oneTest, engine, "src/test/resources/META-INF/services/org.junit.platform.engine.TestEngine" to "dev.sample.DirectoryEngine\n") + directories,
         )
-        assertContains(runner(dir, "test").buildAndFail().output, "ran after another directory")
+        assertContains(runner(dir, "test").buildAndFail().output, "AssertionError at DirectoryEngine.java")
 
         val output = runner(dir, "test", "--info", "-Pyoriwake.isolatedCapture").build().output
 
