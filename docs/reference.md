@@ -1950,8 +1950,9 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
     `suite()` itself runs still runs it; its teardown has the limit of
     [any class's](#what-is-not-supported).
 - An `alwaysRun` or scoped `dependsOn` entry naming a suite's class, JUnit 3 or JUnit 4, keeps
-  every test it holds when the build runs that class itself, and a `suite()` class that is a member
-  of such a `Suite` too. One naming a class whose `suite()` only another `suite()` calls reaches
+  every test it holds when the build runs that class itself. One naming a `suite()` class that is a
+  member of a JUnit 4 `Suite` keeps every test of the class the build runs, the other members'
+  included: JUnit does not say which tests came from that `suite()`. One naming a class whose `suite()` only another `suite()` calls reaches
   nothing, unless the `TestSuite` it returns has that class's name, and is reported as matching
   nothing: name the class the build runs. One naming a JUnit
   Platform `@Suite` keeps every test under it, those of a suite inside it included

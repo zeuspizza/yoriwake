@@ -344,10 +344,11 @@ final class VintageRunners {
         return true;
     }
 
-    /** The JUnit 3 suites the vintage runner {@code at} holds, by class. Never throws. */
+    /** The JUnit 3 suites held by the vintage runner {@code at} is or runs under, by class. Never throws. */
     Set<Class<?>> suitesHeldBy(TestDescriptor at) {
         try {
-            return listedWith(at).suites;
+            Listed in = listedWith(at);
+            return in == null ? Collections.<Class<?>>emptySet() : in.suites;
         } catch (Throwable unreadable) {
             return Collections.emptySet();
         }

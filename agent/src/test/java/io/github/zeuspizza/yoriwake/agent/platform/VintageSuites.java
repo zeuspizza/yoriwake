@@ -202,6 +202,24 @@ public final class VintageSuites {
     }
 
     @RunWith(Suite.class)
+    @Suite.SuiteClasses({Flat.class, ThirdTest.class})
+    public static class FlatInSuite {
+    }
+
+    /** Carries an annotation its tests' classes do not. */
+    @org.junit.FixMethodOrder
+    public static class AnnotatedFlat {
+        public static Test suite() {
+            return new TestSuite(Case.class);
+        }
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({AnnotatedFlat.class, ThirdTest.class})
+    public static class AnnotatedInSuite {
+    }
+
+    @RunWith(Suite.class)
     @Suite.SuiteClasses(Case.class)
     public static class CaseSuite {
     }

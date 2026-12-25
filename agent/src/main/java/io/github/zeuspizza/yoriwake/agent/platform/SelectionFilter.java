@@ -318,6 +318,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
             names.add(inherited);
         }
         names.addAll(containerNamesOf(descriptor));
+        for (Class<?> suite : vintageRunners.suitesHeldBy(descriptor)) {
+            names.add(suite.getName());
+            names.add(suite.getName().replace('$', '.'));
+        }
         return run.declaredSelects(names.toArray(new String[0]));
     }
 
@@ -362,6 +366,28 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     /**
+     * Whether a pin names a JUnit 3 suite the test's vintage runner holds. As a member of a {@code Suite}
+     * such a class is in no test's id or source, which show only the name its {@code TestSuite} was
+     * given, often that of the one class in it. Which of the runner's tests are its own cannot be told,
+     * so the pin holds for all of them. Doubt pins.
+     */
+    private boolean isPinnedByAHeldSuite(TestDescriptor descriptor) {
+        try {
+            AlwaysRun alwaysRun = run.alwaysRun();
+            boolean pinned = false;
+            for (Class<?> suite : vintageRunners.suitesHeldBy(descriptor)) {
+                String name = suite.getName();
+                // Every entry is asked, so each that matches counts as matched.
+                pinned |= alwaysRun.matches(name) | alwaysRun.matches(name.replace('$', '.'))
+                        | (alwaysRun.hasAnnotations() && alwaysRun.matchesClass(name, ClassAnnotations.JVM::of));
+            }
+            return pinned;
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    /**
      * Whether a container the test runs under is pinned, by tag or by name: a pin on one holds for every
      * test in it, and the test's own tags and name need not say so, as under a {@code @Suite}. One that
      * cannot be evaluated pins the test: it only ever adds, so doubt runs it.
@@ -383,6 +409,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             for (String name : containerNamesOf(descriptor)) {
                 pinned |= alwaysRun.matches(name);
             }
+            pinned |= isPinnedByAHeldSuite(descriptor);
             return pinned;
         } catch (Throwable unreadable) {
             return true;
@@ -685,7 +712,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
      */
     private boolean leavesOutSuite(TestDescriptor runner) {
         List<TestDescriptor> tests = vintageRunners.underSuiteRunner(runner);
-        if (tests.isEmpty() || namesASuiteIn(runner)) {
+        if (tests.isEmpty()) {
             return false;
         }
         Selector.Decision current = run.decide();
@@ -747,27 +774,6 @@ public class SelectionFilter implements PostDiscoveryFilter {
         } catch (Throwable unknown) {
             // Gradle then fails the task if nothing ran, as it does for a filter that matches no test.
             return false;
-        }
-    }
-
-    /**
-     * Whether a pin or a declared dependency names a JUnit 3 suite this runner holds. As a member of a
-     * {@code Suite} its class is in no test's id or source. Doubt keeps it.
-     */
-    private boolean namesASuiteIn(TestDescriptor runner) {
-        try {
-            boolean named = false;
-            for (Class<?> suite : vintageRunners.suitesHeldBy(runner)) {
-                String name = suite.getName();
-                AlwaysRun alwaysRun = run.alwaysRun();
-                // Every entry is asked, so each that matches counts as matched.
-                named |= alwaysRun.matches(name) | alwaysRun.matches(name.replace('$', '.'))
-                        | run.declaredSelects(name, name.replace('$', '.'))
-                        | (alwaysRun.hasAnnotations() && alwaysRun.matchesClass(name, ClassAnnotations.JVM::of));
-            }
-            return named;
-        } catch (Throwable unreadable) {
-            return true;
         }
     }
 
