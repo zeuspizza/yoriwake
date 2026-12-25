@@ -261,6 +261,24 @@ class ForkingFunctionalTest {
     }
 
     @Test
+    fun `isolated capture runs no JVM for a class without a test`(@TempDir dir: File) {
+        val project = committed(dir)
+        val tests = File(project, "lib/src/test/java/dev/demo/lib")
+        File(tests, "HelperTest.java").writeText("package dev.demo.lib;\npublic class HelperTest { public int one() { return 1; } }\n")
+        File(tests, "OuterTest.java").writeText(
+            "package dev.demo.lib;\nclass OuterTest {\n    @org.junit.jupiter.api.Test void own() { new HelperTest().one(); }\n" +
+                "    static class SettingsTest { }\n    @org.junit.jupiter.api.Nested class InnerTest { @org.junit.jupiter.api.Test void in() { } }\n}\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "helpers")
+
+        recorded(project, "-Dyoriwake.isolatedCapture")
+
+        fun jvms(name: String) = File(libMap(project), name).readLines().filter(String::isNotBlank).map { it.substringBefore('\t') }.toSet()
+        assertEquals(jvms("positions.tsv"), jvms("jvm-mode.tsv"))
+    }
+
+    @Test
     fun `a class that failed in a JVM isolated capture gave it is told how to check, and passes that way when it needs another`(@TempDir dir: File) {
         val project = committed(dir, "<runOrder>alphabetical</runOrder>")
         fun test(name: String, body: String) = File(project, "lib/src/test/java/dev/demo/lib/$name.java")

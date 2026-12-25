@@ -214,6 +214,75 @@ abstract class FunctionalTestSupport {
         return store to sessions
     }
 
+    /** [minimalBuild] for a fixture with [checksEngine]. */
+    protected val checksBuild = minimalBuild.replace(
+        "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
+        "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n" +
+            "    testImplementation(\"org.junit.platform:junit-platform-engine\")",
+    )
+
+    /**
+     * An engine that runs every method named `check...`, in order of class name: nothing in the class
+     * file says it is a test. It has the class name of JUnit's own suite engine, whose tests yoriwake
+     * knows how to tell, so its classes are taken for helpers.
+     */
+    protected val checksEngine = arrayOf(
+        "src/test/resources/META-INF/services/org.junit.platform.engine.TestEngine" to "org.junit.platform.suite.engine.SuiteTestEngine\n",
+        "src/test/java/org/junit/platform/suite/engine/SuiteTestEngine.java" to """
+            package org.junit.platform.suite.engine;
+            import java.lang.reflect.InvocationTargetException;
+            import java.lang.reflect.Method;
+            import org.junit.platform.engine.*;
+            import org.junit.platform.engine.discovery.ClassSelector;
+            import org.junit.platform.engine.support.descriptor.*;
+            public class SuiteTestEngine implements TestEngine {
+                @Override public String getId() { return "checks"; }
+                @Override public TestDescriptor discover(EngineDiscoveryRequest request, UniqueId root) {
+                    EngineDescriptor engine = new EngineDescriptor(root, "checks");
+                    request.getSelectorsByType(ClassSelector.class).stream().map(ClassSelector::getJavaClass)
+                        .sorted((a, b) -> a.getName().compareTo(b.getName())).forEach(type -> {
+                            Node container = new Node(root.append("class", type.getName()), type.getSimpleName(), ClassSource.from(type), null);
+                            for (Method method : type.getDeclaredMethods()) {
+                                if (!method.getName().startsWith("check")) continue;
+                                container.addChild(new Node(container.getUniqueId().append("method", method.getName() + "()"),
+                                    method.getName() + "()", MethodSource.from(method), method));
+                            }
+                            if (!container.getChildren().isEmpty()) engine.addChild(container);
+                        });
+                    return engine;
+                }
+                @Override public void execute(ExecutionRequest request) {
+                    run(request.getRootTestDescriptor(), request.getEngineExecutionListener());
+                }
+                private void run(TestDescriptor node, EngineExecutionListener listener) {
+                    listener.executionStarted(node);
+                    TestExecutionResult result = TestExecutionResult.successful();
+                    if (node instanceof Node && ((Node) node).method != null) result = invoke(((Node) node).method);
+                    for (TestDescriptor child : node.getChildren()) run(child, listener);
+                    listener.executionFinished(node, result);
+                }
+                private TestExecutionResult invoke(Method method) {
+                    try {
+                        method.setAccessible(true);
+                        java.lang.reflect.Constructor<?> make = method.getDeclaringClass().getDeclaredConstructor();
+                        make.setAccessible(true);
+                        method.invoke(make.newInstance());
+                        return TestExecutionResult.successful();
+                    } catch (InvocationTargetException e) {
+                        return TestExecutionResult.failed(e.getCause());
+                    } catch (ReflectiveOperationException e) {
+                        return TestExecutionResult.failed(e);
+                    }
+                }
+                static final class Node extends AbstractTestDescriptor {
+                    final Method method;
+                    Node(UniqueId id, String name, TestSource source, Method method) { super(id, name, source); this.method = method; }
+                    @Override public Type getType() { return method == null ? Type.CONTAINER : Type.TEST; }
+                }
+            }
+        """.trimIndent(),
+    )
+
     protected val junit4Build = """
         plugins {
             java

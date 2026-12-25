@@ -68,6 +68,22 @@ class MultiplatformFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an isolated recording keeps the target in every test's name`(@TempDir dir: File) {
+        fun names() = File(dir, "build/test-results/jvmTest").listFiles { f: File -> f.extension == "xml" }.orEmpty()
+            .flatMap { Regex("<testcase name=\"([^\"]+)\" classname=\"([^\"]+)\"").findAll(it.readText()).map { m -> m.groupValues.drop(1) } }
+            .sortedBy { "$it" }
+        multiplatform(dir)
+        runner(dir, "jvmTest").build()
+        val shared = names()
+        assertTrue(shared.isNotEmpty() && shared.all { it[0].endsWith("[jvm]") }, "$shared")
+
+        val output = runner(dir, "jvmTest", "--rerun", "--info", "-Pyoriwake.isolatedCapture").build().output
+
+        assertContains(output, "class files may hold a test")
+        assertEquals(shared, names(), output)
+    }
+
+    @Test
     fun `a source file beside a multiplatform project's source sets runs every test under looseSourcesUnread`(@TempDir dir: File) {
         multiplatform(dir)
         val snippet = File(dir, "snippets/Snippet.kt").apply { parentFile.mkdirs() }

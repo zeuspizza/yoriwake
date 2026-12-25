@@ -35,7 +35,7 @@ internal object DoctorScan {
     const val ENTRY_BUDGET = 2_000_000
     const val TIME_BUDGET_MILLIS = 30_000L
 
-    private const val ENGINE_SERVICE = "META-INF/services/org.junit.platform.engine.TestEngine"
+    const val ENGINE_SERVICE = "META-INF/services/org.junit.platform.engine.TestEngine"
     private const val TESTCONTAINERS = "org/testcontainers/containers/GenericContainer.class"
     private val DISCOVERY_SERVICES = listOf(
         "org.junit.platform.launcher.LauncherSessionListener",

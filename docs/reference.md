@@ -2352,6 +2352,23 @@ included. It applies only to a run that records the map. A
 run with `-Pyoriwake.select`, or one that captures nothing, keeps your own fork settings, so
 selecting builds run your tests exactly as they did.
 
+- **Classes without a test share a JVM** on Gradle: a helper, a configuration, an interface, an
+  abstract class, a JUnit `@Nested` class (it runs with its outer one). They run first, with your
+  build's own fork settings, then each other class in a JVM of its own. Every class is still handed
+  to the test task, so a test yoriwake did not see in one of them runs too, in the shared JVM, and
+  its class gets its own in the next recording that finds this map. When in doubt a class gets its
+  own JVM, and so does each directory of test definitions (`testDefinitionDirs`).
+  - It works on the JUnit Platform with the Jupiter, Vintage and suite engines, on Gradle 8.14, 9.0,
+    9.3, 9.4, 9.5, 9.7, 9.8 and 9.9. With another engine only inner classes (`@Nested`, local) share
+    a JVM, which Gradle never runs by themselves. On another Gradle version, where another plugin
+    (Develocity's test distribution, for one) runs the tests, or where your build sets `forkEvery`
+    to 1 itself, each class file gets a JVM of its own, as before: the same map, more slowly. `--info`
+    says why. Under `--debug-jvm` Gradle itself runs every class in one JVM.
+  - A task on JUnit 4 or TestNG without the JUnit Platform is unchanged: Gradle hands it only the
+    classes it takes for tests.
+  - It uses a part of Gradle that is not public API, which is why it is limited to versions it was
+    tested on.
+  - Maven needs none of this: Surefire starts a JVM only for a class with a test.
 - **It is meant for a nightly or main-branch job** that records the map other builds restore, not
   for every build. Recording takes several times longer: every test class pays for a JVM start,
   instrumentation against a cold JIT, and any setup a shared JVM would have reused.

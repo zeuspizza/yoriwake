@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -82,6 +83,177 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
         val green = runner(dir, *command.split(' ').toTypedArray()).build().output
         assertFalse("of its own" in green, green)
         assertTrue(ranTests(dir).containsAll(listOf("dev.sample.A0SetsTest", "dev.sample.A1NeedsTest")), green)
+    }
+
+    /** Whether the run told the class files that may hold a test from the others. */
+    private fun toldApart(output: String) = "class files may hold a test" in output
+
+    /** The test classes each recorded test JVM ran a test of; an empty set for a JVM that ran none. */
+    private fun jvms(dir: File): List<Set<String>> {
+        val ran = File(mapDir(dir), AgentContract.POSITIONS_FILE).readLines().filter(String::isNotBlank).map { it.split('\t') }
+            .groupBy({ it[0] }, { Regex("\\[(?:class|runner):([^\\]]+)]").find(it.last())!!.groupValues[1] })
+        return File(mapDir(dir), AgentContract.JVM_MODE_FILE).readLines().filter(String::isNotBlank)
+            .map { ran[it.substringBefore('\t')].orEmpty().toSet() }
+    }
+
+    private fun cases(dir: File): List<String> = File(dir, "build/test-results/test").listFiles { f: File -> f.extension == "xml" }.orEmpty()
+        .flatMap { Regex("""<testcase name="([^"]+)" classname="([^"]+)"""").findAll(it.readText()).map { m -> "${m.groupValues[2]} ${m.groupValues[1]}" } }
+        .sorted()
+
+    @Test
+    fun `only the classes with tests get a test JVM each, and every test runs once`(@TempDir dir: File) {
+        val shapes = "src/test/java/dev/sample/ShapesTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.*;
+            class ShapesTest {
+                @Test void own() { new Beta().thrice(1); }
+                @Nested class Inner { @Test void nested() { } }
+                static class Settings { Object bean() { return new Alpha(); } }
+                static class More { }
+                static class Apart { @Test void apart() { } }
+            }
+            interface Contract { @Test default void kept() { } }
+        """.trimIndent()
+        val keeps = "src/test/java/dev/sample/KeepsTest.java" to "package dev.sample;\nclass KeepsTest implements Contract { }"
+        val old = "src/test/java/dev/sample/OldTest.java" to
+            "package dev.sample;\npublic class OldTest { @org.junit.Test public void old() { } }"
+        val vintage = hostBuild("maxParallelForks = 1").replace(
+            "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
+            "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n" +
+                "    testImplementation(\"junit:junit:4.13.2\")\n    testRuntimeOnly(\"org.junit.vintage:junit-vintage-engine\")",
+        )
+        sample(dir, vintage, listOf(oneTest, shapes, keeps, old))
+        val shared = runner(dir, "test", "--info").build().output
+        val everyTest = cases(dir)
+        assertEquals(6, everyTest.size, "$everyTest")
+        assertFalse(toldApart(shared), "a recording in shared JVMs was split")
+        // So the classes are told apart by their bytes, not by what the recording before saw.
+        assertTrue(mapDir(dir).deleteRecursively())
+
+        val output = runner(dir, "test", "--rerun", "--info", "-Pyoriwake.isolatedCapture").build().output
+
+        assertTrue(toldApart(output), output)
+        assertEquals(everyTest, cases(dir), output)
+        val withTests = setOf("AlphaTest", "ShapesTest", "ShapesTest\$Apart", "KeepsTest", "OldTest").map { setOf("dev.sample.$it") }
+        assertEquals((withTests + setOf(emptySet())).map { "$it" }.sorted(), jvms(dir).map { "$it" }.sorted())
+    }
+
+    @Test
+    fun `a class wrongly taken for a helper still runs its tests, and gets its own JVM in the next recording`(@TempDir dir: File) {
+        val checks = listOf("One", "Two").map { name ->
+            "src/test/java/dev/sample/${name}Checks.java" to """
+                package dev.sample;
+                class ${name}Checks { void checkIt() { if (new Beta().thrice(1) != 3) throw new AssertionError("not three"); } }
+            """.trimIndent()
+        }
+        sample(dir, checksBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); failFast = providers.gradleProperty(\"fast\").isPresent"), listOf(oneTest) + checks + checksEngine)
+        val both = setOf("dev.sample.OneChecks", "dev.sample.TwoChecks")
+
+        runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
+
+        assertEquals(both + "dev.sample.AlphaTest", ranTests(dir))
+        assertEquals(setOf(both, setOf("dev.sample.AlphaTest")), jvms(dir).toSet())
+        assertEquals(setOf("isolated", "shared"), modes(dir))
+
+        runner(dir, "test", "--rerun", "-Pyoriwake.isolatedCapture").build()
+
+        assertEquals((both + "dev.sample.AlphaTest").map { setOf(it) }.toSet() + setOf(emptySet()), jvms(dir).toSet())
+        assertEquals(setOf("isolated"), modes(dir))
+
+        // A failure in the first round fails the build, also where it stops the run.
+        assertTrue(mapDir(dir).deleteRecursively())
+        File(dir, "src/test/java/dev/sample/OneChecks.java").run { writeText(readText().replace("!= 3", "== 3")) }
+        val red = runner(dir, "test", "-Pyoriwake.isolatedCapture").buildAndFail().output
+        assertEquals(both + "dev.sample.AlphaTest", ranTests(dir), red)
+        // With the map, each would have a JVM of its own by now.
+        assertTrue(mapDir(dir).deleteRecursively())
+        File(dir, "build/test-results").deleteRecursively()
+        val stopped = runner(dir, "test", "-Pyoriwake.isolatedCapture", "-Pfast").buildAndFail().output
+        assertContains(stopped, "There were failing tests")
+        assertFalse("dev.sample.AlphaTest" in ranTests(dir), stopped)
+    }
+
+    @Test
+    fun `a test JVM that dies among the helpers fails the build, and the other classes still run`(@TempDir dir: File) {
+        val dying = "src/test/java/dev/sample/DyingChecks.java" to
+            "package dev.sample;\nclass DyingChecks { void checkIt() { Runtime.getRuntime().halt(3); } }"
+        // Gradle 8.14 writes no test report once a test JVM has died.
+        val marks = "src/test/java/dev/sample/MarksTest.java" to "package dev.sample;\n" +
+            "class MarksTest { @org.junit.jupiter.api.Test void runs() throws Exception { new java.io.File(\"build/ran\").createNewFile(); } }"
+        sample(dir, checksBuild, listOf(marks, dying) + checksEngine)
+
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCapture").buildAndFail().output
+
+        assertContains(output, "finished with non-zero exit value 3")
+        assertTrue(File(dir, "build/ran").isFile, output)
+    }
+
+    @Test
+    fun `each directory of test definitions keeps a test JVM of its own`(@TempDir dir: File) {
+        assumeTrue(FunctionalGradle.atLeast(9, 4), "Gradle before 9.4 has no test definition directories")
+        val engine = "src/test/java/dev/sample/DirectoryEngine.java" to """
+            package dev.sample;
+            import org.junit.platform.engine.*;
+            import org.junit.platform.engine.discovery.DirectorySelector;
+            import org.junit.platform.engine.support.descriptor.*;
+            /** One test per directory, which fails when it is not the first in its JVM. */
+            public class DirectoryEngine implements TestEngine {
+                private static int ran;
+                @Override public String getId() { return "directories"; }
+                @Override public TestDescriptor discover(EngineDiscoveryRequest request, UniqueId root) {
+                    EngineDescriptor engine = new EngineDescriptor(root, "directories");
+                    for (DirectorySelector selector : request.getSelectorsByType(DirectorySelector.class)) {
+                        String name = selector.getDirectory().getName();
+                        engine.addChild(new AbstractTestDescriptor(root.append("directory", name), name, DirectorySource.from(selector.getDirectory())) {
+                            @Override public Type getType() { return Type.TEST; }
+                        });
+                    }
+                    return engine;
+                }
+                @Override public void execute(ExecutionRequest request) {
+                    EngineExecutionListener listener = request.getEngineExecutionListener();
+                    listener.executionStarted(request.getRootTestDescriptor());
+                    for (TestDescriptor test : request.getRootTestDescriptor().getChildren()) {
+                        listener.executionStarted(test);
+                        listener.executionFinished(test, ran++ == 0 ? TestExecutionResult.successful()
+                            : TestExecutionResult.failed(new AssertionError("ran after another directory")));
+                    }
+                    listener.executionFinished(request.getRootTestDescriptor(), TestExecutionResult.successful());
+                }
+            }
+        """.trimIndent()
+        val directories = listOf("one", "two").map { "src/definitions-$it/a.def" to "a\n" }
+        sample(
+            dir,
+            checksBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); testDefinitionDirs.from(\"src/definitions-one\", \"src/definitions-two\")"),
+            listOf(oneTest, engine, "src/test/resources/META-INF/services/org.junit.platform.engine.TestEngine" to "dev.sample.DirectoryEngine\n") + directories,
+        )
+        assertContains(runner(dir, "test").buildAndFail().output, "AssertionError at DirectoryEngine.java")
+
+        val output = runner(dir, "test", "--info", "-Pyoriwake.isolatedCapture").build().output
+
+        assertTrue(toldApart(output), output)
+    }
+
+    @Test
+    fun `a failure in a class with a JVM of its own fails the build, and stops it under failFast`(@TempDir dir: File) {
+        sample(dir, hostBuild("failFast = true"))
+        File(dir, "src/test/java/dev/sample/AlphaTest.java").run { writeText(readText().replace("assertEquals(2", "assertEquals(3")) }
+
+        val output = runner(dir, "test", "--info", "-Pyoriwake.isolatedCapture").buildAndFail().output
+
+        assertContains(output, "There were failing tests")
+    }
+
+    @Test
+    fun `a selecting run and a budgeted recording do not tell the classes apart`(@TempDir dir: File) {
+        sample(dir)
+        val isolated = runner(dir, "test", "--info", "-Pyoriwake.isolatedCapture").build().output
+        assertTrue(toldApart(isolated), isolated)
+        changeBeta(dir)
+
+        assertFalse(toldApart(runner(dir, "test", "--info", "-Pyoriwake.select", "-Pyoriwake.isolatedCapture").build().output))
+        assertFalse(toldApart(runner(dir, "test", "--info", "-Pyoriwake.isolatedCaptureBudget=4x").build().output))
     }
 
     @Test

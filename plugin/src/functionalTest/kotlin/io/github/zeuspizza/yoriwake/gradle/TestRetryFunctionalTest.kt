@@ -349,8 +349,13 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         sample(dir)
         arm(dir, "flips")
 
-        val output = run(dir, "-Pyoriwake.isolatedCapture").output
+        val output = run(dir, "--info", "-Pyoriwake.isolatedCapture").output
 
+        // The classes without a test share a JVM in the first round; the retry's own is Gradle's.
+        assertContains(output, "class files may hold a test")
+        assertEquals(2, executions(dir, "FlipTest", "flips"), output)
+        assertEquals(1, executions(dir, "FlipTest", "zSibling"), output)
+        assertEquals(1, executions(dir, "AlphaTest", "passes"), output)
         assertTrue(File(mapDir(dir), CoverageDecoder.CAPTURE_COMMIT_FILE).isFile, output)
         assertEquals(setOf(AgentContract.MODE_ISOLATED), modes(dir))
         assertEquals(listOf(flaky, flaky), outcomes(dir, "FlipTest", "flips"))
