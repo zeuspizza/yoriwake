@@ -147,15 +147,15 @@ def _decide(rows, jar, root, strip_union, work, overrides):
         if not inputs:
             prepared.append((project, row, None, "the record carries no inputs"))
             continue
-        # Replay.java reads a line per id, and a carriage return ends one too.
-        ids = [(test, verdict) for test, verdict in record["decided"]
-               if not any(c in test for c in "\t\n\r")]
+        ids = record["decided"]
         base = os.path.join(work, str(index))
         with open(base + ".inputs", "w", encoding="utf-8") as handle:
-            handle.writelines(f"{k}\t{v}\n" for k, v in sorted({**inputs, **overrides}.items()))
+            handle.writelines(f"{run.escape_decision(k)}\t{run.escape_decision(v)}\n"
+                              for k, v in sorted({**inputs, **overrides}.items()))
         with open(base + ".ids", "w", encoding="utf-8") as handle:
             handle.writelines(
-                f"{test}\t{'container' if CONTAINER_SEGMENT.search(test) else 'test'}\n"
+                f"{run.escape_decision(test)}\t"
+                f"{'container' if CONTAINER_SEGMENT.search(test) else 'test'}\n"
                 for test, _ in ids)
         map_dir = os.path.join(root, row["replay"]["map"])
         if strip_union:
@@ -181,7 +181,7 @@ def _decide(rows, jar, root, strip_union, work, overrides):
         with open(out, encoding="utf-8") as handle:
             for line in handle:
                 test, verdict, reason = line.rstrip("\n").split("\t")
-                replayed[test] = f"{verdict}/{reason}"
+                replayed[run.unescape_decision(test)] = f"{verdict}/{reason}"
         decided.append((project, row, ids, replayed, None))
     return decided
 

@@ -1,4 +1,5 @@
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv;
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule;
 import io.github.zeuspizza.yoriwake.agent.select.Selector;
 import io.github.zeuspizza.yoriwake.agent.select.Verdict;
@@ -23,9 +24,10 @@ import java.util.Map;
  *
  * <p>Reads a manifest of tab-separated jobs -- map directory, inputs file, ids file, output file --
  * and writes one {@code id <TAB> verdict <TAB> reason} line per id to each output file. An inputs
- * file holds the filter's system properties as {@code key <TAB> value} lines, exactly as the agent
- * recorded them. An ids file holds one {@code id <TAB> kind} per line, kind {@code test} or
- * {@code container}.
+ * file holds the filter's system properties as {@code key <TAB> value} lines. An ids file holds one
+ * {@code id <TAB> kind} per line, kind {@code test} or {@code container}. Every field of the three is
+ * escaped as the agent escapes its record ({@link Tsv}): a test's id holds what its display name
+ * holds, a line break included.
  *
  * <p>An input the inputs file does not hold is empty: the agent's record drops an empty note
  * rather than write it blank, so an absent input is how every record spells an empty one.
@@ -54,9 +56,9 @@ public final class Replay {
     private static void answer(String[] f) throws IOException {
         Map<String, String> inputs = new HashMap<>();
         for (String line : Files.readAllLines(Path.of(f[1]), StandardCharsets.UTF_8)) {
-            int tab = line.indexOf('\t');
-            if (tab > 0) {
-                inputs.put(line.substring(0, tab), line.substring(tab + 1));
+            String[] input = Tsv.split(line);
+            if (input.length == 2) {
+                inputs.put(input[0], input[1]);
             }
         }
         Path schema = Path.of(f[0], AgentContract.MAP_SCHEMA_VERSION_FILE);
@@ -74,12 +76,12 @@ public final class Replay {
             if (line.isEmpty()) {
                 continue;
             }
-            int tab = line.lastIndexOf('\t');
-            String id = line.substring(0, tab);
-            boolean isTest = !"container".equals(line.substring(tab + 1));
+            String[] asked = Tsv.split(line);
+            String id = asked[0];
+            boolean isTest = !"container".equals(asked[1]);
             Verdict verdict = FilterRule.verdictFor(
                     key -> inputs.getOrDefault(key, ""), decision, id, isTest);
-            out.add(id + "\t" + verdict.inclusionToken() + "\t" + verdict.reasonToken());
+            out.add(Tsv.join(id, verdict.inclusionToken(), verdict.reasonToken()));
         }
         Files.write(Path.of(f[3]), out, StandardCharsets.UTF_8);
     }

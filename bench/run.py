@@ -3243,6 +3243,12 @@ def unescape_decision(value):
     return "".join(out)
 
 
+def escape_decision(value):
+    """`Tsv.escape`: a field that holds no tab and no line break, which `unescape_decision` inverts."""
+    return (value.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r")
+            .replace("\n", "\\n"))
+
+
 def selected_digest(test_ids):
     """A stable fingerprint of a selected set, so two rows can be compared without storing either.
 

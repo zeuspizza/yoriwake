@@ -537,6 +537,23 @@ def case_a_loosened_test_that_runs_in_any_mode_is_not_taken_out():
     return failures
 
 
+def case_a_loosened_test_is_found_whatever_control_characters_its_name_holds():
+    """Surefire writes a raw tab, which an XML reader gives back as a space; Gradle writes it escaped."""
+    failures = 0
+    for held, written in (("\t", "\t"), ("\t", "&#9;"), ("\n", "&#10;"), ("\r\n", "&#13;&#10;"),
+                          ("\r\n", "&#10;"), ("\r", "&#13;")):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "TEST-p.C.xml")
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(f'<testsuite><testcase classname="p.C" name="t[a{written}b]"/></testsuite>')
+            ran = hr.read_reports([path], 0)
+        ask = [{"loosened": [{"test": f"[engine:junit-vintage]/[runner:p.C]/[test:t%5Ba{held}b%5D(p.C)]"}]}]
+        gone, unclear = hr.loosened_keys(ask, ran)
+        if len(ran.ran) != 1 or gone != ran.ran or unclear:
+            failures += fail(f"{held!r} written {written!r}: {ran.ran}, loosened {gone}")
+    return failures
+
+
 def case_an_optimistic_explanation_names_its_map():
     failures = 0
     with tempfile.TemporaryDirectory() as root:
