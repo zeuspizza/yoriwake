@@ -105,7 +105,7 @@ class StoredStartTest {
         val (project, test) = project(dir)
         test.environment("FIXTURES", "fixtures")
 
-        val handed = HandedPaths(setOf(dir), TestVariables.of(project, test), dir).now()
+        val handed = HandedPaths(setOf(dir), TestVariables.of(project, test), dir, io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces(dir, emptySet())).now()
 
         assertContains(handed, File(dir, "fixtures"))
         assertContains(handed, dir)

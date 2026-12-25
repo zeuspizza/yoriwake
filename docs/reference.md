@@ -112,7 +112,9 @@ guess.
   task hands its test JVM a path in it or above it below the root (`-javaagent:beta/build/...`, a
   system property, an environment value, a declared input; one its own `doFirst` hands over runs
   everything, see
-  [below](#generated-files-on-the-test-classpath)), or when the test task depends on a task
+  [below](#generated-files-on-the-test-classpath)), on its own, or in a list, a map, a URL or a
+  text where a blank, a bracket, a quote or one of `= , ; : | & ? # +` stands before it (not in `-I/repo/lib`,
+  and in a list a relative path only with a slash), or when the test task depends on a task
   of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
 - **Selection.** A JUnit Platform `PostDiscoveryFilter` in the test JVM deselects every test whose
@@ -4621,14 +4623,16 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   in any plugin's configuration, or a path into it, or above it, among what the fork is handed: its
   `argLine`, added classpath, classes directories, working directory, system properties, the
   provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
-  environment, and the invocation's `-D` properties, or a source or resource root of its own or of
+  environment, the argument files these name, and the invocation's `-D` properties (on its own, or
+  in a list, a map, a URL or a text as on Gradle; there a directory above the root, or a relative path to it, does not
+  count), or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
   `<resources>`) that lies in it or above it. A `<resources>` or `<testResources>` root of the
   model that lies above it reaches it only when one of its `<includes>` can select a file in it:
   one without includes, or with a `%regex[...]` include, reaches every module under it; excludes are
   not read. Edits to the others' sources are left out as on Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
   and other files under `src/` are left out too when no class or resource of the execution names
-  them (a resource no test read does not count, as on Gradle), no path any value of the module's
+  them (a resource no test read does not count, as on Gradle), no path the fork is handed as above, any value of the module's
   effective `<build>` or `<properties>`, or a file that
   activates a profile of its POM or a parent's, holds lies in them or above them, they are not
   upstream of the module in the reactor, and the POM, in either revision, is not a parent, BOM,

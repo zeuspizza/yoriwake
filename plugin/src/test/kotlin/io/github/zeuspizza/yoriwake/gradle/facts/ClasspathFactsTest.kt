@@ -20,6 +20,8 @@ class ClasspathFactsTest {
     /** A module `:app` at `app/` beside `:lib` at `lib/` and `:lib:nested` at `lib/nested/`. */
     private val moduleDirs = mapOf("app" to ":app", "lib" to ":lib", "lib/nested" to ":lib:nested")
 
+    private fun places(dir: File) = HandedPlaces(dir, moduleDirs.keys)
+
     private fun facts(
         dir: File,
         classpath: List<File>,
@@ -178,16 +180,16 @@ class ClasspathFactsTest {
             "/x/y${File.pathSeparator}${File(dir, "lib/build/libs").absolutePath}",
         )
 
-        assertEquals(setOf(":lib", ":lib:nested"), reaching(dir, handedPathTokens(values, app)).reachedModules())
+        assertEquals(setOf(":lib", ":lib:nested"), reaching(dir, handedPathTokens(values, app, places(dir))).reachedModules())
         // A directory above a module, below the root, reaches every module under it.
-        assertEquals(setOf(":lib", ":lib:nested"), reaching(dir, handedPathTokens(listOf("-Dlib=../lib"), app)).reachedModules())
+        assertEquals(setOf(":lib", ":lib:nested"), reaching(dir, handedPathTokens(listOf("-Dlib=../lib"), app, places(dir))).reachedModules())
     }
 
     @Test
     fun `a file URL the task hands reaches the directory it names`(@TempDir dir: File) {
         val forge = File(dir, "forge samples")
 
-        assertContains(handedPathTokens(listOf("-Dforge.url=${forge.toURI()}"), File(dir, "app")), forge.absoluteFile)
+        assertContains(handedPathTokens(listOf("-Dforge.url=${forge.toURI()}"), File(dir, "app"), places(dir)), forge.absoluteFile)
     }
 
     @Test
@@ -198,7 +200,7 @@ class ClasspathFactsTest {
             "-Dyoriwake.changeSetFile=${File(dir, "lib/x").absolutePath}",
         )
 
-        assertEquals(emptySet(), reaching(dir, handedPathTokens(values, File(dir, "app"))).reachedModules())
+        assertEquals(emptySet(), reaching(dir, handedPathTokens(values, File(dir, "app"), places(dir))).reachedModules())
     }
 
     @Test
@@ -239,7 +241,7 @@ class ClasspathFactsTest {
             "-javaagent:${File(dir, "lib/build/libs/lib.jar").absolutePath}",
             File(dir, "lib/build/libs").absolutePath,
         ).forEach { value ->
-            val declared = facts(dir, emptyList(), emptySet(), handed = handedPathTokens(listOf(value), app)).declaredModules()
+            val declared = facts(dir, emptyList(), emptySet(), handed = handedPathTokens(listOf(value), app, places(dir))).declaredModules()
             assertEquals(setOf(":lib"), declared, value)
         }
         assertEquals(setOf(":lib"), facts(dir, emptyList(), emptySet(), closure = setOf(":lib")).declaredModules())

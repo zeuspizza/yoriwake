@@ -156,6 +156,23 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a Node project whose directory's name holds a blank stays where the tests are handed it`(@TempDir dir: File) {
+        val project = captured(dir, "", "web ui/package.json" to "{}\n", "web ui/lint.js" to "1\n")
+        write(project, "web ui/lint.js", "2\n")
+
+        assertContains(selecting(project), "pathIgnore left out 1 changed paths (1 by 'default:node-project'): web ui/lint.js")
+        write(project, "web ui/lint.js", "1\n")
+        // As Maven names the checkout: macOS reaches its temporary directory through a link.
+        val handed = "-Dui=[${File(project, "web ui/dist").canonicalPath}]"
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", handed).succeeded()
+        write(project, "web ui/lint.js", "2\n")
+        assertContains(
+            selecting(project, handed),
+            "pathIgnore entry 'default:node-project' matches web ui/lint.js, which stays in the change set (handed-to-tests)",
+        )
+    }
+
+    @Test
     fun `with testWrittenPathsUnread a log another module's tests append to runs only the changed class's tests`(@TempDir dir: File) {
         // The log's name comes from a resource: a literal in a test class would keep the file.
         val writer = """

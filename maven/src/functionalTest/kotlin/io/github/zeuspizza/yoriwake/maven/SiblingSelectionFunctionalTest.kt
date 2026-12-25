@@ -131,11 +131,18 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
      * to it keeps forcing modp, though no fork value and no class of modp names lib.
      */
     @Test
-    fun `a sibling's file the build reads as a resource filter still forces`(@TempDir dir: File) {
+    fun `a sibling's file the build reads as a resource filter still forces`(@TempDir dir: File) =
+        assertFilterForces(dir, "../lib/src/main/filters/values.properties")
+
+    @Test
+    fun `a sibling's resource filter still forces in a checkout whose path holds a space`(@TempDir dir: File) =
+        assertFilterForces(File(dir, "First Last").apply { mkdirs() }, "\${project.basedir}/../lib/src/main/filters/values.properties")
+
+    private fun assertFilterForces(dir: File, filter: String) {
         val project = committed(dir)
         intoPom(
             project, "modp",
-            "<build><filters><filter>../lib/src/main/filters/values.properties</filter></filters>" +
+            "<build><filters><filter>$filter</filter></filters>" +
                 "<testResources><testResource><directory>src/test/resources</directory><filtering>true</filtering></testResource></testResources></build>",
         )
         write(project, "lib/src/main/filters/values.properties", "value=1\n")
@@ -458,6 +465,89 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
     fun `a sibling's path in the argLine keeps its edits`(@TempDir dir: File) {
         val configuration = surefireConfigured("<argLine>@{argLine} -Dlib.dir=../lib/src/main/java</argLine>")
         assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader))
+    }
+
+    /** [libDirReader], taking the path out of the brackets of a list. */
+    private val listedLibDirReader = libDirReader.first to
+        libDirReader.second.replace("System.getProperty(\"lib.dir\")", "System.getProperty(\"lib.dir\").replaceAll(\"[\\\\[\\\\]]\", \"\")")
+
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `a sibling's path in systemPropertyVariables keeps its edits in a checkout whose path holds a space`(maven: String, @TempDir dir: File) {
+        val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>\${project.basedir}/../lib/src/main/java</lib.dir></systemPropertyVariables>")
+        assertLibDirKeepsEdits(modpWith(File(dir, "First - Last").apply { mkdirs() }, configuration, libDirReader, maven = maven), maven = maven)
+    }
+
+    @Test
+    fun `a sibling's path quoted in the argLine keeps its edits in a checkout whose path holds a space`(@TempDir dir: File) {
+        val configuration = surefireConfigured("<argLine>@{argLine} \"-Dlib.dir=\${project.basedir}/../lib/src/main/java\" -Dother=1</argLine>")
+        assertLibDirKeepsEdits(modpWith(File(dir, "First Last").apply { mkdirs() }, configuration, libDirReader))
+    }
+
+    @Test
+    fun `a sibling's path in a list keeps its edits`(@TempDir dir: File) {
+        val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>[\${project.basedir}/../lib/src/main/java]</lib.dir></systemPropertyVariables>")
+        assertLibDirKeepsEdits(modpWith(dir, configuration, listedLibDirReader))
+    }
+
+    /** `project.baseUri` writes the comma as it is, and the blank as an escape. */
+    @Test
+    fun `a sibling's path in a file URL keeps its edits in a checkout whose path holds a comma`(@TempDir dir: File) {
+        val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>\${project.baseUri}../lib/src/main/java</lib.dir></systemPropertyVariables>")
+        val reader = libDirReader.first to libDirReader.second.replace("System.getProperty(\"lib.dir\")", "java.net.URI.create(System.getProperty(\"lib.dir\"))")
+        assertLibDirKeepsEdits(modpWith(File(dir, "a, b").apply { mkdirs() }, configuration, reader))
+    }
+
+    /** Each hands over a directory the model does not name, and the test names no file of it. */
+    @Test
+    fun `a sibling's data file reached through an argument file, a user property or a properties file keeps its edits`(@TempDir dir: File) {
+        val reader = libDirReader.first to libDirReader.second.replace(
+            "assertTrue(new File(System.getProperty(\"lib.dir\")).isDirectory());",
+            "for (File file : new File(System.getProperty(\"lib.dir\")).listFiles()) assertTrue(file.length() == 2);",
+        )
+        val handed = "lib.dir=../lib/src/fixtures"
+        for ((name, configuration, property) in listOf(
+            Triple("arguments", "<argLine>@{argLine} @\${project.basedir}/fork.args</argLine>", null),
+            Triple("user", "", "-D$handed"),
+            Triple("properties", "<systemPropertiesFile>\${project.basedir}/fork.properties</systemPropertiesFile>", null),
+        )) {
+            val project = committed(File(dir, name).apply { mkdirs() })
+            intoPom(project, "modp", "<build><plugins>${surefireConfigured(configuration)}</plugins></build>")
+            write(project, "modp/src/test/java/dev/demo/modp/${reader.first}.java", reader.second)
+            write(project, "modp/fork.args", "-D$handed\n")
+            write(project, "modp/fork.properties", "$handed\n")
+            write(project, "lib/src/fixtures/limits.dat", "1\n")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "modp reads lib's files")
+            val given = listOfNotNull(property).toTypedArray()
+            FunctionalMaven.run(maven, project, "verify", *given).succeeded()
+            write(project, "lib/src/fixtures/limits.dat", "10\n")
+
+            val output = FunctionalMaven.run(maven, project, "verify", "-pl", "modp", "-Dyoriwake.select", "-Dyoriwake.base=HEAD", *given).output
+
+            assertContains(output, "Running dev.demo.modp.LibDirTest", message = "$name: $output")
+        }
+    }
+
+    /** What a cut leaves of a pattern, such as `../`, is no directory handed over. */
+    @Test
+    fun `a pattern the fork is handed reaches no module`(@TempDir dir: File) {
+        val configuration = surefireConfigured("<systemPropertyVariables><files>../{x,y}/src</files><names>/[a-z]+</names></systemPropertyVariables>")
+        val passes = "LibDirTest" to "package dev.demo.modp;\nclass LibDirTest { @org.junit.jupiter.api.Test void passes() { } }\n"
+        val project = modpWith(dir, configuration, passes)
+        editGreeter(project)
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "modp", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output
+
+        assertContains(selectingLine(output, "modp"), "not on this task's classpath", message = output)
+        assertFalse("Running dev.demo.modp.LibDirTest" in output, output)
+    }
+
+    @Test
+    fun `a sibling's path in a file the argLine names keeps its edits`(@TempDir dir: File) {
+        val configuration = surefireConfigured("<argLine>@{argLine} @\${project.basedir}/fork.args</argLine>")
+        val files = mapOf("modp/fork.args" to "-Dlib.dir=../lib/src/main/java\n")
+        assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader, files))
     }
 
     @Test

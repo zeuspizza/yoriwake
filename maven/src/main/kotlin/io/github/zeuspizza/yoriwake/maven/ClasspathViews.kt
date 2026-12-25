@@ -1,8 +1,11 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces
 import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
+import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
@@ -22,6 +25,7 @@ internal fun classpathView(
     classpath: List<File>,
     configuration: Xpp3Dom?,
     failsafe: Boolean,
+    changed: Collection<String> = emptyList(),
 ): ClasspathView =
     object : ClasspathView {
         override val rootDir = root
@@ -43,7 +47,14 @@ internal fun classpathView(
         override val buildFiles = session.allProjects.mapNotNull { module ->
             module.file?.let { module.id to it.relativeTo(root).invariantSeparatorsPath }
         }.toMap()
-        override fun handedPaths(): Set<File>? = modelPaths(session, root, project)
+        override fun knowing(changed: Collection<String>) =
+            classpathView(session, root, project, classpath, configuration, failsafe, changed)
+        override fun handedPaths(): Set<File>? {
+            val places = placesOf(session, root, changed)
+            val model = modelPaths(session, root, project, places) ?: return null
+            val texts = runCatching { handedTexts(session, root, project, configuration, failsafe) }.getOrNull() ?: return null
+            return model + texts.flatMap { pathsHanded(it, project.basedir, root, places) }
+        }
         override fun closureModules(): Set<String>? = runCatching {
             session.projectDependencyGraph.getUpstreamProjects(project, true).mapTo(mutableSetOf()) { it.id }
         }.getOrNull()
@@ -89,7 +100,7 @@ internal fun configuredCompileRoots(module: MavenProject, session: MavenSession)
  * Null when one of them holds an expression that cannot be resolved here, so a path it names is
  * unknown.
  */
-internal fun modelPaths(session: MavenSession, root: File, project: MavenProject): Set<File>? = runCatching {
+internal fun modelPaths(session: MavenSession, root: File, project: MavenProject, places: HandedPlaces): Set<File>? = runCatching {
     val values = modelValues(project).toMutableList()
     val activations = mutableListOf<String>()
     generateSequence(project) { it.parent }
@@ -105,9 +116,11 @@ internal fun modelPaths(session: MavenSession, root: File, project: MavenProject
             .replace("\${project.rootDirectory}", root.absolutePath)
         resolve(project, session, located) ?: return null
     }
-    resolved.flatMap { text -> PATH.findAll(text).map { it.value }.toList() }.mapTo(mutableSetOf()) { piece ->
-        if ("\${" in piece || "@{" in piece) return null
-        File(piece).let { if (it.isAbsolute) it else File(project.basedir, piece) }
+    resolved.flatMapTo(mutableSetOf()) { text ->
+        PATH.findAll(text).map { it.value }.toList().map { piece ->
+            if ("\${" in piece || "@{" in piece) return null
+            File(piece).let { if (it.isAbsolute) it else File(project.basedir, piece) }
+        } + pathsIn(text, project.basedir, root, places)
     }
 }.getOrNull()
 
@@ -170,49 +183,17 @@ internal fun reactorModulesNamed(
     val written = reactor.map { (key, module) -> Regex("""(^|[\s,])${Regex.escape(key)}(:|$|[\s,])""") to module }
     if (!configurations.all { namedIn(it, reactor, written, named) { value -> resolve(project, session, value) } }) return null
 
-    // What the fork is handed by path: its arguments, classes, working directory, system properties,
-    // provider properties and environment, and what every JVM reads. A system properties file's
-    // values are literal; a file whose path cannot be resolved, or that cannot be read, hands over
-    // properties unknown here.
-    // The parameter's default, an unset property such as `surefire.systemPropertiesFile`, names no file.
-    configuration?.getChild(ForkSystemProperty.SYSTEM_PROPERTIES_FILE)?.value?.let { resolveForFork(project, session, it) ?: return null }
-    val forked = forkSystemProperties(project, session, configuration, failsafe)
-    if (forked.any { it.name == ForkSystemProperty.UNREADABLE_FILE }) return null
-    val added = configuration?.getChild("additionalClasspathElements")
-    // The test provider's properties, JUnit Platform's configuration parameters among them.
-    val provider = mutableListOf<String>().also { list -> configuration?.getChild("properties")?.let { domValues(it, list) } }
-    val values = listOfNotNull(
-        configuration?.getChild("argLine")?.value,
-        added?.value,
-        configuration?.getChild("classesDirectory")?.value,
-        configuration?.getChild("testClassesDirectory")?.value,
-        configuration?.getChild("workingDirectory")?.value,
-        toolOptionsOf(configuration),
-        configuration?.getChild("environmentVariables")?.getChild("JDK_JAVA_OPTIONS")?.value ?: System.getenv("JDK_JAVA_OPTIONS"),
-    ) + added?.children.orEmpty().mapNotNull { it.value } +
-        forked.filter { it.fromPom }.map { it.value } + provider +
-        configuration?.getChild("environmentVariables")?.children.orEmpty().mapNotNull { it.value } +
-        // Surefire hands the invocation's user properties to the fork as system properties. Maven 4
-        // hands every fork two directories among them, the reactor root and the directory Maven was
-        // started from, whatever the build says: at the root or
-        // above it they reach no module, as the root reaches nothing on Gradle; run from inside a
-        // module, they still name it.
-        session.userProperties.stringPropertyNames()
-            .filterNot { it in Recording.SESSION_DIRECTORIES && holdsRoot(root, session.userProperties.getProperty(it)) }
-            .map { session.userProperties.getProperty(it) }
+    val texts = handedTexts(session, root, project, configuration, failsafe) ?: return null
     // yoriwake's own agent and run file, which wiring adds under the reactor root.
     val ours = File(root, Recording.MAPS_HOME).toPath().normalize()
+    val places = placesOf(session, root)
     // In any letter case, as macOS and Windows find them.
     val dirs = session.allProjects.map { it to anyCase(it.basedir.toPath().normalize()) }
-    for ((value, literal) in values.map { it to false } + forked.filterNot { it.fromPom }.map { it.value to true }) {
-        val text = if (literal) value else resolveForFork(project, session, value) ?: return null
-        PATH.findAll(text).forEach { piece ->
-            val path = File(piece.value).let { if (it.isAbsolute) it else File(project.basedir, piece.value) }.toPath().normalize()
-            // A directory above a module, such as the reactor root, hands over every module under it.
-            if (!path.startsWith(ours)) {
-                val reached = anyCase(path)
-                dirs.filter { (_, dir) -> reached.startsWith(dir) || dir.startsWith(reached) }.forEach { (module, _) -> named += module }
-            }
+    texts.flatMap { pathsHanded(it, project.basedir, root, places) }.mapNotNull(::pathOf).toSet().forEach { path ->
+        // A directory above a module, such as the reactor root, hands over every module under it.
+        if (!path.startsWith(ours)) {
+            val reached = anyCase(path)
+            dirs.filter { (_, dir) -> reached.startsWith(dir) || dir.startsWith(reached) }.forEach { (module, _) -> named += module }
         }
     }
     // A sibling's sources compiled in, or its files copied in, through a root of this module or of
@@ -232,6 +213,79 @@ internal fun reactorModulesNamed(
         unread += named - read
     }
     return named.mapTo(mutableSetOf()) { it.id } - project.id
+}
+
+/**
+ * What the fork of [configuration] is handed that may hold a path, resolved: null when a part of it cannot
+ * be, or not be read.
+ */
+private fun handedTexts(session: MavenSession, root: File, project: MavenProject, configuration: Xpp3Dom?, failsafe: Boolean): List<String>? {
+    // What the fork is handed by path: its arguments, classes, working directory, system properties,
+    // provider properties and environment, and what every JVM reads. A system properties file's
+    // values are literal; a file whose path cannot be resolved, or that cannot be read, hands over
+    // properties unknown here.
+    // The parameter's default, an unset property such as `surefire.systemPropertiesFile`, names no file.
+    configuration?.getChild(ForkSystemProperty.SYSTEM_PROPERTIES_FILE)?.value?.let { resolveForFork(project, session, it) ?: return null }
+    val forked = forkSystemProperties(project, session, configuration, failsafe)
+    if (forked.any { it.name == ForkSystemProperty.UNREADABLE_FILE }) return null
+    val added = configuration?.getChild("additionalClasspathElements")
+    // The test provider's properties, JUnit Platform's configuration parameters among them.
+    val provider = mutableListOf<String>().also { list -> configuration?.getChild("properties")?.let { domValues(it, list) } }
+    // Each may name a file that holds more arguments.
+    val commandLines = listOfNotNull(
+        configuration?.getChild("argLine")?.value,
+        toolOptionsOf(configuration),
+        launcherOptionsOf(configuration),
+    )
+    val values = commandLines + listOfNotNull(
+        added?.value,
+        configuration?.getChild("classesDirectory")?.value,
+        configuration?.getChild("testClassesDirectory")?.value,
+        configuration?.getChild("workingDirectory")?.value,
+    ) + added?.children.orEmpty().mapNotNull { it.value } +
+        forked.filter { it.fromPom }.map { it.value } + provider +
+        configuration?.getChild("environmentVariables")?.children.orEmpty().mapNotNull { it.value } +
+        // Surefire hands the invocation's user properties to the fork as system properties. Maven 4
+        // hands every fork two directories among them, the reactor root and the directory Maven was
+        // started from, whatever the build says: at the root or
+        // above it they reach no module, as the root reaches nothing on Gradle; run from inside a
+        // module, they still name it.
+        session.userProperties.stringPropertyNames()
+            .filterNot { it in Recording.SESSION_DIRECTORIES && holdsRoot(root, session.userProperties.getProperty(it)) }
+            .map { session.userProperties.getProperty(it) }
+    val inFiles = commandLines.flatMap { line -> inArgumentFiles(resolveForFork(project, session, line) ?: return null, project, session, configuration) }
+    return values.map { resolveForFork(project, session, it) ?: return null } + forked.filterNot { it.fromPom }.map { it.value } + inFiles
+}
+
+/** The paths [text] holds, what [PATH] finds and [pathsIn]. */
+private fun pathsHanded(text: String, basedir: File, root: File, places: HandedPlaces): List<File> =
+    PATH.findAll(text).map { piece -> File(piece.value).let { if (it.isAbsolute) it else File(basedir, piece.value) } }.toList() +
+        pathsIn(text, basedir, root, places)
+
+/** The arguments the files [line]'s own name hold (`@file`, `-XX:VMOptionsFile=`), as the test JVM of [configuration] reads them. */
+private fun inArgumentFiles(line: String, project: MavenProject, session: MavenSession, configuration: Xpp3Dom?): List<String> {
+    val arguments = splitArguments(line)
+    val directory = if (configuration == null) project.basedir else workingDirectory(project, session, configuration)
+    return JvmArgFiles.expand(arguments, directory).minus(arguments.toSet())
+}
+
+/** The root, the modules and the directories of the [changed] files, whose own names a path may hold whatever separates two paths. */
+private fun placesOf(session: MavenSession, root: File, changed: Collection<String> = emptyList()) =
+    HandedPlaces(root, session.allProjects.map { it.basedir.relativeTo(root).invariantSeparatorsPath }, changed)
+
+/**
+ * The paths [text] holds that [PATH] cuts short or takes for one, as [places] cuts it, and [text] itself
+ * where it is one there is. A relative one is taken against [basedir]. An expression names none here, and
+ * neither does what a cut leaves of another path at or above [root], such as `../` of `../{a,b}`.
+ */
+private fun pathsIn(text: String, basedir: File, root: File, places: HandedPlaces): List<File> {
+    fun file(path: String) = File(path).let { if (it.isAbsolute) it else File(basedir, path) }
+    fun holdsPath(part: String) = part.any { it == '/' || it == '\\' } && "\${" !in part && "@{" !in part
+    val top = anyCase(root.absoluteFile.toPath().normalize())
+    return places.parts(text, coarse = false).filter(::holdsPath).filter { part ->
+        val path = pathOf(file(part))?.let(::anyCase)
+        path != null && !top.startsWith(path) || path == top && File(part).isAbsolute
+    }.map(::file) + listOf(text.trim()).filter(::holdsPath).map(::file).filter { it.exists() }
 }
 
 /** Whether [value] is a path to [root] or a directory above it. */

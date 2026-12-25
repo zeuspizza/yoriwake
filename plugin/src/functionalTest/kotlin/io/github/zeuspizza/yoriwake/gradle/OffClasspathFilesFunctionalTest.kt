@@ -205,6 +205,48 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptySet(), ranTests(dir), output)
     }
 
+    /** What separates two paths stands around the one handed over, or in the name of the directory the build lies in. */
+    @Test
+    fun `a sibling's file in a directory a list hands over, or in a checkout whose name holds a separator, forces the run`(@TempDir top: File) {
+        for ((checkout, value, taken) in listOf(
+            Triple("plain", "listOf(file(\"src/fixtures\"))", "v.substring(1, v.length() - 1)"),
+            Triple("First Last", "rootDir.path + \"/src/test|\" + file(\"src/fixtures\").path", "v.substring(v.indexOf('|') + 1)"),
+            Triple("a, b", "file(\"src/fixtures\").path", "v"),
+        )) {
+            val dir = File(top, checkout).apply { mkdirs() }
+            val (path, test) = walkingTest("taken()")
+            val output = selectingFails(
+                dir, rootBuild(),
+                "beta/build.gradle.kts" to "plugins { java }\nrootProject.tasks.withType<Test>().configureEach { systemProperty(\"fixtures\", $value) }\n",
+                maxFixture,
+                path to test.replace("class FixtureTest {", "class FixtureTest {\n    static String taken() { String v = System.getProperty(\"fixtures\"); return $taken; }"),
+            ) { changeMax(it) }
+
+            assertForcedAndFailed(output, dir, "FixtureTest > maxIsThree()")
+        }
+    }
+
+    /** The jar is on the test classpath too: handed over, it is that artifact, which holds no test of beta's. */
+    @Test
+    fun `a sibling's test source is no change where only the sibling's jar is handed over, whatever stands beside it`(@TempDir top: File) {
+        for (checkout in listOf("plain", "a, b")) {
+            val dir = File(top, checkout).apply { mkdirs() }
+            val jar = "\${rootDir.path}/beta/build/libs/beta.jar"
+            val output = selecting(
+                dir,
+                rootBuild(
+                    "jvmArgs(\"-Dagent=$jar=verbose\"); systemProperty(\"cp\", \"$jar\" + File.pathSeparator + \"$jar\"); " +
+                        "systemProperty(\"jars\", listOf(File(\"$jar\"), File(\"$jar\"))); environment(\"CP\", \"$jar\" + File.pathSeparator + \"$jar\")",
+                ) + "\ndependencies { testImplementation(project(\":beta\")) }\n",
+                "beta/src/main/java/dev/beta/Area.java" to "package dev.beta;\npublic class Area {}\n",
+                "beta/src/test/java/dev/beta/AreaTest.java" to "package dev.beta;\nclass AreaTest {}\n",
+                changed = "beta/src/test/java/dev/beta/AreaTest.java" to "package dev.beta;\nclass AreaTest { int n; }\n",
+            )
+
+            assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        }
+    }
+
     /** The test walks the whole checkout, which alone is the documented limit; the declared input is not. */
     @Test
     fun `a sibling's resource under a directory the test task declares as an input forces the run`(@TempDir dir: File) {

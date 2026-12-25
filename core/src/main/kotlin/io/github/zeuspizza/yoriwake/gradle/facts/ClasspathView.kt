@@ -72,6 +72,9 @@ internal interface ClasspathView {
      */
     fun handedPaths(): Set<File>? = null
 
+    /** These facts, whose [handedPaths] know the directories of the [changed] files by name, whatever character that holds. */
+    fun knowing(changed: Collection<String>): ClasspathView = this
+
     /**
      * The modules that own a task the test task depends on, directly or not, or hold a file such a
      * task reads. Null when it cannot be told, or when these facts do not say.
@@ -146,11 +149,10 @@ internal fun pathOf(file: File): java.nio.file.Path? {
 
 /**
  * The paths a JVM argument or an environment value can hand over: after the first `=` or `:` of an
- * option, split at the path separator, a `=` or a `,`, and at whitespace as well. A relative one is
- * resolved against [workingDir]. More pieces than paths only reaches more modules, which keeps more.
+ * option, and in each part [places] cuts it into. A relative one is resolved against [workingDir].
  * The plugin's own contract properties (`-Dyoriwake.`) hand over nothing a test reads.
  */
-internal fun handedPathTokens(values: Collection<String>, workingDir: File): Set<File> {
+internal fun handedPathTokens(values: Collection<String>, workingDir: File, places: HandedPlaces): Set<File> {
     val tokens = mutableSetOf<File>()
     values.forEach { value ->
         if (value.startsWith("-D" + CONTRACT_PREFIX)) return@forEach
@@ -161,9 +163,7 @@ internal fun handedPathTokens(values: Collection<String>, workingDir: File): Set
         }
         // A file URL names its directory only once decoded: on Windows no token of it is a path.
         pieces.filter { it.startsWith("file:") }.forEach { url -> runCatching { File(java.net.URI(url)) }.getOrNull()?.let { tokens += it } }
-        pieces.flatMap { piece ->
-            piece.split(File.pathSeparatorChar, '=', ',') + piece.split(File.pathSeparatorChar, '=', ',', ' ', '\t', '\n')
-        }.map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.forEach { token ->
+        pieces.flatMapTo(linkedSetOf()) { places.parts(it) }.forEach { token ->
             val file = File(token)
             tokens += if (file.isAbsolute) file else File(workingDir, token)
         }
