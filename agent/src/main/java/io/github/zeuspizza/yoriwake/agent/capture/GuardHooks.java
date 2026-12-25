@@ -502,13 +502,13 @@ final class GuardHooks {
 
     /**
      * Why {@code className} has no guard. SQLite's names the library too, in the words of a load without
-     * its condition: the class comes before the load, and only the first cause of a test JVM is kept.
+     * its condition: the driver defines the class just before it loads the library, and only the first
+     * cause of a test JVM is kept.
      */
     private static String lost(String className, Throwable t) {
-        String why = className.replace('/', '.') + " was defined without its guard: "
-                + (t instanceof IllegalStateException ? t.getMessage() : t);
+        String why = className.replace('/', '.') + " was defined without its guard: ";
         return SQLITE.equals(className) ? AgentContract.NATIVE_WITHOUT_CONDITION + System.mapLibraryName("sqlitejdbc")
-                + AgentContract.NATIVE_CONDITION_UNMET + why : why;
+                + AgentContract.NATIVE_CONDITION_UNMET + why + t.getMessage() : why + t;
     }
 
     /** Wraps each guard class as it is defined, in every loader, and on every retransformation. */

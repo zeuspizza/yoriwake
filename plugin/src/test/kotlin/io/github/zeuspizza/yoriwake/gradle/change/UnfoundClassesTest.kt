@@ -34,7 +34,7 @@ class UnfoundClassesTest {
     private val map get() = File(root, "map")
     private var classpath = listOf<File>()
     private var buildDirs = mapOf<String, String>()
-    private var buildDirsAsked = 0
+    private var directoriesAsked = 0
     private var moduleDirs = mapOf("" to ":")
     private var held = setOf("a.Held")
     private var unionFilter: String? = null
@@ -93,8 +93,8 @@ class UnfoundClassesTest {
 
     private fun facts(testOutputs: Set<File> = emptySet()): ClasspathView = object : ClasspathView {
         override val rootDir = root
-        override val moduleDirs = this@UnfoundClassesTest.moduleDirs
-        override val buildDirs get() = this@UnfoundClassesTest.buildDirs.also { buildDirsAsked++ }
+        override val moduleDirs get() = this@UnfoundClassesTest.moduleDirs.also { directoriesAsked++ }
+        override val buildDirs get() = this@UnfoundClassesTest.buildDirs.also { directoriesAsked++ }
         override val dependencyHomes = emptyMap<String, File>()
         override val ownPath = ":"
         override fun classpathFiles() = classpath.toSet()
@@ -654,9 +654,9 @@ class UnfoundClassesTest {
         fun asked(reads: Int): Int {
             table(AgentContract.RESOURCE_TOUCH_FILE, "j\t0\trecorded\tsources")
             repeat(reads) { add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "docs/$it.txt") }
-            buildDirsAsked = 0
+            directoriesAsked = 0
             assertNull(reason())
-            return buildDirsAsked
+            return directoriesAsked
         }
         assertEquals(asked(reads = 1), asked(reads = 40))
     }

@@ -185,6 +185,12 @@ class GuardHooksTest {
                     "org\\.sqlite\\.core\\.NativeDB was defined without its guard: org\\.sqlite\\.core\\.NativeDB declares no native restore",
             ),
         )
+
+        lost.clear()
+        GuardHooks(null).Wrapper(holder, Consumer { lost.add(it) }).transform(
+            StandInLoader(dir), "net/rubygrapefruit/platform/internal/jni/PosixFileFunctions", null, null, nativeDb(),
+        )
+        assertTrue((lost.single() as String).startsWith("net.rubygrapefruit.platform.internal.jni.PosixFileFunctions was defined without its guard"))
     }
 
     @Test
