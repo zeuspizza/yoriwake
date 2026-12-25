@@ -1181,7 +1181,7 @@ private class ExplainingHost(
     }
 
     // No action of the build's runs after an explanation, so there is nothing to look at last.
-    override fun handOver(compared: Map<String, String>): Boolean = true
+    override fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean = true
 
     override fun captureNothing() {
         properties.setProperty(AgentContract.RECORDS_DIR_PROPERTY, "")

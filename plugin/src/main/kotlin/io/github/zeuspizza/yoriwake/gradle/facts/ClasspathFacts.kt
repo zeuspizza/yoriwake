@@ -242,11 +242,17 @@ internal fun classpathFacts(
 
 /** What [test] hands its test JVM by path; see [ClasspathView.handedPaths]. */
 internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> =
-    handedPathsButVariables(test, rootDir, moduleDirs, buildPath) + handedPathTokens(
-        // The key names no path.
-        test.environment.withoutKey().values.map { it?.toString().orEmpty() },
-        test.workingDir,
-    )
+    handedPathsButVariables(test, rootDir, moduleDirs, buildPath) + handedVariables(test)
+
+/** The paths [test] hands its test JVM in an argument, a system property, a variable or as its working directory, as it stands now. */
+internal fun handedAtStart(test: Test): Set<File> = handedArguments(test) + handedVariables(test)
+
+private fun handedArguments(test: Test): Set<File> =
+    handedPathTokens(io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, test.workingDir), test.workingDir) + test.workingDir
+
+/** Without the key, which names no path. */
+private fun handedVariables(test: Test): Set<File> =
+    handedPathTokens(test.environment.withoutKey().values.map { it?.toString().orEmpty() }, test.workingDir)
 
 /** [handedPaths] as another task may keep them: what a variable names is read when it is asked. */
 internal fun storedHandedPaths(project: Project, test: Test, moduleDirs: Map<String, String>) = HandedPaths(
@@ -254,13 +260,11 @@ internal fun storedHandedPaths(project: Project, test: Test, moduleDirs: Map<Str
 )
 
 private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> {
-    val workingDir = test.workingDir
-    val values = io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, workingDir)
     val inputs = checkNotNull(earlyFiles(test.inputs.files)) { "the test task's inputs could not be listed" }
     // The classpath's own are told by its resolution; another input's by the project's directory.
     val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath)) { "the test classpath could not be listed" }.projects)
         .pathsIn(buildPath)
-    return handedPathTokens(values, workingDir) + workingDir + inputs.files +
+    return handedArguments(test) + inputs.files +
         moduleDirs.filterValues { it in others }.keys.map(rootDir::resolve)
 }
 

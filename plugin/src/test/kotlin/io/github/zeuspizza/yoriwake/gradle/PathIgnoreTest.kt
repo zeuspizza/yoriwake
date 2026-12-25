@@ -678,6 +678,22 @@ class PathIgnoreTest {
     }
 
     @Test
+    fun `only the entry for another build or a Node project left a path out as nothing hands the tests one there`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        file(root, "web/ui/package.json")
+        val declaration = PathIgnore.Declaration(
+            listOf("vendor/"), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS,
+            moduleDirs = listOf("", "lib"), includedBuildDirs = emptyList(),
+        )
+        val applied = PathIgnore.apply(listOf("forge/a/x.yaml", "web/ui/src/App.vue", "vendor/a.c", "docs/x.md"), declaration, handsNothing, namesNothing)
+
+        assertEquals(
+            mapOf("forge/a/x.yaml" to "forge", "web/ui/src/App.vue" to "web/ui", "vendor/a.c" to null, "docs/x.md" to null),
+            applied.ignored.associate { it.path to PathIgnore.unhandedRoot(it, declaration) },
+        )
+    }
+
+    @Test
     fun `a handed value the file system refuses as a path hands over no nested build, a glob still does`(@TempDir root: File) {
         file(root, "forge/settings.gradle")
         val paths = listOf("forge/app/shared.yaml")

@@ -14,6 +14,8 @@ import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
+import io.github.zeuspizza.yoriwake.gradle.facts.handedAtStart
+import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import org.gradle.api.Action
 import org.gradle.api.Describable
 import org.gradle.api.Task
@@ -33,7 +35,8 @@ import java.io.File
  * from git there is written after them. This action runs after those: registered when the plugin is
  * applied, and moved next to the task's own action once every build script has run (see [moveLast]).
  * When the run still narrows, or still leaves out what a selecting run ran, and a file moved since
- * it was compared, the whole suite runs. A selecting run's record also carries the configuration its
+ * it was compared, the whole suite runs; so it does when those actions hand the test JVM a path to a
+ * module whose changed files the run left out. A selecting run's record also carries the configuration its
  * test JVM starts with, and leaves no record when fail-fast is on by now or once its tests start; a
  * complement whose configuration differs from that one runs every test. A run in which the build
  * placed an action of its own between this one and the task's own runs every test too: nothing the
@@ -101,6 +104,7 @@ internal class LastLook(
         }
         val differs = if (selecting && late.isEmpty() && unseen == null) environment?.differs(test, mapDir, strict) else null
         if (configured != null || differs != null || late.isNotEmpty() || unseen != null) runCatching { handed.delete() }
+        var pathHanded = false
         val moved = configured ?: unseen?.second ?: differs?.second ?: run {
             if (late.isNotEmpty()) return@run lateActions(late)
             // None where nothing was compared, as in a run that already runs every test. One that is
@@ -109,6 +113,7 @@ internal class LastLook(
             val compared = runCatching { read(handed.readText()) }.getOrNull()
             runCatching { handed.delete() }
             whatMoved(compared, test.classpath.files) { again(test.classpath.files, it) }
+                ?: handedLate(compared, test.classpath.files) { handedAtStart(test) }?.also { pathHanded = true }
         } ?: return
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
@@ -119,6 +124,7 @@ internal class LastLook(
                 if (fullRunMarker(CoverageDecoder.recordsDir(recordsInto)).isFile) "This run records the map again"
                 else "This run does not record the map again; one without -P${Settings.SELECT} does (with --rerun where Gradle finds the task up to date)"
             complementing -> RefusalKind.COMPLEMENT_RECORD_MISMATCH to "$moved. The selecting run's record cannot vouch for it"
+            pathHanded -> RefusalKind.PATH_HANDED_LATE to moved
             else -> RefusalKind.CLASSPATH_FILES_CHANGED to "$moved. No map records what such an action writes; " +
                 "generate the file in a task the test task depends on instead"
         }
@@ -207,6 +213,8 @@ internal class LastLook(
         val normalization: RuntimeNormalization? = null,
         /** Whether the comparing action digested under `lineEndingsStrict`. */
         val lineEndingsStrict: Boolean = false,
+        /** Directories the change set left a path out under, as the task handed the test JVM none there, to that path. */
+        val leftOutUnder: Map<String, String> = emptyMap(),
     ) {
         /** Which copies of tracked text files the comparing action digested with their line endings aside. */
         fun text() = TrackedText(rootDir, byBytes = lineEndingsStrict)
@@ -312,6 +320,24 @@ internal class LastLook(
         }
 
         /**
+         * Why the run may not leave out what [compared] says it did, given the paths the task hands
+         * its test JVM [now], after its own `doFirst` actions; null when none lies in or above such a
+         * directory. A path handed over before them counted when the change set was made. One on the
+         * [classpath] hands over nothing by itself. Unknown forces.
+         */
+        internal fun handedLate(compared: Compared?, classpath: Collection<File> = emptyList(), now: () -> Collection<File>): String? {
+            val leftOut = compared?.leftOutUnder.orEmpty()
+            if (compared == null || leftOut.isEmpty()) return null
+            val entries = classpath.mapTo(mutableSetOf()) { it.absoluteFile.normalize() }
+            val reached = runCatching {
+                modulesHolding(now().filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it })
+            }.getOrElse { return "what the task hands its test JVM could not be read again before the test JVM started ($it)" }
+            val dir = reached.minOrNull() ?: return null
+            return "the task's own doFirst actions hand the test JVM a path in or above $dir, and this run had left out " +
+                "changed files there (${leftOut.getValue(dir)}) as ones no path handed to the tests leads to"
+        }
+
+        /**
          * Adds [late], the configuration the test JVM starts with, to the selection record's start in
          * [mapDir]; a start that cannot be read, decoded or written again is deleted, so the run leaves
          * no record. Returns why it was deleted, or null.
@@ -365,8 +391,8 @@ internal class LastLook(
 
         /**
          * Written by a comparing action, with the table's [rootDir], [buildDirs], [classes] and
-         * [homes], the build's [stamped] files and [normalization], and whether
-         * [lineEndingsStrict] was on.
+         * [homes], the build's [stamped] files and [normalization], whether [lineEndingsStrict] was
+         * on, and what the change set [leftOutUnder] as no path handed to the tests reaches it.
          */
         fun write(
             mapDir: File,
@@ -378,6 +404,7 @@ internal class LastLook(
             stamped: List<String> = emptyList(),
             normalization: RuntimeNormalization? = null,
             lineEndingsStrict: Boolean = false,
+            leftOutUnder: Map<String, String> = emptyMap(),
         ) {
             val lines = listOf("root\t${Tsv.escape(rootDir.absolutePath)}", "classes\t$classes") +
                 buildDirs.map { "build\t${Tsv.escape(it)}" } +
@@ -386,6 +413,7 @@ internal class LastLook(
                 normalization?.resources.orEmpty().map { "normalized-resource\t${Tsv.escape(it)}" } +
                 normalization?.attributes.orEmpty().map { "normalized-attribute\t${Tsv.escape(it)}" } +
                 listOfNotNull("line-endings-strict\ttrue".takeIf { lineEndingsStrict }) +
+                leftOutUnder.map { (dir, path) -> "left-out-under\t${Tsv.escape(dir)}\t${Tsv.escape(path)}" } +
                 digests.map { (path, digest) -> "file\t${Tsv.escape(path)}\t$digest" }
             val file = handOver(mapDir)
             writeAtomically(file, lines.joinToString("\n", postfix = "\n$END\n"))
@@ -405,6 +433,7 @@ internal class LastLook(
             val resources = mutableListOf<String>()
             val attributes = mutableListOf<String>()
             var lineEndingsStrict = false
+            val leftOutUnder = mutableMapOf<String, String>()
             for (line in lines.dropLast(1)) {
                 val parts = line.split('\t')
                 when {
@@ -416,6 +445,7 @@ internal class LastLook(
                     parts.size == 2 && parts[0] == "stamped" -> stamped += Tsv.unescape(parts[1])
                     parts.size == 2 && parts[0] == "normalized-resource" -> resources += Tsv.unescape(parts[1])
                     parts.size == 2 && parts[0] == "normalized-attribute" -> attributes += Tsv.unescape(parts[1])
+                    parts.size == 3 && parts[0] == "left-out-under" -> leftOutUnder[Tsv.unescape(parts[1])] = Tsv.unescape(parts[2])
                     line == "line-endings-strict\ttrue" -> lineEndingsStrict = true
                     else -> return null
                 }
@@ -423,7 +453,7 @@ internal class LastLook(
             val normalization = if (resources.isEmpty() && attributes.isEmpty()) null else RuntimeNormalization(resources, attributes)
             return Compared(
                 root ?: return null, buildDirs, classes ?: return null, digests, homes, stamped,
-                normalization, lineEndingsStrict,
+                normalization, lineEndingsStrict, leftOutUnder,
             )
         }
 

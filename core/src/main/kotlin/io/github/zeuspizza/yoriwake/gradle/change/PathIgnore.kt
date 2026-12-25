@@ -538,6 +538,13 @@ internal object PathIgnore {
         }
     }
 
+    /** The other build's or Node project's directory whose default entry left [ignored] out as no path handed to the tests reaches it; else null. */
+    fun unhandedRoot(ignored: Ignored, declaration: Declaration): String? = when (ignored.entry) {
+        NESTED_BUILD -> ignored.nestedRoot
+        NODE_PROJECT -> nodeProjectRoot(ignored.path, declaration)
+        else -> null
+    }
+
     /**
      * Whether any of [handed] lies at or below [nestedRoot] (another build's or a Node project's
      * directory), or above it strictly below [rootDir],

@@ -25,7 +25,8 @@ class LastLookTest {
     fun `what a comparing action hands over reads back as written`(@TempDir dir: File) {
         val digests = mapOf("app/build/resources/test/a\tb.txt" to "d1", "lib/build/libs/x.jar!/new\nline" to "d2")
 
-        LastLook.write(dir, File("/repo"), listOf("/out/app"), classes = true, digests, mapOf("<home>" to File("/gradle\thome")))
+        LastLook.write(dir, File("/repo"), listOf("/out/app"), classes = true, digests, mapOf("<home>" to File("/gradle\thome")),
+            leftOutUnder = mapOf("a\tb" to "a\tb/src/x\ny.txt"))
         val read = LastLook.read(LastLook.handOver(dir).readText())!!
 
         assertEquals(File("/repo").absolutePath, read.rootDir.absolutePath)
@@ -33,6 +34,28 @@ class LastLookTest {
         assertEquals(listOf("/out/app"), read.buildDirs)
         assertEquals(true, read.classes)
         assertEquals(digests, read.digests)
+        assertEquals(mapOf("a\tb" to "a\tb/src/x\ny.txt"), read.leftOutUnder)
+        // Nothing of what the task hands its test JVM, whose variables may hold secrets.
+        val kinds = LastLook.handOver(dir).readLines().map { it.substringBefore('\t') }.toSet()
+        assertEquals(setOf("root", "classes", "build", "home", "file", "left-out-under", "end"), kinds)
+    }
+
+    @Test
+    fun `a path handed over late forces only where the change set left a file out`(@TempDir root: File) {
+        fun late(vararg handed: String, classpath: List<File> = emptyList()) = LastLook.handedLate(
+            LastLook.Compared(root, emptyList(), classes = false, emptyMap(), leftOutUnder = mapOf("libs/beta" to "libs/beta/src/a.txt")), classpath,
+        ) { handed.map { File(root, it) } }
+
+        for (reaching in listOf("libs/beta", "libs/beta/src/other.txt", "libs")) {
+            assertContains(assertNotNull(late("app", reaching), reaching), "libs/beta/src/a.txt")
+        }
+        for (elsewhere in listOf("", "..", "app", "libs/betamax", "libs/gamma")) assertNull(late(elsewhere), elsewhere)
+        assertNull(late("libs/beta/build/classes", classpath = listOf(File(root, "libs/beta/build/classes"))))
+        assertNull(LastLook.handedLate(LastLook.Compared(root, emptyList(), classes = false, emptyMap())) { error("read") })
+        assertContains(
+            assertNotNull(LastLook.handedLate(LastLook.Compared(root, emptyList(), false, emptyMap(), leftOutUnder = mapOf("b" to "b/x"))) { throw IOException("gone") }),
+            "gone",
+        )
     }
 
     @Test

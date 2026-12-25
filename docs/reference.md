@@ -110,7 +110,9 @@ guess.
   A module counts as reached when a source or resource directory of the tested module, or of a
   module it reaches, lies in it or above it (`java.srcDir("../beta/src/main/java")`), when the test
   task hands its test JVM a path in it or above it below the root (`-javaagent:beta/build/...`, a
-  system property, an environment value, a declared input), or when the test task depends on a task
+  system property, an environment value, a declared input; one its own `doFirst` hands over runs
+  everything, see
+  [below](#generated-files-on-the-test-classpath)), or when the test task depends on a task
   of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
 - **Selection.** A JUnit Platform `PostDiscoveryFilter` in the test JVM deselects every test whose
@@ -577,6 +579,15 @@ starts, from an action that runs after every other `doFirst`, and a file one of 
 onto the classpath runs everything, named, as `classpath-files-changed`. The map records the files
 as they were before those actions, so a build whose action changes a file runs everything on every
 selecting run; write the file in a task the test task depends on instead.
+
+The same look reads again what the task hands its test JVM: its arguments, system properties and
+environment variables, and its working directory. Where a `doFirst` hands over a path in a module, or
+one above it and below the root, and the run had left out a changed file of that module as one the
+tests do not reach, every test runs (`path-handed-late`), the console naming the module and the file.
+The same holds for a file of another build or a Node project that a [default entry](#the-defaults) left
+out. The root itself, or a directory above it, hands over no module, as outside `doFirst`. `yoriwakeExplain<Task>`
+runs no action of the test task, so it still says that such a file is no change; it does see a path
+the build sets outside `doFirst`.
 
 A build that writes the commit, a tag or the time into such a file therefore runs the tests that
 read it on every selecting run where that value moved, a `git.properties` from
