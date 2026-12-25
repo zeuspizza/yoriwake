@@ -1779,6 +1779,12 @@ What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
   every tracked source stays the same. A test that asserts on its content is skipped when nothing
   else selects it. Set [`buildOutputStrict`](#closing-the-known-gaps), pin such tests, or put the
   file on the test classpath, where it [counts by content](#generated-files-on-the-test-classpath).
+  On Gradle the same holds for a file a listener of the build writes as the tests run (`beforeSuite`,
+  `beforeTest`, `afterTest`, `addTestListener`, `addTestOutputListener`, `gradle.addListener`): an edit of the
+  build script that changes only what the listener writes leaves the test that reads it out, and below a build
+  directory `buildOutputStrict` closes that too. No setting closes it for a file outside the root project:
+  write that file below the build directory with the setting on, or pin the tests that read it with
+  `alwaysRun`.
 - **Build steps that write into the working tree.** A file outside the build directories that a
   build step writes during a capture, such as a generator writing into `src/`, was touched while the
   tests ran, so it counts as changed on every selecting run until a capture in which nothing writes
