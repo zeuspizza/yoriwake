@@ -1803,12 +1803,15 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
     return null
 }
 
-/** [untrustedAction] with what added it, when Gradle gives every such action the same name ([ActionOrigin]). */
+/**
+ * [untrustedAction] with what added it, when Gradle gives every such action the same name ([ActionOrigin]);
+ * else the task's own run, where its type brings code of its own ([OwnTestType]).
+ */
 internal fun untrustedActionNamed(test: Test, jacocoOn: Boolean, rootDir: File): String? =
     untrustedAction(test, jacocoOn)?.let { name ->
         // Whatever goes wrong here costs the name and never the refusal.
         runCatching { ActionOrigin.named(test, name, rootDir, ::isTrustedPluginAction) }.getOrDefault(name)
-    }
+    } ?: OwnTestType.action(test)
 
 /**
  * Whether [test]'s own options, with [jvmArguments], hand its JVM a module path, or an action no
@@ -2062,6 +2065,8 @@ internal fun testInputsSettings(
         val shown = text(value)
         put("property:$name", NamedText.read(if (name == LAUNCHER_METADATA) byJdkFiles(test, shown, jdk) else shown))
     }
+    // Absent for any other type, so an edit that takes the task's own type away differs.
+    OwnTestType.action(test)?.let { components["setting:type"] = it }
     components["setting:workingDir"] = test.workingDir.absoluteFile.normalize().let { if (it.startsWith(root)) it.relativeTo(root).invariantSeparatorsPath else it.path }
     components["setting:failFast"] = test.failFast.toString()
     components["setting:includes"] = test.includes.sorted().toString()

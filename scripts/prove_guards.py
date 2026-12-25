@@ -309,6 +309,7 @@ MAVEN_COMPILED_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven
 MAVEN_JACOCO_ADOPTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/JacocoAdoption.kt"
 MAVEN_AGENT_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentScope.kt"
 MAVEN_HOST_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/HostCoverage.kt"
+OWN_TEST_TYPE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/OwnTestType.kt"
 PRINTED_IDENTITY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/PrintedIdentity.kt"
 MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
@@ -782,6 +783,8 @@ def unit_suite():
          "--tests", "*DevelocityActionTest*",
          # What the test-settings record leaves out as yoriwake's own.
          "--tests", "*TestInputsViewTest*",
+         # Which test task types bring code of their own.
+         "--tests", "*OwnTestTypeTest*",
          # The entry jar's extraction: written only when its bytes change, replaced whole.
          "--tests", "*AgentJarTest*", "--tests", "*McpJarTest*",
          # What the doctor offers as a fix, and what it reads from the audit's computation.
@@ -10674,6 +10677,31 @@ MUTATIONS = [
      "                else -> held.withContent()\n",
      "                else -> NO_CONTENT\n",
      unit_suite, "an object printed by its identity is no input, however short its hash is"),
+    # A test task type that overrides Test's methods hands its tests what no record shows.
+    ("a test task type with code of its own is judged as a plain one", TEST_TASK_WIRING,
+     "    } ?: OwnTestType.action(test)\n",
+     "    }\n",
+     functional_suite, "a build edit to what a test task type of the build's own hands its tests runs every test, and the test it breaks fails"),
+    ("a build edit that takes a test task's own type away is no difference", TEST_TASK_WIRING,
+     '    OwnTestType.action(test)?.let { components["setting:type"] = it }\n',
+     "",
+     functional_suite, "a build edit that takes the task's own type away runs every test"),
+    ("a test task type that overrides nothing runs every test on a build edit", OWN_TEST_TYPE,
+     "hasBody(it) && signature(it) in inherited",
+     "hasBody(it)",
+     unit_suite, "a type that overrides nothing of Test's, whatever else it declares, is judged as a plain one"),
+    ("Kotlin's test task type runs every test on a build edit", OWN_TEST_TYPE,
+     '"org.jetbrains.kotlin.gradle.targets.jvm.tasks.KotlinJvmTest" to setOf("createTestExecuter")',
+     '"org.jetbrains.kotlin.gradle.targets.jvm.tasks.KotlinJvmTest" to emptySet()',
+     functional_suite, "a build edit that leaves the test task as recorded runs nothing extra in a multiplatform module"),
+    ("Android's test task type runs every test on a build edit", OWN_TEST_TYPE,
+     '"com.android.build.gradle.tasks.factory.AndroidUnitTest" to setOf("executeTests", "getIgnoreFailures")',
+     '"com.android.build.gradle.tasks.factory.AndroidUnitTest" to emptySet()',
+     functional_suite, "a build edit that leaves the test tasks as recorded runs nothing extra, an Android unit test task among them"),
+    ("the doctor offers doFirstEnvironmentStrict for a test task type with code of its own", DOCTOR_GAPS,
+     '            .takeUnless { action.startsWith("Execute executeTests") }\n',
+     "",
+     unit_suite, "a test task with an action before its tests is offered doFirstEnvironmentStrict, one with a later action is not"),
     # A build file's edit is accepted by its effect only on what every record compares: the test
     # task's actions, settings, environment and dependency outputs, the Surefire configuration, the
     # files the build writes that tests read, and a map that holds the record at all.
