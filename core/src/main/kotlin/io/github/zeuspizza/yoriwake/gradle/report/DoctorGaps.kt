@@ -568,8 +568,8 @@ internal object DoctorGaps {
     /** An action the build or a plugin adds to the test task, which may set what no run compares. */
     private fun doFirstActions(facts: Doctor.TaskFacts): Outcome? = facts.untrustedAction?.takeUnless { it.startsWith("Execute doLast") }?.let { action ->
         Evidence("the test task has an action of the build's or a plugin's own (`$action`), and what it sets for the test JVM no selecting run compares")
-            // The setting compares what the actions before the tests set, not what the test task sets as it runs.
-            .takeUnless { action.startsWith("Execute executeTests") }
+            // Another method of a test task type is asked before the comparison, not as the tests run.
+            .takeUnless { action.startsWith("Execute executeTests") && !action.endsWith("overrides executeTests") }
     }
 
     /** The first five of [names], and how many more there are. */

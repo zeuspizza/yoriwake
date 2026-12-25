@@ -25,17 +25,24 @@ internal object OwnTestType {
         "org.jetbrains.intellij.platform.gradle.tasks.TestIdeTask" to setOf("executeTests"),
     )
 
+    /** Gradle's own action of a test task, by name: a build's type can bring one of the same name and other parameters. */
+    private const val RUN = "executeTests"
+
     /** Named as the action it is, since Gradle calls the run of any test task `Execute executeTests`; null for any other type. */
     fun action(test: Test): String? {
         val types = generateSequence<Class<*>>(declared(test.javaClass)) { it.superclass }.takeWhile { it != Test::class.java }.toList()
-        val overridden = types.firstNotNullOfOrNull { type -> (overriddenBy(type) - READ[type.name].orEmpty()).minOrNull() } ?: return null
+        // Of several, the one the tests are run in, which is the one the setting for what it sets there is offered for.
+        val overridden = types.flatMap { type -> overriddenBy(type) - READ[type.name].orEmpty() }
+            .minWithOrNull(compareBy({ it != RUN }, { it })) ?: return null
         return "Execute executeTests of the task type ${types.first().name}, which overrides $overridden"
     }
 
+    /** The methods of `Test`, or of a type in [READ], that [type] overrides; one of its own parent's is no more than its own code. */
     private fun overriddenBy(type: Class<*>): Set<String> {
-        val inherited = generateSequence(type.superclass) { it.superclass }.takeWhile { it != Any::class.java }
+        val inherited = generateSequence(type.superclass) { it.superclass }
+            .filter { it.isAssignableFrom(Test::class.java) && it != Any::class.java || it.name in READ }
             .flatMap { it.declaredMethods.asSequence() }.filterNot { Modifier.isPrivate(it.modifiers) }.mapTo(HashSet(), ::signature)
-        return type.declaredMethods.filter { hasBody(it) && signature(it) in inherited }.mapTo(HashSet()) { it.name }
+        return type.declaredMethods.filter { hasBody(it) && (signature(it) in inherited || it.name == RUN) }.mapTo(HashSet()) { it.name }
     }
 
     /** Not an abstract one, which Gradle fills in, as it does an input's. */

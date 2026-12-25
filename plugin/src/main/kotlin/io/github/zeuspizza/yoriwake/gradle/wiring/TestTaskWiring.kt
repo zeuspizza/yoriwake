@@ -1324,7 +1324,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.onlyIf("yoriwake noted what it compares") { each ->
             val task = each as Test
             // Compared once the build's own actions have run, which only a run that starts can tell.
-            val late = rules.doFirstEnvironment && untrustedAction(task, jacoco)?.startsWith("Execute doLast") == false
+            val late = rules.doFirstEnvironment &&
+                (untrustedAction(task, jacoco)?.startsWith("Execute doLast") == false || OwnTestType.action(task) != null)
             task.systemProperty(
                 COMPARED_STATE_PROPERTY,
                 if (late) "of this run ${java.util.UUID.randomUUID()}"

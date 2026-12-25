@@ -747,8 +747,9 @@ What it does not compare:
   [`environmentReadsStrict`](#closing-the-known-gaps) is set. `yoriwakeExplain<Task>` names the
   variables the tests read by name and are not compared, and says when a test read the whole
   environment, from the last recording;
-- what the build sets in its own `doFirst` actions, which run after yoriwake's, until
-  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) is set;
+- what the build sets in its own `doFirst` actions, which run after yoriwake's, or a test task type of
+  its own or a plugin's in its `executeTests`, until [`doFirstEnvironmentStrict`](#closing-the-known-gaps)
+  is set;
 - JVM options other than `-D` (`-Xmx`, `--add-opens`, GC flags) and `JAVA_TOOL_OPTIONS`,
   `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS`, until [`jvmArgumentsStrict`](#closing-the-known-gaps) is
   set; and files on the classpath or in the JDK;
@@ -3419,8 +3420,11 @@ element.
   `environmentReadsStrict` off and list the names that matter in `environmentInclude`.
   `yoriwakeExplain<Task>` runs no action, so it does not see such a difference. Set it on the runs
   that record too: a map recorded without it runs every test once. A selecting run of a task that has
-  such an action always executes, as what the action sets shows only then. The doctor offers it when
-  the test task has an action yoriwake does not know.
+  such an action always executes, as what the action sets shows only then. What a test task type sets in
+  its own `executeTests` comes after that second comparison: with the setting on, a selecting or complement
+  run of a task whose type overrides a method of `Test` ([Build file edits](#build-file-edits)) runs every
+  test (`late-task-action`), unless it is one of the three named there. The doctor offers it when the test
+  task has an action yoriwake does not know, or its type overrides `executeTests`.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
   selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set
@@ -3782,7 +3786,8 @@ Otherwise every test runs, naming why:
   what the tests need on the task, or in a `jvmArgumentProviders` entry, instead. A type that overrides nothing
   is judged as a plain `Test`. So are three whose code was read and hands over only what the task's inputs show:
   Android's `AndroidUnitTest` (7.4.2 to 9.5.2), Kotlin's `KotlinJvmTest` (1.9.22 to 2.4.21) and the IntelliJ
-  Platform's `TestIdeTask` (2.17.0). Another version
+  Platform's `TestIdeTask` (2.17.0); of Android's, the order of its native library directories
+  (`java.library.path`) and one outside the root are not compared. Another version
   counts as read while it overrides the same methods, and runs every test once it overrides one more.
 - What a task the test task depends on wrote off its classpath differs
   (`build-edit-dependency-outputs`).

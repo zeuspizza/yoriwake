@@ -47,7 +47,8 @@ import java.io.File
  *
  * With [environment] set, under `doFirstEnvironmentStrict`, it looks at the test JVM's environment
  * again too: a recording notes what those `doFirst` changed of it, and a selecting run compares it
- * with what the map's recording noted.
+ * with what the map's recording noted. A task whose own type runs the tests ([OwnTestType]) then runs
+ * every test of a selecting or complement run: what it sets comes after this look.
  */
 internal class LastLook(
     private val mapDir: File,
@@ -64,8 +65,10 @@ internal class LastLook(
     override fun execute(task: Task) {
         val test = task as Test
         if (declinedUnderDevelocity(test)) return
-        val late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
+        var late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         StartScope.complete(mapDir, if (late.isEmpty()) JacocoSwap.agentScope(test) else null)
+        // What such a type sets as it runs the tests, no look before them sees.
+        late = late + listOfNotNull(if (environment == null) null else OwnTestType.action(test))
         val strict = strict.get()
         val unseen = if (strict.names.isEmpty()) null else {
             val agents = foreignAgents(test)

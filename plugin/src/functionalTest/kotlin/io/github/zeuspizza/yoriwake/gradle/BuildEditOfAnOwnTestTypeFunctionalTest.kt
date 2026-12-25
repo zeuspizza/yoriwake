@@ -170,6 +170,29 @@ class BuildEditOfAnOwnTestTypeFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under doFirstEnvironmentStrict a selecting run runs every test of a type that sets something as it runs them`(@TempDir dir: File) {
+        val strict = "-Pyoriwake.doFirstEnvironmentStrict"
+        // No input, so neither Gradle nor a comparison of the inputs sees it.
+        val passedOn = inScript.replace("override fun", "@get:Internal var mode = \"\"\n    override fun").replace("\"one\"", "mode")
+        val script = head + passedOn + registered(mapOf("own" to "mode = providers.gradleProperty(\"mode\").get()"), "ScriptTest")
+        fun run(vararg arguments: String) = runner(dir, "own", *arguments)
+        build(dir, "build.gradle.kts" to script, oneClass, oneTest, *ownType)
+        committed(dir)
+        run(strict, "-Pmode=one").build()
+        File(dir, "src/main/java/dev/sample/Alpha.java").appendText("// a comment\n")
+
+        val unset = run("-Pmode=one", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        assertContains(unset, "narrowing")
+        val same = run(strict, "-Pmode=one", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+        assertContains(same.output, "Execute executeTests of the task type Build_gradle\$ScriptTest, which overrides executeTests")
+        assertContains(same.output, "The whole suite runs")
+
+        val other = run(strict, "-Pmode=two", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output
+
+        assertContains(other, "ValueTest > one() FAILED")
+    }
+
+    @Test
     fun `explain, query and doctor say what a run does of such a type`(@TempDir dir: File) {
         recorded(dir, head + registered(mapOf("own" to "given = Bare(\"one\")")), listOf("own"))
         val build = File(dir, "build.gradle.kts")
