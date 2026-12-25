@@ -15,7 +15,7 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py touches-product <base-sha> <head-sha>
     python .github/ci.py scope <base-sha> <head-sha>
     python .github/ci.py narrows-guards <base-sha> <head-sha>
-    python .github/ci.py reuse-shards <earlier-artifacts> <out-dir> --run ID --head SHA --event E --workflow PATH --shards 3,6 --count 16
+    python .github/ci.py reuse-shards <earlier-artifacts> <out-dir> --run ID --head SHA --event E --workflow PATH --shards 3,6 --count 20
     python .github/ci.py changelog <base-sha> <head-sha>
     python .github/ci.py reverts <base-sha> <head-sha>
     python .github/ci.py changelog-join

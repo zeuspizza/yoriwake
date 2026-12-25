@@ -88,11 +88,24 @@ public final class OutcomeJournal {
         }
     }
 
-    /** Whether a test JVM started this one, with its own arguments: what runs here is part of that test. */
-    private static boolean startedByATest(ProcessHandle self, File directory) {
-        long parent = self.parent().map(ProcessHandle::pid).orElse(-1L);
-        String[] journals = directory.list((dir, name) -> name.startsWith(parent + "-"));
-        return journals != null && journals.length > 0;
+    /**
+     * Whether a test JVM started this one with its own arguments, itself or through a shell script: what
+     * runs here is part of that test.
+     */
+    static boolean startedByATest(ProcessHandle self, File directory) {
+        String[] journals = directory.list();
+        if (journals == null || journals.length == 0) {
+            return false;
+        }
+        for (ProcessHandle above = self.parent().orElse(null); above != null; above = above.parent().orElse(null)) {
+            String jvm = above.pid() + "-";
+            for (String journal : journals) {
+                if (journal.startsWith(jvm)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Writes this JVM's events to {@code journal} from here on, null for none; returns what they went to. */
@@ -431,16 +444,20 @@ public final class OutcomeJournal {
     private void lost(Throwable e) {
         FileOutputStream open = out;
         out = null;
-        System.out.println("[yoriwake] could not write " + file + ", so " + AgentContract.LAST_RUN_FILE
-                + " may miss failures of this test JVM: " + e);
+        try {
+            System.out.println("[yoriwake] could not write " + file + ", so " + AgentContract.LAST_RUN_FILE
+                    + " may miss failures of this test JVM: " + e);
+        } catch (Throwable ignored) {
+            // As below.
+        }
         try {
             if (open != null) {
                 open.close();
                 // A full disk still takes a new name. Without it the test running now would read as cut off.
                 file.renameTo(new File(file.getPath() + AgentContract.JOURNAL_LOST_SUFFIX));
             }
-        } catch (IOException ignored) {
-            // Said already.
+        } catch (Throwable ignored) {
+            // Out of memory again, or refused by a security manager: thrown on, it would reach the test.
         }
     }
 

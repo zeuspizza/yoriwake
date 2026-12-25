@@ -871,7 +871,8 @@ internal object Doctor {
             Token.SHARED_JVMS.token, Severity.INFO,
             "$shared of ${modes.size} test JVMs of this map were recorded shared, where one class's first touch can " +
                 "widen selection to the tests after it",
-            "the table of the settings, last in this output, says what recording test classes in their own JVM may change; see " +
+            "the table of the settings at the end of this output, or the replay's where one measured them, says what recording test " +
+                "classes in their own JVM may change; see " +
                 "$REFERENCE#recording-each-test-class-in-its-own-jvm",
             source = Source.MAP,
         )

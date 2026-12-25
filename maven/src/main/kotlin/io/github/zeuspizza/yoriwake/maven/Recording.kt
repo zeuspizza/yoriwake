@@ -234,11 +234,11 @@ internal class Recording(
             }
             return
         }
-        // Failsafe's `verify` shares the execution, and its configuration has no argLine to wire.
         // Its tests run whether or not it is declined, here or below, and the last run's failures are not theirs.
         if (isTestGoal(execution) && !skipsTests(event.project, execution, execution.configuration ?: Xpp3Dom("configuration"))) {
             runCatching { LastRun.fileIn(MapLocation.forTask(home, key)).delete() }
         }
+        // Failsafe's `verify` shares the execution, and its configuration has no argLine to wire.
         if (outcome is ScopeOutcome.NotApplied || !isTestGoal(execution)) return
         runCatching { wire(event.project, execution, key, outcome) }.onFailure {
             // No decode follows, and Maven's process may live on, as a daemon.

@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.TestMethodOrder
+import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.platform.engine.discovery.DiscoverySelectors
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder
@@ -139,6 +141,40 @@ class OutcomeJournalTest {
 
         assertEquals(1, said.toString().lines().count { "could not write" in it }, said.toString())
         assertContains(said.toString(), "last-run.json may miss failures")
+    }
+
+    @Test
+    fun `a journal that cannot say it was lost throws nothing either`() {
+        File(dir, "raw").writeText("a file where the directory should be")
+        val before = System.out
+        System.setOut(object : PrintStream(ByteArrayOutputStream()) {
+            override fun println(line: String?) = throw OutOfMemoryError()
+        })
+        try {
+            journal().start(type, false)
+        } finally {
+            System.setOut(before)
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "there is no sh to start it through")
+    fun `a process a test starts through a shell script is part of that test`() {
+        val shell = ProcessBuilder("sh", "-c", "sleep 60; :").start()
+        try {
+            val started = generateSequence { Thread.sleep(20); shell.descendants().findFirst().orElse(null) ?: Unit }
+                .take(500).firstNotNullOf { it as? ProcessHandle }
+            val outcomes = File(dir, "outcomes").apply { mkdirs() }
+            File(outcomes, "${shell.pid()}0-1.journal").writeText("")
+            assertFalse(OutcomeJournal.startedByATest(started, outcomes))
+
+            File(outcomes, "${ProcessHandle.current().pid()}-1.journal").writeText("")
+            assertTrue(OutcomeJournal.startedByATest(started, outcomes))
+            assertTrue(OutcomeJournal.startedByATest(shell.toHandle(), outcomes))
+        } finally {
+            shell.descendants().forEach(ProcessHandle::destroy)
+            shell.destroy()
+        }
     }
 }
 

@@ -34,6 +34,7 @@ class UnfoundClassesTest {
     private val map get() = File(root, "map")
     private var classpath = listOf<File>()
     private var buildDirs = mapOf<String, String>()
+    private var buildDirsAsked = 0
     private var moduleDirs = mapOf("" to ":")
     private var held = setOf("a.Held")
     private var unionFilter: String? = null
@@ -93,7 +94,7 @@ class UnfoundClassesTest {
     private fun facts(testOutputs: Set<File> = emptySet()): ClasspathView = object : ClasspathView {
         override val rootDir = root
         override val moduleDirs = this@UnfoundClassesTest.moduleDirs
-        override val buildDirs = this@UnfoundClassesTest.buildDirs
+        override val buildDirs get() = this@UnfoundClassesTest.buildDirs.also { buildDirsAsked++ }
         override val dependencyHomes = emptyMap<String, File>()
         override val ownPath = ":"
         override fun classpathFiles() = classpath.toSet()
@@ -636,6 +637,28 @@ class UnfoundClassesTest {
 
         add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "build/index/classes.txt")
         assertFound("a test JVM read build/index/classes.txt, which the build writes")
+    }
+
+    @Test
+    fun `beside a build file a test read, a directory a test listed is the reason given`() {
+        add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "build/index/classes.txt")
+        listed(AgentContract.LISTING_DIRECTORY, "gen/exploded")
+        assertFound("listed the directory gen/exploded")
+
+        listed(AgentContract.LISTING_DIRECTORY, "build/exploded")
+        assertFound("listed build/exploded, which the build writes")
+    }
+
+    @Test
+    fun `however many files a test read, the build's directories are resolved once`() {
+        fun asked(reads: Int): Int {
+            table(AgentContract.RESOURCE_TOUCH_FILE, "j\t0\trecorded\tsources")
+            repeat(reads) { add(AgentContract.RESOURCE_TOUCH_FILE, "j", "1", "read", "docs/$it.txt") }
+            buildDirsAsked = 0
+            assertNull(reason())
+            return buildDirsAsked
+        }
+        assertEquals(asked(reads = 1), asked(reads = 40))
     }
 
     @Test

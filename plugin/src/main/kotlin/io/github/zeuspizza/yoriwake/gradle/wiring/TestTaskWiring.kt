@@ -806,8 +806,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
-     * Writes the two start files. A run that neither selects nor observes has its sources ask git, so
-     * its configuration cache entry outlives an edit; any other needs the listing for its change set,
+     * Writes the two start files. A run asked to record ([recording]) has its sources ask git, so its
+     * configuration cache entry outlives an edit; any other needs the listing for its change set,
      * and hands it over rather than ask git twice.
      */
     private fun startTree(project: Project, mapDir: File, memo: BuildMemo?, recording: Boolean) {

@@ -10,7 +10,7 @@
 #
 # STABLE AND SMALL, measured on a Mac: three unmutated runs of the 64 tests, none failed,
 # 14 seconds each once compiled. The run above took 6 minutes: it stopped at 7 rows, 4 of which
-# broke a test. Its planted-miss control took 41, most of it re-running each missed test alone.
+# broke a test. Its planted-miss control took 41 minutes, most of it re-running each missed test alone.
 name = "kafka-streams-scala"
 
 # Per family, and only `scala-body` has targets here. It stops earlier, at four rows that narrowed

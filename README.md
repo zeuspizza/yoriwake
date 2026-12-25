@@ -204,7 +204,8 @@ That makes it harder to skip tests. What one test class loads or sets up stays i
 classes that run after it: a static field, a cache, a Spring application context. When you change a
 class, every test that ran after that class was loaded could be affected, even one that never uses
 it. yoriwake cannot rule that out, so it runs them. Its summary counts them as
-`shares-jvm-with-change`.
+`shares-jvm-with-change`. From 50 such tests on, when they are most of what ran and a quarter of the suite
+or more, the run says so.
 
 Spring applications are a typical case: the first test that starts the application loads many of its
 classes, and every later test in that process shares them.
