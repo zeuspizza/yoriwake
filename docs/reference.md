@@ -1841,8 +1841,9 @@ What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
   with Test Distribution run locally; what a remote Test Distribution agent does with the agent jar
   on the classpath is not yet investigated. To use yoriwake on such a task, turn the feature off
   for it; how the two could compose is not yet investigated.
-- **Plain TestNG selection.** Captured, never narrowed. Plain JUnit 4 narrows by whole class with
-  `narrowPlainRunners`; see the next section.
+- **Plain TestNG selection.** Captured from TestNG 6.2 on, never narrowed; with an older one every test
+  runs and nothing is recorded. Plain JUnit 4 narrows by whole class with `narrowPlainRunners`; see the
+  next section.
 - **Changes coverage cannot see.** An edited resource, the Gradle wrapper and a build file whose
   [effect](#build-file-edits) cannot be judged force a full run by design.
 - **Tests that commit, check out or stash.** A capture during which HEAD or its reflog moves is not
