@@ -266,7 +266,7 @@ class TestHoldersTest {
         compile("p/Helper" to "class Helper { }")
         // The end record of an archive whose directory is not where it says.
         val broken = File(dir, "broken.jar")
-        broken.writeBytes("PK\u0005\u0006".toByteArray() + ByteArray(8) + byteArrayOf(99, 0, 0, 0, 99, 0, 0, 0, 0, 0))
+        broken.writeBytes("before PK\u0005\u0006".toByteArray() + ByteArray(8) + byteArrayOf(99, 0, 0, 0, 99, 0, 0, 0, 0, 0))
 
         assertFailsWith<ZipException> { mayHoldTest("p.Helper", listOf(classes, broken) + junit) }
     }
