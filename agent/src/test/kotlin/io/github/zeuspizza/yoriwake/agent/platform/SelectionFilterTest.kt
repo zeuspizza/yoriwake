@@ -1557,23 +1557,53 @@ class SelectionFilterTest {
         assertEquals(listOf(false), plain.map(reachingOnly(File(dir, "plain"), null, plain)::apply).map { it.included() })
     }
 
+    /**
+     * Run by the real engine: it names a member after the `TestSuite` its `suite()` returns, so by the
+     * one class in it, a name of its own or none, and never by the class that is pinned.
+     */
     @Test
     fun `a pin or a declared dependency on a JUnit 3 suite keeps the Suite it is a member of`(@TempDir dir: File) {
-        fun kept(name: String): Boolean {
-            val (runner, tests) = mixedSuite()
-            reachingOnly(File(dir, name), null, tests).visit(runner)
-            return runner.parent.isPresent
-        }
-        val suite = VintageSuites.Nested::class.java.name
+        for ((shape, member) in listOf<Pair<Class<*>, Class<*>>>(
+            VintageSuites.FlatInSuite::class.java to VintageSuites.Flat::class.java,
+            VintageSuites.NestedAndPlain::class.java to VintageSuites.Nested::class.java,
+            VintageSuites.NoNameInSuite::class.java to VintageSuites.NoName::class.java,
+            VintageSuites.WrapsItselfInSuite::class.java to VintageSuites.WrapsItself::class.java,
+        )) {
+            System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+            System.clearProperty(AgentContract.CHANGED_PATHS_PROPERTY)
+            System.clearProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY)
+            val all = ranOf(shape, excluding())
+            fun ran(name: String) = ranOf(shape, excluding(), reachingNone(File(dir, "${shape.simpleName}-$name"), all))
+            assertTrue(all.size > 1, "$shape")
+            assertEquals(emptyList(), ran("none"), "$shape")
 
-        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Elsewhere")
-        assertFalse(kept("elsewhere"))
-        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, suite.replace('$', '.'))
-        assertTrue(kept("pinned"))
-        System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
-        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "db/V2.sql")
-        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", suite))
-        assertTrue(kept("declared"))
+            System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Elsewhere")
+            assertEquals(emptyList(), ran("elsewhere"), "$shape")
+            for ((which, pin) in listOf(member.name, member.name.replace('$', '.')).withIndex()) {
+                System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, pin)
+                assertEquals(all, ran("pinned-$which"), "$shape pinned as $pin")
+            }
+            System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+            System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "db/V2.sql")
+            for ((which, name) in listOf(member.name, member.name.replace('$', '.')).withIndex()) {
+                System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", name))
+                assertEquals(all, ran("declared-$which"), "$shape declared as $name")
+            }
+            System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("web/**", member.name))
+            assertEquals(emptyList(), ran("declared elsewhere"), "$shape")
+        }
+    }
+
+    @Test
+    fun `an annotation on a JUnit 3 suite pins the Suite it is a member of`(@TempDir dir: File) {
+        val shape = VintageSuites.AnnotatedInSuite::class.java
+        val all = ranOf(shape, excluding())
+        assertEquals(2, all.size)
+
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@org.junit.Ignore")
+        assertEquals(emptyList(), ranOf(shape, excluding(), reachingNone(File(dir, "another"), all)))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@org.junit.FixMethodOrder")
+        assertEquals(all, ranOf(shape, excluding(), reachingNone(File(dir, "pinned"), all)))
     }
 
     /** A `Suite` of a JUnit 3 suite and a plain JUnit 4 class, one test each; the runner and the two tests. */

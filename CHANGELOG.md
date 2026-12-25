@@ -41,6 +41,7 @@ Can leave out a test, on default settings:
 Can leave out a test, only with a setting you turned on:
 
 - A pin on a JUnit Platform `@Suite` class (a tag, `alwaysRun` or a scoped `dependsOn`) does not keep the suite's tests. Name or tag the test classes in it.
+- A pin (`alwaysRun` or a scoped `dependsOn`) on a class with a JUnit 3 `suite()` method does not keep its tests where that method returns a `TestSuite` made from a test class (`new TestSuite(OrderTest.class)`) and the build runs the class only as a member of a JUnit 4 `Suite`. Found after the release; fixed in 0.13. Pin the test class (`OrderTest`) or the `Suite` class the build itself runs instead. Earlier versions were not tried.
 - The settings the doctor recommends from a replay do not count possible (order-dependent) misses. Read them in the replay's `settings.md` first.
 
 Can fail a build; no test is lost:
