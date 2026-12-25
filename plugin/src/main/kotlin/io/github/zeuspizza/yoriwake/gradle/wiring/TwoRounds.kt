@@ -120,7 +120,7 @@ internal class TwoRounds(
 
         /**
          * Sets the two rounds on [test], which is about to execute with `forkEvery = 1`. [restForkEvery]
-         * and [restForks] are the build's own values. Returns null, or why the task keeps a JVM per class file.
+         * and [restForks] are the build's own values. Returns null, or why the task is left as it is.
          */
         fun install(
             test: Test, restForkEvery: Long, restForks: Int, mapDir: File, gradleVersion: String = GradleVersion.current().version,
@@ -128,7 +128,7 @@ internal class TwoRounds(
             // Any other framework is handed only the classes Gradle takes for tests.
             if (test.options !is JUnitPlatformOptions) return "it does not run on the JUnit Platform"
             // Gradle then runs every class in one JVM, whatever is set, and each round would wait for a debugger.
-            if (test.debug) return "it waits for a debugger"
+            if (test.debug) return "Gradle runs every class in one JVM under --debug-jvm"
             if (restForkEvery == 1L) return "the build itself asks for forkEvery = 1"
             if (!tested(gradleVersion)) return "this is not tested on Gradle $gradleVersion"
             return try {

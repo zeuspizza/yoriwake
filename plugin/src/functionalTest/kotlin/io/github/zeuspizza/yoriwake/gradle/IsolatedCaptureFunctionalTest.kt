@@ -177,17 +177,20 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
     fun `a test JVM that dies among the helpers fails the build, and the other classes still run`(@TempDir dir: File) {
         val dying = "src/test/java/dev/sample/DyingChecks.java" to
             "package dev.sample;\nclass DyingChecks { void checkIt() { Runtime.getRuntime().halt(3); } }"
-        sample(dir, checksBuild, listOf(oneTest, dying) + checksEngine)
+        // Gradle 8.14 writes no test report once a test JVM has died.
+        val marks = "src/test/java/dev/sample/MarksTest.java" to "package dev.sample;\n" +
+            "class MarksTest { @org.junit.jupiter.api.Test void runs() throws Exception { new java.io.File(\"build/ran\").createNewFile(); } }"
+        sample(dir, checksBuild, listOf(marks, dying) + checksEngine)
 
         val output = runner(dir, "test", "-Pyoriwake.isolatedCapture").buildAndFail().output
 
         assertContains(output, "finished with non-zero exit value 3")
-        assertTrue("dev.sample.AlphaTest" in ranTests(dir), output)
+        assertTrue(File(dir, "build/ran").isFile, output)
     }
 
     @Test
     fun `each directory of test definitions keeps a test JVM of its own`(@TempDir dir: File) {
-        assumeTrue(FunctionalGradle.atLeast(9, 5), "Gradle before 9.5 has no test definition directories")
+        assumeTrue(FunctionalGradle.atLeast(9, 4), "Gradle before 9.4 has no test definition directories")
         val engine = "src/test/java/dev/sample/DirectoryEngine.java" to """
             package dev.sample;
             import org.junit.platform.engine.*;

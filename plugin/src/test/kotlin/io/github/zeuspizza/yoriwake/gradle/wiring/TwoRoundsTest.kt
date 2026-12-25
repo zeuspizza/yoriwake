@@ -238,7 +238,7 @@ class TwoRoundsTest {
     fun `a task that waits for a debugger is left as it is`() {
         test.debug = true
 
-        assertContains(assertNotNull(install()), "debugger")
+        assertContains(assertNotNull(install()), "--debug-jvm")
         assertNull(executer())
     }
 

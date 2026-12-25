@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.bytecode
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
 import java.io.Closeable
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.jar.Attributes
 import java.util.jar.JarFile
 import java.util.zip.ZipException
@@ -144,12 +145,24 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
             .mapNotNull { name -> runCatching { File(file.absoluteFile.toURI().resolve(name)) }.getOrNull() }
     }
 
-    /** Null for a file that is no archive, a native library for one, in which a JVM finds no class either. */
+    /**
+     * Null for a file that is no archive, a native library for one, in which a JVM finds no class either.
+     * An archive this Java refuses fails: the test JVM's may read it, and find an engine there.
+     */
     private fun jar(file: File): Jar? = try {
         // The test JVM's own version may read another variant of a multi-release jar's class: none adds a test.
         Jar(JarFile(file, false, ZipFile.OPEN_READ, Runtime.version()))
-    } catch (_: ZipException) {
+    } catch (e: ZipException) {
+        if (endsAsArchive(file)) throw e
         null
+    }
+
+    /** Whether [file] holds the record every zip archive ends with, before a comment of at most 64 KB. */
+    private fun endsAsArchive(file: File): Boolean = RandomAccessFile(file, "r").use { data ->
+        val tail = ByteArray(minOf(data.length(), 65_557L).toInt())
+        data.seek(data.length() - tail.size)
+        data.readFully(tail)
+        "PK\u0005\u0006" in tail.toString(Charsets.ISO_8859_1)
     }
 
     /** The test engines a module declares in its `module-info` alone. */

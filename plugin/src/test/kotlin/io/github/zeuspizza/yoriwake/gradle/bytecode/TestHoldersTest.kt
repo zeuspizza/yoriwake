@@ -5,8 +5,10 @@ import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
+import java.util.zip.ZipException
 import javax.tools.ToolProvider
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
@@ -257,6 +259,16 @@ class TestHoldersTest {
         assertTrue(mayHoldTest("p.Helper", listOf(classes, names) + junit))
         assertTrue(mayHoldTest("p.Helper", listOf(classes, module) + junit))
         assertFalse(mayHoldTest("p.Helper", listOf(classes, library) + junit))
+    }
+
+    @Test
+    fun `an archive that cannot be opened is not passed over`() {
+        compile("p/Helper" to "class Helper { }")
+        // The end record of an archive whose directory is not where it says.
+        val broken = File(dir, "broken.jar")
+        broken.writeBytes("PK\u0005\u0006".toByteArray() + ByteArray(8) + byteArrayOf(99, 0, 0, 0, 99, 0, 0, 0, 0, 0))
+
+        assertFailsWith<ZipException> { mayHoldTest("p.Helper", listOf(classes, broken) + junit) }
     }
 
     @Test

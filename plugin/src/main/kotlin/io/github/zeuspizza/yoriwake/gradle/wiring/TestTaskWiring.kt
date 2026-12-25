@@ -970,7 +970,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                     "(-P${Settings.ISOLATED_CAPTURE}), up to ${test.maxParallelForks} at a time"
             )
             TwoRounds.install(test, forkEvery, ownForks, mapDir)?.let {
-                test.logger.info("[yoriwake] ${test.path}: a test JVM for every class file, those without a test included: $it")
+                test.logger.info("[yoriwake] ${test.path}: the class files without a test are not set apart: $it")
             }
         }
     }
