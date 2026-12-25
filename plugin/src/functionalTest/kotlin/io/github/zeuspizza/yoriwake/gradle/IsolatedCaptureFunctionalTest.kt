@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -170,6 +171,65 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
         val stopped = runner(dir, "test", "-Pyoriwake.isolatedCapture", "-Pfast").buildAndFail().output
         assertContains(stopped, "There were failing tests")
         assertFalse("dev.sample.AlphaTest" in ranTests(dir), stopped)
+    }
+
+    @Test
+    fun `a test JVM that dies among the helpers fails the build, and the other classes still run`(@TempDir dir: File) {
+        val dying = "src/test/java/dev/sample/DyingChecks.java" to
+            "package dev.sample;\nclass DyingChecks { void checkIt() { Runtime.getRuntime().halt(3); } }"
+        sample(dir, checksBuild, listOf(oneTest, dying) + checksEngine)
+
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCapture").buildAndFail().output
+
+        assertContains(output, "finished with non-zero exit value 3")
+        assertTrue("dev.sample.AlphaTest" in ranTests(dir), output)
+    }
+
+    @Test
+    fun `each directory of test definitions keeps a test JVM of its own`(@TempDir dir: File) {
+        assumeTrue(FunctionalGradle.atLeast(9, 5), "Gradle before 9.5 has no test definition directories")
+        val engine = "src/test/java/dev/sample/DirectoryEngine.java" to """
+            package dev.sample;
+            import org.junit.platform.engine.*;
+            import org.junit.platform.engine.discovery.DirectorySelector;
+            import org.junit.platform.engine.support.descriptor.*;
+            /** One test per directory, which fails when it is not the first in its JVM. */
+            public class DirectoryEngine implements TestEngine {
+                private static int ran;
+                @Override public String getId() { return "directories"; }
+                @Override public TestDescriptor discover(EngineDiscoveryRequest request, UniqueId root) {
+                    EngineDescriptor engine = new EngineDescriptor(root, "directories");
+                    for (DirectorySelector selector : request.getSelectorsByType(DirectorySelector.class)) {
+                        String name = selector.getDirectory().getName();
+                        engine.addChild(new AbstractTestDescriptor(root.append("directory", name), name, DirectorySource.from(selector.getDirectory())) {
+                            @Override public Type getType() { return Type.TEST; }
+                        });
+                    }
+                    return engine;
+                }
+                @Override public void execute(ExecutionRequest request) {
+                    EngineExecutionListener listener = request.getEngineExecutionListener();
+                    listener.executionStarted(request.getRootTestDescriptor());
+                    for (TestDescriptor test : request.getRootTestDescriptor().getChildren()) {
+                        listener.executionStarted(test);
+                        listener.executionFinished(test, ran++ == 0 ? TestExecutionResult.successful()
+                            : TestExecutionResult.failed(new AssertionError("ran after another directory")));
+                    }
+                    listener.executionFinished(request.getRootTestDescriptor(), TestExecutionResult.successful());
+                }
+            }
+        """.trimIndent()
+        val directories = listOf("one", "two").map { "src/definitions-$it/a.def" to "a\n" }
+        sample(
+            dir,
+            checksBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); testDefinitionDirs.from(\"src/definitions-one\", \"src/definitions-two\")"),
+            listOf(oneTest, engine, "src/test/resources/META-INF/services/org.junit.platform.engine.TestEngine" to "dev.sample.DirectoryEngine\n") + directories,
+        )
+        assertContains(runner(dir, "test").buildAndFail().output, "ran after another directory")
+
+        val output = runner(dir, "test", "--info", "-Pyoriwake.isolatedCapture").build().output
+
+        assertTrue(toldApart(output), output)
     }
 
     @Test

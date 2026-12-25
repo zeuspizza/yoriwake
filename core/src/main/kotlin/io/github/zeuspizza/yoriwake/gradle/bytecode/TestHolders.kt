@@ -1,14 +1,18 @@
 package io.github.zeuspizza.yoriwake.gradle.bytecode
 
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
 import java.io.Closeable
 import java.io.File
+import java.util.jar.Attributes
 import java.util.jar.JarFile
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.FieldVisitor
 import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.ModuleVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 
@@ -30,16 +34,24 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
     init {
         val opened = ArrayList<Entry>()
         try {
-            classpath.distinct().forEach { file ->
+            val seen = HashSet<File>()
+            fun open(file: File) {
+                if (!seen.add(file)) return
                 if (file.isDirectory) opened += Directory(file)
-                // The test JVM's own version may read another variant of a multi-release jar's class: none adds a test.
-                else if (file.isFile) opened += Jar(JarFile(file, false, ZipFile.OPEN_READ, Runtime.version()))
+                else if (file.isFile) jar(file)?.let { jar ->
+                    opened += jar
+                    // A JVM's class path goes on with what a jar's manifest names.
+                    jar.classPath(file).forEach(::open)
+                }
             }
+            classpath.forEach(::open)
             entries = opened
-            val engines = entries.mapNotNull { it.read(ENGINE_SERVICE) }.flatMap { text ->
-                text.decodeToString().lineSequence().map { it.substringBefore('#').trim() }.filter(String::isNotEmpty)
+            val engines = entries.flatMap { entry ->
+                entry.read(DoctorScan.ENGINE_SERVICE)?.decodeToString().orEmpty().lineSequence()
+                    .map { it.substringBefore('#').trim() }.filter(String::isNotEmpty).toList() +
+                    entry.read("module-info.class")?.let(::providedEngines).orEmpty()
             }
-            knownEnginesOnly = engines.isNotEmpty() && KNOWN_ENGINES.containsAll(engines)
+            knownEnginesOnly = engines.isNotEmpty() && ENGINES_FOLLOWED.containsAll(engines)
         } catch (e: Throwable) {
             opened.forEach { runCatching(it::close) }
             throw e
@@ -79,7 +91,7 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
             if (next == JUNIT3_TEST_CASE) return true
             if (isJdk(next)) continue
             val shape = shape(next) ?: return true
-            if (shape.staticSuite || shape.annotations.any(::isTestable)) return true
+            if (shape.suite || shape.annotations.any(::isTestable)) return true
             (shape.supertypes + shape.members).filterTo(open, seen::add)
         }
         return false
@@ -125,6 +137,32 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
     private class Jar(private val jar: JarFile) : Entry {
         override fun read(path: String) = jar.getJarEntry(path)?.let { entry -> jar.getInputStream(entry).use { it.readBytes() } }
         override fun close() = jar.close()
+
+        /** The files its manifest's `Class-Path` names, relative to [file], the jar itself. */
+        fun classPath(file: File): List<File> = jar.manifest?.mainAttributes?.getValue(Attributes.Name.CLASS_PATH).orEmpty()
+            .split(' ').filter(String::isNotBlank)
+            .mapNotNull { name -> runCatching { File(file.absoluteFile.toURI().resolve(name)) }.getOrNull() }
+    }
+
+    /** Null for a file that is no archive, a native library for one, in which a JVM finds no class either. */
+    private fun jar(file: File): Jar? = try {
+        // The test JVM's own version may read another variant of a multi-release jar's class: none adds a test.
+        Jar(JarFile(file, false, ZipFile.OPEN_READ, Runtime.version()))
+    } catch (_: ZipException) {
+        null
+    }
+
+    /** The test engines a module declares in its `module-info` alone. */
+    private fun providedEngines(moduleInfo: ByteArray): List<String> {
+        val engines = ArrayList<String>()
+        ClassReader(moduleInfo).accept(object : ClassVisitor(Opcodes.ASM9) {
+            override fun visitModule(name: String, access: Int, version: String?) = object : ModuleVisitor(Opcodes.ASM9) {
+                override fun visitProvide(service: String, vararg providers: String) {
+                    if (service == "org/junit/platform/engine/TestEngine") providers.mapTo(engines) { it.replace('/', '.') }
+                }
+            }
+        }, 0)
+        return engines
     }
 
     /** What of a class file bears on whether it holds a test. Names are internal ones (`a/b$C`). */
@@ -137,8 +175,8 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
         val members: List<String>,
         /** Those reflection sees: on the class, its methods and its fields. */
         val annotations: Set<String>,
-        /** Has the static `suite()` JUnit 3 and 4 run. */
-        val staticSuite: Boolean,
+        /** Has the `suite()` JUnit 3 and 4 call; one that is not static fails there. */
+        val suite: Boolean,
     ) {
         companion object {
             fun of(bytes: ByteArray): Shape {
@@ -154,12 +192,12 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
             private val supertypes = ArrayList<String>()
             private val members = ArrayList<String>()
             private val annotations = HashSet<String>()
-            private var staticSuite = false
+            private var suite = false
             private var enclosed = false
             private var staticMember = false
 
             fun shape() = Shape(
-                name, access and Opcodes.ACC_ABSTRACT != 0, enclosed && !staticMember, supertypes, members, annotations, staticSuite,
+                name, access and Opcodes.ACC_ABSTRACT != 0, enclosed && !staticMember, supertypes, members, annotations, suite,
             )
 
             private fun seen(descriptor: String, visible: Boolean): AnnotationVisitor? {
@@ -193,7 +231,7 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
                 }
 
             override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<String>?): MethodVisitor {
-                if (name == "suite" && access and Opcodes.ACC_STATIC != 0 && descriptor.startsWith("()")) staticSuite = true
+                if (name == "suite" && descriptor.startsWith("()")) suite = true
                 return object : MethodVisitor(Opcodes.ASM9) {
                     override fun visitAnnotation(descriptor: String, visible: Boolean) = seen(descriptor, visible)
                 }
@@ -202,23 +240,22 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
     }
 
     private companion object {
-        const val ENGINE_SERVICE = "META-INF/services/org.junit.platform.engine.TestEngine"
         /** On JUnit's own types, an extension's interface included; its jar is not on a test's class path. */
         const val JUNITS_OWN_LABEL = "org/apiguardian/api/API"
         const val JUNIT3_TEST_CASE = "junit/framework/TestCase"
 
         /** The engines whose way of finding tests [reachesATest] covers. */
-        val KNOWN_ENGINES = setOf(
+        val ENGINES_FOLLOWED = setOf(
             "org.junit.jupiter.engine.JupiterTestEngine",
             "org.junit.vintage.engine.VintageTestEngine",
             "org.junit.platform.suite.engine.SuiteTestEngine",
         )
 
-        /** `@Nested` is no `@Testable`, and a class whose tests are all in such classes is the one that runs them. */
+        /** What marks a test, or a class the Vintage engine reports without one. */
         val MARKERS = setOf(
             "org/junit/platform/commons/annotation/Testable",
-            "org/junit/jupiter/api/Nested",
             "org/junit/Test",
+            "org/junit/Ignore",
             "org/junit/runner/RunWith",
             "org/testng/annotations/Test",
         )

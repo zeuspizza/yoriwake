@@ -114,12 +114,22 @@ class TwoRoundsTest {
     }
 
     @Test
-    fun `a root suite that failed in the first round ends failed`() {
-        val seen = Seen()
+    fun `a root suite that failed in either round ends failed`() {
+        for (failing in 1..2) {
+            val seen = Seen()
 
-        rounds(Gradles { round, _ -> end = if (round == 1) ResultType.FAILURE else null }).execute(spec, seen)
+            rounds(Gradles { round, _ -> end = if (round == failing) ResultType.FAILURE else null }).execute(spec, seen)
 
-        assertEquals("end :test FAILURE 2", seen.events.last())
+            assertEquals("end :test FAILURE 2", seen.events.last(), "round $failing")
+        }
+    }
+
+    @Test
+    fun `crashes in both rounds are both reported`() {
+        val failure = assertFailsWith<IllegalStateException> { rounds(Gradles { round, _ -> error("crash $round") }).execute(spec, Seen()) }
+
+        assertEquals("crash 1", failure.message)
+        assertEquals(listOf("crash 2"), failure.suppressed.map { it.message })
     }
 
     @Test
@@ -222,6 +232,14 @@ class TwoRoundsTest {
 
         assertContains(assertNotNull(install()), "Gradles runs its tests")
         assertSame<Any?>(other, executer())
+    }
+
+    @Test
+    fun `a task that waits for a debugger is left as it is`() {
+        test.debug = true
+
+        assertContains(assertNotNull(install()), "debugger")
+        assertNull(executer())
     }
 
     @Test

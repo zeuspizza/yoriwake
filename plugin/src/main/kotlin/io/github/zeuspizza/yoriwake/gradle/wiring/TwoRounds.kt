@@ -48,7 +48,7 @@ internal class TwoRounds(
 
     @Volatile
     private var stopped = false
-    private var split = false
+    private var executed = false
 
     override fun stopNow() {
         stopped = true
@@ -58,16 +58,15 @@ internal class TwoRounds(
     override fun execute(spec: JvmTestExecutionSpec, processor: TestResultProcessor) {
         stopped = false
         // A test retry calls again, for the failed tests alone.
-        if (split) return gradles.execute(spec, processor)
-        split = true
-        val prepared = try {
+        if (executed) return gradles.execute(spec, processor)
+        executed = true
+        val (rounds, receiver) = try {
             roundsOf(spec) to shielded(processor)
         } catch (e: Exception) {
             return asBefore(spec, processor, e)
         } catch (e: LinkageError) {
             return asBefore(spec, processor, e)
         }
-        val (rounds, receiver) = prepared
         // Gradle's executer takes a stop only once a round has begun: one that came before is repeated.
         val events = JoinedEvents(receiver) { if (stopped) gradles.stopNow() }
         var failure: Throwable? = null
@@ -95,12 +94,13 @@ internal class TwoRounds(
     private fun roundsOf(spec: JvmTestExecutionSpec): List<JvmTestExecutionSpec> {
         val own = ownJvm(spec)
         val files = spec.candidateClassFiles
-        // "Not in the other round", so that no class file can be in neither.
+        // "Not in the other round", so that no class file can be in neither. A directory of test definitions is
+        // a test class to `forkEvery`: the second round, too, gives each a JVM.
         val rest = files.matching { it.exclude(Spec<FileTreeElement> { e -> !e.isDirectory && e.relativePath.pathString in own }) }
         val alone = files.matching { it.include(Spec<FileTreeElement> { e -> e.isDirectory || e.relativePath.pathString in own }) }
         return listOf(
-            copy(spec, rest, directories = true, restForkEvery, restForks),
-            copy(spec, alone, directories = false, spec.forkEvery, spec.maxParallelForks),
+            copy(spec, rest, directories = false, restForkEvery, restForks),
+            copy(spec, alone, directories = true, spec.forkEvery, spec.maxParallelForks),
         )
     }
 
@@ -127,6 +127,8 @@ internal class TwoRounds(
         ): String? {
             // Any other framework is handed only the classes Gradle takes for tests.
             if (test.options !is JUnitPlatformOptions) return "it does not run on the JUnit Platform"
+            // Gradle then runs every class in one JVM, whatever is set, and each round would wait for a debugger.
+            if (test.debug) return "it waits for a debugger"
             if (restForkEvery == 1L) return "the build itself asks for forkEvery = 1"
             if (!tested(gradleVersion)) return "this is not tested on Gradle $gradleVersion"
             return try {
@@ -192,6 +194,7 @@ internal class TwoRounds(
             }
         }
 
+        /** Wider than a test's class: any segment that spells a class file's name keeps it out of the shared JVMs. */
         private val SEGMENT = Regex("""\[[a-z-]+:([^\[\]]+)]""")
         private const val CLASS = ".class"
 
@@ -209,7 +212,7 @@ internal class TwoRounds(
 
         private fun isModule() = JvmTestExecutionSpec::class.java.getDeclaredField("testIsModule").apply { isAccessible = true }
 
-        /** [spec] with other class files, `forkEvery` and forks, and its test definition [directories] (Gradle 9.5 on) or none. */
+        /** [spec] with other class files, `forkEvery` and forks, and its test definition [directories], where this Gradle has them, or none. */
         internal fun copy(spec: JvmTestExecutionSpec, files: FileTree, directories: Boolean, forkEvery: Long, forks: Int): JvmTestExecutionSpec {
             val arguments = listOf(spec.testFramework, spec.classpath, spec.modulePath, files, spec.isScanForTestClasses) +
                 listOfNotNull(definitionDirs()?.let { if (directories) it.invoke(spec) else emptySet<File>() }) +

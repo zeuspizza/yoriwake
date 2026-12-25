@@ -1,14 +1,18 @@
 package io.github.zeuspizza.yoriwake.gradle.bytecode
 
 import java.io.File
+import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
 import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 
 /** Which class files may share a JVM in an isolated recording: those that surely hold no test. */
 class TestHoldersTest {
@@ -122,10 +126,12 @@ class TestHoldersTest {
             "p/Runner" to "@org.junit.runner.RunWith public class Runner { }",
             "p/Three" to "public class Three extends junit.framework.TestCase { public void testIt() {} }",
             "p/Suite" to "public class Suite { public static Object suite() { return null; } }",
+            "org/junit/Ignore" to "$runtime @interface Ignore {}",
+            "p/Ignored" to "@org.junit.Ignore public class Ignored { }",
             "p/Ng" to "@org.testng.annotations.Test public class Ng { public void t() {} }",
         )
 
-        assertOwn("p.Four", "p.Runner", "p.Three", "p.Suite", "p.Ng")
+        assertOwn("p.Four", "p.Runner", "p.Three", "p.Suite", "p.Ignored", "p.Ng")
     }
 
     @Test
@@ -162,7 +168,7 @@ class TestHoldersTest {
     @Test
     fun `helpers, interfaces and abstract classes share a JVM`() {
         compile(
-            "p/Helper" to "public class Helper extends java.util.ArrayList<String> implements java.io.Serializable { static void suite(int n) {} void suite() {} }",
+            "p/Helper" to "public class Helper extends java.util.ArrayList<String> implements java.io.Serializable { static void suite(int n) {} }",
             "p/Extension" to "class Extension implements org.junit.jupiter.api.extension.BeforeEachCallback { public void beforeEach(org.junit.jupiter.api.extension.ExtensionContext c) {} }",
             "p/Sax" to "class Sax extends org.xml.sax.helpers.DefaultHandler { }",
             "p/Face" to "interface Face { void t(); }",
@@ -218,6 +224,39 @@ class TestHoldersTest {
             assertTrue(mayHoldTest("p.Face", classpath))
             assertFalse(mayHoldTest("p.Helper\$In", classpath))
         }
+    }
+
+    @Test
+    fun `an engine named by another jar's manifest or by a module alone is seen, and a file that is no jar is passed over`() {
+        compile("p/Helper" to "class Helper { }")
+        fun jar(name: String, vararg entries: Pair<String, ByteArray>, classPath: String? = null) = File(dir, name).also { file ->
+            val manifest = Manifest().apply {
+                mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+                classPath?.let { mainAttributes[Attributes.Name.CLASS_PATH] = it }
+            }
+            JarOutputStream(file.outputStream(), manifest).use { out ->
+                entries.forEach { (path, bytes) ->
+                    out.putNextEntry(JarEntry(path))
+                    out.write(bytes)
+                }
+            }
+        }
+        jar("an engine.jar", "META-INF/services/org.junit.platform.engine.TestEngine" to "com.example.Engine\n".toByteArray())
+        val names = jar("names.jar", classPath = "an%20engine.jar missing.jar")
+        val module = ClassWriter(0).run {
+            visit(Opcodes.V11, Opcodes.ACC_MODULE, "module-info", null, null, null)
+            visitModule("example", 0, null).run {
+                visitProvide("org/junit/platform/engine/TestEngine", "com/example/Engine")
+                visitEnd()
+            }
+            visitEnd()
+            jar("module.jar", "module-info.class" to toByteArray())
+        }
+        val library = File(dir, "native.so").apply { writeText("no archive") }
+
+        assertTrue(mayHoldTest("p.Helper", listOf(classes, names) + junit))
+        assertTrue(mayHoldTest("p.Helper", listOf(classes, module) + junit))
+        assertFalse(mayHoldTest("p.Helper", listOf(classes, library) + junit))
     }
 
     @Test
