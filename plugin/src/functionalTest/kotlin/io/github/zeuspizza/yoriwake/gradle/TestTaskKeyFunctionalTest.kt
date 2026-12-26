@@ -366,6 +366,19 @@ class TestTaskKeyFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an observing run runs every test again on a second edit of an unrelated module's class source`(@TempDir dir: File) {
+        twoModules(dir)
+        fun observed(value: Int): TaskOutcome? {
+            File(dir, thing).writeText(thing(value))
+            return runner(dir, ":app:test", "-Pyoriwake.observe", "-Pyoriwake.base=HEAD").build().task(":app:test")?.outcome
+        }
+
+        assertEquals(TaskOutcome.SUCCESS, observed(2))
+        assertEquals(TaskOutcome.UP_TO_DATE, observed(2))
+        assertEquals(TaskOutcome.SUCCESS, observed(3))
+    }
+
+    @Test
     fun `with nothing edited the task is up to date, also when git does not ignore the build directory`(@TempDir dir: File) {
         recorded(dir, minimalBuild)
         File(dir, ".gitignore").writeText(".gradle/\n")

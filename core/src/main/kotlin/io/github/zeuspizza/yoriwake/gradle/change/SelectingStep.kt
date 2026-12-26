@@ -471,7 +471,8 @@ internal object SelectingStep {
         ForcingPaths.lines(host.name, forcing, host.explain, listable = offered).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
 
         val outlook = wouldRunEverything(mapDir, changed, scoped, established.copy(testClasses = ownTestClasses), widening, paths, bump, inputs.unionFilter, metadata)
-        if (!outlook.fullRun) host.counted(paths, scoped.counted)
+        // An observing run leaves out nothing, whatever a selecting one would.
+        if (!outlook.fullRun && !inputs.observing) host.counted(paths, scoped.counted)
         // The un-widened change set on purpose: an unchanged inline consumer teaches the map
         // nothing, and widening would re-capture the suite on every inline change.
         val capture = decideCapture(
