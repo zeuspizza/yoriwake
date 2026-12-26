@@ -15,6 +15,175 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-26
+
+**0.12.0 can leave out a test that should run,** with the build green, in the cases of the first section below. Upgrade, or run without `-Pyoriwake.select` (Maven: `-Dyoriwake.select`) until you do.
+
+**Your map:** left alone, unless an entry says otherwise; the format stays at 7. Only a build with JaCoCo `includes` written with slashes (`org/acme/**`) runs every test until all tests are recorded once ([From 0.12.0 to 0.13.0](docs/reference.md#from-0120-to-0130)). What is still open: [Known limitations](#known-limitations-of-0130).
+
+### Fixed: tests 0.12.0 can leave out
+
+On default settings, on Gradle and Maven:
+
+- Your build hands the tests a path into another module, and the path stands in a list or after a `|`, or your checkout's
+  own path holds a comma. On Gradle also after a `;`; on Maven also as a `file:` URL, in an argument file, or where the
+  checkout's path holds a space. A change to a file there now runs the tests.
+- A symbolic link leads into another module, and a test finds a file there by listing the folder or by a name it puts together.
+- Two builds run the same tests in one checkout at once, also from two machines: two recordings in different environments,
+  or both with `yoriwake.complement`; on Gradle also both with `isolatedCaptureBudget` and different values, or where the
+  test task's `doFirst` writes a file onto the test classpath or sets other system properties in each. A run beside another
+  now keeps no coverage. Map: record once more if two recordings overlapped on 0.12.0.
+- A test that lists classes or sources runs when one is moved, deleted or split out of its file, and when a copy or jar
+  of the test classes gains one.
+- A generated database runs the tests that open it with SQLite JDBC. Map: record once more; an older one does not know them.
+- macOS and Windows: the build names another module's folder in other upper and lower case letters than the disk
+  (`../Lib` for `lib`), and the tests get to it only that way.
+- macOS and Windows: a file a test looked for in vain is added in other upper and lower case letters.
+
+On default settings, on Gradle:
+
+- TestNG on the JUnit Platform: a selected test keeps the tests it depends on, by method or group. Without them TestNG ran no
+  test; the build failed or, with the `org.gradle.test-retry` plugin, could end green over a broken test. On Maven the run
+  failed; it no longer does.
+- A `doFirst` of the test task hands the tests a path into another module. A change there runs every test (`path-handed-late`).
+- A second edit of another module's source runs the tests that read it as text again; the task was `UP-TO-DATE`.
+- A build edit changes only what a test task type of your own, or of a plugin, hands the tests in a method of `Test` it
+  overrides, such as `executeTests`. A build edit now runs every test of such a task, but for Android's and Kotlin's types.
+- A build edit changes what a task writes, another task with an action stands between it and the test task, and a test
+  lists the folder, asks the file's size, or reads it outside the project. Map: the first build edit can run every test.
+- A build edit changes only an input of the test task that is an array, or a text such as `user@1a2b3c`.
+- With the configuration cache on, a copy names a file in another module's build directory that appears only later.
+
+With a setting you turned on:
+
+- A pin (`alwaysRun`, a scoped `dependsOn`, yoriwake's tags) on a JUnit Platform `@Suite` keeps the suite's tests.
+- A pin on a JUnit 3 `suite()` class that only a JUnit 4 `Suite` runs keeps its tests, `new TestSuite(X.class)` included.
+- `isolatedCaptureBudget`: a build that switches the isolated task off fails instead of passing without its classes.
+- Gradle, `doFirstEnvironmentStrict`: a task type that overrides `executeTests` runs every test, as nothing compares what it sets.
+
+### Faster
+
+- Gradle: a recording with `isolatedCapture` starts no test JVM of its own for a class without a test, such as a helper or
+  a nested class, on the JUnit Platform and [the Gradle versions listed](docs/reference.md#recording-each-test-class-in-its-own-jvm).
+- Gradle: a selecting run configures faster where the tasks before the tests read whole directories, as in many builds of
+  several modules.
+- Gradle, with the configuration cache on: an edit to a source reuses the entry, unless it moves a package or, in a
+  selecting run, changes which files or types count as changed.
+
+### Added
+
+- The first recording, and the doctor, end with a table of the settings: tests run, what each can miss, what it costs.
+  `doctor.json` is version 3.
+- `raw/last-run.json` says after each run which tests failed, which changed classes each ran, and how it ended when the map
+  was recorded; for plain JUnit 4 and TestNG too. yoriwake-action shows it on a pull request.
+- A run whose tests ran mostly for sharing a test JVM with the change says so, and names the setting that can narrow it.
+- A recording in which a class fails in a test JVM of its own prints how to check whether it needs the tests before it.
+- A full run for a changed class with no coverage names the check that refused to leave it out.
+- Gradle: a build edit refused for an unnamed `doFirst` names the script, plugin or class it came from.
+- The doctor offers `systemPropertyIgnore` and `stampedFiles` where a build hands its tests the commit id.
+- `looseSourcesUnread` (opt-in): a changed source file in no source set, such as a `.jbang/` script, no longer runs every test.
+
+### Changed
+
+- An edited class no test loaded no longer runs every test for an annotation kept only in the class file (`@Contract`).
+- Maven: a new or never loaded class in a package only generated sources declare no longer runs every test. Map: from the
+  next recording on.
+- **More tests run** when a class is renamed, moved or deleted: also those after a test that lists the project's classes, a
+  Spring scan for example. In a suite in one test JVM that can be every test.
+- **Slower:** Gradle, CI with a build cache. A push that edits a source file the branch had already changed now starts the
+  test tasks of unrelated modules too: selecting, each starts a test JVM and skips every test; observing, their tests run.
+  Up to 0.12.0 they came from the cache then ([why](docs/reference.md#from-0120-to-0130)).
+
+### Fixed
+
+A run that failed, or passed, where it should not:
+
+- Gradle: a selecting run fails as a full one does where a library's JUnit filter leaves out every JUnit 3 suite test.
+- Maven: a selecting run that is refused, or has no map, fails on no test under `failIfNoTests`, as without yoriwake.
+- Maven on Windows: under `-T`, modules no longer fail to record over the agent's jar.
+- Maven: `mvn yoriwake:doctor` and the other goals resolve where a module does not inherit the plugin's entry.
+
+Tests that ran without need:
+
+- JaCoCo `includes` and `excludes` written with slashes (`org/acme/**`) count as JaCoCo reads them; every change ran every
+  test. Map: run all tests once to record it again.
+- Gradle: a build edit no longer runs every test when an input prints as `Type@1a2b3c`.
+- Maven, `jvmArgumentsStrict`: a relative argument file is found in a module's relative `<workingDirectory>`. Map: the next
+  recording lets such a module narrow.
+- Plain TestNG: a test that skips itself is no longer recorded as failed. Map: from the next recording on.
+
+Recording:
+
+- `isolatedCaptureBudget`: the chosen classes end 10% under the budget, so the next recording stays within it; a test retry
+  no longer empties the choice.
+- `isolatedCaptureBudget` with a requested full run (`fullRunBranches`) records again over its own map.
+- Maven: `isolatedCapture` no longer starts a JVM per test class on a selecting run, nor when that run has to record: record
+  once without `select`.
+- Maven: a recording test JVM's status lines no longer land in Surefire's result files.
+
+The rest:
+
+- GraalVM, vintage: a narrowed run's test image holds every JUnit 3 suite test a full run's does.
+- Gradle: a file a `taskGraph.whenReady` action writes counts as read by a task before the tests, whichever test task asked first.
+- Gradle, `nestedLauncherStrict`: explain and query read a relative options file from the tests' working directory.
+- Gradle 8.14: `-Pyoriwake.disabled` leaves no configuration cache report, and no `build/`, at the root.
+- The doctor no longer offers a setting that is on, or blames a file your settings ignore.
+- `observe` says in plain words why selection would have skipped no test.
+- `yoriwake.internal.select.classGranularity`: a selected parameterized test or test factory keeps its whole class, and a
+  retry runs a failed test again though a selected test of its class comes first.
+- Contributors: the offline replays count a change on which optimistic mode runs every test as a full run, and decide one
+  whose tests have a line break in their names.
+
+### Security
+
+- Gradle: explain, query and doctor no longer store inherited variables' values in the configuration cache, and keep their
+  entry when one changes, unless the build sets variables on the test task. Delete a CI cache that holds
+  `.gradle/configuration-cache` if you ran them there.
+- `buildOutputStrict`: a file listed in `secretNames` after the recording leaves no digest in `selection.tsv`; a complement
+  then runs every test.
+
+### Known limitations of 0.13.0
+
+Not fixed in this release; 0.12.0 has them too, unless an entry says otherwise ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.13.0/docs/reference.md#what-is-not-supported)).
+
+Can leave out a test, on default settings:
+
+- Gradle: a listener in the build script (`beforeSuite`, `beforeTest`, `afterTest`, `addTestListener`, `addTestOutputListener`,
+  `gradle.addListener`) writes a file a test reads, below a build directory or outside the project. An edit of the script that
+  changes only what it writes can leave that test out. Below a build directory `buildOutputStrict` closes it; else pin the
+  test with `alwaysRun`.
+- Gradle: a build edit changes what a task writes, only tasks yoriwake does not follow stand between it and the test task
+  (compiling, copying resources, jars, Javadoc, Kotlin's and Android's), and a test only lists the folder, asks the file's
+  size, or reads it outside the project. Let the test task depend on the writing task directly.
+- New in 0.13.0. Gradle, vintage engine: a library's JUnit filter shares the tests out over shards by a count that all its
+  instances share, and selection leaves out a JUnit 3 `suite()` class. A test the change reaches can then run in no shard.
+  Share the tests out by name.
+- New in 0.13.0. Previews of Gradle 9.10 (seen on 9.10.0-milestone-3; not released, not a tested version), with Gradle's own
+  test retry on: a broken TestNG test that ran only because a test of another class depends on it can end in a green build.
+  Leave `maxRetries` at 0 in the runs that select, or add the test others depend on to `alwaysRun`.
+- A file the build generates onto the test classpath is opened only by a reviewed native library: a RocksDB database, one
+  Robolectric's own SQLite opens, a certificate handed to netty-tcnative. Pin the test with `alwaysRun`.
+- Another module's file is named only by a resource that is compressed, or in an encoding that does not keep ASCII bytes as
+  they are (other than UTF-16). Since 0.6.0. Pin the test with `alwaysRun`.
+- macOS and Windows: a resource, or a file a test reads, names a path or class in other upper and lower case letters than git
+  has. Write it as git does. On macOS also a test that only asks whether `straße.md` exists when you add `STRASSE.md`.
+- A path into another module stands right behind other letters (`-I/repo/lib`), or a symbolic link into it lies in a git
+  submodule, or is one git ignores and the build does not hand over. Pin the test with `alwaysRun`.
+
+Can leave out a test, only with a setting you turned on:
+
+- The settings the doctor recommends from a replay do not count possible (order-dependent) misses. Read them in the replay's
+  `settings.md` first.
+
+Costs time, or leaves out nothing:
+
+- Gradle, with the configuration cache on: some edits still store a new entry where Gradle alone reuses the one it has.
+- Gradle, `org.gradle.test-retry` plugin (tried on 8.14 and 9.9.4): a TestNG test that ran only because a test of another
+  class depends on it is not run again when it fails. The build fails with "could not be retried", also where the test
+  would have passed the second time. Add the test others depend on to `alwaysRun`.
+- Gradle: after a second edit of another module's source an observing run can be `UP-TO-DATE`. Run it with `--rerun`; a
+  selecting run after it is not affected. Found by reading the code.
+
 ## [0.12.0] - 2026-12-24
 
 **0.11.0 can leave out a test that should run,** with the build green, in the cases the first 15 entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` (Maven: `-Dyoriwake.select`) until you do. Two of them were seen in the code and not on 0.11.0 itself: a jar the build makes that gains or loses its directories' entries, and a read through a `SecureDirectoryStream`.
