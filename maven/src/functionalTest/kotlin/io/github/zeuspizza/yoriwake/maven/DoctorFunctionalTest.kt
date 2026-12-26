@@ -148,7 +148,7 @@ class DoctorFunctionalTest {
             )
             val output = FunctionalMaven.run(version, project, "test-compile", "yoriwake:doctor", "yoriwake:audit", "-pl", "lib").succeeded().output
 
-            val unknown = output.lines().filter { "is unknown" in it }
+            val unknown = output.lines().filter { "Parameter '" in it && "is unknown" in it }
             assertTrue(unknown.isNotEmpty() && unknown.all { "'pathIgnor'" in it }, output)
 
             configure("<strict>maybe</strict>")

@@ -86,8 +86,7 @@ class UnignoredBuildOutputFunctionalTest : SelectionFunctionalFixture() {
         write(project, onClasspath, "a\n")
         Thread.sleep(50)
         val strict = "-Dyoriwake.buildOutputStrict"
-        val recorded = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", strict).succeeded().output
-        assertContains(recorded, Regex("tag 'yoriwake-depends-on:/$stamp' on \\S+ matches no file"))
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", strict).succeeded()
         changeGreeter(project)
 
         val same = selecting(project, strict)
@@ -97,6 +96,7 @@ class UnignoredBuildOutputFunctionalTest : SelectionFunctionalFixture() {
         val plain = selecting(project)
         assertEquals(emptyList(), listOf("DataTest", "EntryTest", "FixtureTest").filter { ran(plain, it) }, plain)
         assertContains(plain, "dependsOn entry '/$stamp' matches no file")
+        assertContains(plain, Regex("tag 'yoriwake-depends-on:/$stamp' on \\S+ matches no file"))
         val explained = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD").succeeded().output
         assertContains(explained, "dependsOn entry '/$stamp' matches no file")
         assertTrue(ran(selecting(project, strict), "FixtureTest"))
