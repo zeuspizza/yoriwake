@@ -612,6 +612,20 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "BetaJarTest > firstVersion() FAILED")
     }
 
+    /**
+     * The test task only depends on the jar's task and hands over no path, so the look right before the
+     * tests start sees none either; the test joins the jar's path from single names, which no rule reads.
+     */
+    @Test
+    fun `a sibling's jar the test task builds and the test finds by itself keeps its source edits`(@TempDir dir: File) {
+        val output = selectingFails(
+            dir, rootBuild("dependsOn(\":beta:jar\")"),
+            betaThing, jarLoadingTest("\"beta\", \"build\", \"libs\", \"beta.jar\""),
+        ) { changeThing(it) }
+
+        assertContains(output, "BetaJarTest > firstVersion() FAILED")
+    }
+
     @Test
     fun `a sibling's jar the test task builds and hands as an environment value keeps its source edits`(@TempDir dir: File) {
         val output = selectingFails(
