@@ -7421,7 +7421,7 @@ MUTATIONS = [
     ("under otherModulesStrict a second edit of any changed path is not a task input", SELECTION_WIRING,
      "everyPath = otherModulesStrict || !pathIgnoreDefaults, projectDir",
      "everyPath = false, projectDir",
-     functional_suite, "under otherModulesStrict a second edit of another module's test class runs the task again"),
+     functional_suite, "under otherModulesStrict a second edit of another module's build output runs the test that reads it"),
     ("a second edit of a path coverage cannot see is not a task input", CONTENT_INPUTS,
      "(path.normalizeSeparators() in unseen || owner().let {",
      "(owner().let {",
