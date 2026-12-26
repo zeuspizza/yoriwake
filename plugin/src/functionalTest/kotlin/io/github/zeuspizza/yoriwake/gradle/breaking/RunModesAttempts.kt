@@ -427,4 +427,29 @@ class RunModesAttempts : DeclinedAttempt() {
         secondEdit(
             dir, minimalBuild + "\nyoriwake { pathIgnore.add(\"config/**\"); dependsOn(\"test\", \"/config/**\") }\n", "declared-path-changed",
         )
+
+    // Track: code reading. Boundary: the entry a selecting run stored holds which names the changed files declare, not what they say:
+    // the second edit gives one of them a constant and has a class no test names copy it.
+    @Test
+    fun `a second edit that adds a constant runs the tests of the class that copies it`(@TempDir dir: File) {
+        val limits = source("src/main/java/dev/sample/Limits.java", "package dev.sample;\npublic class Limits { public static int most() { return 1; } }")
+        val user = source("src/main/java/dev/sample/User.java", "package dev.sample;\npublic class User { public int most() { return Limits.most(); } }")
+        val target = source(
+            "src/test/java/dev/sample/A1UserTest.java",
+            "package dev.sample;\nclass A1UserTest { @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, new User().most()); } }",
+        )
+        val none = Run()
+        val result = settledAttempt(
+            dir, "dev.sample.A1UserTest", Aim.Row("reaches-change"),
+            listOf(limits, user, other, first, target, classOrderByName),
+            buildScript = minimalBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); setForkEvery(1)"),
+            recorded = none, settled = none,
+            moved = Run(prepare = { project ->
+                File(project, limits.first).run { writeText(readText().replace("public static int", "public static final int MOST = 2; public static int")) }
+                File(project, user.first).run { writeText(readText().replace("Limits.most()", "Limits.MOST")) }
+            }),
+        ) { File(it, limits.first).run { writeText(readText() + "// edited\n") } }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

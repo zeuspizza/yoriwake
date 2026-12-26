@@ -108,4 +108,15 @@ class ScalaSourcesAttempts : BreakAttempt() {
         main("Holder", "class Holder { def value: Int = 7 }"),
         test("A1StructuralTest", "import scala.language.reflectiveCalls\nval any: { def value: Int } = new Holder\nassertEquals(7, any.value)"),
     ) { edit(it, "src/main/scala/dev/sample/Holder.scala", "= 7", "= 8") }
+
+    // Track: code reading. Boundary: the new class is nested in a new object, whose file compiles to three class files of one name.
+    @Test
+    fun `a class nested in a new Scala object runs the test that lists the classes`(@TempDir dir: File) = held(
+        dir, "A1ListTest", Aim.Forced("no-coverage-for-changed"), Outcome.HELD_BY_FORCE,
+        main("Plain", "class Plain { def one: Int = 1 }"),
+        test("A1ListTest", "assertFalse(new java.io.File(\"build/classes/scala/main/dev/sample\").list().exists(_.contains(\"Wrong\")))"),
+    ) {
+        File(it, "src/main/scala/dev/sample/Fresh.scala").writeText("package dev.sample\nobject Fresh { class Wrong { def one: Int = 1 } }\n")
+        edit(it, "src/main/scala/dev/sample/Plain.scala", "Int = 1", "Int = new Fresh.Wrong().one")
+    }
 }

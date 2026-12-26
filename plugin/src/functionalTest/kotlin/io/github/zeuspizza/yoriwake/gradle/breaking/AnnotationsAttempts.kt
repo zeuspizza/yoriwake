@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.breaking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertTrue
 
 /**
  * Attempts on annotations. A framework's scan, condition or qualifier reads a class's annotations
@@ -322,5 +323,81 @@ class AnnotationsAttempts : BreakAttempt() {
         ) { File(it, marker.first).writeText(marker.second.replace("@Level(3)", "@Level(4)")) }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** `Kept` carries an annotation of the class file only, and no test runs it: [reader] looks at its class file. */
+    private fun keptInTheClassFile(dir: File, reader: String): Result = attempt(
+        dir, "dev.sample.A1ReaderTest", Aim.Row("shares-jvm-changed-class"),
+        listOf(
+            source("src/main/java/dev/sample/Internal.java", "package dev.sample;\npublic @interface Internal {}"),
+            source("src/main/java/dev/sample/Kept.java", "package dev.sample;\n@Internal public class Kept { public int two() { return 2; } }"),
+            source("src/test/java/dev/sample/A0FirstTest.java", "package dev.sample;\nclass A0FirstTest { @org.junit.jupiter.api.Test void runs() {} }"),
+            source(
+                "src/test/java/dev/sample/A1ReaderTest.java",
+                "package dev.sample;\nimport java.nio.ByteBuffer;\nimport java.nio.channels.*;\nimport java.nio.file.*;\nclass A1ReaderTest { @org.junit.jupiter.api.Test void plain() throws Exception {\n" +
+                    "Path file = Path.of(\"build/classes/java/main/dev/sample/Kept.class\");\nbyte[] bytes;\n" + reader +
+                    "\norg.junit.jupiter.api.Assertions.assertFalse(new String(bytes, \"ISO-8859-1\").contains(\"strict\")); } }",
+            ),
+            classOrderByName,
+        ),
+        buildScript = forkingBuild,
+    ) {
+        File(it, "src/main/java/dev/sample/Kept.java").run { writeText(readText().replace("public int two()", "public int strict() { return 3; } public int two()")) }
+    }
+
+    // Track: code reading. Boundary: the edit passes unless the class file was read, and this read goes through no stream.
+    @Test
+    fun `a class file read through an asynchronous channel runs its reader`(@TempDir dir: File) {
+        val result = keptInTheClassFile(
+            dir, "try (var channel = AsynchronousFileChannel.open(file)) { var buffer = ByteBuffer.allocate((int) channel.size()); channel.read(buffer, 0).get(); bytes = buffer.array(); }",
+        )
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the file is opened by a name of the test's own, which no path of the class path is.
+    @Test
+    fun `a class file read through a hard link runs its reader`(@TempDir dir: File) {
+        val result = keptInTheClassFile(
+            dir, "Path link = Path.of(\"build/tmp/linked-\" + System.nanoTime()); Files.createLink(link, file); bytes = Files.readAllBytes(link);",
+        )
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** `Deep` marks a method in the class file only; a first action of the test task leaves a file for each class it finds with it. */
+    private val marking = forkingBuild + """
+
+        tasks.test {
+            val classes = layout.buildDirectory.dir("classes/java/main")
+            val marks = layout.buildDirectory.dir("marks")
+            doFirst {
+                marks.get().asFile.deleteRecursively()
+                marks.get().asFile.mkdirs()
+                classes.get().asFile.walk().filter { it.name.endsWith(".class") && "Ldev/sample/Deep;" in it.readText(Charsets.ISO_8859_1) }
+                    .forEach { marks.get().asFile.resolve(it.nameWithoutExtension).writeText("") }
+            }
+        }
+    """.trimIndent()
+
+    // Track: code reading. Boundary: the annotation is new on a member, and the class's own stays. The test only asks whether a file is there.
+    @Test
+    fun `an annotation added to a method of a class annotated in its class file runs the test of what the build found by it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1MarkTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(
+                source("src/main/java/dev/sample/Internal.java", "package dev.sample;\npublic @interface Internal {}"),
+                source("src/main/java/dev/sample/Deep.java", "package dev.sample;\npublic @interface Deep {}"),
+                source("src/main/java/dev/sample/Kept.java", "package dev.sample;\n@Internal public class Kept { public int two() { return 2; } }"),
+                source(
+                    "src/test/java/dev/sample/A1MarkTest.java",
+                    "package dev.sample;\nclass A1MarkTest { @org.junit.jupiter.api.Test void none() { org.junit.jupiter.api.Assertions.assertFalse(new java.io.File(\"build/marks/Kept\").exists()); } }",
+                ),
+                classOrderByName,
+            ),
+            buildScript = marking,
+        ) { File(it, "src/main/java/dev/sample/Kept.java").run { writeText(readText().replace("public int two()", "@Deep public int two()")) } }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        val record = File(dir, ".gradle/yoriwake").walkTopDown().filter { it.name.startsWith("decisions.tsv") }.joinToString("") { it.readText() }
+        assertTrue("dev.sample.Kept" in record && "annotated" in record, record.lines().filter { it.startsWith("#") }.joinToString("\n"))
     }
 }

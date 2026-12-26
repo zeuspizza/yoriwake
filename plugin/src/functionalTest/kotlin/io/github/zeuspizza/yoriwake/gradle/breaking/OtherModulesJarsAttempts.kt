@@ -810,4 +810,57 @@ class OtherModulesJarsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: the settings spell the module's directory in another letter case than git does, and only a tag of the
+    // test says that it depends on a file there.
+    @Test
+    fun `a declared file of a module whose directory the settings spell in another letter case runs its test`(@TempDir dir: File) {
+        File(dir, "probe").writeText("")
+        org.junit.jupiter.api.Assumptions.assumeTrue(File(dir, "PROBE").exists(), "this file system tells letter cases apart")
+        File(dir, "probe").delete()
+        val result = attempt(
+            dir, "dev.sample.A1DeclaredTest", Aim.Row("declares-changed-path"),
+            listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"data\")\nproject(\":data\").projectDir = file(\"DATA\")\n",
+                "data/build.gradle.kts" to "plugins { base }\n", "data/docs/limits.md" to "one", other, first, classOrderByName,
+                source(
+                    "src/test/java/dev/sample/A1DeclaredTest.java",
+                    "package dev.sample;\nclass A1DeclaredTest { @org.junit.jupiter.api.Test @org.junit.jupiter.api.Tag(\"yoriwake-depends-on:/data/docs/**\") void asBefore() {\n" +
+                        "org.junit.jupiter.api.Assertions.assertEquals(3, new java.io.File(String.join(\"\", \"data/do\", \"cs/lim\", \"its.md\")).length()); } }",
+                ),
+            ),
+        ) { File(it, "data/docs/limits.md").writeText("eleven") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the path into the module stands in no argument, property or variable, but in an argument file a
+    // first action of the test task writes and hands over, from the module's own script.
+    @Test
+    fun `a path into another module that an argument file written as the tests start holds runs every test`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1LimitTest", Aim.Forced("path-handed-late"),
+            listOf(
+                settings("beta"), codec, other, first, codecTest, classOrderByName, "beta/src/limits/most.txt" to "10\n",
+                limitTest("Files.readString(Files.list(Path.of(System.getProperty(\"limits\"))).findFirst().get())"),
+                source(
+                    "beta/build.gradle.kts",
+                    """
+                    plugins { `java-library` }
+                    rootProject.tasks.withType<Test>().configureEach {
+                        val limits = file("src/limits").invariantSeparatorsPath
+                        val options = rootDir.resolve("build/late.options")
+                        doFirst {
+                            options.parentFile.mkdirs()
+                            options.writeText("-Dlimits=\"" + limits + "\"")
+                            (this as Test).jvmArgs("@" + options.path)
+                        }
+                    }
+                    """,
+                ),
+            ),
+        ) { File(it, "beta/src/limits/most.txt").writeText("11\n") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

@@ -1464,4 +1464,52 @@ class IgnoredPathsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** [name], a document the defaults leave out, read as the pieces [asked] say; the file system must take both for one file. */
+    private fun readAs(dir: File, name: String, asked: String, before: String?, forms: Pair<String, String>): Result {
+        File(dir, forms.first).writeText("")
+        org.junit.jupiter.api.Assumptions.assumeTrue(File(dir, forms.second).exists(), "this file system tells the two names apart")
+        File(dir, forms.first).delete()
+        val reader = source(
+            "src/test/java/dev/sample/A1SpelledTest.java",
+            "package dev.sample;\nimport java.nio.file.*;\nclass A1SpelledTest { @org.junit.jupiter.api.Test void asBefore() throws Exception {\nString text = \"none\";\n" +
+                "try { text = Files.readString(Path.of(String.join(\"\", $asked))); } catch (NoSuchFileException none) { }\n" +
+                "org.junit.jupiter.api.Assertions.assertEquals(\"${before ?: "none"}\", text); } }",
+        )
+        return attempt(
+            dir, "dev.sample.A1SpelledTest", Aim.Row("shares-jvm-ignored-path"),
+            listOfNotNull(other, first, reader, classOrderByName, before?.let { name to it }, "docs/index.md" to "index"),
+            buildScript = minimalBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); setForkEvery(1)"),
+        ) { File(it, name).writeText("changed") }
+    }
+
+    // Track: code reading. Boundary: the document is there and read, under another letter case than the one git lists it by.
+    @Test
+    fun `an edited document a test read in another letter case runs that test`(@TempDir dir: File) {
+        assertOutcome(Outcome.HELD_BY_RULE, readAs(dir, "docs/Guide.md", "\"Docs/GU\", \"IDE.md\"", "as it was", "probe" to "PROBE"))
+    }
+
+    // Track: code reading. Boundary: the two names differ by more than case, one letter to two, and the file system takes them for one.
+    @Test
+    fun `a document added as two letters where a test asked for one ligature runs that test`(@TempDir dir: File) {
+        assertOutcome(Outcome.HELD_BY_RULE, readAs(dir, "docs/office.md", "\"docs/o\\ufb03\", \"ce.md\"", null, "office" to "o\ufb03ce"))
+    }
+
+    // Track: code reading. Boundary: the setting leaves out a script no source set holds and no script of the build names. A comment names its directory.
+    @Test
+    fun `under looseSourcesUnread a script whose directory a comment of the build script names forces once deleted`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ThereTest", Aim.Forced("unmappable-paths"),
+            listOf(
+                other, first, classOrderByName, ".scripts/Launcher.java" to "class Launcher {}\n",
+                source(
+                    "src/test/java/dev/sample/A1ThereTest.java",
+                    "package dev.sample;\nclass A1ThereTest { @org.junit.jupiter.api.Test void there() { org.junit.jupiter.api.Assertions.assertTrue(new java.io.File(String.join(\"\", \".scr\", \"ipts/Laun\", \"cher.java\")).exists()); } }",
+                ),
+            ),
+            buildScript = minimalBuild + "\n// See .Scripts/ for the launchers.\nyoriwake { looseSourcesUnread.set(true) }\n",
+        ) { File(it, ".scripts/Launcher.java").delete() }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }
