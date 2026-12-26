@@ -1152,7 +1152,8 @@ def _cell(artifacts, label, sha="a" * 40, cases=None, observed=None, task="funct
 
 
 def _results(artifacts, labels=LABELS, rows=ROWS, allowlist=(), names=None):
-    return matrix_check.results_problems(artifacts, "a" * 40, labels, rows, list(allowlist), names)[0]
+    names = names or {label: ["cell-" + label.replace("/", "-")] for label in labels}
+    return matrix_check.results_problems(artifacts, "a" * 40, names, rows, list(allowlist))[0]
 
 
 def _expect(problems, fragment, what):
@@ -1164,7 +1165,7 @@ def _expect(problems, fragment, what):
 def case_the_reference_table_and_the_matrix_cells_agree():
     """On the real files: every table row has its cells, every cell its rows."""
     with open(matrix_check.WORKFLOW, encoding="utf-8") as handle:
-        labels = matrix_check.cells(handle.read())
+        labels = list(matrix_check.cell_artifacts(handle.read()))
     with open(matrix_check.REFERENCE, encoding="utf-8") as handle:
         rows = matrix_check.table_rows(handle.read())
     problems = 0
@@ -1204,6 +1205,7 @@ def case_a_malformed_row_or_axis_is_reported():
 
 def case_a_cell_line_that_cannot_be_read_or_lies_about_its_os_stops_the_check():
     problems = 0
+    half = "- {{ os: linux, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTestGradle9, jdk: '21'{} }}\n"
     for line, what in (
         ("          - { os: linux, runner: ubuntu-latest, gradle: '9.8.0', jdk: '21', task: functionalTestGradle9 }",
          "reordered keys"),
@@ -1211,9 +1213,16 @@ def case_a_cell_line_that_cannot_be_read_or_lies_about_its_os_stops_the_check():
          "a macOS label on a Linux runner"),
         ("          - { os: linux, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTest, jdk: '21', half: 2 }",
          "a second half without a first"),
+        ("- { os: windows, runner: windows-latest, gradle: '9.8.0', task: functionalTest, jdk: '21', half: 1 }\n"
+         "- { os: windows, runner: windows-latest, gradle: '9.8.0', task: functionalTestGradle9, jdk: '21', half: 2 }",
+         "two halves of different tasks"),
+        (half.format(", half: 1"), "a first half without a second"),
+        (half.format(", half: 1") * 2, "the same half twice"),
+        (half.format(", half: 2") + half.format(", half: 1"), "the halves in reverse"),
+        (half.format("") + half.format(", half: 1"), "a whole cell and a half of it"),
     ):
         try:
-            matrix_check.cells(line)
+            matrix_check.cell_artifacts(line)
         except SystemExit:
             continue
         problems += fail(f"{what} was accepted")
@@ -1233,7 +1242,7 @@ def case_a_complete_run_is_green():
 def case_a_cell_run_as_two_halves_counts_as_one():
     problems = 0
     line = "- {{ os: linux, runner: ubuntu-latest, gradle: '8.14', task: functionalTest, jdk: '21', half: {} }}\n"
-    names = matrix_check.cell_artifacts(line.format(1) + line.format(2))
+    names = {"linux/9.8.0/21": ["cell-linux-9.8.0-21"], **matrix_check.cell_artifacts(line.format(1) + line.format(2))}
     identity, jdk_11 = ("MatrixCellIdentityTest", IDENTITY, "passed"), ("TestJvmRangeFunctionalTest", JDK_11, "passed")
     failed = ("TestJvmRangeFunctionalTest", JDK_11, "failed")
     for first, second, expected in (([identity], [jdk_11], None), ([identity], None, "8.14-21-2-of-2"),
@@ -1251,6 +1260,13 @@ def case_a_cell_run_as_two_halves_counts_as_one():
                 problems += sum(fail(f"two complete halves reported {problem}") for problem in found)
             else:
                 problems += _expect(found, expected, f"the halves {first} and {second}")
+    # The half without the identity test ran another task, so another Gradle.
+    with tempfile.TemporaryDirectory() as artifacts:
+        _cell(artifacts, "linux/9.8.0/21")
+        _cell(artifacts, "linux/8.14/21", cases=[identity], half="-1-of-2")
+        _cell(artifacts, "linux/8.14/21", cases=[jdk_11], half="-2-of-2", task="functionalTestGradle9")
+        problems += _expect(_results(artifacts, names=names), "halves ran different functional tasks",
+                            "a half that ran another task")
     return problems
 
 
