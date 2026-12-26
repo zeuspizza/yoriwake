@@ -223,6 +223,7 @@ LOOSE_FILES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/L
 BUILD_FILE_REACH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/BuildFileReach.kt"
 POM_REACH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PomReach.kt"
 HANDED_PLACES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/HandedPlaces.kt"
+KEPT_SOURCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/KeptSources.kt"
 LINKED_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/LinkedPaths.kt"
 REAL_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/RealPaths.kt"
 CLASSPATH_VIEW = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathView.kt"
@@ -763,7 +764,7 @@ def unit_suite():
          # What a forced run says about its untracked paths: one git call however many there are.
          "--tests", "*ForcingPathsTest*",
          # Which moved classpath files reach the selector, and which force the run.
-         "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*", "--tests", "*LetterCaseOfReadsTest*", "--tests", "*DirectorySpellingTest*", "--tests", "*ChangedContentInputsTest*", "--tests", "*ClasspathFactsTest*", "--tests", "*HandedPlacesTest*", "--tests", "*LinkedPathsTest*", "--tests", "*ModulesHoldingTest*",
+         "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*", "--tests", "*LetterCaseOfReadsTest*", "--tests", "*DirectorySpellingTest*", "--tests", "*ChangedContentInputsTest*", "--tests", "*ClasspathFactsTest*", "--tests", "*HandedPlacesTest*", "--tests", "*LinkedPathsTest*", "--tests", "*KeptSourcesTest*", "--tests", "*ModulesHoldingTest*",
          "--tests", "*InnerDirectoriesTest*",
          # pathIgnore's grammar, checked against Gradle's own, and what it may never leave out.
          "--tests", "*PathIgnoreTest*",
@@ -6963,9 +6964,22 @@ MUTATIONS = [
     ("Maven gives a changed file no name through a tracked link", SELECTION,
      "            changed + linked.keys, ignore, facts::handedPaths,", "            changed, ignore, facts::handedPaths,",
      maven_suite, "a sibling's files a tracked link gives the module keep their edits, a new one too"),
-    ("a second edit of a file a tracked link gives the project is not a task input", CONTENT_INPUTS,
-     "counts(path) || linked[path].orEmpty().any(counts)", "counts(path)",
+    # Another module's source the tests read as text is no input of the task, so its second edit is asked for.
+    ("a second edit of a source the tests read as text leaves the task up to date", KEPT_SOURCES,
+     "        return input.takeIf { rows.all { (kind, path, held) -> kind != KEPT || contentOf(rootDir, path) == held } }", "        return input",
+     functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
+    ("a second edit of a source no run counts runs the task", KEPT_SOURCES,
+     "        noted(mapDir, rootDir, changed) ?: now(rootDir, sources)", "        now(rootDir, sources)",
+     functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
+    ("a second edit counts no source only the last look keeps", LAST_LOOK,
+     "        if (pathHanded) KeptSources.keepAll(mapDir)\n", "",
+     functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
+    ("a source counted by a link's name is noted as left out", SELECTION,
+     "        counted = paths.toSet() - left + linked.values,", "        counted = paths.toSet() - left,",
      functional_suite, "a second edit of a sibling's class source a tracked link gives the tested project runs its test again"),
+    ("a note of kept sources stands for another change set", KEPT_SOURCES,
+     "        if (kind != NOTED || changes != of(changed)) return null\n", "",
+     unit_suite, "the input is the last run's while each source it counted holds the same"),
     ("a default's word for a file holds for its name among the tests' files", SELECTION,
      "            else -> !ignored.default || owner == null && \"src\" !in name.split('/')", "            else -> true",
      functional_suite, "documentation a tracked link puts among the tests' files counts, and another name of it elsewhere does not"),

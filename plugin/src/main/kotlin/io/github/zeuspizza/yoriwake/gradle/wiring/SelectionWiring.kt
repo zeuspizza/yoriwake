@@ -59,6 +59,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.IgnoredDirectorySource
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.change.KeptSources
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
@@ -405,6 +406,7 @@ internal fun TestTaskWiring.configureSelection(
             GradleSelectingHost(
                 test, jacoco, mapDir, rootDir, classpathFacts.buildDirs.values, classpathFacts.dependencyHomes,
                 stampedFiles, normalization.takeIf { filters != null }, lineEndingsStrict,
+                otherSources = { KeptSources.among(it, classpathFacts.moduleDirs, classpathFacts.ownPath) },
             ),
         )
     }
@@ -1155,6 +1157,8 @@ private class GradleSelectingHost(
     private val stampedFiles: List<String> = emptyList(),
     private val normalization: RuntimeNormalization? = null,
     private val lineEndingsStrict: Boolean = false,
+    /** See [KeptSources.among]. */
+    private val otherSources: (Collection<String>) -> List<String> = { emptyList() },
 ) : SelectingStep.Host {
     override val name: String get() = test.path
 
@@ -1177,6 +1181,10 @@ private class GradleSelectingHost(
                 leftOutUnder = leftOutUnder,
             )
         }.isSuccess
+
+    override fun counted(changed: Collection<String>, counted: Set<String>) {
+        rootDir?.let { KeptSources.write(mapDir, it, changed, otherSources(changed), counted) }
+    }
 
     override fun captureNothing() {
         test.systemProperty(RECORDS_DIR_PROPERTY, "")

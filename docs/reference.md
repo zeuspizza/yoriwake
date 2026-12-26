@@ -1785,12 +1785,12 @@ What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
 - **A second edit the Gradle test task does not count.** A changed file that forces a full run, or
   that a `dependsOn` entry or a `yoriwake-depends-on:` tag names, is an input of the test task by its
   content, so each edit runs the task again; for another module's resource or build file, every
-  module's test task, which then leaves out what it does not reach. Two cases leave it up to date, as
-  Gradle without yoriwake does: a run that declined or refused before it had a change set (a base git
-  cannot diff, a map of unknown age, more changed files than `largeChangeThreshold`), and another
-  module's class source no entry or tag names, which selection keeps for another reason, such as a
-  class that holds a path to it; `otherModulesStrict`, or `pathIgnoreDefaults = false`, counts that
-  one. A tag is read from the compiled classes on the test runtime classpath but not from the
+  module's test task, which then leaves out what it does not reach. Another module's class source is
+  one once a run counted it, for whatever reason, rather than leaving it out: the run notes which
+  (`kept-sources.tsv`, beside the map and no part of it), and a further edit of one it left out leaves the
+  task up to date. Without such a note, as in a fresh checkout, each counts. One case leaves the task up
+  to date, as Gradle without yoriwake does: a run that declined or refused before it had a change set (a
+  base git cannot diff, a map of unknown age, more changed files than `largeChangeThreshold`). A tag is read from the compiled classes on the test runtime classpath but not from the
   libraries in Gradle's dependency cache: for a tag only such a library's annotation carries, or a
   Cucumber feature file, name the path in a `dependsOn` entry. A file outside the build directories
   that the build or its tests rewrite on every run, such as a log in the source tree, runs the task,

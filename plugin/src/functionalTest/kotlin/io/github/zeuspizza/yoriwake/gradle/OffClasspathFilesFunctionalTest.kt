@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -219,19 +220,84 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptyList(), missed)
     }
 
+    /**
+     * What keeps such a source is no input of the task: the first edit runs the test and passes, and Gradle must not take
+     * that result for the second's. An edit the run left out, and no edit at all, leave the task up to date.
+     */
+    @Test
+    fun `a second edit of a sibling's class source the tests read as text runs them again`(@TempDir root: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int, comment: String = "") = "package dev.beta;\nclass Max { int n = $n; }$comment\n"
+        val property = "System.getProperty(\"sources\")"
+        class Shape(val name: String, val beta: String = "", val own: String = "", val read: String = property, val changed: String = source, val runs: Boolean = true)
+        val handed = "systemProperty(\"sources\", at)"
+        fun byBeta(action: String) = "rootProject.tasks.withType<Test>().configureEach { val at = file(\"src\").path; $action }\n"
+        val wrong = listOf(
+            Shape("handed over", byBeta(handed)),
+            Shape("handed over by a doFirst", byBeta("doFirst { this as Test; $handed }")),
+            Shape("named by the class", read = "\"beta/src/main/java/dev/beta/Max.java\""),
+            Shape("a test source of a dependency", byBeta(handed), "\ndependencies { testImplementation(project(\":beta\")) }\n", changed = "beta/src/test/java/dev/beta/Max.java"),
+            Shape("a dependency's, its text handed over", byBeta(handed), "\ndependencies { testImplementation(project(\":beta\")) }\n"),
+            Shape("read by nothing", byBeta("systemProperty(\"sources\", rootProject.file(\"src/main\").path)"), runs = false),
+            Shape("in a directory of beta's with a src of its own", byBeta(handed.replace("at)", "file(\"tools\").path)")), changed = "beta/tools/src/main/java/dev/beta/Max.java"),
+        ).mapNotNull { shape ->
+            val dir = File(root, shape.name).apply { mkdirs() }
+            build(
+                dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to rootBuild() + shape.own,
+                "beta/build.gradle.kts" to "plugins { java }\n${shape.beta}", oneClass, oneTest, shape.changed to text(3),
+                "src/test/java/dev/sample/TextTest.java" to """
+                    package dev.sample;
+                    import java.nio.file.*;
+                    class TextTest {
+                        @org.junit.jupiter.api.Test void isThree() throws Exception {
+                            try (var files = Files.walk(Path.of(${shape.read}))) {
+                                for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator)
+                                    org.junit.jupiter.api.Assertions.assertFalse(Files.readString(file).contains("n = 4"));
+                            }
+                        }
+                    }
+                """.trimIndent(),
+            )
+            committed(dir)
+            runner(dir, ":test").build()
+            fun outcome(content: String): Pair<TaskOutcome?, String> {
+                File(dir, shape.changed).writeText(content)
+                return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().let { it.task(":test")?.outcome to it.output }
+            }
+            val steps = listOf(
+                outcome(text(3, " // one")) to setOf(TaskOutcome.SUCCESS),
+                outcome(text(3, " // one")) to setOf(TaskOutcome.UP_TO_DATE),
+                outcome(text(3, " // two")) to setOf(if (shape.runs) TaskOutcome.SUCCESS else TaskOutcome.UP_TO_DATE),
+                outcome(text(3, " // one")) to setOf(if (shape.runs) TaskOutcome.SUCCESS else TaskOutcome.UP_TO_DATE),
+            ) + if (!shape.runs) emptyList() else listOf(outcome(text(4)) to setOf(TaskOutcome.FAILED))
+            steps.withIndex().firstOrNull { (_, step) -> step.first.first !in step.second }
+                ?.let { (at, step) -> "${shape.name}, step ${at + 1}: ${step.first.first}\n${step.first.second}" }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
     /** The first edit runs the test and passes; Gradle must not take the second for no change of the task's. */
     @Test
     @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
-    fun `a second edit of a sibling's class source a tracked link gives the tested project runs its test again`(@TempDir dir: File) {
-        File(dir, "app/src/test").mkdirs()
-        Files.createSymbolicLink(File(dir, "app/src/test/data").toPath(), Path.of("../../../beta/src/main/java"))
+    fun `a second edit of a sibling's class source a tracked link gives the tested project runs its test again`(@TempDir root: File) {
+        linkedSourceRunsTwice(File(root, "own"), "app/src/test/data", "../../../beta/src/main/java", "\"src/test/data\"")
+        // In a third module, whose directory is what the build hands over.
+        linkedSourceRunsTwice(
+            File(root, "third"), "gamma/data/ext", "../../beta/src/main/java", "System.getProperty(\"data\")",
+            "\ntasks.test { systemProperty(\"data\", file(\"../gamma/data/ext\").path) }\n",
+        )
+    }
+
+    private fun linkedSourceRunsTwice(dir: File, link: String, target: String, read: String, script: String = "") {
+        File(dir, link).parentFile.mkdirs()
+        Files.createSymbolicLink(File(dir, link).toPath(), Path.of(target))
         fun source(n: Int, comment: String = "") = "package dev.beta;\nclass Max { int n = $n; }$comment\n"
         build(
-            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\")\n", "build.gradle.kts" to "",
-            "app/build.gradle.kts" to minimalBuild, "beta/build.gradle.kts" to "plugins { java }\n",
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\", \"gamma\")\n", "build.gradle.kts" to "",
+            "app/build.gradle.kts" to minimalBuild + script, "gamma/build.gradle.kts" to "", "beta/build.gradle.kts" to "plugins { java }\n",
             "app/src/main/java/dev/sample/Alpha.java" to oneClass.second, "beta/src/main/java/dev/beta/Max.java" to source(3),
-            walkingTest("\"src/test/data\"").let { (path, text) ->
-                "app/$path" to text.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)").replace("Paths.get(\"src/test/data\")", "Paths.get(\"src/test/data\").toRealPath()")
+            walkingTest(read).let { (path, text) ->
+                "app/$path" to text.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)").replace("Paths.get($read)", "Paths.get($read).toRealPath()")
                     .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(true, Files.readString(found).contains(\"n = 3\"))")
             },
         )

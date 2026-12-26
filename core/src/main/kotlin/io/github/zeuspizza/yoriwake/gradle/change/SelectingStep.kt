@@ -67,6 +67,9 @@ internal object SelectingStep {
          */
         fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean
 
+        /** Which of its [changed] paths this run [counted], for a host that may take one run's result for the next's; see [KeptSources]. */
+        fun counted(changed: Collection<String>, counted: Set<String>) = Unit
+
         /** This run captures nothing: no records directory, and the host's coverage agent off. */
         fun captureNothing()
 
@@ -200,6 +203,7 @@ internal object SelectingStep {
             otherModulesStrict = inputs.otherModulesStrict,
             isIdeState = isIdeState,
         )
+        host.counted(paths, scoped.counted)
         PathIgnoreReport.lines(scoped.ignore, mapDir, scoped.letterCase).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
         if (scoped.droppedFiles.isNotEmpty()) {
             host.lifecycle(

@@ -1281,6 +1281,8 @@ internal data class ScopedChange(
     val letterCase: LetterCase = LetterCase.TOLD_APART,
     /** The names tracked links give changed paths, each to the one it stands for; see [LinkedPaths]. */
     val linked: Map<String, String> = emptyMap(),
+    /** The changed paths this run counts, and each a link gives another name, which a declaration may match too. */
+    val counted: Set<String> = emptySet(),
     /** Every class source dropped, since the task's classpath carries no class of it: a test can still list where one lies. */
     val offClasspath: List<String> = emptyList(),
     /**
@@ -1671,6 +1673,7 @@ internal fun scopedChange(
                 resolved.change.movedNames.entries.sortedBy { it.key }.joinToString { (moved, old) -> "$moved as $old" }
         )
     }
+    val left = restriction.dropped.toSet() + unloadable
     return ScopedChange(
         resolved.change,
         restriction.dropped.size,
@@ -1684,6 +1687,7 @@ internal fun scopedChange(
         droppedFiles = restriction.droppedFiles,
         leftOutUnder = leftOutUnder(restriction.dropped + unloadable, applied.ignored, facts.moduleDirs, ignore),
         linked = linked,
+        counted = paths.toSet() - left + linked.values,
         letterCase = letterCase,
     )
 }
