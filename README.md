@@ -22,7 +22,7 @@
   </picture></a>
   <a href="docs/reference.md#what-each-setting-buys-measured"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
-    <img alt="4 of 1,029 provoked failures missed on 101 generated edits" src="docs/images/card-missed.svg">
+    <img alt="0 of 838 provoked failures missed on 93 generated edits" src="docs/images/card-missed.svg">
   </picture></a>
   <a href="docs/reference.md#real-commits-per-project"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
@@ -71,7 +71,7 @@ through each on Gradle and Maven, with what each prints.
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.12.0"
+    id("io.github.zeuspizza.yoriwake") version "0.13.0"
 }
 ```
 
@@ -91,7 +91,7 @@ root only aggregates, the shared parent):
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.12.0</version>
+  <version>0.13.0</version>
   <extensions>true</extensions>
 </plugin>
 ```
@@ -152,11 +152,13 @@ Each commit selected against its parent's map and checked against its own full r
 
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
+| 0.13.0 (`510b74f`), commits chosen by kind of change | 6 | 17 | 20.8% pooled | 0 of 1 |
 | 0.12.0 (`0bf933c`), commits chosen by kind of change | 6 | 17 | 20.8% pooled | 0 of 1 |
-| 0.11.0 (`f469328`), commits chosen by kind of change | 6 | 17 | 20.8% pooled | 0 of 1 |
 
-- The two rows are the same 17 commits, and 0.12.0 changes nothing on them: as many tests ran on
+- The two rows are the same 17 commits, and 0.13.0 changes nothing on them: as many tests ran on
   each ([by kind](docs/reference.md#real-commits-per-project)).
+- The set is small and one-sided: 13 of the 17 commits are of projects built with Maven, and two
+  projects give 11 of them. It compares releases; it does not say what to expect on your commits.
 - With one or two commits per kind: build script and documentation commits skipped every test,
   dependency bumps 42.8%, changes to a constant or an interface 33.2%; the other five kinds ran
   everything.
@@ -165,29 +167,26 @@ Each commit selected against its parent's map and checked against its own full r
 
 ### Generated edits
 
-At 0.12.0 (`1d12b54`), 513 edits in 42 projects, 235 of which broke a test, each row on the edits it
+At 0.13.0 (`510b74f`), 515 edits in 42 projects, 236 of which broke a test, each row on the edits it
 and the default both measured:
 
 | Setting | Tests run (median share) | Failures missed | Recording time |
 |---|--:|--:|--:|
-| Default | 100.0% | 4 of 5,332 | 1x |
-| `-Pyoriwake.isolatedCapture` | 45.3% | 9 of 4,928 | 5.44x |
-| `-Pyoriwake.isolatedCaptureBudget=2x` | 77.6% | 0 of 4,773 | 1.66x |
-| `-Pyoriwake.mode=optimistic` | 35.3% | 46 of 4,053 | 1x |
+| Default | 100.0% | 0 of 5,305 | 1x |
+| `-Pyoriwake.isolatedCapture` | 51.8% | 4 of 4,861 | 3.71x |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | 76.9% | 1 of 4,770 | 1.65x |
+| `-Pyoriwake.mode=optimistic` | 38.5% | 41 of 4,028 | 1x |
 
-- The default missed 4 failures; at 0.11.0, on the same projects, 0 of 5,320. All 4 tests pass alone
-  on the changed code: two ran into a time limit of their own, one met what another failed test had
-  left in its JVM, and one fails now and then ([each of
-  them](docs/reference.md#what-each-setting-buys-measured)).
-- Selection could have missed a test on 101 edits of the whole run, which provoked 1,029 failures:
-  those 4 were missed, and 2 more could not be judged, since two tests share a name.
-- The misses of isolated recording are those 4 and 5 more that pass alone too. No setting protects a
-  test that depends on what ran before it. The budget has no result for kafka, where 3 of the
-  default's 4 are.
-- Optimistic mode's other 42 misses are the cost it is chosen for; 25 are in one Spring Boot
-  application.
-- Optimistic mode's share was first published as 27.9%, which was too good: on 43 of its 389 edits it
-  runs the whole suite, and our replay had not counted that
+- Selection could have missed a test on 93 edits of the whole run, which provoked 838 failures: none
+  was missed, and 2 could not be judged, since two tests share a name.
+- At 0.12.0 the default missed 4 of 5,332. Those were tests that failed for a reason of their own,
+  such as a time limit ([each of them](docs/history.md#what-each-setting-bought-at-0120)), so 0
+  against 4 is no improvement.
+- The misses of isolated recording and of the budget are five flaky tests with timing races ([each
+  of them](docs/reference.md#what-each-setting-buys-measured)). None can reach the changed code, and
+  each passed alone 3 of 3 times with the change. They still count as missed.
+- Optimistic mode's misses are the cost it is chosen for; 25 of the 41 are in one Spring Boot
+  application. It skips a little less than at 0.12.0 (35.3%), mostly where an edit renames a class
   ([why](docs/reference.md#optimistic-mode)).
 
 [Per project](docs/reference.md#real-commits-per-project),
@@ -224,16 +223,16 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
 
 | Setting | What it does | What it costs | Works on | Use it when | Do not use it when |
 |---|---|---|---|---|---|
-| `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.66 times as long as a normal one; more than twice on 7 of 31 projects | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
-| `isolatedCapture` | Gives every test class its own process | Recording took 5.44 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You use Maven, or a nightly job has the time | The run that records has to be quick. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
-| `mode=optimistic` | Records nothing new. The run that selects usually skips most of these tests | No extra time, but **it can miss a failing test**: it missed 46 of 4,053 failures, the default 4 | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
+| `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.65 times as long as a normal one; more than twice on 5 of 32 projects | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
+| `isolatedCapture` | Gives every test class its own process | Recording took 3.71 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You use Maven, or a nightly job has the time | The run that records has to be quick. A test that passes only after other tests have run can fail in a process of its own: [what to do](docs/reference.md#when-a-test-fails-only-in-its-own-jvm) |
+| `mode=optimistic` | Records nothing new. The run that selects usually skips most of these tests | No extra time, but **it can miss a failing test**: it missed 41 of 4,028 failures, the default none | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
 
-- **How many tests still ran** after a typical edit: 77.6% of the suite with the budget, 45.3% with
-  every class in its own process, 35.3% in optimistic mode. By default it was the whole suite.
-- **Where the figures come from:** edits we generated in open-source projects, at 0.12.0
-  ([Generated edits](#generated-edits)). Shares are the median edit, recording times the median
-  project, and each setting has its own set of edits. The first two settings were measured on Gradle
-  projects only. Your project can gain more, or nothing.
+- **How many tests still ran** after a typical edit: 76.9% of the suite with the budget, 51.8% with
+  every class in its own process, 38.5% in optimistic mode. By default it was the whole suite.
+- **Where the figures come from:** edits we generated in open-source projects, at 0.13.0 ([Generated
+  edits](#generated-edits)). Shares are the median edit, recording times the median project, and
+  each setting has its own set of edits. The first two settings were measured on Gradle projects
+  only. Your project can gain more, or nothing.
 - **Another test task?** Use its name in place of `test`: `testDebugUnitTest` on Android, `jvmTest` in
   Kotlin Multiplatform.
 - **The budget needs an earlier recording** to choose the classes from, so a CI job has to restore
