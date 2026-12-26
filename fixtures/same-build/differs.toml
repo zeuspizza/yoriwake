@@ -727,7 +727,7 @@ without = "UP-TO-DATE"
 with = "executed"
 projects = ["multiplatform"]
 modes = ["observing", "selecting"]
-builds = ["S4 broken"]
+builds = ["S4 broken", "S4 restored"]
 reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
 
 [[differs]]
@@ -740,7 +740,7 @@ without = "absent"
 with = "passed"
 projects = ["multiplatform"]
 modes = ["observing", "selecting"]
-builds = ["S4 broken"]
+builds = ["S4 broken", "S4 restored"]
 reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
 
 [[differs]]
