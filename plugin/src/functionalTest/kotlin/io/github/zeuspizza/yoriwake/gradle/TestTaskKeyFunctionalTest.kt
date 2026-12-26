@@ -416,6 +416,40 @@ class TestTaskKeyFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.SUCCESS, secondEdit(dir, thing, thing(2), thing(3), ran = emptySet()))
     }
 
+    /**
+     * An untracked file below a build directory git lists: by default its content is in no key, as every
+     * run may write there, and another module's class source would run the task again without the setting too.
+     */
+    @Test
+    fun `under otherModulesStrict a second edit of another module's build output runs the test that reads it`(@TempDir dir: File) {
+        File(dir, "app/src/test/java/dev/sample/OutputTest.java").apply { parentFile.mkdirs() }.writeText(
+            """
+            package dev.sample;
+            import java.nio.file.*;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class OutputTest {
+                @Test void reads() throws Exception {
+                    Path made = Paths.get("..", "other", "build", "made.txt");
+                    assertFalse(Files.exists(made) && Files.readString(made).startsWith("bad"));
+                }
+            }
+            """.trimIndent(),
+        )
+        twoModules(dir)
+        File(dir, ".gitignore").writeText(".gradle/\n/build/\n/app/build/\n/support/build/\n")
+        fun strict() = runner(dir, ":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict")
+        val made = File(dir, "other/build/made.txt").apply { parentFile.mkdirs() }
+        made.writeText("fine\n")
+        strict().build()
+        val same = strict().build()
+        assertEquals(TaskOutcome.UP_TO_DATE, same.task(":app:test")?.outcome, same.output)
+
+        made.writeText("bad\n")
+
+        assertContains(strict().buildAndFail().output, "OutputTest > reads() FAILED")
+    }
+
     @Test
     fun `a file a task rewrites between two test tasks counts for the second as it is then`(@TempDir dir: File) {
         val generated = "config/spec.json"
