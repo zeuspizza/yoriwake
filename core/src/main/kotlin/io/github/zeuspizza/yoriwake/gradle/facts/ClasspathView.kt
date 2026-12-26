@@ -146,7 +146,7 @@ internal fun pathOf(file: File): java.nio.file.Path? {
 
 /**
  * The paths a JVM argument or an environment value can hand over: after the first `=` or `:` of an
- * option, whole, split at the path separator, a `=` or a `,`, and at whitespace as well. A relative one is
+ * option, split at the path separator, a `=` or a `,`, and at whitespace as well. A relative one is
  * resolved against [workingDir]. More pieces than paths only reaches more modules, which keeps more.
  * The plugin's own contract properties (`-Dyoriwake.`) hand over nothing a test reads.
  */
@@ -162,8 +162,7 @@ internal fun handedPathTokens(values: Collection<String>, workingDir: File): Set
         // A file URL names its directory only once decoded: on Windows no token of it is a path.
         pieces.filter { it.startsWith("file:") }.forEach { url -> runCatching { File(java.net.URI(url)) }.getOrNull()?.let { tokens += it } }
         pieces.flatMap { piece ->
-            // Whole too: the directory the build lies in may have such a character in its own name.
-            listOf(piece) + piece.split(File.pathSeparatorChar, '=', ',') + piece.split(File.pathSeparatorChar, '=', ',', ' ', '\t', '\n')
+            piece.split(File.pathSeparatorChar, '=', ',') + piece.split(File.pathSeparatorChar, '=', ',', ' ', '\t', '\n')
         }.map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.forEach { token ->
             val file = File(token)
             tokens += if (file.isAbsolute) file else File(workingDir, token)

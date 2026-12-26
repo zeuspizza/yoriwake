@@ -147,7 +147,6 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             Shape("one file", late(property).replace("src/fixtures", maxFixture.first.removePrefix("beta/"))),
             Shape("a source", late(property).replace("src/fixtures", "src/main"), changed = "beta/src/main/java/dev/beta/Max.java"),
             // The tested project's script names the module here, which keeps its other files but no class source.
-            // The comma is in the directory the build lies in, and so in the path.
             Shape("a source, its module named", own = "val at = project(\":beta\").file(\"src/main\").path; doFirst { this as Test; $property }", changed = "beta/src/main/java/dev/beta/Max.java"),
             Shape("a loop", own = "val at = rootProject.subprojects.map { it.file(\"src/fixtures\").path }.first(); doFirst { this as Test; $property }"),
         ).mapNotNull { shape ->

@@ -184,17 +184,6 @@ class ClasspathFactsTest {
     }
 
     @Test
-    fun `a path the task hands into a module reaches it in a checkout whose own path holds a separator`(@TempDir dir: File) {
-        for (name in listOf("a, b", "a=b")) {
-            val root = File(dir, name)
-            val fixtures = File(root, "lib/src/fixtures").absolutePath
-            for (value in listOf(fixtures, "-Dfixtures=$fixtures", "-javaagent:$fixtures/a.jar=verbose")) {
-                assertEquals(setOf(":lib"), reaching(root, handedPathTokens(listOf(value), File(root, "app"))).reachedModules(), value)
-            }
-        }
-    }
-
-    @Test
     fun `a file URL the task hands reaches the directory it names`(@TempDir dir: File) {
         val forge = File(dir, "forge samples")
 
