@@ -62,7 +62,7 @@ class TestJvmSampler:
     def __init__(self, interval=SAMPLE_SECONDS, ps=None, mark=TEST_WORKER_MARK):
         self.interval = interval
         self.mark = mark
-        self.ps = ps or _ps_listing
+        self.ps = ps or ps_listing
         self.peaks = {}
         self.java = None
         self.peak_total = 0
@@ -114,15 +114,18 @@ class TestJvmSampler:
         }
 
 
-def _ps_listing():
+def ps_listing():
     """(pid, rss in KiB, command line) for every process, or None where `ps` cannot be asked."""
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,rss=,args="], capture_output=True, text=True,
-                             timeout=15).stdout
+        # Any process of the machine is listed, so a command line may hold bytes that are no text.
+        listed = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,rss=,args="], capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return None
+    if listed.returncode != 0:
+        return None
     rows = []
-    for line in out.splitlines():
+    for line in listed.stdout.splitlines():
         parts = line.split(None, 2)
         if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
             rows.append((int(parts[0]), int(parts[1]), parts[2]))
