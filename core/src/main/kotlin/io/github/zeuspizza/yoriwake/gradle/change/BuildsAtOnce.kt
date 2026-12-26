@@ -14,7 +14,11 @@ import java.time.Duration
  */
 internal object BuildsAtOnce {
 
-    /** Before the test task reads, writes or deletes any other file beside the map. */
+    /**
+     * Before the test task reads, writes or deletes any other file beside the map. But for Maven's change
+     * set and run file, which each build names for itself, and the audit's facts of the task, which do not
+     * depend on the run beside it.
+     */
     fun begin(mapDir: File) {
         mapDir.mkdirs()
         ChangeSetFile.overlapped(mapDir).delete()

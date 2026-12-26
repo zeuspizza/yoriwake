@@ -135,7 +135,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
     /**
      * Wires every `Test` task of [project], once every build script has run, without realising
-     * any: each is configured when something first asks for it, as `help` never does.
+     * any: each is configured when something first asks for it, as `help` never does. But where JaCoCo is
+     * on and no scope could be derived, each is realised here, since its own includes then decide.
      */
     internal fun register(project: Project, extension: YoriwakeExtension) {
         val names = project.tasks.withType(Test::class.java).names.toList()
@@ -283,8 +284,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Decline, do not throw, and do not capture: a map without an applied scope has unknown
         // extent, and selection on it could skip a failing test.
         if (scopeOutcome is ScopeOutcome.NotApplied) {
-            // Only the audit reads it, so the owner's `yoriwakeAudit<Task>` reports the refusal
-            // instead of "task not found". It runs nothing and writes nothing.
+            // For the tasks that report on this one, such as the owner's `yoriwakeAudit<Task>`: they then
+            // give the refusal instead of "task not found".
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
             test.doFirst(YORIWAKE_ACTION) {
                 deleteLeftHandOff(mapDir)
@@ -408,8 +409,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val recordsDir = CoverageDecoder.recordsDir(mapDir)
         test.systemProperty(RECORDS_DIR_PROPERTY, recordsDir.absolutePath)
         test.systemProperty(CAPTURE_ROOT_PROPERTY, project.rootDir.absolutePath)
-        // First, so its action runs last: after the selecting action has decided whether this run
-        // captures, and with nothing between it and the test JVM.
+        // First, so of our actions its own runs last but for the last look: after the selecting action has
+        // decided whether this run captures. The build's own `doFirst` actions still run after it.
         recordClasspathFiles(project, test, mapDir, selecting, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart.aliasReads)
         observeWorkingTree(
             project, test, mapDir, selecting, buildMemo, startReading(project, buildMemo),
@@ -490,8 +491,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (runPlan.asked != RunPlan.Kind.RECORD) declineNamedTests(test, mapDir, fromBuildScript, runPlan.observing)
         reportResolvedConfiguration(project, test, mapDir, scopeOutcome, fromBuildScript)
         if (selecting) startSelectionRecord(test, mapDir, stampIdentity())
-        // Next to last, so its action runs before every other one: the mode the test JVM and every
-        // capture decision read is the one this run decided, whatever a build script set there.
+        // After every selection, capture and recording action, so it runs before them: the mode the test
+        // JVM and each of those reads is the one this run decided, whatever a build script set there. Only
+        // the key check, the Develocity decline and [CompiledScope], below, run earlier; none reads it.
         val decidedMode = Strictness.OPTIMISTIC.token().takeIf { selecting && settings.mode == Strictness.OPTIMISTIC }
         test.doFirst(YORIWAKE_ACTION) {
             if (test.systemProperties[MODE_PROPERTY]?.toString() != decidedMode) {
@@ -619,7 +621,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * Writes this run's wall time, from its tests' start to their end, for the decode to record beside
      * the map: a budgeted recording measures its cost against it ([IsolatedPick.Wall]). Within the
      * action that marks the run as one that executed, so it adds no action of its own. [ofNoTest] is
-     * written when a failure belongs to no test class.
+     * written when a failure belongs to no test class. Also tells [BuildsAtOnce] that the tests ended,
+     * and whether they passed.
      */
     private fun recordTestWall(test: Test, marker: File, ofNoTest: File) {
         test.addTestListener(object : TestListener {
@@ -655,7 +658,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
-     * Digests the build-produced files on the test classpath as the test JVM is about to see them,
+     * Digests the build-produced files on the test classpath before the build's own `doFirst` actions,
      * for the decode to write beside the map; see [ClasspathFiles]. Before the JVM starts, so a file
      * a test writes into a classpath directory is never recorded. A selecting run that narrows
      * captures nothing, so it walks nothing.
@@ -721,8 +724,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
-     * Records the test JVM's environment as the task is about to start it, for the decode to write
-     * beside the map; see [EnvironmentFingerprint]. Only a run that captures records it, as the
+     * Records the test JVM's environment before the build's own `doFirst` actions, for the decode to write
+     * beside the map; see [EnvironmentFingerprint]. Under `doFirstEnvironmentStrict` [LastLook] records it
+     * after them. Only a run that captures records it, as the
      * classpath files are.
      */
     private fun recordEnvironment(
@@ -918,7 +922,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                         "reports $liveMapDir)"
                 else -> null
             } ?: return@doFirst
-            // Registered last, so it runs first: nothing after it turns selection or capture back on.
+            // Holds for the actions that run after this one, those registered before it: only while
+            // configuring does anything of ours turn selection or capture on.
             test.systemProperty(SELECT_PROPERTY, "false")
             test.systemProperty(RECORDS_DIR_PROPERTY, "")
             test.logger.warn(
@@ -980,6 +985,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * classes the previous map ranks highest, as many as the budget allows, out of this task and
      * into [IsolatedCompanion], which runs each in a JVM of its own into the same records. Hands it
      * the JVM arguments this task's JVMs start with. A run with nothing to rank records shared.
+     *
+     * With or without a budget, the task is not up to date while an earlier recording's classes were
+     * left to a companion that did not run them, and no run finds the pick of an earlier one.
      *
      * Registered beside [isolateWhileCapturing], so it runs after the refusals that switch capture off.
      */
@@ -1069,7 +1077,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 environment.get().handOver(mapDir, test.environment)
                 arguments.get().handOver(mapDir, IsolatedPick.ownCoverageFile(IsolatedPick.withoutDebugger(test.allJvmArgs), companion))
             }
-            // Both done before anything is left out: without either, the companion cannot run them.
+            // All done before anything is left out: the companion cannot run them without the pick or what
+            // is handed over, and without the marker nobody would know that they are owed.
             val written = runCatching {
                 writeAtomically(pending, pick.encode())
                 left.parentFile.mkdirs()
@@ -1251,7 +1260,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * Declines a task Develocity runs or chooses tests for: it may run them on other machines, or
      * leave out tests yoriwake would keep, so yoriwake neither selects nor records there. The task
      * then runs as without yoriwake, but for the agent jar on its classpath, inert with selection
-     * off. Registered last, so its action runs first.
+     * off. Registered last but one, so of our actions only [CompiledScope]'s runs before it.
      */
     private fun declineUnderDevelocity(project: Project, test: Test, mapDir: File) {
         val develocity = DevelocityDetection.provider(project, test)
@@ -1393,9 +1402,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
-     * Gives a selecting run its token and reads the stamp its selection record will carry, before
-     * any other action of ours but the Develocity decline: the commit, whether the tree is clean,
-     * the task, the build, the classpath and the task's configuration. See [SelectionRecord].
+     * Gives a selecting run its token and reads the stamp its selection record will carry: the commit,
+     * whether the tree is clean, the task, the build, the classpath and the task's configuration. Before
+     * our actions that select or record, and after those that set the mode, check the key, decline
+     * under Develocity and scope JaCoCo. See [SelectionRecord].
      */
     private fun startSelectionRecord(test: Test, mapDir: File, identity: StampIdentity) {
         test.doFirst(YORIWAKE_ACTION) {
@@ -1899,7 +1909,7 @@ internal fun failsOnRetryPass(test: Test): Boolean = runCatching {
 
 /**
  * Below how many failures test-retry or Develocity surely runs every failed test of [test] again: its
- * `maxFailures`, at which it gives up. 0, under which no plain runner's failure is marked as passed on a
+ * `maxFailures`, at which it gives up, or [Int.MAX_VALUE] when it sets none. 0, under which no plain runner's failure is marked as passed on a
  * retry, when nothing is retried, a `filter` is set, both plugins retry, or a setting cannot be read.
  */
 internal fun retriesAllBelow(test: Test): Int = runCatching {
@@ -1959,7 +1969,8 @@ internal fun isDevelocityAction(type: Class<*>): Boolean {
 }
 
 /**
- * The files the tasks [test] depends on write, those of a task any of whose outputs is on its
+ * The files the tasks [test] depends on write, through tasks that run nothing of their own but not what the
+ * others depend on in turn, those of a task any of whose outputs is on its
  * classpath or among its test classes left out, as the task graph has them once it is ready; unset
  * when it never becomes ready for [test] or the walk fails, and then [failure], if given, holds
  * what stopped the walk. A task's file a test reads by path off its classpath reaches it without any
@@ -2294,10 +2305,11 @@ private fun inJvmParallelism(test: Test): String? {
 }
 
 /**
- * Whether this run declined under Develocity. Every yoriwake action of the task that would write a
- * file, a marker, a JVM argument, a system property or the host's JaCoCo returns first on it: the
- * decline runs before them, and nothing of ours may act on a run Develocity shapes. But one:
- * [CompiledScope] runs before the decline, since JaCoCo stays on there with the scope yoriwake gave it.
+ * Whether this run declined under Develocity. An action of ours that would record, select, or change the
+ * test JVM or the host's JaCoCo returns first on it: the decline runs before them, and nothing of ours may
+ * act on a run Develocity shapes. These do not ask: [CompiledScope], which runs before the decline, since
+ * JaCoCo stays on there with the scope yoriwake gave it; those that clear what the last run left; and
+ * those that set the mode and whether test ids are listed, neither of which selects or records.
  */
 internal fun declinedUnderDevelocity(test: Test) =
     test.systemProperties[REFUSED_KIND_PROPERTY]?.toString() in DEVELOCITY_REFUSALS

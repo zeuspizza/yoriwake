@@ -576,7 +576,7 @@ internal class Recording(
         return ModulePath.declares(listOf(tests, main))
     }
 
-    /** Every model file read this session that lies in the checkout: each module's POM, and its parents'. */
+    /** Each module's POM and its parents', those that lie in the checkout; not an imported BOM. */
     private fun poms(): List<String> =
         session.allProjects.flatMap { module -> generateSequence(module) { it.parent }.mapNotNull { it.file } }
             .mapNotNull { pom -> pom.absoluteFile.relativeToOrNull(root.absoluteFile)?.invariantSeparatorsPath }
@@ -907,9 +907,8 @@ internal class Recording(
     /**
      * What the test JVM will see, recorded for the decode to keep beside the map: the build's own files
      * on its classpath, and its JVM and environment. A selecting run compares them later; one that
-     * cannot be recorded makes that run run everything.
+     * cannot be recorded makes that run run everything. Returns this run's environment, null when unreadable.
      */
-    /** Records what the decode compares the next run against; returns this run's environment, null when unreadable. */
     private fun fingerprints(
         project: MavenProject,
         execution: MojoExecution,
@@ -994,7 +993,7 @@ internal class Recording(
         val listed = WorkingTree.listing(root, excluded)
         val snapshot = File(home, WorkingTree.SNAPSHOT_PENDING_FILE)
         val previous = WorkingTree.takePreviousStart(snapshot)
-        // Beneath the directory a cache of the maps keeps, so a file any module's map hides is hidden here too.
+        // The snapshot lies in the directory a cache of the maps keeps, so a secret file of any module is hidden here too.
         val protection = protectionOf(session.topLevelProject)
         if (listed != null) WorkingTree.writeStart(
             snapshot, WorkingTree.startSnapshot(root, listed, previous) { path -> protection.hidesFile(path) },

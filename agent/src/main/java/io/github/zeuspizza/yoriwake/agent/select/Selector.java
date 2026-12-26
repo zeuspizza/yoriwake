@@ -1219,6 +1219,9 @@ public final class Selector {
      * before that point are the only ones this rule lets go, except the tests of a class whose
      * teardown took the touch ({@link #teardownOwners}).
      *
+     * <p>A touch of the changed bytes, or of every class where the JVM could not tell which, counts as
+     * one of a changed class; {@code loosened} names the kinds of touch that do not count.
+     *
      * <p>A test the map holds no position for runs: nothing says it ran before anything.
      */
     private static Set<String> ranAfterFirstTouch(MapReader.Result map, List<MapReader.Entry> tests,
@@ -1391,9 +1394,10 @@ public final class Selector {
      * of an archive holding one, or of every file; at its first record when its reads were not
      * recorded, or the map records no reads at all. A file that moved no JVM read opens none. A
      * directory, which ends in a {@code /}, or an archive, which ends in {@code !/}, opens one likewise
-     * where the JVM first listed it, and a
-     * file name, which starts with one, where it first asked for a resource so named. Every read or
-     * listing that opens one is added to {@code opening}.
+     * where the JVM first listed it, and a file name, which starts with one, where it first asked for a
+     * resource so named; at its first record when its listings were not recorded, or in every JVM when
+     * the change lies outside the root project. Every read or listing that opens one is added to
+     * {@code opening}.
      */
     private static Map<String, Integer> movedFileWindows(MapReader.Result map, List<MapReader.Entry> tests,
             Collection<String> movedFiles, List<MapReader.FirstTouch> opening) {
@@ -1550,7 +1554,8 @@ public final class Selector {
 
     /**
      * Where each JVM's window for the ignored paths opens: at its first read of one of them, of a
-     * directory above one, of an entry of one that is an archive, or of every file. Only a JVM
+     * directory above one, of a file below one that is a link to a directory, of an entry of one that
+     * is an archive, or of every file ({@link #readsIgnored}). Only a JVM
      * whose reads the map recorded opens one: for any other, and for a map that records no reads,
      * the declaration stands as the build made it. Source files are the exception: a JVM whose
      * record does not include the ones it opened (a map recorded before it did) opens at its first
@@ -1600,9 +1605,9 @@ public final class Selector {
     }
 
     /**
-     * Whether reading {@code path} reads an ignored path: the path, a directory above it, a file
-     * below it (the path is a link to a directory), an entry of it when it is an archive, or every
-     * file.
+     * Whether reading {@code path} reads an ignored path: that path itself, a directory above it, a
+     * file below it (the ignored path is then a link to a directory), an entry of it when it is an
+     * archive, or every file.
      */
     public static boolean readsIgnored(String path, Collection<String> ignored) {
         if (AgentContract.FIRST_TOUCH_ANY.equals(path)) {
@@ -1719,7 +1724,7 @@ public final class Selector {
     }
 
     /**
-     * The exempt test classes the map holds tests of. One it holds none of cannot be the class its
+     * The changed exempt test classes the map holds tests of. One it holds none of cannot be the class its
      * own tests ran from, so it is dated like any other class.
      */
     private static Set<String> exemptKnownToMap(

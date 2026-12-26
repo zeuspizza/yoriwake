@@ -628,7 +628,8 @@ internal class DecodeRun(
                         hidden = { path, sha -> WorkingTree.hiddenForm(mapDir, protection, path, sha) },
                     )
                 },
-                // Under a budget only what it picked ran alone: a shared JVM that ran one class did not.
+                // Whether some JVMs may have run one class alone, under a budget the picked ones: the decoder
+                // tells which by the classes each ran, so a shared JVM that ran only one counts too.
                 isolated = isolated || pick?.classes.orEmpty().isNotEmpty(),
                 environment = environment,
                 withReads = environmentReads?.let {
