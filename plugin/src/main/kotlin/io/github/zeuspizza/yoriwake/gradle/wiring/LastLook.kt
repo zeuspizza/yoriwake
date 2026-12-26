@@ -14,6 +14,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
+import io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces
 import io.github.zeuspizza.yoriwake.gradle.facts.handedAtStart
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import org.gradle.api.Action
@@ -117,7 +118,7 @@ internal class LastLook(
             val compared = runCatching { read(handed.readText()) }.getOrNull()
             runCatching { handed.delete() }
             whatMoved(compared, test.classpath.files) { again(test.classpath.files, it) }
-                ?: handedLate(compared, test.classpath.files) { handedAtStart(test) }?.also { pathHanded = true }
+                ?: handedLate(compared, test.classpath.files) { handedAtStart(test, HandedPlaces(it.rootDir, it.leftOutUnder.keys)) }?.also { pathHanded = true }
         } ?: return
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
@@ -332,12 +333,12 @@ internal class LastLook(
          * directory. A path handed over before them counted when the change set was made. One on the
          * [classpath] hands over nothing by itself. Unknown forces.
          */
-        internal fun handedLate(compared: Compared?, classpath: Collection<File> = emptyList(), now: () -> Collection<File>): String? {
+        internal fun handedLate(compared: Compared?, classpath: Collection<File> = emptyList(), now: (Compared) -> Collection<File>): String? {
             val leftOut = compared?.leftOutUnder.orEmpty()
             if (compared == null || leftOut.isEmpty()) return null
             val entries = classpath.mapTo(mutableSetOf()) { it.absoluteFile.normalize() }
             val reached = runCatching {
-                modulesHolding(now().filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it })
+                modulesHolding(now(compared).filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it })
             }.getOrElse { return "what the task hands its test JVM could not be read again before the test JVM started ($it)" }
             val dir = reached.minOrNull() ?: return null
             return "the task's own doFirst actions hand the test JVM a path in or above $dir, and this run had left out " +

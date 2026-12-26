@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.withoutKey
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
+import io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces
 import io.github.zeuspizza.yoriwake.gradle.facts.handedPathTokens
 import java.io.File
 import java.io.Serializable
@@ -145,19 +146,24 @@ internal class StoredStart(
     }
 }
 
-/** What a test task hands its test JVM by path: [files], and what its [variables] name from [workingDir] when asked. */
+/** What a test task hands its test JVM by path: [files], and what its [variables] name from [workingDir] when asked, cut as [places] cuts them. */
 internal class HandedPaths(
     private val files: Set<File>,
     private val variables: TestVariables? = null,
     private val workingDir: File = File(""),
+    private val places: HandedPlaces? = null,
 ) : Serializable {
+
+    init {
+        require(variables == null || places != null) { "nothing to cut the variables by" }
+    }
 
     // Asked once per module, and never stored.
     @Transient
     private var known: Set<File>? = null
 
     fun now(): Set<File> =
-        known ?: (files + variables?.let { handedPathTokens(it.now().values, workingDir) }.orEmpty()).also { known = it }
+        known ?: (files + variables?.let { handedPathTokens(it.now().values, workingDir, places!!) }.orEmpty()).also { known = it }
 
     private companion object {
         private const val serialVersionUID = 1L

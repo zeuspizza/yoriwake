@@ -385,7 +385,7 @@ internal fun TestTaskWiring.configureSelection(
         }
         SelectingStep.run(
             SelectingStep.Inputs(
-                mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts.readingAtExecution(test),
+                mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts.readingAtExecution(test, paths),
                 notReadByTests, ignore, declared, observing, protections = { protections },
                 text = TrackedText(rootDir, byBytes = lineEndingsStrict), dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,

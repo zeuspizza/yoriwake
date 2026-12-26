@@ -111,11 +111,11 @@ internal data class ClasspathFacts(
 
     /**
      * These facts for the action of [test] itself, which reads what the task hands its JVM as it runs,
-     * where [classpathFacts] left that out.
+     * where [classpathFacts] left that out. The directories of the [changed] files are known by name.
      */
-    fun readingAtExecution(test: Test): ClasspathFacts {
+    fun readingAtExecution(test: Test, changed: Collection<String>): ClasspathFacts {
         if (handed != null) return this
-        val paths by lazy { runCatching { handedPaths(test, rootDir, moduleDirs, buildPath) }.getOrNull() }
+        val paths by lazy { runCatching { handedPaths(test, rootDir, moduleDirs, buildPath, changed) }.getOrNull() }
         return copy(handedNow = { paths })
     }
 
@@ -241,30 +241,35 @@ internal fun classpathFacts(
 }
 
 /** What [test] hands its test JVM by path; see [ClasspathView.handedPaths]. */
-internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> =
-    handedPathsButVariables(test, rootDir, moduleDirs, buildPath) + handedVariables(test)
+internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String, changed: Collection<String> = emptyList()): Set<File> =
+    HandedPlaces(rootDir, moduleDirs.keys, changed).let { places ->
+        handedPathsButVariables(test, rootDir, moduleDirs, buildPath, places) + handedVariables(test, places)
+    }
 
 /** The paths [test] hands its test JVM in an argument, a system property, a variable or as its working directory, as it stands now. */
-internal fun handedAtStart(test: Test): Set<File> = handedArguments(test) + handedVariables(test)
+internal fun handedAtStart(test: Test, places: HandedPlaces): Set<File> = handedArguments(test, places) + handedVariables(test, places)
 
-private fun handedArguments(test: Test): Set<File> =
-    handedPathTokens(io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, test.workingDir), test.workingDir) + test.workingDir
+private fun handedArguments(test: Test, places: HandedPlaces): Set<File> =
+    handedPathTokens(io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, test.workingDir), test.workingDir, places) + test.workingDir
 
 /** Without the key, which names no path. */
-private fun handedVariables(test: Test): Set<File> =
-    handedPathTokens(test.environment.withoutKey().values.map { it?.toString().orEmpty() }, test.workingDir)
+private fun handedVariables(test: Test, places: HandedPlaces): Set<File> =
+    handedPathTokens(test.environment.withoutKey().values.map { it?.toString().orEmpty() }, test.workingDir, places)
 
 /** [handedPaths] as another task may keep them: what a variable names is read when it is asked. */
-internal fun storedHandedPaths(project: Project, test: Test, moduleDirs: Map<String, String>) = HandedPaths(
-    handedPathsButVariables(test, project.rootDir, moduleDirs, project.rootProject.buildTreePath), TestVariables.of(project, test), test.workingDir,
-)
+internal fun storedHandedPaths(project: Project, test: Test, moduleDirs: Map<String, String>) = HandedPlaces(project.rootDir, moduleDirs.keys).let { places ->
+    HandedPaths(
+        handedPathsButVariables(test, project.rootDir, moduleDirs, project.rootProject.buildTreePath, places),
+        TestVariables.of(project, test), test.workingDir, places,
+    )
+}
 
-private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> {
+private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String, places: HandedPlaces): Set<File> {
     val inputs = checkNotNull(earlyFiles(test.inputs.files)) { "the test task's inputs could not be listed" }
     // The classpath's own are told by its resolution; another input's by the project's directory.
     val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath)) { "the test classpath could not be listed" }.projects)
         .pathsIn(buildPath)
-    return handedArguments(test) + inputs.files +
+    return handedArguments(test, places) + inputs.files +
         moduleDirs.filterValues { it in others }.keys.map(rootDir::resolve)
 }
 
