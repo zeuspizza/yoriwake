@@ -30,8 +30,8 @@ internal abstract class BuildMemo : BuildService<BuildServiceParameters.None> {
     fun provider(key: String, create: () -> Provider<String>): Provider<String> =
         instances.computeIfAbsent(key) { create() }
 
-    // Keys must carry the root project directory: the service is shared across included builds,
-    // and an unkeyed value would hand one build another's scope, silently skipping tests.
+    // Keys carry the root project directory: a value handed to another build would give it that one's
+    // scope, silently skipping tests. Gradle gives each included build a service of its own as well.
     fun <T> value(key: String, compute: () -> T): T {
         val stored = values.computeIfAbsent(key) { compute() ?: NOTHING }
         @Suppress("UNCHECKED_CAST")

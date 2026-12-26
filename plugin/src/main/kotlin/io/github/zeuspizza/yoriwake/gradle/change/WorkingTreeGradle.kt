@@ -25,8 +25,8 @@ internal fun WorkingTree.configuredListing(
     val said = askGit(excluded, git)
     val filtered = { said?.let { filter(rootDir, excluded, it) }?.joinToString("\u0000") }
     memo ?: return filtered()
-    // The root and the excluded directories both: the memo is shared across included builds,
-    // and a build handed another's listing would not see its own new files.
+    // The root and the excluded directories both: a build handed another's listing would not see
+    // its own new files.
     val key = YoriwakePlugin.WORKTREE_KEY + rootDir.path + "\u0000" +
         excluded.joinToString("\u0000")
     return memo.value(key) { memo.time(YoriwakePlugin.WORKTREE_LISTING_COUNTER, filtered) }
