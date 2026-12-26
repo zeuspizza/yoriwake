@@ -138,6 +138,120 @@ def case_a_silent_command_that_writes_nothing_is_still_stalled():
     return failures
 
 
+def _silent(seconds, ps, stall_seconds=0.5):
+    """(exit code, output) of a silent command that runs for `seconds` in a directory `app`, with
+    `ps(app)` in place of each listing of the machine's processes."""
+    scratch = tempfile.mkdtemp(prefix="yoriwake-process-tests-")
+    app = os.path.join(scratch, "app")
+    os.makedirs(app)
+    original = process.sweep_data.ps_listing
+    process.sweep_data.ps_listing = lambda: ps(app)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            code, _ = process.run([sys.executable, "-c", f"import time; time.sleep({seconds})"], app,
+                                  os.path.join(scratch, "run.log"), stall_seconds=stall_seconds,
+                                  poll_seconds=0.1)
+    finally:
+        process.sweep_data.ps_listing = original
+        shutil.rmtree(scratch, ignore_errors=True)
+    return code, out.getvalue()
+
+
+def _worker(directory, number=1):
+    """A test JVM's command line as Gradle writes it."""
+    return (f"/jdk/bin/java -Dorg.gradle.internal.worker.tmpdir={directory}/build/tmp/test/work "
+            "@/gradle-home/.tmp/gradle-worker-classpath1txt -Xmx512m "
+            f"worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor {number}'")
+
+
+def case_a_silent_build_that_starts_test_jvms_is_not_stalled():
+    """micrometer's isolated recording: a test retry started a JVM for every test class, all but one
+    of them empty, and was killed at ten silent minutes."""
+    pids = iter(range(100, 10000))
+    code, _ = _silent(2, lambda app: [(next(pids), 1, _worker(app))])
+    if code != 0:
+        print(f"  FAIL: a silent build that kept starting test JVMs was stopped as stalled (exit {code})")
+        return 1
+    return 0
+
+
+def case_test_jvms_that_are_no_news_do_not_keep_a_silent_build_alive():
+    failures = 0
+    pids = iter(range(100, 10000))
+    for name, ps in (
+        ("the same test JVM", lambda app: [(7, 1, _worker(app))]),
+        ("a test JVM that ends", lambda app: [(p, 1, _worker(app)) for p in (7, 8) if p == 7 or next(pids) < 102]),
+        ("new test JVMs of another build", lambda app: [(next(pids), 1, _worker(app + "-other"))]),
+        ("new processes of this build that run no test",
+         lambda app: [(next(pids), 1, _worker(app).replace("Test Executor", "Worker Daemon"))]),
+        ("no process", lambda app: []),
+        ("no listing", lambda app: None),
+    ):
+        code, output = _silent(10, ps)
+        if code != process.STALLED or "no new test JVM seen" not in output:
+            print(f"  FAIL: {name} kept a silent build from being stopped (exit {code}): {output!r}")
+            failures += 1
+    return failures
+
+
+def case_a_listing_without_a_known_jvm_does_not_make_it_new():
+    failures = 0
+    for name, missing in (("that failed", None), ("that left it out", [])):
+        listings = iter(range(10000))
+        code, _ = _silent(10, lambda app: missing if next(listings) % 2 else [(7, 1, _worker(app))])
+        if code != process.STALLED:
+            print(f"  FAIL: a listing {name} made the same test JVM new again (exit {code})")
+            failures += 1
+    return failures
+
+
+def case_the_process_list_is_read_whole_or_said_to_be_unreadable():
+    """With a stand-in `ps`: the real one's answer depends on what else runs on the machine."""
+    failures = 0
+    scratch = tempfile.mkdtemp(prefix="yoriwake-process-tests-")
+    path = os.environ.get("PATH", "")
+    try:
+        ps = os.path.join(scratch, "ps")
+        os.environ["PATH"] = scratch + os.pathsep + path
+        for name, script, expected in (
+            # Without -ww a `ps` may cut the command line, and with it the path that tells whose JVM it is.
+            ("a command line that is no UTF-8", "case \"$*\" in *-ww*) printf '7 20 java caf\\351 x\\n';; esac",
+             [(7, 20, "java caf\ufffd x")]),
+            ("a `ps` that fails", "echo '7 20 java'; exit 1", None),
+        ):
+            with open(ps, "w", encoding="utf-8") as handle:
+                handle.write(f"#!/bin/sh\n{script}\n")
+            os.chmod(ps, 0o755)
+            got = process.sweep_data.ps_listing()
+            if got != expected:
+                print(f"  FAIL: {name} was listed as {got!r}, expected {expected!r}")
+                failures += 1
+    finally:
+        os.environ["PATH"] = path
+        shutil.rmtree(scratch, ignore_errors=True)
+    return failures
+
+
+def case_a_test_jvm_is_found_by_either_name_of_its_directory():
+    """A checkout reached through a link: Gradle writes the resolved path or the one it was given."""
+    failures = 0
+    scratch = os.path.realpath(tempfile.mkdtemp(prefix="yoriwake-process-tests-"))
+    original = process.sweep_data.ps_listing
+    try:
+        real, link = os.path.join(scratch, "real"), os.path.join(scratch, "link")
+        os.makedirs(real)
+        os.symlink(real, link)
+        process.sweep_data.ps_listing = lambda: [(1, 1, _worker(real)), (2, 1, _worker(link))]
+        if process.test_jvms(link) != {1, 2}:
+            print(f"  FAIL: of the two names of one directory, {process.test_jvms(link)} were found")
+            failures += 1
+    finally:
+        process.sweep_data.ps_listing = original
+        shutil.rmtree(scratch, ignore_errors=True)
+    return failures
+
+
 def case_a_stalled_build_is_dumped_before_it_is_killed():
     """On a runner the build is gone by the time the log is read; only a dump taken first says
     whether the test worker was parked or slow."""
@@ -275,6 +389,11 @@ CASES = (case_a_log_directory_that_does_not_exist_yet_is_created,
          case_a_nonzero_exit_is_returned_rather_than_raised,
          case_a_silent_command_that_writes_progress_is_not_stalled,
          case_a_silent_command_that_writes_nothing_is_still_stalled,
+         case_a_silent_build_that_starts_test_jvms_is_not_stalled,
+         case_test_jvms_that_are_no_news_do_not_keep_a_silent_build_alive,
+         case_a_listing_without_a_known_jvm_does_not_make_it_new,
+         case_the_process_list_is_read_whole_or_said_to_be_unreadable,
+         case_a_test_jvm_is_found_by_either_name_of_its_directory,
          case_a_stalled_build_is_dumped_before_it_is_killed,
          case_a_build_killed_at_the_timeout_is_filed_as_stalled,
          case_a_killed_jvm_says_where_its_cpu_went,

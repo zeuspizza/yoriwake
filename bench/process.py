@@ -11,7 +11,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import sweep_data  # noqa: E402
 
 
 STALLED = -2
@@ -79,19 +84,36 @@ def progress_mark(paths):
     return tuple(sorted(marks))
 
 
+def test_jvms(cwd):
+    """The process ids of the Gradle test JVMs of a build in `cwd`, or None where they cannot be listed.
+
+    Gradle names a directory of the tested module on each one's command line, so a JVM of another
+    build on the machine is not taken for this one's.
+    """
+    listing = sweep_data.ps_listing()
+    if listing is None:
+        return None
+    below = tuple({path.rstrip(os.sep) + os.sep for path in (os.path.abspath(cwd), os.path.realpath(cwd))})
+    return {pid for pid, _, args in listing
+            if sweep_data.TEST_WORKER_MARK in args and any(path in args for path in below)}
+
+
 def run(command, cwd, log_path=None, timeout=3600, stall_seconds=STALL_SECONDS,
         progress_paths=(), poll_seconds=POLL_SECONDS, env=None):
     """Runs a command, returning (exit code, seconds). Output goes to log_path when given.
 
     Returns STALLED when the log stops growing for `stall_seconds` AND nothing under
-    `progress_paths` changed in that time, and when a build with a log runs past `timeout`: either
-    way it was killed, and establishes nothing. With no log there is nothing to watch, the plain
-    timeout is the only guard, and it returns -1.
+    `progress_paths` changed AND no Gradle test JVM started in that time, and when a build with a log
+    runs past `timeout`: either way it was killed, and establishes nothing. With no log there is
+    nothing to watch, the plain timeout is the only guard, and it returns -1.
 
     `progress_paths` exists because silence on stdout is not evidence of a stuck build: Gradle says
     nothing at all for the duration of a long test task. Pass the files that build writes while it
-    works and a slow suite stops looking like spring-core parked on a latch. Passing none preserves
-    the old behaviour exactly.
+    works and a slow suite stops looking like spring-core parked on a latch.
+
+    A test JVM not seen before is progress too. A test retry in an isolated recording
+    starts one for every test class and all but one of them run nothing, so neither the log nor the
+    results grow: micrometer's was killed while a new JVM started every few seconds.
     """
     started = time.time()
     if log_path is None:
@@ -112,6 +134,7 @@ def run(command, cwd, log_path=None, timeout=3600, stall_seconds=STALL_SECONDS,
         process = subprocess.Popen(command, cwd=cwd, stdout=handle, stderr=subprocess.STDOUT, env=env)
         last_size, last_change = -1, time.time()
         last_mark = progress_mark(progress_paths)
+        seen_jvms = set()
         while True:
             try:
                 return process.wait(timeout=poll_seconds), round(time.time() - started, 1)
@@ -137,7 +160,17 @@ def run(command, cwd, log_path=None, timeout=3600, stall_seconds=STALL_SECONDS,
             mark = progress_mark(progress_paths)
             if size != last_size or mark != last_mark:
                 last_size, last_mark, last_change = size, mark, now
-            elif now - last_change > stall_seconds:
+                continue
+            # Listed only while the build is silent. A JVM that hangs is new once, which puts the
+            # kill off by one poll at most.
+            jvms = test_jvms(cwd)
+            if jvms is not None:
+                started_jvms = jvms - seen_jvms
+                seen_jvms |= jvms
+                if started_jvms:
+                    last_change = now
+                    continue
+            if now - last_change > stall_seconds:
                 dumped = dump_threads(log_path)
                 process.kill()
                 process.wait()
@@ -151,7 +184,7 @@ def run(command, cwd, log_path=None, timeout=3600, stall_seconds=STALL_SECONDS,
                            else "no JVM thread dump could be taken")
                 readings = describe_dumps(dumped)
                 threads += f". {readings}" if readings else ""
-                print(f"  STALLED: no output for {quiet}{watched}; killed. "
+                print(f"  STALLED: no output for {quiet}{watched} and no new test JVM seen; killed. "
                       f"Read the test worker's threads before assuming it is slow. Log: {log_path}; "
                       f"{threads}", flush=True)
                 return STALLED, round(time.time() - started, 1)
