@@ -3810,7 +3810,12 @@ Otherwise every test runs, naming why:
   (`java.library.path`) and one outside the root are not compared. Another version
   counts as read while it overrides the same methods, and runs every test once it overrides one more.
 - What a task the test task depends on wrote off its classpath differs
-  (`build-edit-dependency-outputs`).
+  (`build-edit-dependency-outputs`), or what a task behind that one wrote, however many stand between. Of
+  the tasks behind it these are not compared, nor what only they depend on: one that writes the classpath,
+  compiles, copies a module's resources, or makes a jar or Javadoc, and all of Kotlin's and Android's, as
+  what they make goes on into the classpath or the next task's output. Nor is a task there that declares no
+  outputs, or a `node_modules`. So a test that only lists the folder of such a file, asks its size, or reads it
+  outside the project is not seen: let the test task depend on the task that writes it.
 - The map records no such record, or some test JVM's file reads were not recorded
   (`build-edit-inputs-unrecorded`), as a map recorded before this release; the next capture
   records them. So does a run whose tasks the test task depends on could not be told, the console
