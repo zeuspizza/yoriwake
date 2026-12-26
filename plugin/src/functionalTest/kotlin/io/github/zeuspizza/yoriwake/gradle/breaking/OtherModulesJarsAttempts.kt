@@ -863,4 +863,54 @@ class OtherModulesJarsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** `A1OutsideTest` runs [body] over what the build hands it as `at`; [line] of the test task does so. */
+    private fun outside(
+        dir: File, line: String, body: String, sources: List<Pair<String, String>>, aim: Aim = Aim.Forced("unmappable-paths"), change: (File) -> Unit,
+    ) = assertOutcome(
+        Outcome.HELD_BY_FORCE,
+        attempt(
+            dir, "dev.sample.A1OutsideTest", aim,
+            sources + codec + other + first + codecTest + classOrderByName + source(
+                "src/test/java/dev/sample/A1OutsideTest.java",
+                "package dev.sample;\nimport java.net.URI;\nimport java.nio.file.*;\nimport static org.junit.jupiter.api.Assertions.*;\n" +
+                    "class A1OutsideTest { @org.junit.jupiter.api.Test void asBefore() throws Exception { String at = System.getProperty(\"at\"); $body } }",
+            ),
+            buildScript = minimalBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); $line }"), change = change,
+        ),
+    )
+
+    private fun link(dir: File, at: String, to: String) {
+        val path = File(dir, at).apply { parentFile.mkdirs() }.toPath()
+        val made = runCatching { java.nio.file.Files.createSymbolicLink(path, java.nio.file.Path.of(to)) }
+        org.junit.jupiter.api.Assumptions.assumeTrue(made.isSuccess, "this system makes no symbolic link: ${made.exceptionOrNull()}")
+    }
+
+    // Track: code reading. Boundary: the directory is of a build this one does not include, handed over as an address, and only its list changes.
+    @Test
+    fun `a file added to another build's directory handed over as an address runs the test that lists it`(@TempDir dir: File) = outside(
+        dir, "systemProperty(\"at\", uri(rootDir.resolve(\"o\" + \"ther/data\")).toString())",
+        "try (var files = Files.list(Path.of(URI.create(at)))) { assertEquals(1, files.count()); }",
+        listOf("other/settings.gradle" to "rootProject.name = 'other'\n", "other/data/one.txt" to "1\n"),
+    ) { File(it, "other/data/two.txt").writeText("2\n") }
+
+    // Track: code reading. Boundary: a link git tracks leads to one file of the other module, and the test only asks how big that is.
+    @Test
+    fun `a file of another module a committed link leads to runs the test that asks for its size`(@TempDir dir: File) {
+        link(dir, "src/test/one.lnk", "../../beta/src/fixtures/one.txt")
+        outside(
+            dir, "systemProperty(\"at\", file(\"src/test\"))", "assertEquals(2, Files.size(Path.of(at, \"one.lnk\")));",
+            listOf(settings("beta"), "beta/build.gradle.kts" to "plugins { base }\n", "beta/src/fixtures/one.txt" to "1\n"),
+        ) { File(it, "beta/src/fixtures/one.txt").writeText("100\n") }
+    }
+
+    // Track: code reading. Boundary: the link leads to a directory, nothing hands it over, and the test meets a file that is new behind it.
+    @Test
+    fun `a file added behind a committed link into another module runs the test that walks the link`(@TempDir dir: File) {
+        link(dir, "src/test/data", "../../beta/src/fixtures")
+        outside(
+            dir, "", "try (var files = Files.walk(Path.of(\"src/test/data\"), FileVisitOption.FOLLOW_LINKS)) { assertEquals(1, files.filter(Files::isRegularFile).count()); }",
+            listOf(settings("beta"), "beta/build.gradle.kts" to "plugins { base }\n", "beta/src/fixtures/one.txt" to "1\n"),
+        ) { File(it, "beta/src/fixtures/two.txt").writeText("2\n") }
+    }
 }
