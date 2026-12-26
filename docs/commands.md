@@ -259,6 +259,17 @@ yoriwake {
 }
 ```
 
+On Maven the settings are elements of the plugin's `<configuration>`, and each list takes one child
+element per entry, whatever that element is called ([Maven](reference.md#maven)):
+
+```xml
+<configuration>
+  <pathIgnore><path>docs/**</path><path>**/*.md</path></pathIgnore>
+  <alwaysRun><pattern>com.acme.FlakyTest</pattern></alwaysRun>
+  <dependsOn><entry>default-test=/docker/**</entry></dependsOn>
+</configuration>
+```
+
 A pattern naming a class pins every test in it, its nested classes' included (`Outer.Inner` or
 `Outer$Inner` names one nested class). A pattern naming a method pins every invocation of a
 parameterised test and every dynamic test of a test factory. Vintage tests are named by their JUnit 4
@@ -316,7 +327,7 @@ everything anyway: a path no class is compiled from (a fixture, a migration) sti
 unless `pathIgnore` leaves it out. A declaration can
 only cause more tests to run. An entry that matches every path, or names no `Test` task of its
 project, fails the build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
-ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
+ignored, nor, on Maven, below a module's build directory) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
 Maven) warn about it, naming the
 entry and its task, or the tag, a test class carrying it and how many do; they never fail the
 build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.

@@ -653,6 +653,7 @@ internal class Recording(
             unionDiscarded = if (execution.artifactId == FAILSAFE) "Changes to code no test executes run its integration tests."
             else "Changes to code no test executes will force a full run until a capture of the whole execution keeps one.",
             buildState = { isBuildState(it) },
+            buildOutput = buildOutput(session, root),
             logger = object : DecodeRun.Log {
                 override fun lifecycle(message: String) = log.info(message)
                 override fun warn(message: String) = log.warn(message)
@@ -1331,6 +1332,15 @@ internal class Recording(
          */
         fun isBuildState(path: String) = path == DEVELOCITY_WORKSPACE_ID || path.endsWith("/$DEVELOCITY_WORKSPACE_ID") ||
             path.startsWith("$PROJECT_LOCAL_REPOSITORY/") || "/$PROJECT_LOCAL_REPOSITORY/" in path
+
+        /** The reactor's build directories whose untracked files are no change, relative to [root]. */
+        fun buildOutput(session: MavenSession, root: File): List<String> = WorkingTree.buildOutput(
+            root, session.allProjects.map { it.build.directory }, session.allProjects.mapNotNull { it.basedir?.path },
+            // As the POM declares them: the compile source roots hold what a build generates below its
+            // build directory too, and a resource counts by its copy on the test classpath.
+            session.allProjects.flatMap { listOfNotNull(it.build.sourceDirectory, it.build.testSourceDirectory) },
+        )
+
         const val SUREFIRE = "maven-surefire-plugin"
         const val FAILSAFE = "maven-failsafe-plugin"
         const val INTERNAL_LOADED = "yoriwake.internal.loaded"

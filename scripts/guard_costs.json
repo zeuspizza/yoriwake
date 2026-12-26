@@ -11,7 +11,8 @@
   "functional/KoverFunctionalTest",
   "functional/LooseSourcesFunctionalTest",
   "maven/BuildsAtOnceFunctionalTest",
-  "maven/MavenAttachFunctionalTest"
+  "maven/MavenAttachFunctionalTest",
+  "maven/UnignoredBuildOutputFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -176,6 +177,7 @@
   "maven/ScopeFunctionalTest": {"baseline": 26, "guard": 21},
   "maven/SelectionFunctionalTest": {"baseline": 67, "guard": 69},
   "maven/SequentialRecordingFunctionalTest": {"baseline": 29, "guard": 30},
-  "maven/SiblingSelectionFunctionalTest": {"baseline": 28, "guard": 42}
+  "maven/SiblingSelectionFunctionalTest": {"baseline": 28, "guard": 42},
+  "maven/UnignoredBuildOutputFunctionalTest": {"baseline": 220, "guard": 80}
  }
 }

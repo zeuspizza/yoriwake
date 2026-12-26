@@ -395,17 +395,20 @@ internal object ChangeDetection {
     /**
      * Paths changed against [against], including uncommitted and untracked work. Null when git
      * cannot answer, never empty: empty means "nothing changed", while null forces a full run.
+     * Untracked files below [buildOutput], from [WorkingTree.buildOutput], and those [buildState]
+     * holds are left out.
      */
     fun changedPaths(
         git: Runner,
         projectDir: File,
         against: String,
+        buildOutput: Collection<String> = emptyList(),
         buildState: (String) -> Boolean = { false },
     ): List<String>? {
         requireSingleCommit(against)
         val tracked = trackedPaths(git, projectDir, against) ?: return null
         // A tracked path is never build state: only the untracked list is filtered.
-        val untracked = untrackedPaths(git)?.filterNot(buildState) ?: return null
+        val untracked = untrackedPaths(git, buildOutput)?.filterNot(buildState) ?: return null
         return (tracked + untracked).distinct()
     }
 
@@ -595,13 +598,16 @@ internal object ChangeDetection {
         return here.relativeToOrNull(root)?.invariantSeparatorsPath?.trim('/')
     }
 
-    /** The untracked side of [changedPaths]. */
-    fun untrackedPaths(git: Runner): List<String>? =
+    /** The untracked side of [changedPaths], without what lies below [buildOutput]. */
+    fun untrackedPaths(git: Runner, buildOutput: Collection<String> = emptyList()): List<String>? =
         // Ignored files are left out on purpose; `WorkingTree.drift` covers the ones that moved.
         // Kotlin's own state is left out of git's answer, not only of the change set: asked while
         // configuring, the answer is re-checked by the configuration cache, and what the Kotlin
         // plugin writes into an unignored `.kotlin/` would cost the next build its stored entry.
-        git.run(listOf("ls-files", "--others", "--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**"))
+        git.run(
+            listOf("ls-files", "--others", "--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**") +
+                WorkingTree.leavingOut(buildOutput)
+        )
 
     /**
      * The untracked paths no diff from [against] reports: one a base tracked, since removed from the

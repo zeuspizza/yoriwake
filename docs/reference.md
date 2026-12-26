@@ -36,7 +36,9 @@ guess.
   submodule's path instead (`/specs`). Build state does not: `.gradle/`, `.kotlin/` (a file tracked
   there still counts), `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
   beside any other Gradle build script (`buildSrc`, an included build, a project a TestKit test
-  wrote). A change reaches a test
+  wrote). On Maven that holds whether or not git ignores the build directory: a file tracked there
+  still counts, and so does an untracked file git does not ignore in a build directory that is or
+  holds a module's own directory, its `src` or a source directory its POM declares. A change reaches a test
   that reads such a file through the tracked sources that produce it. A non-class file the build
   put on a test task's runtime classpath (a resource, an entry of one of your own jars) is the
   exception: it counts by content, compared with the capture's just before the tests start, so one

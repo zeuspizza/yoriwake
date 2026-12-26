@@ -40,7 +40,8 @@
       "io.github.zeuspizza.yoriwake.maven.SettingsTableFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.maven.SeveralPlansFunctionalTest": 5,
       "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 5,
-      "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 3
+      "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 3,
+      "io.github.zeuspizza.yoriwake.maven.UnignoredBuildOutputFunctionalTest": 6
     }
   },
   "plugin/linux/functionalTest": {

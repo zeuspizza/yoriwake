@@ -284,6 +284,7 @@ internal class Explaining(private val session: MavenSession, private val project
             val unmatched = UnmatchedDeclarations.explain(
                 name, dependsOn.filter { it.tests == null }.map { it.resolved to it.glob } + scopedDependsOn(dependsOn), mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath,
                 { ChangeDetection.rawGit(root, it) }, { consoleLog.warn(it) }, { consoleLog.info(it) },
+                Recording.buildOutput(session, root),
             )
             writeExplanation(
                 mapDir, name, base, step.scoped, step.established, decision, step.widening, step.capture, step.forcing,
