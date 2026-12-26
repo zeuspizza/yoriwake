@@ -7105,7 +7105,7 @@ MUTATIONS = [
     ("Gradle counts no module the test task reaches as present", CLASSPATH_FACTS,
      "        return named + (reachedModules() ?: return null)",
      "        return named",
-     functional_suite, "a sibling's jar the test task builds and hands as a system property keeps its source edits"),
+     functional_suite, "a sibling's jar the test task builds and the test finds by itself keeps its source edits"),
     # On Maven a sibling's POM or `src/` file drops on the same terms: the paths the tested module's
     # build reads keep its module, and a POM that reaches out or changes its plugins keeps forcing.
     ("Maven reads no path of the effective model", MAVEN_CLASSPATH_VIEWS,
