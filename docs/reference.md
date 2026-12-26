@@ -3429,8 +3429,9 @@ element.
   such an action always executes, as what the action sets shows only then. What a test task type sets in
   its own `executeTests` comes after that second comparison: with the setting on, a selecting or complement
   run of a task whose type overrides a method of `Test` ([Build file edits](#build-file-edits)) runs every
-  test (`late-task-action`), unless it is one of the three named there. The doctor offers it when the test
-  task has an action yoriwake does not know, or its type overrides `executeTests`.
+  test (`late-task-action`), whatever the type sets, unless it is one of the three named there; explain and
+  query do not show that. The doctor offers it when the test task has an action yoriwake does not know, or,
+  naming that price, when its type overrides `executeTests`.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
   selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * A test task type of the build's own hands its tests what its inputs hold as it runs, which the text a
@@ -184,7 +185,9 @@ class BuildEditOfAnOwnTestTypeFunctionalTest : FunctionalTestSupport() {
         val unset = run("-Pmode=one", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
         assertContains(unset, "narrowing")
         val same = run(strict, "-Pmode=one", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
-        assertContains(same.output, "Execute executeTests of the task type Build_gradle\$ScriptTest, which overrides executeTests")
+        assertContains(same.output, "code of its own (Execute executeTests of the task type Build_gradle\$ScriptTest, which overrides executeTests)")
+        assertContains(same.output, "Set that on the task or in a jvmArgumentProviders entry")
+        assertFalse("Add such an action with doFirst" in same.output, same.output)
         assertContains(same.output, "The whole suite runs")
 
         val other = run(strict, "-Pmode=two", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output

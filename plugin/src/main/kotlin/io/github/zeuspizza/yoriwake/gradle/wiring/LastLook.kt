@@ -68,7 +68,8 @@ internal class LastLook(
         var late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         StartScope.complete(mapDir, if (late.isEmpty()) JacocoSwap.agentScope(test) else null)
         // What such a type sets as it runs the tests, no look before them sees.
-        late = late + listOfNotNull(if (environment == null) null else OwnTestType.action(test))
+        val own = if (environment == null) null else OwnTestType.action(test)
+        late = late + listOfNotNull(own)
         val strict = strict.get()
         val unseen = if (strict.names.isEmpty()) null else {
             val agents = foreignAgents(test)
@@ -116,6 +117,9 @@ internal class LastLook(
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
         val (kind, reason) = unseen ?: when {
+            own != null && late.size == 1 -> RefusalKind.LATE_TASK_ACTION to "the test task's type has code of its own ($own), so " +
+                "yoriwake cannot tell all it hands the tests, which doFirstEnvironmentStrict asks for. Set that on the task or in a " +
+                "jvmArgumentProviders entry, with a type that overrides nothing, and selection leaves tests out again"
             late.isNotEmpty() -> RefusalKind.LATE_TASK_ACTION to "$moved. Add such an action with doFirst instead, which runs before that look"
             differs != null -> differs.first to "$moved, once the build's own doFirst actions of the task have run. " +
                 // A run that runs everything for another reason, or observes, captures, and its record holds what they set.
