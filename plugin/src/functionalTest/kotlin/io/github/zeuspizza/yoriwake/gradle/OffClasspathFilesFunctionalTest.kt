@@ -229,12 +229,17 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         val source = "beta/src/main/java/dev/beta/Max.java"
         fun text(n: Int, comment: String = "") = "package dev.beta;\nclass Max { int n = $n; }$comment\n"
         val property = "System.getProperty(\"sources\")"
-        class Shape(val name: String, val beta: String = "", val own: String = "", val read: String = property, val changed: String = source, val runs: Boolean = true)
+        class Shape(val name: String, val beta: String = "", val own: String = "", val read: String = property, val changed: String = source, val runs: Boolean = true, val beside: String? = null)
         val handed = "systemProperty(\"sources\", at)"
+        val joined = "String.join(\"/\", \"beta\", \"src\", \"main\")"
         fun byBeta(action: String) = "rootProject.tasks.withType<Test>().configureEach { val at = file(\"src\").path; $action }\n"
         val wrong = listOf(
             Shape("handed over", byBeta(handed)),
             Shape("handed over by a doFirst", byBeta("doFirst { this as Test; $handed }")),
+            // Every test runs for the other file, and nobody asks what reads the source.
+            Shape("put together, beside a change that runs every test", read = joined, beside = "notes.dat"),
+            Shape("put together, beside one every test is declared to depend on", own = "\nyoriwake { dependsOn(\"test\", \"docs/**\") }\n", read = joined, beside = "docs/notes.md"),
+            Shape("handed over by a doFirst, beside a change that runs every test", byBeta("doFirst { this as Test; $handed }"), beside = "notes.dat"),
             Shape("named by the class", read = "\"beta/src/main/java/dev/beta/Max.java\""),
             Shape("a test source of a dependency", byBeta(handed), "\ndependencies { testImplementation(project(\":beta\")) }\n", changed = "beta/src/test/java/dev/beta/Max.java"),
             Shape("a dependency's, its text handed over", byBeta(handed), "\ndependencies { testImplementation(project(\":beta\")) }\n"),
@@ -258,8 +263,10 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                     }
                 """.trimIndent(),
             )
+            shape.beside?.let { write(dir, it to "1") }
             committed(dir)
             runner(dir, ":test").build()
+            shape.beside?.let { File(dir, it).writeText("2") }
             fun outcome(content: String): Pair<TaskOutcome?, String> {
                 File(dir, shape.changed).writeText(content)
                 return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().let { it.task(":test")?.outcome to it.output }
@@ -274,6 +281,34 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                 ?.let { (at, step) -> "${shape.name}, step ${at + 1}: ${step.first.first}\n${step.first.second}" }
         }
         assertEquals(emptyList(), wrong)
+    }
+
+    /**
+     * The run between the two edits is refused, as its tests start with another property, and so judges no source. In
+     * optimistic mode it records no map either, which would be another reason to run again.
+     */
+    @Test
+    fun `a second edit of a sibling's class source counts after a run that was refused for another reason`(@TempDir dir: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        val (path, test) = walkingTest("System.getProperty(\"sources\", \"src/main\")")
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to rootBuild(),
+            "beta/build.gradle.kts" to "plugins { java }\nif (hasProperty(\"hand\")) rootProject.tasks.withType<Test>().configureEach { systemProperty(\"sources\", file(\"src/main\").path) }\n",
+            oneClass, oneTest, source to text(3),
+            path to test.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)")
+                .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(false, Files.readString(found).contains(\"n = 5\"))"),
+        )
+        committed(dir)
+        runner(dir, ":test").build()
+        fun outcome(n: Int, vararg options: String): TaskOutcome? {
+            File(dir, source).writeText(text(n))
+            return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic", *options).run().task(":test")?.outcome
+        }
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(4))
+        assertEquals(TaskOutcome.SUCCESS, outcome(4, "-Phand"))
+        assertEquals(TaskOutcome.FAILED, outcome(5, "-Phand"))
     }
 
     /** The first edit runs the test and passes; Gradle must not take the second for no change of the task's. */

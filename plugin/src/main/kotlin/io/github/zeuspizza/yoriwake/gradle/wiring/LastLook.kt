@@ -70,7 +70,7 @@ internal class LastLook(
 
     override fun execute(task: Task) {
         val test = task as Test
-        if (declinedUnderDevelocity(test)) return
+        if (declinedUnderDevelocity(test)) return KeptSources.keepAll(mapDir)
         var late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         StartScope.complete(mapDir, if (late.isEmpty()) JacocoSwap.agentScope(test) else null)
         // What such a type sets as it runs the tests, no look before them sees.
@@ -122,8 +122,8 @@ internal class LastLook(
             whatMoved(compared, test.classpath.files) { again(test.classpath.files, it) }
                 ?: handedLate(compared, test.classpath.files) { handedAtStart(test, HandedPlaces(it.rootDir, it.leftOutUnder.keys)) }?.also { pathHanded = true }
         } ?: return
-        // Seen here alone, a source behind such a path is one the next edit must run the task for.
-        if (pathHanded) KeptSources.keepAll(mapDir)
+        // Of a run that runs every test nobody asked what the tests read.
+        KeptSources.keepAll(mapDir)
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
         val (kind, reason) = unseen ?: when {

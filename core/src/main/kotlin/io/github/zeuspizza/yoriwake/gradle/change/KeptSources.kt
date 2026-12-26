@@ -11,8 +11,9 @@ import java.security.MessageDigest
  * read the text. Every such source as an input would run each unrelated module's task again on each edit,
  * and which ones a run counted, rather than leaving them out, is known only once it judged its change set.
  *
- * So a run notes them. While each one the last run counted holds the same, the input is that run's; once
- * one does not, or without a note over the same changes, it is the content of them all.
+ * So a run notes them. While each one the last run counted holds the same, the input is that run's; without
+ * a note over the same changes, it is the content of them all. A run that runs every test counts each, as
+ * nobody asked what its tests read.
  */
 internal object KeptSources {
 
@@ -28,13 +29,15 @@ internal object KeptSources {
         SOURCE_SUFFIXES.any(path::endsWith) && ClasspathScope.ownerOf(path, moduleDirs).let { it != null && it.second != ownPath }
     }.sorted()
 
-    /** Notes for a run over [changed] each of [sources], [kept] ones as counted and the others in case a later look needs them. */
-    fun write(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>, kept: Set<String>) {
+    /**
+     * Notes for a run over [changed], whose [input] this gave, each of [sources], [counted] ones as such and
+     * the others in case a later look needs them.
+     */
+    fun write(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>, counted: Set<String>, input: String) {
         if (sources.isEmpty()) return forget(mapDir)
-        val content = sources.sorted().associateWith { contentOf(rootDir, it) }
         write(
             mapDir,
-            listOf(listOf(NOTED, of(changed), of(content))) + content.map { (path, held) -> listOf(if (path in kept) KEPT else LEFT, path, held) },
+            listOf(listOf(NOTED, of(changed), input)) + sources.sorted().map { listOf(if (it in counted) KEPT else LEFT, it, contentOf(rootDir, it)) },
         )
     }
 
@@ -44,19 +47,19 @@ internal object KeptSources {
     }
 
     /** What [sources] give the test task of [mapDir] as an input, for a run over [changed]. */
-    fun input(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>): String =
-        noted(mapDir, rootDir, changed) ?: now(rootDir, sources)
-
-    /** Whether that is what they hold, and not an earlier run's: a result under it may be another checkout's. */
-    fun tellsAll(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>): Boolean =
-        noted(mapDir, rootDir, changed).let { it == null || it == now(rootDir, sources) }
-
-    private fun noted(mapDir: File, rootDir: File, changed: Collection<String>): String? {
-        val rows = read(mapDir) ?: return null
+    fun input(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>): String {
+        val now = now(rootDir, sources)
+        val rows = read(mapDir) ?: return now
         val (kind, changes, input) = rows.first()
-        if (kind != NOTED || changes != of(changed)) return null
-        return input.takeIf { rows.all { (kind, path, held) -> kind != KEPT || contentOf(rootDir, path) == held } }
+        if (kind != NOTED || changes != of(changed)) return now
+        if (rows.all { (kind, path, held) -> kind != KEPT || contentOf(rootDir, path) == held }) return input
+        // Never the last run's again: it may have had this content as its input, and read another.
+        return digest("$now\u0000$input".toByteArray())
     }
+
+    /** Whether that is what they hold, and tells nothing of an earlier run: a result under it may be another checkout's. */
+    fun tellsAll(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>): Boolean =
+        input(mapDir, rootDir, changed, sources) == now(rootDir, sources)
 
     private fun now(rootDir: File, sources: Collection<String>) = of(sources.sorted().associateWith { contentOf(rootDir, it) })
 
@@ -72,7 +75,8 @@ internal object KeptSources {
         }.onFailure { forget(mapDir) }
     }
 
-    private fun forget(mapDir: File) {
+    /** Deletes the note. */
+    fun forget(mapDir: File) {
         runCatching { File(mapDir, FILE).delete() }
     }
 

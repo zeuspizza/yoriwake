@@ -22,7 +22,7 @@ class KeptSourcesTest {
 
     private fun input(changes: List<String> = changed) = KeptSources.input(map, root, changes, sources)
 
-    private fun note(vararg kept: String) = KeptSources.write(map, root, changed, sources, kept.toSet())
+    private fun note(vararg kept: String) = KeptSources.write(map, root, changed, sources, kept.toSet(), input())
 
     @BeforeEach
     fun written() = sources.forEach { write(it, "one") }
@@ -45,6 +45,9 @@ class KeptSourcesTest {
         assertEquals(second, input())
         write(sources[0], "one")
         assertNotEquals(second, input(), "the first content again, which the last result is not for")
+        KeptSources.forget(map)
+        write(sources[1], "one")
+        assertEquals(first, input(), "without a note, the content of all")
 
         File(root, sources[0]).delete()
         val gone = input()
@@ -62,7 +65,22 @@ class KeptSourcesTest {
         write(sources[1], "two")
         assertFalse(KeptSources.tellsAll(map, root, changed, sources))
         write(sources[0], "two")
-        assertTrue(KeptSources.tellsAll(map, root, changed, sources))
+        assertFalse(KeptSources.tellsAll(map, root, changed, sources))
+    }
+
+    /** The last run had the first content as its input and read the second, which it had not counted before. */
+    @Test
+    fun `a content an earlier input stood for is no input again once a counted source moved`() {
+        val first = input()
+        note()
+        write(sources[0], "two")
+        assertEquals(first, input())
+        note(sources[0])
+        assertEquals(first, input(), "that run's own")
+
+        write(sources[0], "one")
+
+        assertNotEquals(first, input())
     }
 
     @Test
