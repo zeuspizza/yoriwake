@@ -16,9 +16,17 @@ import java.text.Normalizer
  * The root counts as given and as the file system resolves its links, in any letter case, with either
  * slash on Windows and more than one in a row, and with the escapes of a URL.
  */
-internal class HandedPlaces(rootDir: File, moduleDirs: Collection<String>, changed: Collection<String> = emptyList()) : Serializable {
+internal class HandedPlaces private constructor(
+    private val root: String,
+    moduleDirs: Collection<String>,
+    changed: Collection<String>,
+    /** Whether paths are Windows', with its drives, slashes and path separator. */
+    private val windows: Boolean,
+) : Serializable {
 
-    private val root = rootDir.absoluteFile.normalize().path
+    constructor(rootDir: File, moduleDirs: Collection<String>, changed: Collection<String> = emptyList()) :
+        this(rootDir.absoluteFile.normalize().path, moduleDirs, changed, File.separatorChar == '\\')
+
     private val modules = moduleDirs.filter { it.isNotEmpty() }
     private val names = (modules + changed.mapTo(linkedSetOf()) { it.substringBeforeLast('/', "") }).flatMap { it.split('/') }
         .filter { name -> name.any(::separates) }.distinct()
@@ -37,7 +45,7 @@ internal class HandedPlaces(rootDir: File, moduleDirs: Collection<String>, chang
         fun canonical(path: String) = runCatching { File(path).canonicalPath }.getOrDefault(path)
         // Where neither a separator nor a link stands in its path, one outside the root is found as it is.
         val outside = modules.map { File(it) }.filter { it.isAbsolute || it.startsWith("..") }.map { File(root).resolve(it).normalize().path }
-            .distinct().filter { path -> path.any { separates(it) && !(WINDOWS && it == ':') } || canonical(path) != path }
+            .distinct().filter { path -> path.any { separates(it) && !(windows && it == ':') } || canonical(path) != path }
         val spellings = (outside + root).flatMap { given -> listOf(canonical(given), given).flatMap(::accents).map { it to given } }
             .filterNot { (spelling, _) -> spelling.all(::isSlash) }.distinctBy { it.first }
         Marks(
@@ -81,17 +89,60 @@ internal class HandedPlaces(rootDir: File, moduleDirs: Collection<String>, chang
             if (path.count { it in "[{" } == path.count { it in "]}" } && !(path.first() in "[{" && path.last() in "]}")) takeAs(path)
         }
         val whole = marks.whole?.replace(value) { mark(WHOLE, it.value, marks.given[spelled(it.value)] ?: it.value) } ?: value
+        val pathSeparator = if (windows) ';' else ':'
         if (coarse) {
             // With its blanks as well: a directory the build does not know by name may have one.
-            whole.split(File.pathSeparatorChar, '=', ',').forEach(::take)
-            whole.split(File.pathSeparatorChar, '=', ',', ' ', '\t', '\n').forEach(::take)
+            whole.split(pathSeparator, '=', ',').forEach(::take)
+            whole.split(pathSeparator, '=', ',', ' ', '\t', '\n').forEach(::take)
         }
         everyPart(marks.names?.replace(whole) { mark(NAME, it.value, it.value) } ?: whole).forEach { takePath(it.trim()) }
         return parts
     }
 
-    private companion object {
+    private fun slashes() = if (windows) charArrayOf('/', '\\') else charArrayOf('/')
+
+    private fun isSlash(c: Char) = c == '/' || windows && c == '\\'
+
+    /** [path] as every spelling of it that [wholePath] finds is written: in one letter case, its accents and slashes alike. */
+    private fun spelled(path: String) = anyCase(path.split(*slashes()).filter { it.isNotEmpty() }.joinToString("/"))
+
+    /** Finds [path] where a path starts, so not `/repo` in `/data/repo`. */
+    private fun wholePath(path: String): String {
+        val between = if (windows) "[/\\\\]+" else "/+"
+        val names = path.split(*slashes()).filter { it.isNotEmpty() }
+        val fromSlash = isSlash(path[0])
+        return "(?<![\\p{L}\\p{N}._" + (if (fromSlash) "/\\\\" else "") + "-])" +
+            (if (fromSlash) between else "") + names.joinToString(between, transform = Regex::escape)
+    }
+
+    /**
+     * [text] cut at everything that [separates], but for the colon of a Windows drive, and before each whole
+     * path. What stands before a pattern, as `libs/` does in `libs/{a,b}`, hands over that whole directory.
+     */
+    private fun everyPart(text: String): List<String> {
+        val parts = mutableListOf<String>()
+        var start = 0
+        for (at in text.indices) {
+            if (text[at] == WHOLE) {
+                parts += text.substring(start, at)
+                start = at
+            }
+            if (!separates(text[at]) || text[at] == ':' && isDrive(text, start, at)) continue
+            parts += text.substring(start, at)
+            start = at + 1
+        }
+        return parts + text.substring(start)
+    }
+
+    private fun isDrive(text: String, start: Int, colon: Int) =
+        windows && colon > start && text[colon - 1].isLetter() && (start until colon - 1).all { isSlash(text[it]) } &&
+            colon + 1 < text.length && isSlash(text[colon + 1])
+
+    companion object {
         private const val serialVersionUID = 1L
+
+        /** Places of Windows paths or others', whatever the system: [root] is taken as it is written. */
+        internal fun ofText(root: String, moduleDirs: Collection<String>, windows: Boolean) = HandedPlaces(root, moduleDirs, emptyList(), windows)
 
         // Characters for private use, which no path is expected to hold.
         private const val WHOLE = '\uE000'
@@ -104,12 +155,8 @@ internal class HandedPlaces(rootDir: File, moduleDirs: Collection<String>, chang
         private const val STOP = "(?![\\p{L}\\p{N}._-])"
 
         private val ESCAPES = Regex("(?:%[0-9a-fA-F]{2})+")
-        private val WINDOWS = File.separatorChar == '\\'
-        private val SLASHES = if (WINDOWS) charArrayOf('/', '\\') else charArrayOf('/')
 
         private val BRACKETS = charArrayOf('[', ']', '{', '}')
-
-        private fun isSlash(c: Char) = c == '/' || WINDOWS && c == '\\'
 
         /** Whether [c] can stand between two paths, or around one, in a list, a map, a query or a text. */
         private fun separates(c: Char) = c.isWhitespace() || c in "=,;:|[]{}()<>\"'`&?#"
@@ -123,18 +170,6 @@ internal class HandedPlaces(rootDir: File, moduleDirs: Collection<String>, chang
             if (texts.isEmpty()) null
             else Regex(texts.sortedByDescending(String::length).joinToString("|", transform = pattern), RegexOption.IGNORE_CASE)
 
-        /** [path] as every spelling of it that [wholePath] finds is written: in one letter case, its accents and slashes alike. */
-        private fun spelled(path: String) = anyCase(path.split(*SLASHES).filter { it.isNotEmpty() }.joinToString("/"))
-
-        /** Finds [path] where a path starts, so not `/repo` in `/data/repo`. */
-        private fun wholePath(path: String): String {
-            val slashes = if (WINDOWS) "[/\\\\]+" else "/+"
-            val names = path.split(*SLASHES).filter { it.isNotEmpty() }
-            val fromSlash = isSlash(path[0])
-            return "(?<![\\p{L}\\p{N}._" + (if (fromSlash) "/\\\\" else "") + "-])" +
-                (if (fromSlash) slashes else "") + names.joinToString(slashes, transform = Regex::escape)
-        }
-
         /** [value], and what it says once a URL's escapes are decoded, or its bytes are read as UTF-8 where a file's were taken one by one. */
         private fun readings(value: String): Set<String> {
             val read = linkedSetOf(value)
@@ -144,28 +179,5 @@ internal class HandedPlaces(rootDir: File, moduleDirs: Collection<String>, chang
             if (value.any { it > '\u007F' } && value.all { it <= '\u00FF' }) read += String(value.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
             return read
         }
-
-        /**
-         * [text] cut at everything that [separates], but for the colon of a Windows drive, and before each whole
-         * path. What stands before a pattern, as `libs/` does in `libs/{a,b}`, hands over that whole directory.
-         */
-        private fun everyPart(text: String): List<String> {
-            val parts = mutableListOf<String>()
-            var start = 0
-            for (at in text.indices) {
-                if (text[at] == WHOLE) {
-                    parts += text.substring(start, at)
-                    start = at
-                }
-                if (!separates(text[at]) || text[at] == ':' && isDrive(text, start, at)) continue
-                parts += text.substring(start, at)
-                start = at + 1
-            }
-            return parts + text.substring(start)
-        }
-
-        private fun isDrive(text: String, start: Int, colon: Int) =
-            WINDOWS && colon > start && text[colon - 1].isLetter() && (start until colon - 1).all { isSlash(text[it]) } &&
-                colon + 1 < text.length && isSlash(text[colon + 1])
     }
 }

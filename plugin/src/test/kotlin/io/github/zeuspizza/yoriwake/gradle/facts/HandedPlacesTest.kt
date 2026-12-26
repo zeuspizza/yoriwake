@@ -9,6 +9,8 @@ import java.nio.file.Files
 import java.text.Normalizer
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Which modules the values a build hands its tests reach, whatever separates two paths in them and whatever a directory's name holds. */
 class HandedPlacesTest {
@@ -73,13 +75,41 @@ class HandedPlacesTest {
             handedPathTokens(listOf(value), dir, HandedPlaces(dir, listOf("core", "libs/a", "libs/b"))), dir, listOf("core", "libs/a", "libs/b").associateWith { it },
         )
 
-        for (message in listOf("fix(core): it is quicker", "[core] a fix", "{\"module\":\"core\"}", "core;it", "a%20core")) {
+        for (message in listOf("fix(core): it is quicker", "[core] a fix", "{\"module\":\"core\"}", "core|it", "a%20core")) {
             assertEquals(emptySet(), fromRoot(message), message)
         }
         for (value in listOf("core", "-Dx=core", "core,libs", "fix core", "core/src", "[core/src]")) assertContains(fromRoot(value), "core", value)
         for (value in listOf("libs/{a,b}/src", "$dir/libs/{a,b}/src", "[$dir/libs/]")) assertEquals(setOf("libs/a", "libs/b"), fromRoot(value), value)
         assertContains(reached(dir, "[../lib/x]", "lib"), "lib")
         assertContains(HandedPlaces(dir, emptyList()).parts("-Dx=$dir/web [1]"), "$dir/web [1]")
+    }
+
+    /** As text, so that every system shows what Windows does. */
+    @Test
+    fun `a Windows path is found in every form, by either slash, and a drive is no separator`() {
+        for (root in listOf("C:\\repo", "C:\\Users\\First - Last\\a, b", "\\\\server\\share\\my repo")) {
+            val places = HandedPlaces.ofText(root, listOf("lib", "my lib"), windows = true)
+            fun found(value: String) = places.parts(value).map { it.replace(Regex("[/\\\\]+"), "/") }
+            for (at in listOf("lib\\src", "my lib\\src")) {
+                val path = "$root\\$at"
+                val forward = path.replace('\\', '/')
+                val expected = forward.replace("//", "/")
+                val url = "file:/" + forward.replace(" ", "%20")
+                val forms = listOf(
+                    path, forward, path.lowercase(), "-Dx=$path", "[$path]", "[$root\\app\\x, $path]", "$root\\app;$path", "$root\\app|$path", "$root\\app:$path",
+                    "{\"dir\":\"${path.replace("\\", "\\\\")}\"}", "-javaagent:$path=verbose", "\"$path\\\"", url, "[$url, x]", "jar:$url!/x",
+                )
+                for (value in forms) assertTrue(found(value).any { it.startsWith(expected, ignoreCase = true) }, "$value: ${found(value)}")
+                for (value in listOf("[$path]", "$root\\app;$path", "-javaagent:$path=verbose")) assertContains(found(value), expected, value)
+            }
+            assertTrue(found("$root\\libs\\{a,b}\\src").any { it == "$root\\libs\\".replace(Regex("[/\\\\]+"), "/") }, root)
+        }
+
+        val places = HandedPlaces.ofText("C:\\repo", listOf("lib"), windows = true)
+        for (value in listOf("[D:\\other\\src]", "a|D:\\other\\src")) assertContains(places.parts(value), "D:\\other\\src", value)
+        assertContains(places.parts("[file:/D:/other/src]"), "/D:/other/src", "a drive after a URL's slash")
+        assertContains(places.parts("core;it"), "core", "the path separator there")
+        assertFalse(HandedPlaces.ofText("/repo", listOf("lib"), windows = false).parts("core;it").contains("core"))
     }
 
     @Test
