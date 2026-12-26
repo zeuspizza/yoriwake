@@ -6,6 +6,8 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangedContentSource
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
+import io.github.zeuspizza.yoriwake.gradle.change.KeptSources
+import io.github.zeuspizza.yoriwake.gradle.change.KeptSourcesSource
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.TaggedContentSource
@@ -46,6 +48,8 @@ internal fun hasContentJudgedByClasspath(test: Test): Boolean = test.extensions.
  * - `yoriwake.changedWritten`, under `testWrittenPathsUnread` alone: those of the first that a file the
  *   tests write and never read may be, which only the map tells ([WrittenContentSource]). Each is among
  *   the second too: a tag selects its test by a path the run left out.
+ * - `yoriwake.changedSources`, another module's class sources: those the last run over the same changes
+ *   counted, for whatever reason, which only a run tells ([KeptSources]).
  *
  * What [ignore] leaves out is in the change set's own input by content ([ignoredContentDigest]).
  */
@@ -123,6 +127,21 @@ internal fun changedContentInputs(
         )
     }
     val tagged = asked + written
+    val sources = KeptSources.among(paths, facts.moduleDirs, facts.ownPath)
+    if (sources.any(asked::contains)) {
+        test.inputs.property(
+            "yoriwake.changedSources",
+            project.providers.of(KeptSourcesSource::class.java) {
+                it.parameters.rootDir.set(rootDir.path)
+                it.parameters.mapDir.set(mapDir.path)
+                it.parameters.changed.set(paths)
+                it.parameters.sources.set(sources)
+            },
+        )
+        test.outputs.doNotCacheIf("another module's changed source holds something else than when this task last ran, and it left that out") {
+            !KeptSources.tellsAll(mapDir, rootDir, paths, sources)
+        }
+    }
     if (tagged.isNotEmpty()) {
         test.extensions.extraProperties.set(JUDGED_BY_CLASSPATH, true)
         test.inputs.property(

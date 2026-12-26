@@ -114,9 +114,20 @@ guess.
   everything, see
   [below](#generated-files-on-the-test-classpath)), on its own, or in a list, a map, a URL or a
   text where a blank, a bracket, a quote or one of `= , ; : | & ? # +` stands before it (not in `-I/repo/lib`,
-  and in a list a relative path only with a slash), or when the test task depends on a task
+  and in a list a relative path only with a slash), or when a symbolic link on the way of such a path
+  leads into it, or when the test task depends on a task
   of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
+
+  A changed file has a second name where git tracks a symbolic link that leads to it or to a directory
+  above it (`app/src/test/data`, a link to `../../../beta/src/fixtures`): it counts as changed there too,
+  for the module the link lies in, on Gradle and Maven, and for a `dependsOn` entry. The console names
+  both. A link further on that leads elsewhere now, or a submodule on the way at another commit, is a
+  change of the link itself. What `pathIgnore` or `notReadByTests` says of the file holds for the second
+  name too; what a [default](#the-defaults) says of it (documentation, for example) holds only for a name
+  in no module and under no `src`. A link to the project's
+  root or above it, one inside a git submodule, and one git ignores add no name; a link git does not
+  track yet is a change itself.
 - **Selection.** A JUnit Platform `PostDiscoveryFilter` in the test JVM deselects every test whose
   recorded coverage cannot reach the change. It runs at discovery, so it sees the tests that exist
   now and always runs one the map has never seen.
@@ -1774,12 +1785,12 @@ What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
 - **A second edit the Gradle test task does not count.** A changed file that forces a full run, or
   that a `dependsOn` entry or a `yoriwake-depends-on:` tag names, is an input of the test task by its
   content, so each edit runs the task again; for another module's resource or build file, every
-  module's test task, which then leaves out what it does not reach. Two cases leave it up to date, as
-  Gradle without yoriwake does: a run that declined or refused before it had a change set (a base git
-  cannot diff, a map of unknown age, more changed files than `largeChangeThreshold`), and another
-  module's class source no entry or tag names, which selection keeps for another reason, such as a
-  class that holds a path to it; `otherModulesStrict`, or `pathIgnoreDefaults = false`, counts that
-  one. A tag is read from the compiled classes on the test runtime classpath but not from the
+  module's test task, which then leaves out what it does not reach. Another module's class source is
+  one unless the last run over the same changes left tests out and left the source out too: that run notes
+  so (`kept-sources.tsv`, beside the map and no part of it), and a further edit of it leaves the task up to
+  date. One case leaves the task up to date, as Gradle without yoriwake does: a run that declined or
+  refused before it had a change set (a base git cannot diff, a map of unknown age, more changed files
+  than `largeChangeThreshold`). A tag is read from the compiled classes on the test runtime classpath but not from the
   libraries in Gradle's dependency cache: for a tag only such a library's annotation carries, or a
   Cucumber feature file, name the path in a `dependsOn` entry. A file outside the build directories
   that the build or its tests rewrite on every run, such as a log in the source tree, runs the task,
@@ -4647,7 +4658,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `argLine`, added classpath, classes directories, working directory, system properties, the
   provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
   environment, the argument files these name, and the invocation's `-D` properties (on its own, or
-  in a list, a map, a URL or a text as on Gradle; there a directory above the root, or a relative path to it, does not
+  in a list, a map, a URL or a text as on Gradle, and by a symbolic link too; there a directory above the root, or a relative path to it, does not
   count), or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
   `<resources>`) that lies in it or above it. A `<resources>` or `<testResources>` root of the

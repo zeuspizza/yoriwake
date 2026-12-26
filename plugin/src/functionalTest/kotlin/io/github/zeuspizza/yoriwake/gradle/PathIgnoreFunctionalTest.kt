@@ -329,6 +329,40 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
         assertEquals("SHARES_JVM_WITH_CHANGE", decisionReasons(dir).filterKeys { "DocsTest" in it }.values.single(), output)
     }
 
+    /** The defaults take `docs/` and `*.md` for no test's input; the link makes one of them a test's, the other's name is no source set's. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "git for Windows records a link as a plain file unless core.symlinks is on")
+    fun `documentation a tracked link puts among the tests' files counts, and another name of it elsewhere does not`(@TempDir dir: File) {
+        File(dir, "src/test").mkdirs()
+        Files.createSymbolicLink(File(dir, "src/test/data").toPath(), Paths.get("../../docs/examples"))
+        Files.createSymbolicLink(File(dir, ".assistantrules").toPath(), Paths.get("AGENTS.md"))
+        captured(
+            dir, minimalBuild, "docs/examples/dev/A.java" to "package dev;\nclass A {}\n", "AGENTS.md" to "# Rules\n",
+            "src/test/java/dev/sample/LinkTest.java" to """
+                package dev.sample;
+                import java.nio.file.*;
+                class LinkTest {
+                    @org.junit.jupiter.api.Test void oneFile() throws Exception {
+                        try (var files = Files.walk(Path.of("src/test/data"), FileVisitOption.FOLLOW_LINKS)) {
+                            org.junit.jupiter.api.Assertions.assertEquals(1, files.filter(Files::isRegularFile).count());
+                        }
+                    }
+                }
+            """.trimIndent(),
+        )
+        File(dir, "AGENTS.md").writeText("# Rules, again\n")
+        val rules = selecting(dir)
+        assertEquals(emptySet(), ranTests(dir), rules)
+
+        for (added in listOf("docs/examples/dev/B.java", "docs/examples/b.txt")) {
+            val file = File(dir, added).apply { writeText("package dev;\nclass B {}\n") }
+            val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+            assertContains(output, "LinkTest > oneFile() FAILED", message = added)
+            assertContains(output, "$added as src/test/data/${added.removePrefix("docs/examples/")}")
+            file.delete()
+        }
+    }
+
     @Test
     fun `a test that read a declared source file at capture runs`(@TempDir dir: File) {
         captured(

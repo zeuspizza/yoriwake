@@ -6,8 +6,12 @@ import io.github.zeuspizza.yoriwake.gradle.change.establish
 import io.github.zeuspizza.yoriwake.gradle.change.scopedChange
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
@@ -266,6 +270,24 @@ class ClasspathFactsTest {
 
         assertEquals(0, scoped.dropped)
         assertEquals(setOf("dev.N"), scoped.change.classPrefixes)
+    }
+
+    /** The source itself is left out, and its name at the link's place is not: the next edit of it must count. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a source counted by the name a tracked link gives it is told as counted`(@TempDir dir: File) {
+        val source = File(dir, "lib/src/main/java/dev/A.java").apply { parentFile.mkdirs(); writeText("package dev;\nclass A {}\n") }
+        File(dir, "app/src/test").mkdirs()
+        Files.createSymbolicLink(File(dir, "app/src/test/data").toPath(), Path.of("../../../lib/src/main/java"))
+        fun git(vararg arguments: String) = assertEquals(0, ProcessBuilder("git", *arguments).directory(dir).redirectErrorStream(true).start().apply { inputStream.readBytes() }.waitFor())
+        git("init", "-q")
+        git("add", ".")
+
+        val path = source.relativeTo(dir).invariantSeparatorsPath
+        val scoped = scopedChange(listOf(path), facts(dir, listOf(jar(dir, "app/build/libs/app.jar")), emptySet()))
+
+        assertEquals(1, scoped.dropped)
+        assertEquals(setOf("app/src/test/data/dev/A.java", path), scoped.counted)
     }
 
     @Test

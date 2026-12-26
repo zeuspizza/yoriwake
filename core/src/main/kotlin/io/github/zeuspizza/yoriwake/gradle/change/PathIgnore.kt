@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
+import io.github.zeuspizza.yoriwake.gradle.facts.RealPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import java.io.File
@@ -362,6 +363,7 @@ internal object PathIgnore {
             why?.let { protectedBy[path] = it }
         }
         val handedPaths by lazy { runCatching { handed() }.getOrNull() }
+        val real by lazy { RealPaths(declaration.rootDir.toPath()) }
         if (nestedRoots.isNotEmpty()) {
             // A test that runs the other build (TestKit, an invoker) does it in a process whose reads
             // the map does not hold; it finds the build by naming its directory.
@@ -374,7 +376,7 @@ internal object PathIgnore {
             val namedNames = runCatching { namedInClasses(candidates) }.getOrNull() ?: candidates
             val named = roots.filter { root -> ancestors.getValue(root).any { it in namedNames } }.toSet()
             val handedFiles = handedPaths
-            val handedRoots = if (handedFiles == null) roots else roots.filter { handsOver(handedFiles, declaration.rootDir, it) }.toSet()
+            val handedRoots = if (handedFiles == null) roots else roots.filter { handsOver(handedFiles, declaration.rootDir, it, real) }.toSet()
             nestedRoots.forEach { (path, root) ->
                 when (root) {
                     in named -> protectedBy[path] = Protection.NAMED_IN_CLASSES
@@ -390,7 +392,7 @@ internal object PathIgnore {
             val launchers = if (declaration.nodeStrict) NODE_LAUNCHERS + "node" else NODE_LAUNCHERS
             val launcherNamed = runCatching { namedInClasses(launchers) }.getOrNull()?.isNotEmpty() ?: true
             val handedFiles = handedPaths
-            val handedRoots = nodePaths.values.filterTo(mutableSetOf()) { handedFiles == null || handsOver(handedFiles, declaration.rootDir, it) }
+            val handedRoots = nodePaths.values.filterTo(mutableSetOf()) { handedFiles == null || handsOver(handedFiles, declaration.rootDir, it, real) }
             nodePaths.forEach { (path, root) ->
                 when {
                     launcherNamed -> protectedBy[path] = Protection.NAMED_IN_CLASSES
@@ -550,12 +552,12 @@ internal object PathIgnore {
      * directory), or above it strictly below [rootDir],
      * as [io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding] reads a handed path.
      */
-    private fun handsOver(handed: Collection<File>, rootDir: File, nestedRoot: String): Boolean {
+    private fun handsOver(handed: Collection<File>, rootDir: File, nestedRoot: String, real: RealPaths): Boolean {
         val root = anyCase(rootDir.absoluteFile.toPath().normalize())
-        val dir = anyCase(rootDir.absoluteFile.toPath().resolve(nestedRoot).normalize())
-        return handed.any { file ->
+        val dirs = rootDir.absoluteFile.toPath().resolve(nestedRoot).normalize().let { listOfNotNull(it, real.of(it)) }.map(::anyCase)
+        return (handed + real.of(handed)).any { file ->
             val path = pathOf(file)?.let(::anyCase) ?: return@any false
-            path.startsWith(dir) || (dir.startsWith(path) && path.startsWith(root) && path != root)
+            dirs.any { dir -> path.startsWith(dir) || (dir.startsWith(path) && path.startsWith(root) && path != root) }
         }
     }
 

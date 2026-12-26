@@ -11,10 +11,12 @@ import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.change.KeptSources
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces
+import io.github.zeuspizza.yoriwake.gradle.facts.RealPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.handedAtStart
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import org.gradle.api.Action
@@ -68,7 +70,7 @@ internal class LastLook(
 
     override fun execute(task: Task) {
         val test = task as Test
-        if (declinedUnderDevelocity(test)) return
+        if (declinedUnderDevelocity(test)) return KeptSources.keepAll(mapDir)
         var late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         StartScope.complete(mapDir, if (late.isEmpty()) JacocoSwap.agentScope(test) else null)
         // What such a type sets as it runs the tests, no look before them sees.
@@ -120,6 +122,8 @@ internal class LastLook(
             whatMoved(compared, test.classpath.files) { again(test.classpath.files, it) }
                 ?: handedLate(compared, test.classpath.files) { handedAtStart(test, HandedPlaces(it.rootDir, it.leftOutUnder.keys)) }?.also { pathHanded = true }
         } ?: return
+        // Of a run that runs every test nobody asked what the tests read.
+        KeptSources.keepAll(mapDir)
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
         val (kind, reason) = unseen ?: when {
@@ -338,7 +342,7 @@ internal class LastLook(
             if (compared == null || leftOut.isEmpty()) return null
             val entries = classpath.mapTo(mutableSetOf()) { it.absoluteFile.normalize() }
             val reached = runCatching {
-                modulesHolding(now(compared).filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it })
+                modulesHolding(now(compared).filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it }, RealPaths(compared.rootDir.toPath()))
             }.getOrElse { return "what the task hands its test JVM could not be read again before the test JVM started ($it)" }
             val dir = reached.minOrNull() ?: return null
             return "the task's own doFirst actions hand the test JVM a path in or above $dir, and this run had left out " +

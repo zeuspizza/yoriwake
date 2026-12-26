@@ -67,6 +67,9 @@ internal object SelectingStep {
          */
         fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean
 
+        /** Which of its [changed] paths a run that leaves tests out [counted], for a host that may take one run's result for the next's; see [KeptSources]. */
+        fun counted(changed: Collection<String>, counted: Set<String>) = Unit
+
         /** This run captures nothing: no records directory, and the host's coverage agent off. */
         fun captureNothing()
 
@@ -319,7 +322,7 @@ internal object SelectingStep {
             if (widening.forces) emptySet() else ownTestClassesByBytes(classpathFacts, widening.changedBytes, mapDir)
 
         // The build declared that every test of this run depends on such a path, which coverage cannot see.
-        val declaredHit = paths.firstOrNull { path -> inputs.declared.any { PathGlob.matches(it.first, path) } }
+        val declaredHit = (paths + scoped.linked.keys).firstOrNull { path -> inputs.declared.any { PathGlob.matches(it.first, path) } }
         if (declaredHit != null && !widening.forces && !noMap) {
             val entry = inputs.declared.first { PathGlob.matches(it.first, declaredHit) }
             val why = "$declaredHit changed, which dependsOn declares every test of this task depends on (${entry.second})"
@@ -377,7 +380,8 @@ internal object SelectingStep {
         // From a copy, before the change set is written and printed after it: it only explains
         // the run, and never changes what the test JVM is handed.
         val forcing = ForcingPaths.classify(
-            rootDir, mapDir, scoped.change.unmappablePaths, inputs.sourceDirs, against,
+            // git knows a file by the place it lies in alone.
+            rootDir, mapDir, scoped.change.unmappablePaths.map { scoped.linked[it] ?: it }.distinct(), inputs.sourceDirs, against,
         )
         val refusedChecks = refusedAsJudged(established, scoped.change)
         writeChangeSet(
@@ -393,7 +397,7 @@ internal object SelectingStep {
                 UNMAPPABLE_PATHS_PROPERTY to scoped.change.unmappablePaths,
                 // Every changed path, before any is dropped, for the tests that declare a dependency on one.
                 // Escaped, since a path can hold the comma that joins the list.
-                CHANGED_PATHS_PROPERTY to paths.map(PathIgnore::escape),
+                CHANGED_PATHS_PROPERTY to paths.map(PathIgnore::escape) + scoped.linked.keys.map(PathIgnore::escape),
                 ABSENCE_PROVABLE_PROPERTY to provableAsJudged(established, scoped.change),
                 // Separate property: a test class that has ever run is in the loaded-class union by
                 // definition, so the absence rule would never fire for it.
@@ -467,6 +471,7 @@ internal object SelectingStep {
         ForcingPaths.lines(host.name, forcing, host.explain, listable = offered).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
 
         val outlook = wouldRunEverything(mapDir, changed, scoped, established.copy(testClasses = ownTestClasses), widening, paths, bump, inputs.unionFilter, metadata)
+        if (!outlook.fullRun) host.counted(paths, scoped.counted)
         // The un-widened change set on purpose: an unchanged inline consumer teaches the map
         // nothing, and widening would re-capture the suite on every inline change.
         val capture = decideCapture(

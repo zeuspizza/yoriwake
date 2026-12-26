@@ -59,6 +59,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.IgnoredDirectorySource
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.change.KeptSources
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
@@ -368,6 +369,11 @@ internal fun TestTaskWiring.configureSelection(
         )
     }
     test.doFirst(YORIWAKE_ACTION) {
+        // Each source counts until the step below left it out: a run refused before it, or in it, runs every test.
+        val otherSources = KeptSources.among(paths, classpathFacts.moduleDirs, classpathFacts.ownPath)
+        val sourcesInput = KeptSources.input(mapDir, rootDir, paths, otherSources)
+        val note = { counted: Set<String> -> KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput) }
+        note(paths.toSet())
         // Decided by a check below, which runs before this action and captures.
         if (refusedAtExecution(test)) {
             return@doFirst
@@ -405,6 +411,7 @@ internal fun TestTaskWiring.configureSelection(
             GradleSelectingHost(
                 test, jacoco, mapDir, rootDir, classpathFacts.buildDirs.values, classpathFacts.dependencyHomes,
                 stampedFiles, normalization.takeIf { filters != null }, lineEndingsStrict,
+                noteCounted = note,
             ),
         )
     }
@@ -1155,6 +1162,8 @@ private class GradleSelectingHost(
     private val stampedFiles: List<String> = emptyList(),
     private val normalization: RuntimeNormalization? = null,
     private val lineEndingsStrict: Boolean = false,
+    /** Notes the paths the run counts; see [KeptSources]. */
+    private val noteCounted: (Set<String>) -> Unit = {},
 ) : SelectingStep.Host {
     override val name: String get() = test.path
 
@@ -1177,6 +1186,10 @@ private class GradleSelectingHost(
                 leftOutUnder = leftOutUnder,
             )
         }.isSuccess
+
+    override fun counted(changed: Collection<String>, counted: Set<String>) {
+        if (test.systemProperties[SELECT_PROPERTY]?.toString() == "true") noteCounted(counted)
+    }
 
     override fun captureNothing() {
         test.systemProperty(RECORDS_DIR_PROPERTY, "")
