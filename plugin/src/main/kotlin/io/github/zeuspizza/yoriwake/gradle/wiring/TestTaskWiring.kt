@@ -2168,7 +2168,17 @@ internal fun testInputsView(
         components[TestInputs.DEPENDENCY_OUTPUT + "?"] = "unknown"
     } else {
         val (inRoot, elsewhere) = dependencyOutputs.filterNot { it.startsWith(File(root, ".gradle")) }.partition { it.startsWith(root) }
-        inRoot.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
+        val directories = inRoot.filter(File::isDirectory).associateWith { it.walk().filter(File::isFile).toList() }
+        // A row for each file would make the map of every test task grow with a build's whole Node installation.
+        val asOne = if (directories.values.sumOf { it.size } > FILES_EACH_NAMED) directories.keys else emptySet()
+        asOne.forEach { directory ->
+            val text = NamedText.Builder()
+            directories.getValue(directory).map { it.relativeTo(root).invariantSeparatorsPath to it }.sortedBy { it.first }.forEach { (path, file) ->
+                text.append("$path=").named(listOf(path), file = true) { append(TestInputs.contentOf(file)) }.append("\u0000")
+            }
+            put(TestInputs.DEPENDENCY_OUTPUT + directory.relativeTo(root).invariantSeparatorsPath + TestInputs.WHOLE_DIRECTORY, text.build(), components, named)
+        }
+        (inRoot - asOne).flatMap { file -> directories[file] ?: listOf(file) }
             .forEach { file -> components[TestInputs.DEPENDENCY_OUTPUT + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file) }
         // Outside the root by path and content alike, homes replaced by the record's rules; a task
         // with no outputs by its path, so a task that starts writing nothing shows.
@@ -2187,6 +2197,9 @@ internal fun testInputsView(
 }
 
 private const val GRADLE_VERSION = "gradle.version"
+
+/** Up to how many files of the tasks a test task depends on have a row of their own in its record; above it each directory has one. */
+private const val FILES_EACH_NAMED = 200
 
 /** Inputs compared through the arguments above, or that yoriwake itself sets differently on a selecting run. */
 private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNoDiscoveredTests", "filter.failOnNoMatchingTests")

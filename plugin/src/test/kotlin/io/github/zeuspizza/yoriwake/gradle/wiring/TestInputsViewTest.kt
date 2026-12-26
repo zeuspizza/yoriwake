@@ -25,6 +25,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class TestInputsViewTest {
 
@@ -67,6 +68,32 @@ class TestInputsViewTest {
 
         assertEquals("[]", components.getValue("files-outside-root"))
         assertFalse("-javaagent" in components.getValue("jvm-args"), components.toString())
+    }
+
+    @Test
+    fun `many files of the tasks before the tests are one row for each directory, a secret one told apart`(@TempDir root: File) {
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        project.pluginManager.apply("java")
+        val test = project.tasks.getByName("test") as TestTask
+        val many = File(root, "build/many").apply { mkdirs() }
+        val single = File(root, "build/single.txt").apply { writeText("s") }
+        fun fill(count: Int) = (1..count).forEach { File(many, "f$it.txt").writeText("$it") }
+        fun view() = testInputsView(test, root, setOf(many, single))
+        fun rows() = view().components.filterKeys { it.startsWith("out:") }
+
+        fill(200)
+        assertEquals(201, rows().size)
+        fill(201)
+        val before = rows()
+        assertEquals(setOf("out:build/many/**", "out:build/single.txt"), before.keys)
+        File(many, "f7.txt").writeText("other")
+        assertNotEquals(before, rows())
+        fill(201)
+        assertEquals(before, rows())
+        File(many, "f7.txt").renameTo(File(many, "g7.txt"))
+        assertNotEquals(before, rows())
+        File(many, "db.password").writeText("x")
+        assertTrue(view().named.getValue("out:build/many/**").any { "build/many/db.password" in it.names })
     }
 
     /** A launcher of the JDK at [home] that prints as Gradle's own does, by its path. */

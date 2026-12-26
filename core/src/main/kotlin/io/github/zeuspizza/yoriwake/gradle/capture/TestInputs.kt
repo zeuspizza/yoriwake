@@ -65,6 +65,9 @@ internal object TestInputs {
     private const val PROPERTY = "property:"
     private const val FILE_CONTENT = "file:"
 
+    /** What the name of a [DEPENDENCY_OUTPUT] component ends with that stands for every file of a directory. */
+    const val WHOLE_DIRECTORY = "/**"
+
     /** Paths no file has, which [DEPENDENCY_OUTPUT] components go by. */
     private val NO_FILE = setOf("?", "outside-root")
 
@@ -111,7 +114,7 @@ internal object TestInputs {
     private fun nameOf(component: String): Named? {
         for (prefix in listOf(VARIABLE, PROPERTY)) if (component.startsWith(prefix)) return Named(component.removePrefix(prefix), file = false)
         for (prefix in listOf(FILE_CONTENT, DEPENDENCY_OUTPUT, BUILT_READ)) if (component.startsWith(prefix)) {
-            return component.removePrefix(prefix).takeUnless { prefix == DEPENDENCY_OUTPUT && it in NO_FILE }?.let { Named(it, file = true) }
+            return component.removePrefix(prefix).takeUnless { prefix == DEPENDENCY_OUTPUT && (it in NO_FILE || it.endsWith(WHOLE_DIRECTORY)) }?.let { Named(it, file = true) }
         }
         return null
     }
