@@ -758,8 +758,9 @@ What it does not compare:
   [`environmentReadsStrict`](#closing-the-known-gaps) is set. `yoriwakeExplain<Task>` names the
   variables the tests read by name and are not compared, and says when a test read the whole
   environment, from the last recording;
-- what the build sets in its own `doFirst` actions, which run after yoriwake's, until
-  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) is set;
+- what the build sets in its own `doFirst` actions, which run after yoriwake's, or a test task type of
+  its own or a plugin's in its `executeTests`, until [`doFirstEnvironmentStrict`](#closing-the-known-gaps)
+  is set;
 - JVM options other than `-D` (`-Xmx`, `--add-opens`, GC flags) and `JAVA_TOOL_OPTIONS`,
   `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS`, until [`jvmArgumentsStrict`](#closing-the-known-gaps) is
   set; and files on the classpath or in the JDK;
@@ -1619,7 +1620,9 @@ What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
 - **A name in another letter case than git's, where the file system ignores case** (macOS, Windows), when
   it is a path or class written as text in a resource or a file a test reads: it is not found. Write it as
-  git does, or pin the tests with `alwaysRun`.
+  git does, or pin the tests with `alwaysRun`. The same where a test only
+  asks whether `straße.md` exists and you add `STRASSE.md`, which macOS takes for the same file; a test that
+  reads it runs.
 
 **Can leave out a test, only with a setting you turned on:**
 
@@ -1787,6 +1790,12 @@ What a default setup can meet comes first. 0.11.0 and 0.12.0 have these too.
   every tracked source stays the same. A test that asserts on its content is skipped when nothing
   else selects it. Set [`buildOutputStrict`](#closing-the-known-gaps), pin such tests, or put the
   file on the test classpath, where it [counts by content](#generated-files-on-the-test-classpath).
+  On Gradle the same holds for a file a listener of the build writes as the tests run (`beforeSuite`,
+  `beforeTest`, `afterTest`, `addTestListener`, `addTestOutputListener`, `gradle.addListener`): an edit of the
+  build script that changes only what the listener writes leaves the test that reads it out, and below a build
+  directory `buildOutputStrict` closes that too. No setting closes it for a file outside the root project:
+  write that file below the build directory with the setting on, or pin the tests that read it with
+  `alwaysRun`.
 - **Build steps that write into the working tree.** A file outside the build directories that a
   build step writes during a capture, such as a generator writing into `src/`, was touched while the
   tests ran, so it counts as changed on every selecting run until a capture in which nothing writes
@@ -3033,7 +3042,8 @@ findings; one git could not list gives a `not-checked` finding.
 - `untrusted-test-action` (`widens`, Gradle): the test task runs an action no rule trusts, so a
   commit that changes a build file may run every test of the task (`build-edit-task-actions`, under
   [Build file edits](#build-file-edits)); with the share of commits that changed one, up to which
-  this happened. Move the action's work into a task of its own, or into an input the run reads.
+  this happened. Move the action's work into a task of its own, or into an input the run reads. Also
+  given for a test task whose type overrides a method of `Test`.
 
 ### How often a gap came up in your history
 
@@ -3427,8 +3437,12 @@ element.
   `environmentReadsStrict` off and list the names that matter in `environmentInclude`.
   `yoriwakeExplain<Task>` runs no action, so it does not see such a difference. Set it on the runs
   that record too: a map recorded without it runs every test once. A selecting run of a task that has
-  such an action always executes, as what the action sets shows only then. The doctor offers it when
-  the test task has an action yoriwake does not know.
+  such an action always executes, as what the action sets shows only then. What a test task type sets in
+  its own `executeTests` comes after that second comparison: with the setting on, a selecting or complement
+  run of a task whose type overrides a method of `Test` ([Build file edits](#build-file-edits)) runs every
+  test (`late-task-action`), whatever the type sets, unless it is one of the three named there; explain and
+  query do not show that. The doctor offers it when the test task has an action yoriwake does not know, or,
+  naming that price, when its type overrides `executeTests`.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
   selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set
@@ -3713,7 +3727,7 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
 A changed build file is judged by what it does to the test task. Every capture records what the
 test task runs its tests with apart from its classpath and its test classes: on Gradle, the Gradle
 version, the task's input properties, its working directory, `failFast`, include and exclude
-patterns, test framework, `forkEvery` and `maxParallelForks` (as the build sets them, before an
+patterns, test framework, a task type that overrides a method of `Test`, `forkEvery` and `maxParallelForks` (as the build sets them, before an
 isolated capture raises them), its JVM arguments and system properties, the files it declares
 as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
 write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's
@@ -3784,6 +3798,15 @@ Otherwise every test runs, naming why:
   a `build.gradle.kts`, of any module). So does a
   task the test task depends on that runs actions but declares no outputs: nothing shows what it
   writes.
+- The test task's type is not Gradle's and overrides a method of `Test`, such as `executeTests` or
+  `getEnvironment` (`build-edit-task-actions` too, as `Execute executeTests of the task type <type>, which
+  overrides <method>`): it can hand its tests anything its inputs or its code hold, which no record shows. Set
+  what the tests need on the task, or in a `jvmArgumentProviders` entry, instead. A type that overrides nothing
+  is judged as a plain `Test`. So are three whose code was read and hands over only what the task's inputs show:
+  Android's `AndroidUnitTest` (7.4.2 to 9.5.2), Kotlin's `KotlinJvmTest` (1.9.22 to 2.4.21) and the IntelliJ
+  Platform's `TestIdeTask` (2.17.0); of Android's, the order of its native library directories
+  (`java.library.path`) and one outside the root are not compared. Another version
+  counts as read while it overrides the same methods, and runs every test once it overrides one more.
 - What a task the test task depends on wrote off its classpath differs
   (`build-edit-dependency-outputs`).
 - The map records no such record, or some test JVM's file reads were not recorded

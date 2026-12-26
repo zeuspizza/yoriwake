@@ -246,6 +246,22 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         assertContains(failure["changedClasses"].toString(), "src/commonMain/kotlin/dev/droid/Shared.kt")
     }
 
+    /** Turns red when a new version of either plugin's test task type overrides a method the plugin has not seen it override. */
+    @Test
+    fun `a build edit that leaves the test tasks as recorded runs nothing extra, an Android unit test task among them`(@TempDir dir: File) {
+        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, yoriwake, "jacoco", jvm = "jvm")
+        File(dir, "build/android-user-home/cache").mkdirs()
+        val tasks = arrayOf("jvmTest", "testAndroidHostTest")
+        androidRunner(dir, *tasks).build()
+        File(dir, "build/test-results").deleteRecursively()
+        File(dir, "build.gradle.kts").appendText("\n// a comment the build ignores\n")
+
+        val output = androidRunner(dir, *tasks, "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        tasks.forEach { assertEquals(false, File(dir, "build/test-results/$it").walk().any { file -> file.extension == "xml" }, "$it: $output") }
+        assertContains(output, "build.gradle.kts leave what the test task runs its tests with as the map recorded it")
+    }
+
     @Test
     fun `the plugin attaches to a multiplatform library module with no JVM target`(@TempDir dir: File) {
         droidOnMultiplatformLibrary(dir, kmp, yoriwake, multiplatformLibrary, "jacoco", jvm = null)
