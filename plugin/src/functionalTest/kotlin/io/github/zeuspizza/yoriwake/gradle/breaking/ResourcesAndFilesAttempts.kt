@@ -1738,17 +1738,17 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
-    // Track: code reading. Boundary: JaCoCo takes an include written with slashes; the prefixes the map is
-    // decoded with, and the check that they hold the whole scope, compare names with dots.
+    // Track: code reading. Boundary: JaCoCo takes an include written with slashes beside one with dots; the
+    // prefixes the map is decoded with, and the check that they hold the whole scope, compare names with dots.
     @Test
-    fun `an include written with slashes keeps no record of its classes and forces`(@TempDir dir: File) {
+    fun `an include written with slashes beside one with dots runs the test of its class`(@TempDir dir: File) {
         val result = attempt(
-            dir, "dev.sample.A5IdleTest", Aim.Forced("no-coverage-for-changed"),
+            dir, "dev.sample.A5IdleTest", Aim.Row("reaches-change"),
             listOf(codec, other, first, codecTest, idle, usesIdle("A5IdleTest"), classOrderByName),
             buildScript = scoped("includes = listOf(\"dev.sample.*\", \"dev/other/*\")"),
         ) { breakIdle(it) }
 
-        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
     // Track: code reading. Boundary: under an include with an inner wildcard every class is kept, whatever
@@ -1983,6 +1983,81 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
             dir, "dev.sample.A1SiteTest", Aim.Row("SHARES_JVM_WITH_CHANGE"),
             listOf(other, first, target, classOrderByName, "docs/guide.md" to "one"), buildScript = build,
         ) { File(it, "docs/guide.md").writeText("two") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** A database the build makes from `version.md`, no path of which is a change that runs anything, opened by the statements in [reader]. */
+    private fun generatedDatabase(dir: File, reader: String): Result {
+        org.junit.jupiter.api.Assumptions.assumeTrue(File("/usr/bin/sqlite3").canExecute(), "the build makes the database with the sqlite3 tool")
+        return attempt(
+            dir, "dev.sample.A1DatabaseTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(
+                other, first, classOrderByName, "docs/version.md" to "1",
+                source(
+                    "src/test/java/dev/sample/A1DatabaseTest.java",
+                    "package dev.sample;\nimport java.nio.file.*;\nimport java.sql.*;\nclass A1DatabaseTest { @org.junit.jupiter.api.Test void one() throws Exception {\n" +
+                        "String file = \"build/resources/test/catalog.db\"; int found;\n" + reader + "\norg.junit.jupiter.api.Assertions.assertEquals(1, found); } }",
+                ),
+            ),
+            buildScript = minimalBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); setForkEvery(1)").replace(
+                "testImplementation(\"org.junit.jupiter:junit-jupiter\")",
+                "testImplementation(\"org.junit.jupiter:junit-jupiter\")\n    testImplementation(\"org.xerial:sqlite-jdbc:3.53.4.0\")",
+            ) + "\n" + """
+                val catalog = tasks.register("catalog") {
+                    val version = file("docs/version.md")
+                    val out = layout.buildDirectory.dir("generated/catalog")
+                    inputs.file(version)
+                    outputs.dir(out)
+                    doLast {
+                        val file = out.get().file("catalog.db").asFile
+                        file.delete()
+                        check(ProcessBuilder("/usr/bin/sqlite3", file.path, "create table t(x); insert into t values(" + version.readText().trim() + ");").inheritIO().start().waitFor() == 0)
+                    }
+                }
+                sourceSets.test { resources.srcDir(catalog) }
+            """.trimIndent(),
+        ) { File(it, "docs/version.md").writeText("2") }
+    }
+
+    // Track: code reading. Boundary: the words that name the file stand after a comment that holds the same words, in a script of two statements.
+    @Test
+    fun `a generated database a script attaches after a comment runs the test`(@TempDir dir: File) {
+        val result = generatedDatabase(
+            dir,
+            "try (Connection c = DriverManager.getConnection(\"jdbc:sqlite::memory:\"); Statement s = c.createStatement()) {" +
+                " s.executeUpdate(\"-- attach 'none' as n\\ncreate table l(x); /* it's */ ATTACH/**/DATABASE '\" + file + \"' AS other;\");" +
+                " ResultSet r = s.executeQuery(\"select x from other.t\"); r.next(); found = r.getInt(1); }",
+        )
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the name handed to the library is a link outside the project, and the changed file is where it leads.
+    @Test
+    fun `a generated database opened through a link of the test's own runs the test`(@TempDir dir: File) {
+        val result = generatedDatabase(
+            dir,
+            "Path link = Files.createTempDirectory(\"db\").resolve(\"x.db\"); Files.createSymbolicLink(link, Path.of(file).toAbsolutePath());" +
+                " try (Connection c = DriverManager.getConnection(\"jdbc:sqlite:\" + link); ResultSet r = c.createStatement().executeQuery(\"select x from t\")) { r.next(); found = r.getInt(1); }",
+        )
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: excludes in both spellings in one list. The excluded class has no probe, so only its load dates the change.
+    @Test
+    fun `a class JaCoCo excludes by a pattern with slashes beside one with dots runs the test that loads it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1HiddenTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                source("src/main/java/dev/sample/hidden/Hidden.java", "package dev.sample.hidden;\npublic class Hidden { public int one() { return 1; } }"),
+                source(
+                    "src/test/java/dev/sample/A1HiddenTest.java",
+                    "package dev.sample;\nclass A1HiddenTest { @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, new dev.sample.hidden.Hidden().one()); } }",
+                ),
+                other, first, classOrderByName,
+            ),
+            buildScript = minimalBuild + "\ntasks.test { extensions.configure<JacocoTaskExtension> { excludes = listOf(\"dev/sample/hidden/*\", \"com.other.*\") } }\n",
+        ) { File(it, "src/main/java/dev/sample/hidden/Hidden.java").run { writeText(readText().replace("return 1", "return 2")) } }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }

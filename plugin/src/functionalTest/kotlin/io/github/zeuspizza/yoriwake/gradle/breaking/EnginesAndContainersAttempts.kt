@@ -939,7 +939,9 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         val runs = selectingAndFull(dir, build, listOf(codec, other, aside, order) + others) { rewriteCodec(it) }
 
         assertTrue(!runs.fullFails, "the change fails a test")
-        assertTrue("dev.sample.A0AsideTest" !in runs.ran, "nothing was left out: ${runs.ran}")
+        // TestNG orders the classes of one JVM as it likes: where the test aside came after the change was loaded, it runs for that alone.
+        val sharing = runs.reasons.any { (id, reason) -> "A0AsideTest" in id && reason.startsWith("SHARES_JVM_WITH_CHANGE") }
+        assertTrue("dev.sample.A0AsideTest" !in runs.ran || sharing, "nothing was left out: ${runs.ran}")
         assertTrue(!runs.selectingFails && "dev.sample.B2OrderTest" in runs.ran, "the dependent test did not run: ${runs.ran}\n${runs.output}")
         val dependedOn = runs.reasons.filterValues { it == "DEPENDED_ON:depended-on" }.keys
             .map { it.substringAfter("[class:dev.sample.").replace("]/[method:", ".").removeSuffix("()]") }.toSet()
@@ -1536,5 +1538,35 @@ class EnginesAndContainersAttempts : BreakAttempt() {
 
         assertTrue(runs.fullFails && runs.selectingFails, runs.output)
         assertTrue(runs.ran.containsAll(setOf("dev.sample.A1LoginTest", "dev.sample.B2OrderTest")), "${runs.ran}\n${runs.output}")
+    }
+
+    // Track: code reading. Boundary: the pinned class is in no test's id: a JUnit 4 suite holds it, and its `suite()` returns one test,
+    // which carries the name of the suite above it.
+    @Test
+    fun `a pin on a JUnit 3 suite class that returns one test inside a suite keeps that test`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.AllSuitesTest", Aim.Row("always-run"),
+            listOf(
+                other, first, classOrderByName,
+                source(
+                    "src/test/java/dev/sample/OneCase.java",
+                    "package dev.sample;\npublic class OneCase extends junit.framework.TestCase { public void testAbsent() { assertFalse(new java.io.File(\"build/absent\").exists()); } }",
+                ),
+                source(
+                    "src/test/java/dev/sample/OneSuite.java",
+                    "package dev.sample;\npublic class OneSuite { public static junit.framework.Test suite() { return new OneCase() { { setName(\"testAbsent\"); } }; } }",
+                ),
+                source(
+                    "src/test/java/dev/sample/AllSuitesTest.java",
+                    "package dev.sample;\n@org.junit.runner.RunWith(org.junit.runners.Suite.class) @org.junit.runners.Suite.SuiteClasses(OneSuite.class) public class AllSuitesTest {}",
+                ),
+            ),
+            buildScript = vintageBuild + "\ntasks.test { filter { includeTestsMatching(\"*Test\") } }\nyoriwake { alwaysRun.add(\"dev.sample.OneSuite\") }\n",
+        ) {
+            File(it, "build/absent").writeText("")
+            File(it, "src/main/java/dev/sample/Beside.java").writeText("package dev.sample;\npublic class Beside {}\n")
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 }

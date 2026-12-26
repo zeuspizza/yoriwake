@@ -734,4 +734,129 @@ class AbsenceAttempts : BreakAttempt() {
             target = "dev.sample.A5JarTest",
         ) { addExtraChecks(it) }
     }
+
+    /** A test of the class [name] that runs [body], with what it takes to look at files. */
+    private fun lister(name: String, body: String) = source(
+        "src/test/java/dev/sample/$name.java",
+        "package dev.sample;\nimport java.io.*;\nimport java.nio.file.*;\nimport java.util.*;\nimport static org.junit.jupiter.api.Assertions.*;\n" +
+            "class $name { @org.junit.jupiter.api.Test void runs() throws Exception { $body } }",
+    )
+
+    private val forked = minimalBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); setForkEvery(1)")
+
+    private fun addWrongName(dir: File) = File(dir, "src/test/java/dev/sample/WrongName.java")
+        .writeText("package dev.sample;\nclass WrongName { @org.junit.jupiter.api.Test void runs() {} }\n")
+
+    // Track: code reading. Boundary: the listings are recorded where the JDK opens a directory, and the compiler's
+    // file manager opens it from inside the JDK for the test that asked.
+    @Test
+    fun `a new test class runs the test that lists the test classes through the compiler's file manager`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ListTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(
+                other, first, classOrderByName,
+                lister(
+                    "A1ListTest",
+                    "try (var files = javax.tools.ToolProvider.getSystemJavaCompiler().getStandardFileManager(null, null, null)) {" +
+                        " files.setLocation(javax.tools.StandardLocation.CLASS_PATH, List.of(new File(\"build/classes/java/test\")));" +
+                        " for (var file : files.list(javax.tools.StandardLocation.CLASS_PATH, \"dev.sample\", EnumSet.of(javax.tools.JavaFileObject.Kind.CLASS), true))" +
+                        " assertFalse(file.getName().contains(\"Wrong\")); }",
+                ),
+            ),
+            buildScript = forked,
+        ) { addWrongName(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a `file:` URL of a directory answers with its listing, and no `File.list` is in the test.
+    @Test
+    fun `a new test class runs the test that reads the listing its package's URL gives`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ListTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(
+                other, first, classOrderByName,
+                lister(
+                    "A1ListTest",
+                    "for (var place : Collections.list(getClass().getClassLoader().getResources(\"dev/sample\")))" +
+                        " try (var in = place.openStream()) { assertFalse(new String(in.readAllBytes()).contains(\"Wrong\")); }",
+                ),
+            ),
+            buildScript = forked,
+        ) { addWrongName(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the class is still on the class path, from another module: only the jar it left answers otherwise.
+    @Test
+    fun `a class moved to another module runs the test that lists the jar it left`(@TempDir dir: File) {
+        fun main(module: String, name: String) = "$module/src/main/java/dev/moved/$name.java" to "package dev.moved;\npublic class $name {}\n"
+        val library = "plugins { `java-library` }\n"
+        val result = attempt(
+            dir, "dev.sample.A1JarTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"left\", \"right\")\n",
+                "left/build.gradle.kts" to library, "right/build.gradle.kts" to library,
+                main("left", "Moved"), main("left", "Stays"), main("right", "Beside"), other, first, classOrderByName,
+                lister(
+                    "A1JarTest",
+                    "String jar = Arrays.stream(System.getProperty(\"java.class.path\").split(File.pathSeparator)).filter(e -> e.endsWith(\"left.jar\")).findFirst().get();" +
+                        " try (var zip = new java.util.zip.ZipFile(jar)) { assertEquals(2, zip.stream().filter(e -> e.getName().endsWith(\".class\")).count()); }",
+                ),
+            ),
+            buildScript = forked.replace("dependencies {", "dependencies {\n    implementation(project(\":left\"))\n    implementation(project(\":right\"))"),
+        ) { File(it, "left/src/main/java/dev/moved/Moved.java").renameTo(File(it, "right/src/main/java/dev/moved/Moved.java")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the class is of a build this one includes, whose build directory is none of a module of this build.
+    @Test
+    fun `a class of an included build that is deleted runs the test that lists its classes`(@TempDir dir: File) {
+        fun main(name: String) = "inner/src/main/java/dev/inner/$name.java" to "package dev.inner;\npublic class $name {}\n"
+        val result = attempt(
+            dir, "dev.sample.A1ListTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\nincludeBuild(\"inner\")\n",
+                "inner/settings.gradle.kts" to "rootProject.name = \"inner\"\n",
+                "inner/build.gradle.kts" to "plugins { `java-library` }\ngroup = \"dev.inner\"\n",
+                main("Kept"), main("Gone"), other, first, classOrderByName,
+                lister("A1ListTest", "assertEquals(2, new File(\"inner/build/classes/java/main/dev/inner\").list().length);"),
+            ),
+            buildScript = forked.replace("dependencies {", "dependencies {\n    implementation(\"dev.inner:inner\")"),
+        ) { File(it, "inner/src/main/java/dev/inner/Gone.java").delete() }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: no source file of the class is in the change, only a line of what the build generates it from.
+    @Test
+    fun `a class the build newly generates runs the test that asks for it by a joined name`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1AskTest", Aim.Forced("no-coverage-for-changed-bytes"),
+            listOf(
+                other, first, classOrderByName, "docs/kinds.md" to "One\n",
+                lister("A1AskTest", "assertThrows(ClassNotFoundException.class, () -> Class.forName(String.join(\".\", \"dev\", \"kinds\", \"Two\")));"),
+                lister("A2UseTest", "assertNotNull(new dev.kinds.One());"),
+            ),
+            buildScript = forked + """
+
+                val kinds by tasks.registering {
+                    val names = file("docs/kinds.md")
+                    val out = layout.buildDirectory.dir("kinds")
+                    inputs.file(names)
+                    outputs.dir(out)
+                    doLast {
+                        names.readLines().filter(String::isNotBlank).forEach { name ->
+                            out.get().file("dev/kinds/" + name + ".java").asFile.apply { parentFile.mkdirs() }.writeText("package dev.kinds;\npublic class " + name + " {}\n")
+                        }
+                    }
+                }
+                sourceSets.main { java.srcDir(kinds) }
+            """.trimIndent(),
+        ) { File(it, "docs/kinds.md").appendText("Two\n") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

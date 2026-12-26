@@ -1844,4 +1844,35 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
             .mapValues { it.value.flatten().joinToString() }
         assertTrue(rows.any { (map, row) -> "failsafe" in map && "REACHES_CHANGE" in row } && rows.any { (map, row) -> "failsafe" !in map && "SKIPPED" in row }, rows.toString())
     }
+
+    // Track: code reading. Boundary: only an added source directory declares the package, the build's own includes list it, and a
+    // failed test would run again. The new class is one a test asks for by a name it joins.
+    @Test
+    fun `a new class in an added source directory runs the test that asked for it by a joined name`(@TempDir dir: File) {
+        val asking = source(
+            "src/test/java/dev/sample/AskingTest.java",
+            "package dev.sample;\nclass AskingTest { @org.junit.jupiter.api.Test void none() {\n" +
+                "boolean there = true; try { Class.forName(String.join(\".\", \"dev\", \"gen\", \"Extra\")); } catch (ClassNotFoundException none) { there = false; }\n" +
+                "org.junit.jupiter.api.Assertions.assertFalse(there); } }",
+        )
+        val generated = source(
+            "src/test/java/dev/sample/GeneratedTest.java",
+            "package dev.sample;\nclass GeneratedTest { @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, new dev.gen.One().one()); } }",
+        )
+        val pom = minimalPom
+            .replacing("<version>0.8.12</version>", "<version>0.8.12</version><configuration><includes><include>dev/sample/**</include><include>dev/gen/*</include></includes></configuration>")
+            .replacing("<reuseForks>false</reuseForks>", "<reuseForks>false</reuseForks><rerunFailingTestsCount>2</rerunFailingTestsCount>")
+            .replacing(
+                "\n    </plugins>\n  </build>",
+                "\n      <plugin><groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.0</version><executions><execution>" +
+                    "<phase>generate-sources</phase><goals><goal>add-source</goal></goals><configuration><sources><source>added</source></sources></configuration>" +
+                    "</execution></executions></plugin>\n    </plugins>\n  </build>",
+            )
+        val result = attempt(
+            dir, "dev.sample.AskingTest", Aim.Row("shares-jvm-changed-class"),
+            twoClasses + asking + generated + source("added/dev/gen/One.java", "package dev.gen;\npublic class One { public int one() { return 1; } }"), pom = pom,
+        ) { File(it, "added/dev/gen/Extra.java").writeText("package dev.gen;\npublic class Extra { public int one() { return 1; } }\n") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

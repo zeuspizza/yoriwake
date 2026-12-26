@@ -597,4 +597,66 @@ class BuildTimeInputsAttempts : DeclinedAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** A build edit of [edited] in a build whose `buildSrc` holds [type]; the tests see the value it hands on as [input]. */
+    private fun handedOn(dir: File, type: String, input: String, edited: Pair<String, String>, aim: Aim, build: String = ""): Result = attempt(
+        dir, "dev.sample.A1ValueTest", aim,
+        listOf(
+            other, first, classOrderByName,
+            source("buildSrc/build.gradle.kts", "plugins { java }\ndependencies { implementation(gradleApi()) }"),
+            source("buildSrc/src/main/java/own/Value.java", "package own;\npublic class Value implements java.io.Serializable { public final String text; public Value(String text) { this.text = text; } }"),
+            source("buildSrc/src/main/java/own/Own.java", type),
+            source(
+                "src/test/java/dev/sample/A1ValueTest.java",
+                "package dev.sample;\nclass A1ValueTest { @org.junit.jupiter.api.Test void same() throws Exception { org.junit.jupiter.api.Assertions.assertEquals(\"a\", $input); } }",
+            ),
+        ),
+        buildScript = minimalBuild.replace("useJUnitPlatform()", "useJUnitPlatform(); setForkEvery(1)") + "\n" + build,
+    ) { File(it, "build.gradle.kts").run { writeText(readText().also { text -> check(edited.first in text) }.replace(edited.first, edited.second)) } }
+
+    // Track: code reading. Boundary: an object that prints its identity hash is left out of the comparison of a build edit, and what the
+    // argument provider makes of it is not.
+    @Test
+    fun `a build edit inside an object an argument provider holds runs every test`(@TempDir dir: File) {
+        val result = handedOn(
+            dir,
+            "package own;\npublic class Own implements org.gradle.process.CommandLineArgumentProvider { private final Value value; public Own(Value value) { this.value = value; }\n" +
+                "@org.gradle.api.tasks.Internal public Value getValue() { return value; }\npublic Iterable<String> asArguments() { return java.util.Arrays.asList(\"-Dgiven=\" + value.text); } }",
+            "System.getProperty(\"given\")", "Value(\"a\")" to "Value(\"b\")", Aim.Forced("environment-changed"),
+            "tasks.test { jvmArgumentProviders.add(own.Own(own.Value(\"a\"))) }\n",
+        )
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the same object is an input of a task the tests depend on, whose output lies off the class path.
+    @Test
+    fun `a build edit inside an object a task before the tests writes out runs every test`(@TempDir dir: File) {
+        val result = handedOn(
+            dir,
+            "package own;\npublic abstract class Own extends org.gradle.api.DefaultTask { private Value value; @org.gradle.api.tasks.Input public Value getValue() { return value; }\n" +
+                "public void setValue(Value value) { this.value = value; }\n@org.gradle.api.tasks.OutputFile public abstract org.gradle.api.file.RegularFileProperty getOut();\n" +
+                "@org.gradle.api.tasks.TaskAction public void write() throws java.io.IOException { java.nio.file.Files.writeString(getOut().get().getAsFile().toPath(), value.text); } }",
+            "java.nio.file.Files.readString(java.nio.file.Path.of(\"build/value.txt\"))", "Value(\"a\")" to "Value(\"b\")", Aim.Forced("build-edit-dependency-outputs"),
+            "val written by tasks.registering(own.Own::class) { value = own.Value(\"a\"); out = layout.buildDirectory.file(\"value.txt\") }\ntasks.test { dependsOn(written) }\n",
+        )
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the edit changes no property, argument or file the tests are handed, only where their JVM starts.
+    @Test
+    fun `a build edit of the working directory alone runs every test`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1PlaceTest", Aim.Forced("build-edit-inputs-changed"),
+            listOf(
+                other, first, classOrderByName, "one/place.md" to "one", "two/place.md" to "two",
+                source(
+                    "src/test/java/dev/sample/A1PlaceTest.java",
+                    "package dev.sample;\nclass A1PlaceTest { @org.junit.jupiter.api.Test void one() throws Exception { org.junit.jupiter.api.Assertions.assertEquals(\"one\", java.nio.file.Files.readString(java.nio.file.Path.of(\"place.md\"))); } }",
+                ),
+            ),
+            buildScript = minimalBuild + "\ntasks.test { workingDir = file(\"one\") }\n",
+        ) { File(it, "build.gradle.kts").run { writeText(readText().replace("file(\"one\")", "file(\"two\")")) } }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }
