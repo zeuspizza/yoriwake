@@ -19,6 +19,7 @@ ChangedDependenciesFunctionalTest.a file a symlinked dependency's manifest names
 ChangedDependenciesFunctionalTest.a symlinked dependency whose manifest names a file selects as before when nothing changed | windows/*/* | the test JVM opens a linked jar by its real path only off Windows
 MultiplatformAndroidFunctionalTest.the plugin attaches to a multiplatform library module whose JVM target has a name of its own | */8.14/* | the shape is the same on either Gradle, so the test runs on Gradle 9 only
 PathIgnoreFunctionalTest.documentation read through a link made where the test found nothing before runs that test | windows/*/* | links need a privilege on Windows, and the test makes one
+IsolatedCaptureFunctionalTest.each directory of test definitions keeps a test JVM of its own | */8.14/* | Gradle before 9.4 has no test definition directories
 SelectionFunctionalTest.a selecting run keeps Gradle's notice on a task whose classes hold no test | */9.8.0/* | the notice exists on Gradle 8 only; Gradle 9 has a setting in its place
 ModuleDirectoryLetterCaseFunctionalTest.an input of the test task | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
 ModuleDirectoryLetterCaseFunctionalTest.a system property | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case

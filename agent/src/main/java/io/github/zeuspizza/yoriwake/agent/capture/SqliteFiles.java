@@ -32,8 +32,8 @@ final class SqliteFiles {
     /**
      * The files a database of this name may be: none for one in memory, null when that cannot be told. A
      * {@code file:} name gives its path, and the name as it is spelled too, since a connection can turn
-     * URIs off. As spelled it can hold a key among its parameters, so a name with parameters is given only
-     * where a file has it: a URI then stands for its path alone, any other name cannot be told.
+     * URIs off. As spelled it can hold a key among its parameters, so a name with parameters, or a
+     * URI with a fragment, is given only where a file has it: a URI then stands for its path alone, any other name cannot be told.
      */
     static List<String> opened(byte[] name) {
         return name == null ? null : opened(name, 0, name.length);
