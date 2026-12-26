@@ -114,9 +114,20 @@ guess.
   everything, see
   [below](#generated-files-on-the-test-classpath)), on its own, or in a list, a map, a URL or a
   text where a blank, a bracket, a quote or one of `= , ; : | & ? # +` stands before it (not in `-I/repo/lib`,
-  and in a list a relative path only with a slash), or when the test task depends on a task
+  and in a list a relative path only with a slash), or when a symbolic link on the way of such a path
+  leads into it, or when the test task depends on a task
   of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
+
+  A changed file has a second name where git tracks a symbolic link that leads to it or to a directory
+  above it (`app/src/test/data`, a link to `../../../beta/src/fixtures`): it counts as changed there too,
+  for the module the link lies in, on Gradle and Maven, and for a `dependsOn` entry. The console names
+  both. A link further on that leads elsewhere now, or a submodule on the way at another commit, is a
+  change of the link itself. What `pathIgnore` or `notReadByTests` says of the file holds for the second
+  name too; what a [default](#the-defaults) says of it (documentation, for example) holds only for a name
+  in no module and under no `src`. A link to the project's
+  root or above it, one inside a git submodule, and one git ignores add no name; a link git does not
+  track yet is a change itself.
 - **Selection.** A JUnit Platform `PostDiscoveryFilter` in the test JVM deselects every test whose
   recorded coverage cannot reach the change. It runs at discovery, so it sees the tests that exist
   now and always runs one the map has never seen.
@@ -4647,7 +4658,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `argLine`, added classpath, classes directories, working directory, system properties, the
   provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
   environment, the argument files these name, and the invocation's `-D` properties (on its own, or
-  in a list, a map, a URL or a text as on Gradle; there a directory above the root, or a relative path to it, does not
+  in a list, a map, a URL or a text as on Gradle, and by a symbolic link too; there a directory above the root, or a relative path to it, does not
   count), or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
   `<resources>`) that lies in it or above it. A `<resources>` or `<testResources>` root of the

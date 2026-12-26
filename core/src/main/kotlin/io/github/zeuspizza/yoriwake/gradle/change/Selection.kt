@@ -13,6 +13,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.facts.DirectorySpelling
+import io.github.zeuspizza.yoriwake.gradle.facts.RealPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import java.io.File
@@ -1278,6 +1279,8 @@ internal data class ScopedChange(
     val unloadable: Int = 0,
     /** How the file system the change was judged on tells names apart; the test JVM and an explanation compare alike. */
     val letterCase: LetterCase = LetterCase.TOLD_APART,
+    /** The names tracked links give changed paths, each to the one it stands for; see [LinkedPaths]. */
+    val linked: Map<String, String> = emptyMap(),
     /** Every class source dropped, since the task's classpath carries no class of it: a test can still list where one lies. */
     val offClasspath: List<String> = emptyList(),
     /**
@@ -1468,11 +1471,20 @@ internal fun scopedChange(
     val artifacts by lazy {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles(), moduleBuildDir = moduleBuildDirs(facts))
     }
+    // A file a tracked link leads to is changed at the link's place too, as if it lay there.
+    val linked = LinkedPaths.of(facts.rootDir, changed, letterCase)
+    if (linked.isNotEmpty()) {
+        report(
+            "counts ${linked.size} changed file(s) at the place of a link that leads to them as well: " +
+                linked.entries.take(5).joinToString { (name, path) -> "$path as $name" } + if (linked.size > 5) ", ..." else ""
+        )
+    }
     val applied = PathIgnore.gated(
         PathIgnore.apply(
-            changed, ignore, facts::handedPaths,
-            judged = { candidates -> mapDir?.let { UntrackedUnread.judge(facts.rootDir, it, bases, changed, candidates, letterCase = letterCase) } },
-            loose = { candidates -> ignore?.looseSources?.judge(facts.rootDir, bases, candidates, mapDir, letterCase = letterCase).orEmpty() },
+            changed + linked.keys, ignore, facts::handedPaths,
+            // git knows no file at a link's place, which is no evidence against it.
+            judged = { candidates -> mapDir?.let { UntrackedUnread.judge(facts.rootDir, it, bases, changed, candidates - linked.keys, letterCase = letterCase) } },
+            loose = { candidates -> ignore?.looseSources?.judge(facts.rootDir, bases, candidates - linked.keys, mapDir, letterCase = letterCase).orEmpty() },
         ) { candidates ->
             // A changed file a class names is found under another letter case too; a directory's or a tool's name would be in too many classes.
             val inAnyCase = if (letterCase.ignored()) candidates.intersect(changed.toSet()) else emptySet()
@@ -1483,8 +1495,21 @@ internal fun scopedChange(
         taskInputs,
         unobservedJvms = { artifacts.runsCodeInUnobservedJvms() },
     )
-    val paths = applied.kept
     val declared = NotRead.declared(notReadByTests)
+    val leftOut = applied.ignored.associateBy { it.path }
+    fun addsNothing(name: String, path: String): Boolean {
+        val owner = ClasspathScope.ownerOf(name, facts.moduleDirs)
+        val ignored = leftOut[path]
+        return when {
+            declared(path) || isIdeState(path) -> true
+            // Named by its class, which another name in its own module does not change.
+            ignored == null -> SOURCE_SUFFIXES.any(path::endsWith) && owner == ClasspathScope.ownerOf(path, facts.moduleDirs)
+            // What the build declares of a file holds for its other names; what a default takes it for,
+            // such as documentation, only for a name among no module's and no source set's files.
+            else -> !ignored.default || owner == null && "src" !in name.split('/')
+        }
+    }
+    val paths = applied.kept.filterNot { name -> linked[name]?.let { path -> addsNothing(name, path) } ?: false }
     val ideState = paths.count(isIdeState)
     val read = paths.filterNot { isIdeState(it) || declared(it) }
     // No module counts as present under otherModulesStrict, so neither scope below leaves a path out.
@@ -1544,6 +1569,7 @@ internal fun scopedChange(
     }, others)
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
+    val real by lazy { RealPaths(rootDir.toPath()) }
     val judged = ClasspathScope.judgeUnloadable(
         restriction.kept, facts.moduleDirs, if (otherModulesStrict) emptySet() else runtimeModules(facts) - facts.ownPath,
         ClasspathScope.Loadability(
@@ -1571,7 +1597,7 @@ internal fun scopedChange(
             handsOver = { moduleDir ->
                 facts.handedPaths()?.let { handed ->
                     val classpath = facts.classpathFiles().map { it.absoluteFile.normalize() }.toSet()
-                    modulesHolding(handed.filter { it.absoluteFile.normalize() !in classpath }, rootDir, mapOf(moduleDir to moduleDir))
+                    modulesHolding(handed.filter { it.absoluteFile.normalize() !in classpath }, rootDir, mapOf(moduleDir to moduleDir), real)
                         .isNotEmpty()
                 }
             },
@@ -1657,6 +1683,7 @@ internal fun scopedChange(
         },
         droppedFiles = restriction.droppedFiles,
         leftOutUnder = leftOutUnder(restriction.dropped + unloadable, applied.ignored, facts.moduleDirs, ignore),
+        linked = linked,
         letterCase = letterCase,
     )
 }

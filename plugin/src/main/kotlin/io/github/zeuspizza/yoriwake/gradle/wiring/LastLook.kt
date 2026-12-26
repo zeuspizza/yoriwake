@@ -15,6 +15,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces
+import io.github.zeuspizza.yoriwake.gradle.facts.RealPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.handedAtStart
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import org.gradle.api.Action
@@ -338,7 +339,7 @@ internal class LastLook(
             if (compared == null || leftOut.isEmpty()) return null
             val entries = classpath.mapTo(mutableSetOf()) { it.absoluteFile.normalize() }
             val reached = runCatching {
-                modulesHolding(now(compared).filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it })
+                modulesHolding(now(compared).filter { it.absoluteFile.normalize() !in entries }, compared.rootDir, leftOut.keys.associateWith { it }, RealPaths(compared.rootDir.toPath()))
             }.getOrElse { return "what the task hands its test JVM could not be read again before the test JVM started ($it)" }
             val dir = reached.minOrNull() ?: return null
             return "the task's own doFirst actions hand the test JVM a path in or above $dir, and this run had left out " +

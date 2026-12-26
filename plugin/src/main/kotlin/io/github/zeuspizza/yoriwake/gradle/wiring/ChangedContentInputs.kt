@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangedContentSource
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
+import io.github.zeuspizza.yoriwake.gradle.change.LinkedNamesSource
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.TaggedContentSource
@@ -39,6 +40,7 @@ internal fun hasContentJudgedByClasspath(test: Test): Boolean = test.extensions.
  * - `yoriwake.changedContent`, the paths that can run the task or a test whatever the tests declare:
  *   one coverage cannot see; a class source of this project, or of none this build configures
  *   (`buildSrc`, an included build); one a `dependsOn` entry matches; and with [everyPath] each one.
+ *   A path counts so by each name a tracked link gives it ([LinkedNamesSource]).
  * - `yoriwake.changedTagged`, those only a `yoriwake-depends-on:` tag can make count: another module's
  *   class source, which would run every unrelated module's task again on each edit, and an IDE's
  *   state, a [notReadByTests] entry's paths and untracked build output, which every run writes. Under
@@ -46,8 +48,6 @@ internal fun hasContentJudgedByClasspath(test: Test): Boolean = test.extensions.
  * - `yoriwake.changedWritten`, under `testWrittenPathsUnread` alone: those of the first that a file the
  *   tests write and never read may be, which only the map tells ([WrittenContentSource]). Each is among
  *   the second too: a tag selects its test by a path the run left out.
- *
- * What [ignore] leaves out is in the change set's own input by content ([ignoredContentDigest]).
  */
 internal fun changedContentInputs(
     project: Project,
@@ -77,7 +77,11 @@ internal fun changedContentInputs(
     val untracked by lazy { ChangeDetection.untrackedPaths(git).orEmpty().toSet() }
     val spelled by lazy { DirectorySpelling(read, LetterCase.IGNORED).of(facts.moduleDirs) }
     val isIdeState = NotRead.ideStateFilter(ideStateStrict) { ChangeDetection.untrackedSince(git, rootDir, bases) }
-    val (forcing, asked) = read.partition { path ->
+    val linked = project.providers.of(LinkedNamesSource::class.java) {
+        it.parameters.rootDir.set(rootDir.path)
+        it.parameters.paths.set(read)
+    }.get().entries.groupBy({ it.value }, { it.key })
+    val counts = { path: String ->
         val noChange = { isIdeState(path) || declaredUnread(path) || (buildState(path) && path in untracked) }
         // A path in no module by the build's own spelling counts too: elsewhere than on macOS and Windows the other name is another directory.
         val owner = {
@@ -87,6 +91,7 @@ internal fun changedContentInputs(
         everyPath || declarations.any { PathGlob.matches(it.resolved, path) } ||
             !noChange() && (path.normalizeSeparators() in unseen || owner().let { it == null || it == facts.ownPath })
     }
+    val (forcing, asked) = read.partition { path -> counts(path) || linked[path].orEmpty().any(counts) }
     val (written, counted) = forcing.partition { path ->
         ignore?.untrackedUnread == true && declarations.none { PathGlob.matches(it.resolved, path) } &&
             PathIgnore.protection(path, ignore, entry = PathIgnore.UNTRACKED_UNREAD) == null

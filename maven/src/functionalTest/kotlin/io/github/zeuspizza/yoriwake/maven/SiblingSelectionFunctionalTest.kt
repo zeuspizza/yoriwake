@@ -1,10 +1,14 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -496,6 +500,84 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>\${project.baseUri}../lib/src/main/java</lib.dir></systemPropertyVariables>")
         val reader = libDirReader.first to libDirReader.second.replace("System.getProperty(\"lib.dir\")", "java.net.URI.create(System.getProperty(\"lib.dir\"))")
         assertLibDirKeepsEdits(modpWith(File(dir, "a, b").apply { mkdirs() }, configuration, reader))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a sibling's path a link of the module's own leads to keeps its edits`(@TempDir dir: File) {
+        val project = committed(dir)
+        val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>\${project.basedir}/shared</lib.dir></systemPropertyVariables>")
+        intoPom(project, "modp", "<build><plugins>$configuration</plugins></build>")
+        write(project, "modp/src/test/java/dev/demo/modp/${libDirReader.first}.java", libDirReader.second)
+        Files.createSymbolicLink(File(project, "modp/shared").toPath(), Path.of("../lib/src/main/java"))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "modp links to lib")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+
+        assertLibDirKeepsEdits(project)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a sibling's files a tracked link gives the module keep their edits, a new one too`(@TempDir dir: File) {
+        val project = committed(dir)
+        write(project, "modp/src/test/java/dev/demo/modp/LinkedTest.java", listingTest("\"src/test/data\""))
+        write(project, "lib/src/fixtures/max.dat", "3\n")
+        Files.createSymbolicLink(File(project, "modp/src/test/data").toPath(), Path.of("../../../lib/src/fixtures"))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "modp links to lib's fixtures")
+
+        assertBothRun(project, "lib/src/fixtures")
+    }
+
+    /** The reactor names gamma by a link; git names its files where they lie, in what looks like a build of its own. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a file of a module the reactor reaches through a link keeps its edits where the tests are handed the module's path`(@TempDir dir: File) {
+        val project = committed(dir)
+        write(
+            project, "shared/gamma/pom.xml",
+            "<project><modelVersion>4.0.0</modelVersion><parent><groupId>dev.demo</groupId><artifactId>${parentOf(project)}</artifactId><version>1.0</version>" +
+                "<relativePath>../../pom.xml</relativePath></parent><artifactId>gamma</artifactId><packaging>pom</packaging></project>\n",
+        )
+        write(project, "shared/gamma/src/fixtures/max.dat", "3\n")
+        File(project, "links").mkdirs()
+        Files.createSymbolicLink(File(project, "links/gamma").toPath(), Path.of("../shared/gamma"))
+        File(project, "pom.xml").edit { it.replace("<module>modp</module>", "<module>modp</module>\n    <module>links/gamma</module>") }
+        val configuration = surefireConfigured("<systemPropertyVariables><data>\${project.basedir}/../links/gamma/src/fixtures</data></systemPropertyVariables>")
+        intoPom(project, "modp", "<build><plugins>$configuration</plugins></build>")
+        write(project, "modp/src/test/java/dev/demo/modp/LinkedTest.java", listingTest("System.getProperty(\"data\")"))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "gamma through a link")
+
+        assertBothRun(project, "shared/gamma/src/fixtures")
+    }
+
+    private fun parentOf(project: File) = Regex("<artifactId>([^<]+)</artifactId>").find(File(project, "pom.xml").readText())!!.groupValues[1]
+
+    /** Expects `3` in each file of the directory [at]. */
+    private fun listingTest(at: String) = """
+        package dev.demo.modp;
+        import java.nio.file.*;
+        class LinkedTest {
+            @org.junit.jupiter.api.Test void isThree() throws Exception {
+                try (DirectoryStream<Path> files = Files.newDirectoryStream(Path.of($at))) {
+                    for (Path file : files) org.junit.jupiter.api.Assertions.assertEquals("3", Files.readString(file).trim());
+                }
+            }
+        }
+    """.trimIndent()
+
+    /** Records [project], then edits max.dat in [at], and in its place adds a file beside it: modp's LinkedTest runs for each. */
+    private fun assertBothRun(project: File, at: String) {
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        fun selecting() = FunctionalMaven.run(maven, project, "verify", "-pl", "modp", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").output
+
+        write(project, "$at/max.dat", "4\n")
+        assertContains(selecting(), "LinkedTest.isThree")
+        write(project, "$at/max.dat", "3\n")
+        write(project, "$at/more.dat", "4\n")
+        assertContains(selecting(), "LinkedTest.isThree")
     }
 
     /** Each hands over a directory the model does not name, and the test names no file of it. */

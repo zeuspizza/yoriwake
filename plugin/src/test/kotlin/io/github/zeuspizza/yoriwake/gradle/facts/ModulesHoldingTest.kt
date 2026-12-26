@@ -1,9 +1,13 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.random.Random
 import kotlin.test.assertEquals
 
@@ -45,6 +49,36 @@ class ModulesHoldingTest {
         assertEquals(setOf(":lib", ":lib:nested"), holding("LIB/Nested/A.txt"))
         assertEquals(setOf(":lib", ":lib:nested"), holding("Lib"))
         assertEquals(emptySet(), holding("LIB3/A.txt"))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a path is in the module a link on its way leads to as well as in the one it is written in`(@TempDir dir: File) {
+        val real = File(dir.canonicalFile, "real").apply { mkdirs() }
+        fun link(path: String, target: String) = Files.createSymbolicLink(File(real, path).toPath(), Path.of(target))
+        listOf("app/build", "lib/src/fixtures", "shared/kept", "loop").forEach { File(real, it).mkdirs() }
+        link("app/build/late", "../../lib/src/fixtures")
+        link("app/twice", "build/late")
+        link("app/gone", "../lib/missing")
+        link("app/all", "..")
+        link("loop/a", "b")
+        link("loop/b", "a")
+        link("kept", "shared/kept")
+        Files.createSymbolicLink(File(dir, "checkout").toPath(), real.toPath())
+        Files.createSymbolicLink(File(dir, "outside").toPath(), File(real, "lib/src").toPath())
+        val modules = listOf("app", "lib", "loop", "kept").associateWith { ":$it" }
+
+        // The checkout itself by its real path, and by a link to it.
+        for (root in listOf(real, File(dir, "checkout"))) {
+            fun of(path: String) = modulesHolding(listOf(root.resolve(path)), root, modules, RealPaths(root.toPath()))
+            for (path in listOf("app/build/late", "app/build/late/deep/none.txt", "app/twice", "app/gone/x")) assertEquals(setOf(":app", ":lib"), of(path), path)
+            assertEquals(setOf(":lib"), of("../outside/fixtures"))
+            assertEquals(setOf(":kept"), of("shared/kept/x"), "the module is a link itself")
+            assertEquals(setOf(":app"), of("app/build/none"))
+            assertEquals(setOf(":loop"), of("loop/a/x"))
+            assertEquals(setOf(":app"), of("app/all"), "the root hands over no module, by a link neither")
+            assertEquals(setOf(":app"), modulesHolding(listOf(root.resolve("app/build/late")), root, modules), "only where asked")
+        }
     }
 
     /** The rule as it was before it was looked up: each path compared with every module's directory. */

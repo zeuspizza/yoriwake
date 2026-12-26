@@ -223,6 +223,8 @@ LOOSE_FILES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/L
 BUILD_FILE_REACH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/BuildFileReach.kt"
 POM_REACH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PomReach.kt"
 HANDED_PLACES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/HandedPlaces.kt"
+LINKED_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/LinkedPaths.kt"
+REAL_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/RealPaths.kt"
 CLASSPATH_VIEW = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathView.kt"
 NOT_READ = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/NotRead.kt"
 DECLARATIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/Declarations.kt"
@@ -761,7 +763,7 @@ def unit_suite():
          # What a forced run says about its untracked paths: one git call however many there are.
          "--tests", "*ForcingPathsTest*",
          # Which moved classpath files reach the selector, and which force the run.
-         "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*", "--tests", "*LetterCaseOfReadsTest*", "--tests", "*DirectorySpellingTest*", "--tests", "*ChangedContentInputsTest*", "--tests", "*ClasspathFactsTest*", "--tests", "*HandedPlacesTest*",
+         "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*", "--tests", "*LetterCaseOfReadsTest*", "--tests", "*DirectorySpellingTest*", "--tests", "*ChangedContentInputsTest*", "--tests", "*ClasspathFactsTest*", "--tests", "*HandedPlacesTest*", "--tests", "*LinkedPathsTest*", "--tests", "*ModulesHoldingTest*",
          "--tests", "*InnerDirectoriesTest*",
          # pathIgnore's grammar, checked against Gradle's own, and what it may never leave out.
          "--tests", "*PathIgnoreTest*",
@@ -1977,7 +1979,7 @@ MUTATIONS = [
     # A changed path reaches the test JVM in a comma-joined list, so a comma in its name must be
     # escaped there and undone before a declared glob is matched against it.
     ("changed paths reach the test JVM unescaped", SELECTING_STEP,
-     "                CHANGED_PATHS_PROPERTY to paths.map(PathIgnore::escape),",
+     "                CHANGED_PATHS_PROPERTY to paths.map(PathIgnore::escape) + scoped.linked.keys.map(PathIgnore::escape),",
      "                CHANGED_PATHS_PROPERTY to paths,",
      functional_suite, "a test that declares a dependency runs when a file with a comma in its name changes"),
     ("declared dependencies match changed paths still escaped", SELECTION_FILTER,
@@ -6954,8 +6956,49 @@ MUTATIONS = [
     ("a URL's escapes hide the path it names", HANDED_PLACES,
      "            if ('%' in value) read +=", "            if (false) read +=",
      unit_suite, "a path reaches its module in every form, whatever the name of the checkout"),
+    # A tracked link gives a changed file a name in the link's module too, which no text or handed path tells.
+    ("a changed file has no name through a tracked link", SELECTION,
+     "            changed + linked.keys, ignore, facts::handedPaths,", "            changed, ignore, facts::handedPaths,",
+     functional_suite, "a sibling's file a tracked link gives the tested project forces the run, and another one of the sibling does not"),
+    ("Maven gives a changed file no name through a tracked link", SELECTION,
+     "            changed + linked.keys, ignore, facts::handedPaths,", "            changed, ignore, facts::handedPaths,",
+     maven_suite, "a sibling's files a tracked link gives the module keep their edits, a new one too"),
+    ("a second edit of a file a tracked link gives the project is not a task input", CONTENT_INPUTS,
+     "counts(path) || linked[path].orEmpty().any(counts)", "counts(path)",
+     functional_suite, "a second edit of a sibling's class source a tracked link gives the tested project runs its test again"),
+    ("a default's word for a file holds for its name among the tests' files", SELECTION,
+     "            else -> !ignored.default || owner == null && \"src\" !in name.split('/')", "            else -> true",
+     functional_suite, "documentation a tracked link puts among the tests' files counts, and another name of it elsewhere does not"),
+    ("another name of a file a default leaves out runs every test", SELECTION,
+     "            else -> !ignored.default || owner == null && \"src\" !in name.split('/')", "            else -> !ignored.default",
+     functional_suite, "documentation a tracked link puts among the tests' files counts, and another name of it elsewhere does not"),
+    ("a link that leads elsewhere now changes no link to it", LINKED_PATHS,
+     "                through[letterCase.fold(name)].orEmpty().filter(followed::add).forEach(::named)\n", "",
+     unit_suite, "a change on a link's way is one of the link"),
+    ("a chain of links is followed for one link alone", LINKED_PATHS,
+     "                    pending += other\n", "",
+     unit_suite, "a chain of links is followed, and a loop ends"),
+    ("the tracked links are listed again for every task", LINKED_PATHS,
+     "        if (index != null) synchronized(known) { known[root] = Listed(index, links) }\n", "",
+     unit_suite, "git is asked once for a state of the index"),
+    ("the tracked links of an earlier index are kept", LINKED_PATHS,
+     "?.takeIf { index != null && it.index == index }", "",
+     unit_suite, "git is asked once for a state of the index"),
+    # A link in the tested module may lead into another one, whichever look sees the path.
+    ("a link on the way of a handed path is not followed", REAL_PATHS,
+     "        return named.takeIf { it != path }", "        return null",
+     unit_suite, "a path is in the module a link on its way leads to as well as in the one it is written in"),
+    ("the early look follows no link of a handed path", CLASSPATH_VIEW,
+     "modulesHolding(handed, rootDir, moduleDirs, RealPaths(rootDir.toPath()))", "modulesHolding(handed, rootDir, moduleDirs)",
+     functional_suite, "a link into a sibling the test task hands over forces the run"),
+    ("the last look follows no link of a handed path", LAST_LOOK,
+     "leftOut.keys.associateWith { it }, RealPaths(compared.rootDir.toPath()))", "leftOut.keys.associateWith { it })",
+     functional_suite, "a link into a sibling the test task hands over forces the run"),
+    ("Maven follows no link of a path the fork is handed", MAVEN_CLASSPATH_VIEWS,
+     "(handed + handed.mapNotNull(real::of))", "handed",
+     maven_suite, "a sibling's path a link of the module's own leads to keeps its edits"),
     ("a path the task hands into a module reaches nothing", CLASSPATH_VIEW,
-     "        reached += modulesHolding(handed, rootDir, moduleDirs)",
+     "        reached += modulesHolding(handed, rootDir, moduleDirs, RealPaths(rootDir.toPath()))",
      "",
      functional_suite, "a sibling's resource a test walks to from the directory its environment hands it forces the run"),
     ("a task the test task depends on reaches nothing", CLASSPATH_VIEW,

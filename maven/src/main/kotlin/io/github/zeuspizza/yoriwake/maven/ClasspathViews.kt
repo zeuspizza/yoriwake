@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.facts.HandedPlaces
+import io.github.zeuspizza.yoriwake.gradle.facts.RealPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import org.apache.maven.execution.MavenSession
@@ -189,11 +190,15 @@ internal fun reactorModulesNamed(
     val places = placesOf(session, root)
     // In any letter case, as macOS and Windows find them.
     val dirs = session.allProjects.map { it to anyCase(it.basedir.toPath().normalize()) }
-    texts.flatMap { pathsHanded(it, project.basedir, root, places) }.mapNotNull(::pathOf).toSet().forEach { path ->
+    // Where a link leads as well as where it is written, for the paths and for the modules.
+    val real = RealPaths(root.toPath())
+    val realDirs = dirs + session.allProjects.mapNotNull { module -> real.of(module.basedir.toPath().normalize())?.let { module to anyCase(it) } }
+    val handed = texts.flatMap { pathsHanded(it, project.basedir, root, places) }.mapNotNull(::pathOf).toSet()
+    (handed + handed.mapNotNull(real::of)).forEach { path ->
         // A directory above a module, such as the reactor root, hands over every module under it.
         if (!path.startsWith(ours)) {
             val reached = anyCase(path)
-            dirs.filter { (_, dir) -> reached.startsWith(dir) || dir.startsWith(reached) }.forEach { (module, _) -> named += module }
+            realDirs.filter { (_, dir) -> reached.startsWith(dir) || dir.startsWith(reached) }.forEach { (module, _) -> named += module }
         }
     }
     // A sibling's sources compiled in, or its files copied in, through a root of this module or of

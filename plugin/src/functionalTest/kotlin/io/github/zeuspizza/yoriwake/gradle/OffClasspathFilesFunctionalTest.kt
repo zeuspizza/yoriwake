@@ -2,8 +2,12 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -168,6 +172,127 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             }.firstOrNull()
         }
         assertEquals(emptyList(), missed)
+    }
+
+    /** Each hands over a path in the tested project itself, where a link into `beta` lies. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a link into a sibling the test task hands over forces the run`(@TempDir root: File) {
+        class Shape(val name: String, val own: String = "", val beta: String = "", val committed: String? = null, val changed: String = maxFixture.first)
+        fun making(link: String, target: String) =
+            "Files.createDirectories($link.parentFile.toPath()); if (!$link.exists()) Files.createSymbolicLink($link.toPath(), $target.toPath())"
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        val missed = listOf(
+            Shape("committed", own = "systemProperty(\"fixtures\", file(\"shared\").path)", committed = "beta/src/fixtures"),
+            Shape("committed, a source", own = "systemProperty(\"fixtures\", file(\"shared/java\").path)", committed = "beta/src/main", changed = source),
+            Shape(
+                "made by an earlier task",
+                beta = "val link = tasks.register(\"link\") { val at = file(\"src/fixtures\"); val linked = rootProject.file(\"build/linked\"); doLast { ${making("linked", "at")} } }\n" +
+                    "rootProject.tasks.withType<Test>().configureEach { mustRunAfter(link); systemProperty(\"fixtures\", rootProject.file(\"build/linked\").path) }\n",
+            ),
+            Shape(
+                "made by a doFirst",
+                beta = "rootProject.tasks.withType<Test>().configureEach { val at = file(\"src/fixtures\"); val late = rootProject.file(\"build/late\")\n" +
+                    "doFirst { this as Test; ${making("late", "at")}; systemProperty(\"fixtures\", late.path) } }\n",
+            ),
+        ).mapNotNull { shape ->
+            val dir = File(root, shape.name).apply { mkdirs() }
+            shape.committed?.let { Files.createSymbolicLink(File(dir, "shared").toPath(), Path.of(it)) }
+            build(
+                dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to rootBuild(shape.own),
+                "beta/build.gradle.kts" to "import java.nio.file.Files\nplugins { java }\n${shape.beta}", shape.changed to "3", oneClass, oneTest,
+                walkingTest("System.getProperty(\"fixtures\")").let { (path, text) ->
+                    path to text.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)")
+                        .replace("Paths.get(System.getProperty(\"fixtures\"))", "Paths.get(System.getProperty(\"fixtures\")).toRealPath()")
+                },
+            )
+            committed(dir)
+            val tasks = if ("register(\"link\")" in shape.beta) arrayOf(":beta:link", ":test") else arrayOf(":test")
+            runner(dir, *tasks).build()
+            File(dir, shape.changed).writeText("4")
+            File(dir, "build/test-results").deleteRecursively()
+            val output = runner(dir, *tasks, "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+            // One made as the test starts is seen by the last look alone, each other by the change set.
+            val seen = decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE] == if (shape.name == "made by a doFirst") "path-handed-late" else null
+            if ("FixtureTest > maxIsThree() FAILED" in output && seen) null else "${shape.name}:\n$output"
+        }
+        assertEquals(emptyList(), missed)
+    }
+
+    /** The first edit runs the test and passes; Gradle must not take the second for no change of the task's. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a second edit of a sibling's class source a tracked link gives the tested project runs its test again`(@TempDir dir: File) {
+        File(dir, "app/src/test").mkdirs()
+        Files.createSymbolicLink(File(dir, "app/src/test/data").toPath(), Path.of("../../../beta/src/main/java"))
+        fun source(n: Int, comment: String = "") = "package dev.beta;\nclass Max { int n = $n; }$comment\n"
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\")\n", "build.gradle.kts" to "",
+            "app/build.gradle.kts" to minimalBuild, "beta/build.gradle.kts" to "plugins { java }\n",
+            "app/src/main/java/dev/sample/Alpha.java" to oneClass.second, "beta/src/main/java/dev/beta/Max.java" to source(3),
+            walkingTest("\"src/test/data\"").let { (path, text) ->
+                "app/$path" to text.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)").replace("Paths.get(\"src/test/data\")", "Paths.get(\"src/test/data\").toRealPath()")
+                    .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(true, Files.readString(found).contains(\"n = 3\"))")
+            },
+        )
+        committed(dir)
+        runner(dir, ":app:test").build()
+        fun selecting() = runner(dir, ":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+        File(dir, "beta/src/main/java/dev/beta/Max.java").writeText(source(3, " // the same"))
+        val first = selecting()
+        assertFalse("FAILED" in first, first)
+
+        File(dir, "beta/src/main/java/dev/beta/Max.java").writeText(source(4))
+
+        assertContains(selecting(), "FixtureTest > maxIsThree() FAILED")
+    }
+
+    /**
+     * Nothing is handed over: `app`'s tests find beta's files in a directory of their own, a link git tracks. No class
+     * holds a file's name, and no script names `beta`.
+     */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "a link needs a right there")
+    fun `a sibling's file a tracked link gives the tested project forces the run, and another one of the sibling does not`(@TempDir root: File) {
+        val walk = "try (Stream<Path> files = Files.walk(Path.of(\"src/test/data\").toRealPath())) { files.filter(Files::isRegularFile).forEach(p -> { try { found.append(Files.readString(p).trim()); } catch (Exception e) { throw new RuntimeException(e); } }); }"
+        val joined = "found.append(Files.readString(Path.of(\"src/test/data\", String.join(\".\", \"max\", \"txt\"))).trim());"
+        class Shape(val name: String, val read: String, val changed: String, val runs: Boolean = true)
+        val wrong = listOf(
+            Shape("walked", walk, "beta/src/fixtures/max.txt"),
+            Shape("walked, a new file", walk, "beta/src/fixtures/more.txt"),
+            Shape("name put together", joined, "beta/src/fixtures/max.txt"),
+            Shape("another file", walk, "beta/src/other/max.txt", runs = false),
+        ).mapNotNull { shape ->
+            val dir = File(root, shape.name).apply { mkdirs() }
+            File(dir, "app/src/test").mkdirs()
+            Files.createSymbolicLink(File(dir, "app/src/test/data").toPath(), Path.of("../../../beta/src/fixtures"))
+            build(
+                dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\")\n", "build.gradle.kts" to "",
+                "app/build.gradle.kts" to minimalBuild, "beta/build.gradle.kts" to "plugins { java }\n",
+                "beta/src/fixtures/max.txt" to "3", "beta/src/other/max.txt" to "3",
+                "app/src/main/java/dev/sample/Alpha.java" to oneClass.second,
+                "app/src/test/java/dev/sample/LinkedTest.java" to """
+                    package dev.sample;
+                    import java.nio.file.*;
+                    import java.util.stream.Stream;
+                    class LinkedTest {
+                        @org.junit.jupiter.api.Test void isThree() throws Exception {
+                            StringBuilder found = new StringBuilder();
+                            ${shape.read}
+                            org.junit.jupiter.api.Assertions.assertEquals("3", found.toString());
+                        }
+                    }
+                """.trimIndent(),
+            )
+            committed(dir)
+            runner(dir, ":app:test").build()
+            File(dir, shape.changed).writeText("4")
+            File(dir, "app/build/test-results").deleteRecursively()
+            val output = runner(dir, ":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+            val narrowed = decisionNotes(File(dir, "app").takeIf { File(it, ".gradle").exists() } ?: dir)["outcome"] == "narrowed"
+            if ("LinkedTest > isThree() FAILED" in output == shape.runs && narrowed != shape.runs) null else "${shape.name}:\n$output"
+        }
+        assertEquals(emptyList(), wrong)
     }
 
     /** The plugin's own source names the sibling, which no rule reads: only a script of the build's projects counts there. */
@@ -613,6 +738,8 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         ) { changeThing(it) }
 
         assertContains(output, "BetaJarTest > firstVersion() FAILED")
+        // By the change set alone, before the look right before the test JVM starts, which would run everything.
+        assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
     }
 
     /**
@@ -638,6 +765,8 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         ) { changeThing(it) }
 
         assertContains(output, "BetaJarTest > firstVersion() FAILED")
+        // By the change set alone, before the look right before the test JVM starts, which would run everything.
+        assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
     }
 
     /** The sibling's jar is an agent the test JVM starts with; its `premain` sets what the test asserts. */
