@@ -75,8 +75,12 @@ class HandedPlacesTest {
             handedPathTokens(listOf(value), dir, HandedPlaces(dir, listOf("core", "libs/a", "libs/b"))), dir, listOf("core", "libs/a", "libs/b").associateWith { it },
         )
 
-        for (message in listOf("fix(core): it is quicker", "[core] a fix", "{\"module\":\"core\"}", "core|it", "a%20core")) {
-            assertEquals(emptySet(), fromRoot(message), message)
+        // As text, on both kinds of system: asked for a file named `core|it`, Windows itself takes `core`, the part before what no name there may hold.
+        for ((root, windows) in listOf("C:\\repo" to true, "/repo" to false)) {
+            val places = HandedPlaces.ofText(root, listOf("core"), windows)
+            for (message in listOf("fix(core): it is quicker", "[core] a fix", "{\"module\":\"core\"}", "core|it", "a%20core")) {
+                assertFalse("core" in places.parts(message), "$message, Windows: $windows")
+            }
         }
         for (value in listOf("core", "-Dx=core", "core,libs", "fix core", "core/src", "[core/src]")) assertContains(fromRoot(value), "core", value)
         for (value in listOf("libs/{a,b}/src", "$dir/libs/{a,b}/src", "[$dir/libs/]")) assertEquals(setOf("libs/a", "libs/b"), fromRoot(value), value)

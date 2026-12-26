@@ -239,8 +239,11 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                         "systemProperty(\"jars\", listOf(File(\"$jar\"), File(\"$jar\"))); environment(\"CP\", \"$jar\" + File.pathSeparator + \"$jar\")",
                 ) + "\ndependencies { testImplementation(project(\":beta\")) }\n",
                 "beta/src/main/java/dev/beta/Area.java" to "package dev.beta;\npublic class Area {}\n",
-                "beta/src/test/java/dev/beta/AreaTest.java" to "package dev.beta;\nclass AreaTest {}\n",
-                changed = "beta/src/test/java/dev/beta/AreaTest.java" to "package dev.beta;\nclass AreaTest { int n; }\n",
+                // With a test of its own: Gradle 9 fails a test task whose sources hold none.
+                "beta/build.gradle.kts" to minimalBuild.replace("    id(\"io.github.zeuspizza.yoriwake\")\n", "").replace("    jacoco\n", ""),
+                "beta/src/test/java/dev/beta/AreaTest.java" to "package dev.beta;\nclass AreaTest { @org.junit.jupiter.api.Test void passes() {} }\n",
+                changed = "beta/src/test/java/dev/beta/AreaTest.java" to
+                    "package dev.beta;\nclass AreaTest { int n; @org.junit.jupiter.api.Test void passes() {} }\n",
             )
 
             assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
