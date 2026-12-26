@@ -68,6 +68,34 @@ class TestTaskKeyFunctionalTest : FunctionalTestSupport() {
         assertEquals(both, ranTests(dir), full.output)
     }
 
+    /** Of the inputs that hold the change set, only its names' own has a path `pathIgnore` leaves out, and the test names none. */
+    @Test
+    fun `a change set that grows by a document a test read runs the task again`(@TempDir dir: File) {
+        val notes = "docs/notes.md" to "one\n"
+        val reader = "src/test/java/dev/sample/NotesTest.java" to """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class NotesTest {
+                @Test void reads() throws Exception {
+                    try (var files = Files.list(Paths.get("docs"))) { assertEquals(1, Files.readAllLines(files.findFirst().get()).size()); }
+                }
+            }
+        """.trimIndent()
+        recorded(dir, minimalBuild, notes, reader, "README.md" to "one\n")
+        File(dir, "README.md").writeText("two\n")
+        val narrowed = select(dir)
+        assertEquals(emptySet(), ranTests(dir), narrowed.output)
+
+        File(dir, notes.first).writeText("two\n")
+        val grown = select(dir)
+
+        assertEquals(TaskOutcome.SUCCESS, grown.task(":test")?.outcome, grown.output)
+        assertEquals(setOf("dev.sample.NotesTest"), ranTests(dir), grown.output)
+    }
+
     @Test
     fun `a second edit of a file that forces runs every test again, from the same configuration-cache entry`(@TempDir dir: File) {
         recorded(dir, minimalBuild)

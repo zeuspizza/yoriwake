@@ -2921,7 +2921,7 @@ MUTATIONS = [
     ("the change set stops being an input of the test task", SELECTION_WIRING,
      "    test.inputs.property(\n        \"yoriwake.changeSet\",",
      "    if (false) test.inputs.property(\n        \"yoriwake.changeSet\",",
-     functional_suite, "a change set that grows by a dependency's class runs the task again"),
+     functional_suite, "a change set that grows by a document a test read runs the task again"),
     # The change set is fixed at configuration. A task earlier in the same build that writes into the
     # tree, or a continuous build's later cycle, changes a resource no class change reveals, and the
     # test that reads it was skipped on the old change set.
