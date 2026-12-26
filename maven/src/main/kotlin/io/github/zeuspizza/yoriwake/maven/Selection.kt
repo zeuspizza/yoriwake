@@ -617,7 +617,7 @@ internal class Selection(
             properties.setProperty(name, value)
         }
 
-        override fun handOver(compared: Map<String, String>): Boolean = true
+        override fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean = true
 
         override fun captureNothing() {
             properties.setProperty(AgentContract.RECORDS_DIR_PROPERTY, "")

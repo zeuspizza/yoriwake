@@ -61,11 +61,11 @@ internal object SelectingStep {
         fun property(name: String, value: String)
 
         /**
-         * Hands what the classpath-files rule [compared] to a look after the host's own last actions
-         * before the test JVM starts; false when it could not. A host with no such actions has
-         * nothing to hand over.
+         * Hands what the classpath-files rule [compared], and [leftOutUnder] ([ScopedChange.leftOutUnder]),
+         * to a look after the host's own last actions before the test JVM starts; false when it could
+         * not. A host with no such actions has nothing to hand over.
          */
-        fun handOver(compared: Map<String, String>): Boolean
+        fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean
 
         /** This run captures nothing: no records directory, and the host's coverage agent off. */
         fun captureNothing()
@@ -251,7 +251,7 @@ internal object SelectingStep {
             buildOutputStrict = inputs.buildOutputStrict,
             writtenByTests = { writtenByTests = it },
         ) { compared ->
-            handedOver = host.handOver(compared)
+            handedOver = host.handOver(compared, scoped.leftOutUnder)
         }.let { verdict ->
             // As for a map whose digests leave line endings out: this run records what is missing.
             if (tracked != null || verdict != ClasspathFilesVerdict.Unchanged && verdict !is ClasspathFilesVerdict.Handed) verdict

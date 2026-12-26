@@ -128,6 +128,83 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertForcedAndFailed(output, dir, "FixtureTest > maxIsThree()")
     }
 
+    /**
+     * The change set is made before the build's own `doFirst` runs, and no script of the tested project
+     * names `beta`: only the look right before the test JVM starts sees the path.
+     */
+    @Test
+    fun `a path to a sibling that only a doFirst of the test task hands over forces the run`(@TempDir root: File) {
+        class Shape(
+            val name: String, val beta: String = "", val own: String = "", val test: String = "System.getProperty(\"fixtures\")",
+            val changed: String = maxFixture.first,
+        )
+        fun late(set: String) = "plugins { java }\nrootProject.tasks.withType<Test>().configureEach { val at = file(\"src/fixtures\").path; doFirst { this as Test; $set } }\n"
+        val property = "systemProperty(\"fixtures\", at)"
+        val missed = listOf(
+            Shape("system property", late(property)),
+            Shape("environment", late("environment(\"FIXTURE_HOME\", at)"), test = "System.getenv(\"FIXTURE_HOME\")"),
+            Shape("argument", late("jvmArgs(\"-Dfixtures=\" + at)")),
+            Shape("one file", late(property).replace("src/fixtures", maxFixture.first.removePrefix("beta/"))),
+            Shape("a source", late(property).replace("src/fixtures", "src/main"), changed = "beta/src/main/java/dev/beta/Max.java"),
+            // The tested project's script names the module here, which keeps its other files but no class source.
+            Shape("a source, its module named", own = "val at = project(\":beta\").file(\"src/main\").path; doFirst { this as Test; $property }", changed = "beta/src/main/java/dev/beta/Max.java"),
+            Shape("a loop", own = "val at = rootProject.subprojects.map { it.file(\"src/fixtures\").path }.first(); doFirst { this as Test; $property }"),
+        ).mapNotNull { shape ->
+            val dir = File(root, shape.name).apply { mkdirs() }
+            build(
+                dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to rootBuild(shape.own),
+                "beta/build.gradle.kts" to shape.beta.ifEmpty { "plugins { java }\n" }, shape.changed to "3", oneClass, oneTest,
+                walkingTest(shape.test).let { (path, text) -> path to text.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)") },
+            )
+            committed(dir)
+            runner(dir, ":test").build()
+            File(dir, shape.changed).writeText("4")
+            listOf("first", "second").mapNotNull { step ->
+                File(dir, "build/test-results").deleteRecursively()
+                val output = runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+                val said = "hand the test JVM a path in or above beta, and this run had left out changed files there (${shape.changed})" in output
+                if ("FixtureTest > maxIsThree() FAILED" in output && said && decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE] == "path-handed-late") null
+                else "${shape.name}, $step run:\n$output"
+            }.firstOrNull()
+        }
+        assertEquals(emptyList(), missed)
+    }
+
+    /** The plugin's own source names the sibling, which no rule reads: only a script of the build's projects counts there. */
+    @Test
+    fun `a path to a sibling a convention plugin hands over in a doFirst forces the run`(@TempDir dir: File) {
+        val output = selectingFails(
+            dir, minimalBuild + "\napply(plugin = \"local.convention\")\n",
+            "buildSrc/build.gradle" to "plugins { id 'groovy-gradle-plugin' }\n",
+            "buildSrc/src/main/groovy/local.convention.gradle" to
+                "def at = new File(rootDir, 'beta/src/fixtures').path\ntasks.withType(Test).configureEach { doFirst { systemProperty 'fixtures', at } }\n",
+            maxFixture, walkingTest("System.getProperty(\"fixtures\")"),
+        ) { changeMax(it) }
+
+        assertContains(output, "FixtureTest > maxIsThree() FAILED")
+        assertContains(output, "hand the test JVM a path in or above beta, and this run had left out changed files there (${maxFixture.first})")
+        assertEquals("path-handed-late", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+    }
+
+    @Test
+    fun `a path a doFirst hands over elsewhere leaves a sibling's file no change`(@TempDir dir: File) {
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\", \"gamma\")\n",
+            "build.gradle.kts" to rootBuild("val own = file(\"src/test\").path; val all = rootDir.path; doFirst { this as Test; systemProperty(\"own\", own); systemProperty(\"all\", all) }"),
+            "gamma/build.gradle.kts" to "plugins { java }\nrootProject.tasks.withType<Test>().configureEach { val at = projectDir.path; doFirst { (this as Test).systemProperty(\"at\", at) } }\n",
+            "beta/build.gradle.kts" to "plugins { java }\n", oneClass, oneTest, maxFixture,
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        changeMax(dir)
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertEquals(emptySet(), ranTests(dir), output)
+    }
+
     /** The test walks the whole checkout, which alone is the documented limit; the declared input is not. */
     @Test
     fun `a sibling's resource under a directory the test task declares as an input forces the run`(@TempDir dir: File) {

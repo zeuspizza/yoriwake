@@ -533,6 +533,21 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
         }
     }
 
+    @Test
+    fun `a change inside another build or a Node project forces when only a doFirst hands its directory over`(@TempDir dir: File) {
+        for ((at, files, edit) in listOf(Triple("forge", forge, ::editForge), Triple("ui", ui, ::editUi))) {
+            val root = File(dir, at).also { it.mkdirs() }
+            captured(root, minimalBuild + "\ntasks.test { val at = file(\"$at\").path; doFirst { (this as Test).systemProperty(\"samples\", at) } }\n", *files)
+            edit(root)
+
+            val output = selecting(root)
+
+            assertEquals("path-handed-late", decisionNotes(root)["refusal-kind"], "$at: $output")
+            assertContains(output, "a path in or above $at, and this run had left out changed files there")
+            assertContains(ranTests(root), "dev.sample.AlphaTest", "$at: $output")
+        }
+    }
+
     /** A web UI beside the JVM build, with its own `package.json`, as kestra keeps `ui/`. */
     private val ui = arrayOf(
         "ui/package.json" to "{ \"name\": \"ui\" }\n",

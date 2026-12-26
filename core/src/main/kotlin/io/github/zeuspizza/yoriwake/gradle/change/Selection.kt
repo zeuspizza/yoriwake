@@ -1280,6 +1280,11 @@ internal data class ScopedChange(
     val letterCase: LetterCase = LetterCase.TOLD_APART,
     /** Every class source dropped, since the task's classpath carries no class of it: a test can still list where one lies. */
     val offClasspath: List<String> = emptyList(),
+    /**
+     * Each directory a path was left out by, as the task hands its test JVM none in or above it (a
+     * module's, another build's, a Node project's), root-relative, to the first such path.
+     */
+    val leftOutUnder: Map<String, String> = emptyMap(),
 ) {
     /** Whether every path was dropped as off-classpath, as opposed to an empty change set. */
     val everythingWasOffClasspath: Boolean
@@ -1651,8 +1656,18 @@ internal fun scopedChange(
             PathIgnore.Applied(applied.kept, applied.ignored, applied.notIgnored.filterNot { looseSource(it) && it.path in dropped })
         },
         droppedFiles = restriction.droppedFiles,
+        leftOutUnder = leftOutUnder(restriction.dropped + unloadable, applied.ignored, facts.moduleDirs, ignore),
         letterCase = letterCase,
     )
+}
+
+/** [ScopedChange.leftOutUnder]: by module for the [dropped] paths, by the other build or Node project for the [ignored]. */
+private fun leftOutUnder(
+    dropped: List<String>, ignored: List<PathIgnore.Ignored>, moduleDirs: Map<String, String>, ignore: PathIgnore.Declaration?,
+): Map<String, String> {
+    val byModule = dropped.mapNotNull { path -> ClasspathScope.ownerOf(path, moduleDirs)?.let { (dir, _) -> dir to path } }
+    val byDefault = ignored.mapNotNull { left -> ignore?.let { PathIgnore.unhandedRoot(left, it) }?.let { dir -> dir to left.path } }
+    return (byModule + byDefault).groupBy({ it.first }, { it.second }).mapValues { (_, paths) -> paths.min() }
 }
 
 /**

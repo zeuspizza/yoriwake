@@ -190,6 +190,13 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
     LATE_TASK_ACTION("late-task-action"),
 
     /**
+     * A `doFirst` action of the test task hands the test JVM a path in or above a module, another
+     * build or a Node project, some changed file of which the run had left out as nothing hands the
+     * tests a path there. A selecting run runs everything.
+     */
+    PATH_HANDED_LATE("path-handed-late"),
+
+    /**
      * Under `javaAgentStrict`, the test JVM starts with a Java agent besides yoriwake's, JaCoCo's and
      * the reviewed ones, whose rewrites of JDK methods no hook sees. A selecting or complement run runs everything;
      * detaching the agent from the test task lifts this.

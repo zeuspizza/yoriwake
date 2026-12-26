@@ -1169,11 +1169,12 @@ private class GradleSelectingHost(
     }
 
     // The build's own doFirst actions run after this one: the last look compares again.
-    override fun handOver(compared: Map<String, String>): Boolean =
+    override fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean =
         runCatching {
             LastLook.write(
                 mapDir, requireNotNull(rootDir), buildDirs, classes = false, compared, homes,
                 stamped = stampedFiles, normalization = normalization, lineEndingsStrict = lineEndingsStrict,
+                leftOutUnder = leftOutUnder,
             )
         }.isSuccess
 
