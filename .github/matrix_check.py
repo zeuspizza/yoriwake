@@ -39,7 +39,7 @@ EARLY_ACCESS_WIDER = "yoriwake-early-access-wider"
 
 CELL_LINE = re.compile(
     r"^\s*-\s*\{\s*os:\s*(\w+),\s*runner:\s*([\w.-]+),\s*gradle:\s*'([\d.]+)',\s*task:\s*\w+,"
-    r"\s*jdk:\s*'(\d+)'\s*\}\s*$"
+    r"\s*jdk:\s*'(\d+)'(?:,\s*half:\s*([12]))?\s*\}\s*$"
 )
 # What a cell's runner must start with for its OS label to be true: a label is the claim a row rests
 # on, and nothing the cell runs reports the operating system.
@@ -53,23 +53,34 @@ OS_NAMES = {"Linux": "linux", "macOS": "macos", "Windows": "windows"}
 
 
 def cells(workflow_text):
-    """Every cell the workflow runs, as `<os>/<gradle>/<jdk>` labels in file order.
+    """Every cell the workflow runs, as `<os>/<gradle>/<jdk>` labels in file order."""
+    return list(cell_artifacts(workflow_text))
+
+
+def cell_artifacts(workflow_text):
+    """The artifacts each cell's results lie in, by its label: one, or one for each of two halves.
 
     A cell line this cannot read, or whose runner is not its label's OS, stops the check: a cell
     left out would be checked by nothing, and a mislabelled one would prove another OS's row.
     """
-    labels = []
+    halves = {}
     for line in workflow_text.splitlines():
         if not re.match(r"^\s*-\s*\{.*\bgradle:", line):
             continue
         match = CELL_LINE.match(line)
         if not match:
             raise SystemExit(f"matrix.yml: cannot read the cell line {line.strip()!r}")
-        os_name, runner, gradle, jdk = match.groups()
+        os_name, runner, gradle, jdk, half = match.groups()
         if not runner.startswith(RUNNERS.get(os_name, "\0")):
             raise SystemExit(f"matrix.yml: the cell labelled {os_name} runs on {runner}")
-        labels.append(f"{os_name}/{gradle}/{jdk}")
-    return labels
+        halves.setdefault(f"{os_name}/{gradle}/{jdk}", []).append(half)
+    artifacts = {}
+    for label, found in halves.items():
+        if found not in ([None], ["1", "2"]):
+            raise SystemExit(f"matrix.yml: the cell {label} is neither one line nor its halves 1 and 2: {found}")
+        name = "cell-" + label.replace("/", "-")
+        artifacts[label] = [name if half is None else f"{name}-{half}-of-2" for half in found]
+    return artifacts
 
 
 def table_rows(reference_text):
@@ -185,22 +196,43 @@ def proven_by(statuses, proof):
     return {case: status for case, status in statuses.items() if case.startswith(proof + ".")}
 
 
-def cell_problems(label, directory, candidate, allowlist):
-    """What is wrong with one cell's artifact; the statuses it holds, or None when unreadable."""
+def artifact_problems(label, directory, candidate):
+    """What is wrong with one artifact of a cell; its statuses and output, or None when unreadable."""
     problems = []
     sha_file = os.path.join(directory, "sha.txt")
     if not os.path.isfile(sha_file):
-        return [f"{label}: no sha.txt, so which commit it ran is unknown"], None
+        return [f"{label}: no sha.txt, so which commit it ran is unknown"], None, ""
     with open(sha_file, encoding="utf-8") as handle:
         sha = handle.read().strip()
     if sha != candidate:
         problems.append(f"{label}: ran {sha}, not the candidate {candidate}")
     tasks = sorted(entry for entry in os.listdir(directory) if os.path.isdir(os.path.join(directory, entry)))
     if len(tasks) != 1:
-        return problems + [f"{label}: expected the results of one functional task, found {tasks}"], None
+        return problems + [f"{label}: expected the results of one functional task, found {tasks}"], None, ""
     statuses, output = read_results(os.path.join(directory, tasks[0]))
     if not statuses:
-        return problems + [f"{label}: ran no tests"], None
+        return problems + [f"{label}: ran no tests"], None, ""
+    return problems, statuses, output
+
+
+def cell_problems(label, directories, candidate, allowlist):
+    """What is wrong with one cell's artifacts; the statuses they hold, or None when one is unreadable."""
+    problems, statuses, output = [], {}, ""
+    unreadable = False
+    for directory in directories:
+        found, part, printed = artifact_problems(label, directory, candidate)
+        problems += found
+        if part is None:
+            unreadable = True
+            continue
+        twice = sorted(set(statuses) & set(part))
+        if twice:
+            problems.append(f"{label}: ran {len(twice)} test(s) in both halves: {twice[:5]}")
+        # A failure in either half stands.
+        statuses.update({case: status for case, status in part.items() if statuses.get(case) != "failed"})
+        output += printed + "\n"
+    if unreadable:
+        return problems, None
     _, gradle, jdk = label.split("/")
     if statuses.get(IDENTITY_TEST) != "passed":
         problems.append(f"{label}: the identity test did not pass ({statuses.get(IDENTITY_TEST, 'absent')})")
@@ -218,8 +250,9 @@ def cell_problems(label, directory, candidate, allowlist):
     return problems, statuses
 
 
-def results_problems(artifacts, candidate, labels, rows, allowlist):
-    """Every problem with a run's artifacts, and one summary line per cell."""
+def results_problems(artifacts, candidate, labels, rows, allowlist, names=None):
+    """Every problem with a run's artifacts, and one summary line per cell. `names` gives the
+    artifacts of a cell whose results lie in more than one."""
     problems, lines, ran = [], [], {}
     for entry in sorted(os.listdir(artifacts)):
         sha_file = os.path.join(artifacts, entry, "sha.txt")
@@ -232,11 +265,12 @@ def results_problems(artifacts, candidate, labels, rows, allowlist):
             if sha != candidate:
                 problems.append(f"{entry}: ran {sha}, not the candidate {candidate}")
     for label in labels:
-        directory = os.path.join(artifacts, "cell-" + label.replace("/", "-"))
-        if not os.path.isdir(directory):
-            problems.append(f"{label}: no artifact; the cell did not run or did not upload")
+        named = (names or {}).get(label) or ["cell-" + label.replace("/", "-")]
+        missing = [name for name in named if not os.path.isdir(os.path.join(artifacts, name))]
+        if missing:
+            problems.append(f"{label}: no artifact {', '.join(missing)}; the cell did not run or did not upload")
             continue
-        found, statuses = cell_problems(label, directory, candidate, allowlist)
+        found, statuses = cell_problems(label, [os.path.join(artifacts, name) for name in named], candidate, allowlist)
         problems += found
         if statuses is not None:
             ran[label] = statuses
@@ -310,11 +344,12 @@ def main(argv=None):
             print(f"FAIL: {problem}")
         return 1 if problems else 0
 
-    labels = cells(read(WORKFLOW))
+    names = cell_artifacts(read(WORKFLOW))
+    labels = list(names)
     rows = table_rows(read(REFERENCE))
     problems = table_problems(labels, rows)
     if args.command == "results":
-        found, lines = results_problems(args.artifacts, args.candidate, labels, rows, skip_allowlist(read(SKIPS)))
+        found, lines = results_problems(args.artifacts, args.candidate, labels, rows, skip_allowlist(read(SKIPS)), names)
         problems += found
         for line in lines:
             print(line)

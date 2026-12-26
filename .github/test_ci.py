@@ -1126,10 +1126,10 @@ IDENTITY = "the builds run on the Gradle and daemon JDK this cell asks for(File)
 JDK_11 = "test JVM on JDK 11(File)"
 
 
-def _cell(artifacts, label, sha="a" * 40, cases=None, observed=None, task="functionalTest"):
+def _cell(artifacts, label, sha="a" * 40, cases=None, observed=None, task="functionalTest", half=""):
     """A cell's artifact as the workflow uploads it: `sha.txt` and one task's JUnit XML."""
     _, gradle, jdk = label.split("/")
-    directory = os.path.join(artifacts, "cell-" + label.replace("/", "-"))
+    directory = os.path.join(artifacts, "cell-" + label.replace("/", "-") + half)
     os.makedirs(os.path.join(directory, task))
     with open(os.path.join(directory, "sha.txt"), "w", encoding="utf-8") as handle:
         handle.write(sha + "\n")
@@ -1151,8 +1151,8 @@ def _cell(artifacts, label, sha="a" * 40, cases=None, observed=None, task="funct
     return directory
 
 
-def _results(artifacts, labels=LABELS, rows=ROWS, allowlist=()):
-    return matrix_check.results_problems(artifacts, "a" * 40, labels, rows, list(allowlist))[0]
+def _results(artifacts, labels=LABELS, rows=ROWS, allowlist=(), names=None):
+    return matrix_check.results_problems(artifacts, "a" * 40, labels, rows, list(allowlist), names)[0]
 
 
 def _expect(problems, fragment, what):
@@ -1209,6 +1209,8 @@ def case_a_cell_line_that_cannot_be_read_or_lies_about_its_os_stops_the_check():
          "reordered keys"),
         ("          - { os: macos, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTestGradle9, jdk: '21' }",
          "a macOS label on a Linux runner"),
+        ("          - { os: linux, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTest, jdk: '21', half: 2 }",
+         "a second half without a first"),
     ):
         try:
             matrix_check.cells(line)
@@ -1225,6 +1227,46 @@ def case_a_complete_run_is_green():
             _cell(artifacts, label)
         for problem in _results(artifacts):
             problems += fail(f"a complete run reported {problem}")
+    return problems
+
+
+def case_a_cell_run_as_two_halves_counts_as_one():
+    problems = 0
+    line = "- {{ os: linux, runner: ubuntu-latest, gradle: '8.14', task: functionalTest, jdk: '21', half: {} }}\n"
+    names = matrix_check.cell_artifacts(line.format(1) + line.format(2))
+    identity, jdk_11 = ("MatrixCellIdentityTest", IDENTITY, "passed"), ("TestJvmRangeFunctionalTest", JDK_11, "passed")
+    failed = ("TestJvmRangeFunctionalTest", JDK_11, "failed")
+    for first, second, expected in (([identity], [jdk_11], None), ([identity], None, "8.14-21-2-of-2"),
+                                    ([identity], [], "ran no tests"), ([identity, jdk_11], [jdk_11], "in both halves"),
+                                    ([identity], [failed], "JDK 11 failed"),
+                                    ([identity, failed], [jdk_11], "JDK 11 failed"),
+                                    ([jdk_11], [("OnlyHereTest", "extra(File)", "passed")], "identity test did not pass")):
+        with tempfile.TemporaryDirectory() as artifacts:
+            _cell(artifacts, "linux/9.8.0/21")
+            for number, cases in ((1, first), (2, second)):
+                if cases is not None:
+                    _cell(artifacts, "linux/8.14/21", cases=cases, half=f"-{number}-of-2")
+            found = _results(artifacts, names=names)
+            if expected is None:
+                problems += sum(fail(f"two complete halves reported {problem}") for problem in found)
+            else:
+                problems += _expect(found, expected, f"the halves {first} and {second}")
+    return problems
+
+
+def case_a_halved_cell_runs_and_uploads_each_half_as_its_own():
+    """A job that ran the whole suite, or the other half, would upload under a half's name."""
+    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
+        job = _job_block(handle.read(), "cell")
+    problems = 0
+    suite = job.split("- name: build, with this cell's functional suite only\n")[-1].split("\n      - ")[0]
+    for needed in ("          HALF: ${{ matrix.cell.half }}\n",
+                   '            ${HALF:+-Pyoriwake.functional.shard="$HALF/2"} \\\n'):
+        if needed not in suite:
+            problems += fail(f"matrix.yml's suite step lacks {needed.strip()!r}")
+    if "name: cell-${{ matrix.cell.os }}-${{ matrix.cell.gradle }}-${{ matrix.cell.jdk }}" \
+            "${{ matrix.cell.half && format('-{0}-of-2', matrix.cell.half) }}\n" not in job:
+        problems += fail("matrix.yml uploads both halves of a cell under one name")
     return problems
 
 
@@ -9254,6 +9296,8 @@ CASES = (
     case_a_cell_line_that_cannot_be_read_or_lies_about_its_os_stops_the_check,
     case_a_complete_run_is_green,
     case_a_cell_missing_a_test_the_reference_ran_fails_naming_it,
+    case_a_cell_run_as_two_halves_counts_as_one,
+    case_a_halved_cell_runs_and_uploads_each_half_as_its_own,
     case_a_skip_passes_only_where_the_allowlist_names_it,
     case_a_cell_with_no_tests_fails,
     case_a_cell_that_ran_the_defaults_under_another_label_fails,
