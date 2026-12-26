@@ -326,7 +326,7 @@ class ConfigurationCacheAfterEditFunctionalTest : FunctionalTestSupport() {
             Shape("below the root of the repository", "fileTree(\"..\") { include(\"lib/**/one.txt\") }", ".late/one.txt") { File(it, ".late").mkdirs() },
             Shape("no longer empty", "\"../lib/build/notes\") { exclude { it.size == 0L } }; from(\"none\"", "notes/one.txt", emptyAtFirst),
             Shape("no longer empty below the root", "fileTree(\"..\") { include(\"lib/**/one.txt\"); exclude { it.size == 0L } }", "notes/one.txt", emptyAtFirst),
-            Shape("a part of a tree", "files(\"../lib/build/notes\").asFileTree.filter { true }", "notes/one.txt"),
+            Shape("a part of a tree", "files(\"../lib/build/notes\").asFileTree.filter { it.name == \"one.txt\" }", "notes/one.txt"),
             Shape("a tree less a file", "files(\"../lib/build/notes\").asFileTree - files(\"none\")", "notes/one.txt"),
         ).filter { shape ->
             val dir = File(root, shape.name).apply { mkdirs() }
@@ -366,36 +366,40 @@ class ConfigurationCacheAfterEditFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `a task that reads two modules by one directory counts for both`(@TempDir dir: File) {
-        val two = "kit/two/src/main/java/dev/two/Two.java"
-        twoModules(dir) {
-            listOf("one", "two").forEach { File(dir, "kit/$it").mkdirs(); File(dir, "kit/$it/note.txt").writeText(it) }
-            File(dir, "kit/two/build.gradle.kts").writeText(minimalBuild)
-            File(dir, two).apply { parentFile.mkdirs() }.writeText("package dev.two;\npublic class Two { int two() { return 2; } }\n")
-            File(dir, "settings.gradle.kts").appendText("include(\"kit:one\", \"kit:two\")\n")
-            File(dir, "app/build.gradle.kts").appendText(
-                "val reads by tasks.registering { inputs.files(files(\"..\").asFileTree.matching { include(\"**/note.txt\") }) }\n" +
-                    "tasks.test { dependsOn(reads) }\n",
-            )
-            committed(dir)
+    fun `a task that reads two modules by one directory counts for both`(@TempDir root: File) {
+        // Each of them alone, in a checkout of its own: which one a file system lists first differs, and the run records again.
+        for (edited in listOf("one", "two")) {
+            val dir = File(root, edited).apply { mkdirs() }
+            fun source(module: String, body: String) = File(dir, "kit/$module/src/main/java/dev/$module/Kit.java")
+                .apply { parentFile.mkdirs() }.writeText("package dev.$module;\npublic class Kit { int n() { return $body; } }\n")
+            twoModules(dir) {
+                listOf("one", "two").forEach { File(dir, "kit/$it").mkdirs(); File(dir, "kit/$it/note.txt").writeText(it) }
+                listOf("one", "two").forEach { File(dir, "kit/$it/build.gradle.kts").writeText(minimalBuild); source(it, "2") }
+                File(dir, "settings.gradle.kts").appendText("include(\"kit:one\", \"kit:two\")\n")
+                File(dir, "app/build.gradle.kts").appendText(
+                    "val reads by tasks.registering { inputs.files(files(\"..\").asFileTree.matching { include(\"**/note.txt\") }) }\n" +
+                        "tasks.test { dependsOn(reads) }\n",
+                )
+                committed(dir)
+            }
+            run(dir, "stored", "the recording", ":app:test")
+            source(edited, "1 + 1")
+
+            run(dir, "stored", "selecting", ":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+
+            // Nothing tells what the task made of it, so no test is left out.
+            assertEquals(setOf("AlphaTest", "BetaTest", "LibTest"), ran(dir))
+
+            // `app` has none of it and is written to by this build, so a run whose output is new stores one more
+            // entry. The results are deleted before each run here, or the next would store another for them.
+            val again = arrayOf(":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+            source(edited, "3 - 1")
+            File(dir, "app/build/test-results").deleteRecursively()
+            runner(dir, *again).build()
+            source(edited, "4 - 2")
+            run(dir, "reused", "a further edit", *again)
+            assertEquals(setOf("AlphaTest", "BetaTest", "LibTest"), ran(dir))
         }
-        run(dir, "stored", "the recording", ":app:test")
-        File(dir, two).writeText("package dev.two;\npublic class Two { int two() { return 1 + 1; } }\n")
-
-        run(dir, "stored", "selecting", ":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
-
-        // Nothing tells what the task made of it, so no test is left out.
-        assertEquals(setOf("AlphaTest", "BetaTest", "LibTest"), ran(dir))
-
-        // `app` has none of it and is written to by this build, so a run whose output is new stores one more
-        // entry. The results are deleted before each run here, or the next would store another for them.
-        val again = arrayOf(":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
-        File(dir, two).writeText("package dev.two;\npublic class Two { int two() { return 3 - 1; } }\n")
-        File(dir, "app/build/test-results").deleteRecursively()
-        runner(dir, *again).build()
-        File(dir, two).writeText("package dev.two;\npublic class Two { int two() { return 4 - 2; } }\n")
-        run(dir, "reused", "a further edit", *again)
-        assertEquals(setOf("AlphaTest", "BetaTest", "LibTest"), ran(dir))
     }
 
     /** `more` and `same` read one tree, which `app` reads in part; the late file is in no change set, as git ignores it. */

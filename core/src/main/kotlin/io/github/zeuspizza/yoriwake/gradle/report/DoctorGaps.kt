@@ -28,8 +28,11 @@ internal object DoctorGaps {
     /**
      * [sentence] says where the build shows the gap, [details] lists what it found, [roots] the
      * root-relative directories (or files) it found it in, which its per-commit [Condition] reads.
+     * [cost] is what the setting costs here, where that is not what it costs elsewhere.
      */
-    data class Evidence(val sentence: String, val details: List<String> = emptyList(), val roots: List<String> = emptyList()) : Outcome
+    data class Evidence(
+        val sentence: String, val details: List<String> = emptyList(), val roots: List<String> = emptyList(), val cost: String? = null,
+    ) : Outcome
 
     /** The facts a detector needs could not be read: [what] could not be checked, because of [cause]. */
     data class Unread(val what: String, val cause: String) : Outcome
@@ -183,7 +186,7 @@ internal object DoctorGaps {
                 is Evidence -> closes += Finding(
                     Doctor.Token.CLOSES_GAP.token, Doctor.Severity.INFO,
                     "${entry.name} closes a gap: ${if (host == Doctor.Host.MAVEN) gap.whyOnMaven else gap.why}",
-                    remedy = gap.cost,
+                    remedy = outcome.cost ?: gap.cost,
                     details = listOf(outcome.sentence) + outcome.details,
                     line = if (level == SettingsCatalog.Level.TASK) Doctor.settingLine(entry, gap.shown, host) else null,
                     setting = entry.name,
@@ -567,8 +570,20 @@ internal object DoctorGaps {
 
     /** An action the build or a plugin adds to the test task, which may set what no run compares. */
     private fun doFirstActions(facts: Doctor.TaskFacts): Outcome? = facts.untrustedAction?.takeUnless { it.startsWith("Execute doLast") }?.let { action ->
-        Evidence("the test task has an action of the build's or a plugin's own (`$action`), and what it sets for the test JVM no selecting run compares")
+        val ownType = action.startsWith("Execute executeTests")
+        Evidence(
+            if (ownType) "the test task's type has code of its own (`$action`), and what it sets for the test JVM no selecting run compares"
+            else "the test task has an action of the build's or a plugin's own (`$action`), and what it sets for the test JVM no selecting run compares",
+            cost = if (ownType) OWN_TYPE_COST else null,
+        )
+            // Another method of a test task type is asked before the comparison, not as the tests run.
+            .takeUnless { action.startsWith("Execute executeTests") && !action.endsWith("overrides executeTests") }
     }
+
+    private const val OWN_TYPE_COST =
+        "every selecting run of this task then runs every test, whatever its type sets, so selection saves nothing here. " +
+            "Without the setting it still leaves tests out, and one that depends on what the type sets is skipped when only that " +
+            "changed. To have both, set it on the task or in a jvmArgumentProviders entry, with a type that overrides nothing"
 
     /** The first five of [names], and how many more there are. */
     private fun firstOf(names: List<String>): String =

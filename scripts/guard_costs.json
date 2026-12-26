@@ -77,6 +77,7 @@
   "functional/BootClassPathFunctionalTest": {"baseline": 49, "guard": 25},
   "functional/BranchPolicyFunctionalTest": {"baseline": 39, "guard": 34},
   "functional/BuildEditByEffectFunctionalTest": {"baseline": 42, "guard": 36},
+  "functional/BuildEditOfAnOwnTestTypeFunctionalTest": {"baseline": 60, "guard": 40},
   "functional/BuildOutputReadByPathFunctionalTest": {"baseline": 69, "guard": 55},
   "functional/BuildsAtOnceFunctionalTest": {"baseline": 60, "guard": 45},
   "functional/CaptureFunctionalTest": {"baseline": 39, "guard": 38},

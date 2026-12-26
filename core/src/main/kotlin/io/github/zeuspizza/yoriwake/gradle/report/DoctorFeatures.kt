@@ -99,7 +99,8 @@ internal object DoctorFeatures {
             "${facts.taskPath} has an action no rule trusts (`$action`), so a commit that changes a build file may run " +
                 "every test of the task: up to ${window.share(count)} changed one",
             remedy = "move the action's work into a task of its own, or into a jvmArgumentProviders entry or system " +
-                "property the run reads as an input; for Develocity's test retry, see ${Doctor.REFERENCE}#build-file-edits",
+                "property the run reads as an input; in a test task type of your own, " +
+                "do the same instead of overriding a method of Test; for Develocity's test retry, see ${Doctor.REFERENCE}#build-file-edits",
         )
     }
 

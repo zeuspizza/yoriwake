@@ -216,9 +216,10 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
             var root = project.gradle
             while (root.parent != null) root = root.parent!!
             val passed = root.startParameter.projectProperties
-            // Read through providers too, so the configuration cache keys on them: the start parameter
-            // is no input, and a cached entry made with the flag on the command line would otherwise
-            // serve a run that sets the same value only in the environment or a daemon property.
+            // Read through providers too, so the configuration cache keys on them: an entry made with the
+            // flag on the command line must not serve a run that sets the same value only in the
+            // environment or a daemon property. Gradle drops it as well, once the start parameter's
+            // properties were read, as they are above.
             // Only with a mode set and in use: Gradle writes its configuration cache report as soon as
             // one is read, and an entry made without a mode goes when the property gets a value.
             val given = { name: String -> project.providers.gradleProperty(name).orNull }

@@ -130,6 +130,16 @@ class MultiplatformFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a build edit that leaves the test task as recorded runs nothing extra in a multiplatform module`(@TempDir dir: File) {
+        multiplatform(dir)
+
+        val output = selectAfter(dir, edit = { File(dir, "build.gradle.kts").appendText("\n// a comment the build ignores\n") })
+
+        assertNarrowed(dir, emptySet(), output)
+        assertContains(output, "build.gradle.kts leave what the test task runs its tests with as the map recorded it")
+    }
+
+    @Test
     fun `a commonMain change runs the tests that ran it`(@TempDir dir: File) {
         multiplatform(dir)
 
