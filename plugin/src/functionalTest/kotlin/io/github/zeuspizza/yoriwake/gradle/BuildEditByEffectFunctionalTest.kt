@@ -254,6 +254,139 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals("build-edit-dependency-outputs", refusal(dir), output)
     }
 
+    /** The sample whose `test` depends on `front`, which has an action and an output, and that on what [behind] names. */
+    private fun behindAnAction(declared: String, behind: String) = minimalBuild.replace(
+        "tasks.test { useJUnitPlatform() }",
+        """
+        $declared
+        val front = tasks.register("front") {
+            val done = layout.buildDirectory.file("front.txt")
+            outputs.file(done)
+            dependsOn($behind)
+            doLast { done.get().asFile.writeText("done") }
+        }
+        tasks.test { useJUnitPlatform(); dependsOn(front) }
+        """.trimIndent(),
+    )
+
+    private fun writer(name: String, file: String, text: String) = """
+        val $name = tasks.register("$name") {
+            val out = $file
+            outputs.file(out)
+            doLast { out.parentFile.mkdirs(); out.writeText("$text") }
+        }
+    """.trimIndent()
+
+    private fun fileTest(assertion: String) = "src/test/java/dev/sample/FixtureTest.java" to """
+        package dev.sample;
+        import java.io.File;
+        import java.nio.file.Files;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class FixtureTest { @Test void one() throws Exception { $assertion } }
+    """.trimIndent()
+
+    @Test
+    fun `a build edit to what a task writes behind another with an action runs every test, however the test meets the file`(@TempDir dir: File) {
+        val made = "layout.buildDirectory.file(\"made/x.txt\").get().asFile"
+        val cases = mapOf(
+            "folder" to Triple(behindAnAction(writer("back", made, "one"), "back"), "assertEquals(\"x.txt\", String.join(\",\", new File(\"build/made\").list()));", "made/x.txt" to "made/y.txt"),
+            "size" to Triple(behindAnAction(writer("back", made, "one"), "back"), "assertEquals(3, new File(\"build/made/x.txt\").length());", "\"one\"" to "\"three\""),
+            "outside" to Triple(
+                behindAnAction(writer("back", "rootDir.resolve(\"../made-outside.txt\")", "one"), "back"),
+                "assertEquals(\"one\", Files.readString(new File(\"../made-outside.txt\").toPath()));", "\"one\"" to "\"two\"",
+            ),
+            "chain" to Triple(
+                behindAnAction(
+                    writer("back", made, "one") + "\nval between = tasks.register(\"between\") { dependsOn(back) }\n" +
+                        writer("middle", "layout.buildDirectory.file(\"middle.txt\").get().asFile", "middle") + "\nmiddle { dependsOn(between) }",
+                    "middle",
+                ),
+                "assertEquals(3, new File(\"build/made/x.txt\").length());", "\"one\"" to "\"three\"",
+            ),
+        )
+        cases.forEach { (name, case) ->
+            val root = File(dir, "$name/sample").apply { mkdirs() }
+            val (script, assertion, change) = case
+            captured(root, script, fileTest(assertion))
+            edit(root, "build.gradle.kts", change.first, change.second)
+            if (name == "folder") File(root, "build/made").deleteRecursively()
+
+            val output = failing(root)
+
+            assertContains(output, "FixtureTest > one() FAILED")
+            assertEquals("build-edit-dependency-outputs", refusal(root), "$name: $output")
+        }
+    }
+
+    @Test
+    fun `a build edit to what a task of an included build writes behind another with an action runs every test`(@TempDir dir: File) {
+        val made = "layout.buildDirectory.file(\"made/x.txt\").get().asFile"
+        build(
+            dir, "build.gradle.kts" to behindAnAction("", "gradle.includedBuild(\"tool\").task(\":back\")"), oneClass, oneTest, secondClass, secondTest,
+            classOrderByName, "tool/settings.gradle.kts" to "rootProject.name = \"tool\"\n",
+            "tool/build.gradle.kts" to writer("back", made, "\${System.getProperty(\"made\")}") +
+                "\nback { inputs.property(\"text\", System.getProperty(\"made\")) }\n",
+            "gradle.properties" to "systemProp.made=one\n", fileTest("assertEquals(3, new File(\"tool/build/made/x.txt\").length());"),
+        )
+        File(dir, "settings.gradle.kts").appendText("\nincludeBuild(\"tool\")\n")
+        committed(dir)
+        runner(dir, "test").build()
+        // The included build's own files run every test anyway.
+        edit(dir, "gradle.properties", "one", "three")
+
+        val output = failing(dir)
+
+        assertContains(output, "FixtureTest > one() FAILED")
+        assertEquals("build-edit-dependency-outputs", refusal(dir), output)
+    }
+
+    @Test
+    fun `a build edit still runs nothing extra where a task off the classpath takes in what the modules compile`(@TempDir dir: File) {
+        // Behind `front`: a sibling's jar, made after a task that writes something else each time, a task without
+        // outputs, and a `node_modules`. `late` is in no build here, and only an order ties `installed` to it.
+        val script = behindAnAction(
+            """
+            val installed = tasks.register<Sync>("installed") { from(project(":beta").tasks.named("jar")); into(layout.buildDirectory.dir("installed")) }
+            val lint = tasks.register("lint") { doLast { } }
+            val npm = tasks.register("npm") {
+                val out = layout.buildDirectory.dir("web/node_modules").get().asFile
+                outputs.dir(out)
+                outputs.upToDateWhen { false }
+                doLast { File(out, "cache.txt").writeText(System.nanoTime().toString()) }
+            }
+            installed { dependsOn(lint, npm) }
+            ${writer("late", "layout.buildDirectory.file(\"late.txt\").get().asFile", "one")}
+            late { dependsOn("front") }
+            installed { mustRunAfter(late) }
+            """.trimIndent(),
+            "installed",
+        )
+        build(
+            dir, "build.gradle.kts" to script, oneClass, oneTest, secondClass, secondTest, classOrderByName, catalog,
+            "beta/build.gradle.kts" to """
+                plugins { `java-library` }
+                val stamp = tasks.register("stamp") {
+                    val out = layout.buildDirectory.file("stamp.txt")
+                    outputs.file(out)
+                    outputs.upToDateWhen { false }
+                    doLast { out.get().asFile.writeText(System.nanoTime().toString()) }
+                }
+                tasks.jar { dependsOn(stamp) }
+            """.trimIndent(),
+            "beta/src/main/java/dev/beta/Beta.java" to "package dev.beta;\npublic class Beta { }\n",
+        )
+        File(dir, "settings.gradle.kts").appendText("\ninclude(\"beta\")\n")
+        committed(dir)
+        runner(dir, "test").build()
+        edit(dir, "build.gradle.kts", "\"one\"", "\"two\"")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
     /**
      * The sample with a classpath entry Gradle cannot list before the task writing it ran, as AGP's
      * instrumented classes are, and a file another task writes that a test reads by path.

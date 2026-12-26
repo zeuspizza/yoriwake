@@ -1969,12 +1969,16 @@ internal fun isDevelocityAction(type: Class<*>): Boolean {
 }
 
 /**
- * The files the tasks [test] depends on write, through tasks that run nothing of their own but not what the
- * others depend on in turn, those of a task any of whose outputs is on its
- * classpath or among its test classes left out, as the task graph has them once it is ready; unset
- * when it never becomes ready for [test] or the walk fails, and then [failure], if given, holds
- * what stopped the walk. A task's file a test reads by path off its classpath reaches it without any
- * input naming it.
+ * The files the tasks [test] depends on write, those behind them in turn included, as the task graph has
+ * them once it is ready; unset when it never becomes ready for [test] or the walk fails, and then
+ * [failure], if given, holds what stopped the walk. A task's file a test reads by path off its classpath
+ * reaches it without any input naming it.
+ *
+ * Left out is a task any of whose outputs is on the classpath or among the test classes, and what only it
+ * depends on: the classpath and the class bytes tell what that did. So is what stands behind one that
+ * [feedsAnother], and such a one itself behind a task with actions, where a task without outputs and a
+ * `node_modules` count for nothing either: nearly every build has some there that declare no output (Kotlin's
+ * check of its own configuration) or write other bytes each time, and every build edit would run every test.
  */
 internal fun dependencyOutputs(project: Project, test: Test, failure: Property<String>? = null): Provider<Set<File>> {
     val outputs = project.objects.setProperty(File::class.java)
@@ -1991,6 +1995,13 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
             val dependencies = { task: org.gradle.api.Task ->
                 if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)
             }
+            val outputsOf = mutableMapOf<org.gradle.api.Task, List<File>>()
+            val filesOf = { task: org.gradle.api.Task ->
+                outputsOf.getOrPut(task) {
+                    checkNotNull(earlyFiles(task.outputs.files)) { "the outputs of ${task.path} could not be listed" }
+                        .files.map { it.absoluteFile.normalize() }
+                }
+            }
             // Through lifecycle tasks, which run nothing of their own, to the tasks that do.
             val tasks = mutableSetOf<org.gradle.api.Task>()
             val queue = ArrayDeque(dependencies(test))
@@ -1999,12 +2010,21 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
                 if (!tasks.add(task)) continue
                 if (task.actions.isEmpty()) queue += dependencies(task)
             }
+            // And on behind those, once none is left that the test task meets itself: of these some are left out.
+            val direct = tasks.toSet()
+            queue += tasks.filter { it.actions.isNotEmpty() }
+            while (queue.isNotEmpty()) {
+                val task = queue.removeFirst()
+                val ends = task.actions.isNotEmpty() && (feedsAnother(task) || task in producers || owned != null && filesOf(task).any(owned::meets))
+                if (!ends) queue += dependencies(task).filter { (it.actions.isEmpty() || !feedsAnother(it)) && tasks.add(it) }
+            }
             tasks.filter { it.actions.isNotEmpty() }.flatMap { task ->
-                val files = checkNotNull(earlyFiles(task.outputs.files)) { "the outputs of ${task.path} could not be listed" }
-                    .files.map { it.absoluteFile.normalize() }
+                val files = filesOf(task)
                 when {
                     task in producers -> emptyList()
                     owned != null && files.any(owned::meets) -> emptyList()
+                    // Many a build cleans, checks or publishes there: nothing says such a task writes at all.
+                    task !in direct -> files.filterNot { file -> generateSequence(file) { it.parentFile }.any { it.name == "node_modules" } }
                     // No file shows what a task with no outputs does: see [untrustedDependency].
                     files.isEmpty() -> listOf(File(NO_OUTPUTS, task.path))
                     else -> files
@@ -2014,6 +2034,17 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
     }
     return outputs
 }
+
+/**
+ * Whether [task] compiles, copies a module's resources, or makes a jar or its documentation: what it wrote,
+ * and what was made for it, goes on into what a later task takes in. All of Kotlin's and Android's tasks count.
+ */
+private fun feedsAnother(task: org.gradle.api.Task): Boolean =
+    task is org.gradle.api.tasks.compile.AbstractCompile || task is org.gradle.language.jvm.tasks.ProcessResources ||
+        task is org.gradle.jvm.tasks.Jar || task is org.gradle.api.tasks.javadoc.Javadoc ||
+        BUILD_TOOLS.any(task.javaClass.name::startsWith)
+
+private val BUILD_TOOLS = listOf("org.jetbrains.kotlin.gradle.", "com.android.build.")
 
 /**
  * Files and directories, asked whether a path is one of them, lies in one or holds one. By looking the
@@ -2137,7 +2168,17 @@ internal fun testInputsView(
         components[TestInputs.DEPENDENCY_OUTPUT + "?"] = "unknown"
     } else {
         val (inRoot, elsewhere) = dependencyOutputs.filterNot { it.startsWith(File(root, ".gradle")) }.partition { it.startsWith(root) }
-        inRoot.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
+        val directories = inRoot.filter(File::isDirectory).associateWith { it.walk().filter(File::isFile).toList() }
+        // A row for each file would make the map of every test task grow with a build's whole Node installation.
+        val asOne = if (directories.values.sumOf { it.size } > FILES_EACH_NAMED) directories.keys else emptySet()
+        asOne.forEach { directory ->
+            val text = NamedText.Builder()
+            directories.getValue(directory).map { it.relativeTo(root).invariantSeparatorsPath to it }.sortedBy { it.first }.forEach { (path, file) ->
+                text.append("$path=").named(listOf(path), file = true) { append(TestInputs.contentOf(file)) }.append("\u0000")
+            }
+            put(TestInputs.DEPENDENCY_OUTPUT + directory.relativeTo(root).invariantSeparatorsPath + TestInputs.WHOLE_DIRECTORY, text.build(), components, named)
+        }
+        (inRoot - asOne).flatMap { file -> directories[file] ?: listOf(file) }
             .forEach { file -> components[TestInputs.DEPENDENCY_OUTPUT + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file) }
         // Outside the root by path and content alike, homes replaced by the record's rules; a task
         // with no outputs by its path, so a task that starts writing nothing shows.
@@ -2156,6 +2197,9 @@ internal fun testInputsView(
 }
 
 private const val GRADLE_VERSION = "gradle.version"
+
+/** Up to how many files of the tasks a test task depends on have a row of their own in its record; above it each directory has one. */
+private const val FILES_EACH_NAMED = 200
 
 /** Inputs compared through the arguments above, or that yoriwake itself sets differently on a selecting run. */
 private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNoDiscoveredTests", "filter.failOnNoMatchingTests")
