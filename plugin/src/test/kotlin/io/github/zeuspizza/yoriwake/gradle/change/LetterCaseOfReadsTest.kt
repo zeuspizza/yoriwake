@@ -231,8 +231,8 @@ class LetterCaseOfReadsTest {
             return scopedChange(listOf(path), facts, letterCase = LetterCase.IGNORED).dropped
         }
         val source = "lib/src/main/java/dev/Rates.java"
-        for (literal in listOf("../Lib/build/libs/lib.jar", "../Lib/target/classes", "../Lib/build")) assertEquals(0, dropped(literal, source), literal)
-        for (literal in listOf("dev/Lib/Building", "Library/build")) assertEquals(1, dropped(literal, source), literal)
+        for (literal in listOf("../Lib/build/libs/lib.jar", "../Lib/target/classes", "../Lib/build", "../\u017frc/../L\u0131b/build")) assertEquals(0, dropped(literal, source), literal)
+        for (literal in listOf("dev/Lib/Building", "Library/build", "dev/L\u0131b/Building")) assertEquals(1, dropped(literal, source), literal)
     }
 
     @Test

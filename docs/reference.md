@@ -3525,7 +3525,8 @@ element.
   naming that price, when its type overrides `executeTests`. With the setting on, the listeners of the test
   task (`beforeSuite`, `addTestListener`, `addTestOutputListener` and their like), the build's or a plugin's,
   count as its actions do when a build file changes: such an edit runs every test
-  (`build-edit-task-actions`), as nothing shows what a listener writes. A listener of the whole build
+  (`build-edit-task-actions`), as nothing shows what a listener writes. Not so the ones Android's and Kotlin's plugins add, which only
+  report the results. A listener of the whole build
   (`gradle.addListener`) does not count. The doctor names the listeners and offers the setting for them too.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the

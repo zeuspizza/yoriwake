@@ -896,9 +896,9 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         build(dir, "build.gradle.kts" to script, oneClass, reader)
         committed(dir)
         val tasks = listeners.keys.toTypedArray()
-        runner(dir, *tasks, strict).build()
+        runner(dir, *tasks).build()
         val build = File(dir, "build.gradle.kts")
-        build.writeText(build.readText().lines().filterNot { it.endsWith("// gone") }.joinToString("\n").replace("writeText(\"1\")", "writeText(\"2\")"))
+        fun edit() = build.writeText(build.readText().lines().filterNot { it.endsWith("// gone") }.joinToString("\n").replace("writeText(\"1\")", "writeText(\"2\")"))
         fun run(vararg arguments: String): Pair<Set<String>, String> {
             File(dir, "build/test-results").deleteRecursively()
             listeners.keys.forEach { File(dir.parentFile, "${dir.name}-$it.txt").delete() }
@@ -906,13 +906,17 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
             return tasks.filterTo(sortedSetOf()) { task -> File(dir, "build/test-results/$task").listFiles { f: File -> f.name.endsWith(".xml") }.orEmpty().isNotEmpty() } to output
         }
 
+        edit()
         val (without, narrowed) = run()
         assertEquals(emptySet(), without, "the setting is what counts them\n$narrowed")
+        build.writeText(script)
+        runner(dir, *tasks, strict).build()
+        edit()
         val (ran, output) = run(strict)
 
         assertEquals(listeners.keys.toSortedSet(), ran, output)
         assertEquals(emptyList(), tasks.filterNot { "Execution failed for task ':$it'" in output }, output)
-        for (named in listOf("beforeSuite {}", "beforeTest {}", "addTestListener(Build_gradle)", "addTestOutputListener {}")) {
+        for (named in listOf("beforeSuite {}", "beforeTest {}", "addTestListener(Build_gradle)", "addTestOutputListener(Build_gradle)")) {
             assertContains(output, "(listener $named), whose code no record shows")
         }
         assertContains(output, "differs from the map's record (setting:listeners)")

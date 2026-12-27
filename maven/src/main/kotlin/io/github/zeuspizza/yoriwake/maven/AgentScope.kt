@@ -43,7 +43,7 @@ internal class AgentScope : ChainedListener.Hooks {
         execution.configuration = configuration
     }
 
-    /** Its module without the version, which another plugin may change once the build runs and its id. */
+    /** Its module without the version, which another plugin may change once the build runs, and its id. */
     private fun keyOf(project: MavenProject, id: String) = "${project.groupId}:${project.artifactId}:$id"
 
     override fun ended(event: ExecutionEvent, succeeded: Boolean) = Unit

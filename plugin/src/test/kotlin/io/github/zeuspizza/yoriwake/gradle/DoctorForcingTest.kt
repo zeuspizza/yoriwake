@@ -115,7 +115,7 @@ class DoctorForcingTest {
         assertContains(of(Doctor.Host.MAVEN, Doctor.Severity.WIDENS), "other/data.txt")
         val onMaven = of(Doctor.Host.MAVEN, Doctor.Severity.INFO)
         assertContains(onMaven, "other/src/** is untracked or ignored and in a module :app:test does not run with")
-        assertContains(onMaven, "mvn test-compile yoriwake:explain says")
+        assertContains(onMaven, "mvn package -DskipTests yoriwake:explain says")
 
         for (all in listOf(
             of(Doctor.Host.GRADLE, Doctor.Severity.WIDENS, mapOf(SettingsCatalog.otherModulesStrict.name to true)),

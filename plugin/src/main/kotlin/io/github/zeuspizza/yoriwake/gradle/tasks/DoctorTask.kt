@@ -11,7 +11,10 @@ import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
+import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.storedHandedPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
@@ -109,10 +112,6 @@ internal abstract class DoctorTask : DefaultTask() {
 
     // What the gap detectors read, built by the selecting run's own code at configuration: a task
     // action may not touch Project under the configuration cache.
-    /** [TestListeners.of] the test task, whatever its settings. */
-    @get:Internal("the test task's listeners, by name")
-    abstract val testListeners: Property<String>
-
     @get:Internal("the selecting run's pathIgnore declaration, plain values")
     var pathIgnore: PathIgnore.Declaration? = null
 
@@ -176,8 +175,9 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var moduleBuildDirs: Map<String, String> = emptyMap()
 
-    @get:Internal
-    var ownPath: String = ""
+    /** What a selecting run knows the modules this task runs with from; null for a declined task. */
+    @get:Internal("read from the test task and the project's classpaths; the task is untracked")
+    var facts: ClasspathFacts? = null
 
     /** The root-relative source directories of the project's source sets but `main`: where its test classes are edited. */
     @get:Internal
@@ -190,6 +190,10 @@ internal abstract class DoctorTask : DefaultTask() {
     /** The directory each of this project's source sets processes its resources into, to the source set's name. */
     @get:Internal
     var resourceOutputs: Map<String, String> = emptyMap()
+
+    /** [TestListeners.of] the test task, whatever its settings. */
+    @get:Internal("the test task's listeners, by name")
+    abstract val testListeners: Property<String>
 
     /** The test task's first action no rule trusts, read once the task graph is ready, as a selecting run reads it. */
     @get:Internal
@@ -280,7 +284,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
                 moduleDirs = moduleDirs,
-                presentModules = presentModules(classpath.getOrDefault(emptyList())),
+                presentModules = facts?.let(::modulesOnClasspath).orEmpty(),
                 convertedText = { service.convertedText(resourceDirs(classpath.getOrDefault(emptyList()), rootDir, moduleDirs, moduleBuildDirs, resourceSets, resourceOutputs)) },
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
@@ -323,12 +327,6 @@ internal abstract class DoctorTask : DefaultTask() {
      * modules the task runs with by its files, as a selecting run matches them. Empty when the
      * classpath is.
      */
-    private fun presentModules(classpath: List<File>): Set<String> {
-        if (classpath.isEmpty()) return emptySet()
-        val paths = classpath.map { it.absolutePath }
-        return moduleBuildDirs.filter { (_, dir) -> paths.any { it.startsWith(dir + File.separator) } }.keys + ownPath
-    }
-
     internal companion object {
         const val AGGREGATE = "yoriwakeDoctor"
 
@@ -456,7 +454,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.homes = dependencyHomes(project)
                     task.moduleDirs = projectFacts.moduleDirs
                     task.moduleBuildDirs = projectFacts.buildDirs
-                    task.ownPath = project.path
+                    task.facts = classpathFacts(project, test, changedPaths = null)
                     task.testSourceDirs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
                         ?.filter { it.name != org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME }
                         ?.flatMap { it.allSource.srcDirs }

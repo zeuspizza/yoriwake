@@ -745,7 +745,7 @@ internal object Doctor {
         val lines = ForcingPaths.lines(facts.taskPath, classified.without(elsewhere))
         lines.forEach { add(Finding(Token.FORCING_PATH.token, Severity.WIDENS, it)) }
         if (elsewhere.isNotEmpty()) {
-            val explain = if (facts.host == Host.MAVEN) "mvn test-compile yoriwake:explain" else ForcingPaths.explainTask(facts.taskPath)
+            val explain = if (facts.host == Host.MAVEN) "mvn package -DskipTests yoriwake:explain" else ForcingPaths.explainTask(facts.taskPath)
             add(Finding(Token.FORCING_PATH.token, Severity.INFO, ForcingPaths.elsewhereLine(facts.taskPath, classified, elsewhere, explain)))
         }
         facts.trackedEdits?.takeIf { it > 0 }?.let {

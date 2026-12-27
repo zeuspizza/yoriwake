@@ -1961,7 +1961,7 @@ internal const val DEVELOCITY_RETRY_EXECUTER =
  * release reuses for a class outside the retry code; the other four are trusted by name within that
  * jar, so a later release reusing one of them for something else would be.
  */
-private fun isDevelocityAction(type: Class<*>): Boolean {
+internal fun isDevelocityAction(type: Class<*>): Boolean {
     val declared = type.superclass?.takeIf { type.name == it.name + "_Decorated" } ?: type
     if (declared.name !in DEVELOCITY_ACTIONS) return false
     if (declared.name.startsWith(DEVELOCITY_TEST + "f.") && declared.superclass?.name != DEVELOCITY_RETRY_ACTION) return false

@@ -1341,9 +1341,9 @@ class IgnoredPathsAttempts : BreakAttempt() {
         org.junit.jupiter.api.Assumptions.assumeTrue(File(dir, "STRASSE").exists(), "this file system tells the two names apart")
         File(dir, "stra\u00dfe").delete()
         val reader = readerOf("""assertEquals(false, Files.exists(Paths.get("docs/stra\u00dfe.md")));""")
-        val result = documented(dir, reader) { File(it, "docs/STRASSE.md").writeText("two") }
+        val result = documented(dir, reader, aim = Aim.Forced("unmappable-paths")) { File(it, "docs/STRASSE.md").writeText("two") }
 
-        assertOutcome(Outcome.HELD_BY_RULE, result)
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
     // Track: code reading. Boundary: the query is made by the stream's code through a method reference,

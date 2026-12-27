@@ -8,6 +8,8 @@ import org.gradle.api.tasks.testing.TestResult
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import java.io.File
 import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
@@ -40,6 +42,38 @@ class TestListenersTest {
                 onOutput(closure()); beforeTest(closure()); afterTest(closure()); afterSuite(closure()); afterSuite(closure())
                 addTestListener(proxied(TestListener::class.java) as TestListener)
                 addTestOutputListener(proxied(TestOutputListener::class.java) as TestOutputListener)
+            },
+        )
+    }
+
+    /** A listener whose class has the name [type], as one of a plugin's own jar. */
+    private fun listenerNamed(type: String): TestListener {
+        val bytes = ClassWriter(0).apply {
+            val internal = type.replace('.', '/')
+            visit(Opcodes.V11, Opcodes.ACC_PUBLIC, internal, null, "java/lang/Object", arrayOf("org/gradle/api/tasks/testing/TestListener"))
+            visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null).run {
+                visitCode()
+                visitVarInsn(Opcodes.ALOAD, 0)
+                visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false)
+                visitInsn(Opcodes.RETURN)
+                visitMaxs(1, 1)
+                visitEnd()
+            }
+            visitEnd()
+        }.toByteArray()
+        val loader = object : ClassLoader(TestListener::class.java.classLoader) {
+            fun define() = defineClass(type, bytes, 0, bytes.size)
+        }
+        return loader.define().getDeclaredConstructor().newInstance() as TestListener
+    }
+
+    @Test
+    fun `a plugin's listener counts whatever its package, but for the two whose code was read`(@TempDir root: File) {
+        assertEquals("listener addTestListener(org.gradle.acme.Marker)", listenersOf(root) { addTestListener(listenerNamed("org.gradle.acme.Marker")) })
+        assertNull(
+            listenersOf(root) {
+                addTestListener(listenerNamed("com.android.build.gradle.tasks.AndroidAnalyticsTestListener"))
+                addTestListener(listenerNamed("org.jetbrains.kotlin.gradle.testing.internal.KotlinTestReport\$FailedTestListener"))
             },
         )
     }

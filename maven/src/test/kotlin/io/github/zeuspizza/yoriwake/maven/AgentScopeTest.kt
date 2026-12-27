@@ -148,6 +148,18 @@ class AgentScopeTest {
     }
 
     @Test
+    fun `a test execution runs in its goal's own phase unless the POM binds it to another`() {
+        fun inOwnPhase(plugin: String, phase: String?): Boolean {
+            val named = Plugin().apply { groupId = "org.apache.maven.plugins"; artifactId = plugin }
+            return TestExecutions.Found(project(), named, execution("tests", phase = phase), "prepare-agent").inOwnPhase
+        }
+        for ((plugin, own) in listOf("maven-surefire-plugin" to "test", "maven-failsafe-plugin" to "integration-test")) {
+            assertEquals(listOf(true, true, false), listOf(null, own, "verify").map { inOwnPhase(plugin, it) }, plugin)
+        }
+        assertEquals(false, inOwnPhase("maven-surefire-plugin", "integration-test"))
+    }
+
+    @Test
     fun `a version set once the build runs leaves the agent scoped`() {
         val project = project(execution("agent", "prepare-agent"))
         val scope = scoped(project)
