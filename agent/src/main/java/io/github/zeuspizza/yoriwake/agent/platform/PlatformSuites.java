@@ -1,5 +1,7 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
 import org.junit.platform.engine.TestDescriptor;
@@ -11,6 +13,8 @@ import org.junit.platform.engine.UniqueId;
  * <p>The launcher drops a class whose tests a filter excluded, but never a {@code @Suite}: it runs,
  * finds no test and fails the build. A suite goes only when selection left it empty: one with a test
  * left, or that may still register one, stays, and so does one that held no test to begin with.
+ * One a library's filter empties goes too where selection left a test out of it: that is seen once the
+ * launcher has asked every filter ({@link RequestFilters#launcherDiscoveryFinished}).
  */
 final class PlatformSuites {
 
@@ -53,6 +57,24 @@ final class PlatformSuites {
             }
         } catch (Throwable unremovable) {
             // The suite then runs without a test and fails, as it does without this class.
+        }
+    }
+
+    /** The suites {@code parent} is or lies in, however deep. Never throws: one missed stays, as it does without this class. */
+    static List<TestDescriptor> around(TestDescriptor parent) {
+        try {
+            if (parent == null || !insideSuite(parent.getUniqueId())) {
+                return Collections.emptyList();
+            }
+            List<TestDescriptor> suites = new ArrayList<>();
+            for (TestDescriptor at = parent; at != null; at = at.getParent().orElse(null)) {
+                if (isSuite(at.getUniqueId())) {
+                    suites.add(at);
+                }
+            }
+            return suites;
+        } catch (Throwable unreadable) {
+            return Collections.emptyList();
         }
     }
 

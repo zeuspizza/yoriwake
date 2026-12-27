@@ -691,6 +691,53 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.sample.KitTest"), ranOver(core, "core"))
     }
 
+    @Test
+    fun `a sibling's file a copy before the tests gets late forces the run under otherModulesStrict`(@TempDir dir: File) {
+        // A copy the configuration cache stored takes no source from an action.
+        fun cacheless(run: org.gradle.testkit.runner.GradleRunner) =
+            run.withArguments(run.arguments.map { if (it == "--configuration-cache") "--no-configuration-cache" else it })
+        for ((name, copy) in mapOf(
+            "action" to "from(\"../LICENSE\")\ndoFirst { (this as Copy).from(\"../beta/src/main/java\") }",
+            "listener" to "from(\"..\")\ninclude(\"LICENSE\")\ngradle.taskGraph.whenReady { include(\"beta/src/**\") }",
+        )) {
+            val sample = File(dir, name).apply { mkdirs() }
+            build(
+                sample, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\")\n",
+                "LICENSE" to "free\n",
+                "beta/build.gradle.kts" to "plugins { java }\n",
+                "beta/src/main/java/dev/beta/Kit.java" to "package dev.beta;\nclass Kit { }\n",
+                "app/build.gradle.kts" to minimalBuild + "\nval copied = tasks.register<Copy>(\"copied\") {\n" +
+                    "into(layout.buildDirectory.dir(\"copied\"))\n$copy\n}\ntasks.test { dependsOn(copied) }\n",
+                "app/${oneClass.first}" to oneClass.second,
+                "app/src/test/java/dev/sample/NoteTest.java" to """
+                    package dev.sample;
+                    import java.nio.file.Files;
+                    import java.nio.file.Path;
+                    import java.nio.file.Paths;
+                    class NoteTest { @org.junit.jupiter.api.Test void passes() throws Exception {
+                        new Alpha().twice(1);
+                        try (java.util.stream.Stream<Path> copied = Files.walk(Paths.get("build/copied"))) {
+                            Path kit = copied.filter(path -> path.endsWith("Kit.java")).findFirst().get();
+                            org.junit.jupiter.api.Assertions.assertFalse(Files.readString(kit).contains("broken"));
+                        }
+                    } }
+                """.trimIndent(),
+            )
+            committed(sample)
+            cacheless(runner(sample, ":app:test")).build()
+            File(sample, "beta/src/main/java/dev/beta/Kit.java").writeText("package dev.beta;\nclass Kit { int broken; }\n")
+            fun select(vararg more: String): String {
+                // As a checkout has it: up to date, the copy would not run again.
+                File(sample, "app/build").deleteRecursively()
+                return cacheless(runner(sample, ":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *more)).run().output
+            }
+
+            // The gap the setting closes.
+            assertContains(select(), "BUILD SUCCESSFUL", message = name)
+            assertContains(select("-Pyoriwake.otherModulesStrict"), "NoteTest > passes() FAILED", message = name)
+        }
+    }
+
     /**
      * A resource of the tested project lists the sibling's file, and the test reads the file from
      * that list: no class holds the path, the test is handed no path into the sibling, and no task it

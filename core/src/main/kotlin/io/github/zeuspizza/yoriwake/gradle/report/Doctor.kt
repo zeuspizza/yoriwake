@@ -542,6 +542,8 @@ internal object Doctor {
         val presentModules: Set<String> = emptySet(),
         /** The first action of the test task no rule trusts, as a selecting run reads it (Gradle only). */
         val untrustedAction: String? = null,
+        /** What the tasks before the tests get to read after a run asked them; null where it was not looked for (Gradle only). */
+        val lateInputs: DoctorGaps.LateInputs? = null,
         /** The root-relative directories of the task's test sources, where an edited test class lies. */
         val testSourceDirs: List<String> = emptyList(),
         /** The base a selecting run diffs against and the paths changed since; null when they were not read. */

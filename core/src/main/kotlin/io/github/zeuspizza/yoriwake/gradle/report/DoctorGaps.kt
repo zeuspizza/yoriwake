@@ -22,12 +22,25 @@ import java.io.File
  */
 internal object DoctorGaps {
 
+    /** Stands among [Evidence.roots] for a place only a run would show. No path of a commit lies under it. */
+    const val UNTOLD_ROOT = "*"
+
+    /**
+     * What the tasks a Gradle test task depends on get to read after a run asked which modules they read:
+     * [actions], those the build adds before a task's own, by task; [modules], by task the paths of those
+     * a listener of the task graph gave it. [unread] says why it could not be told, when it could not.
+     */
+    data class LateInputs(
+        val actions: List<String> = emptyList(), val modules: Map<String, List<String>> = emptyMap(), val unread: String? = null,
+    ) : java.io.Serializable
+
     /** What a detector found: the evidence the gap applies here, or why it could not tell. */
     sealed interface Outcome
 
     /**
      * [sentence] says where the build shows the gap, [details] lists what it found, [roots] the
-     * root-relative directories (or files) it found it in, which its per-commit [Condition] reads.
+     * root-relative directories (or files) it found it in, which its per-commit [Condition] reads,
+     * [UNTOLD_ROOT] among them for one it cannot tell.
      * [cost] is what the setting costs here, where that is not what it costs elsewhere.
      */
     data class Evidence(
@@ -412,13 +425,44 @@ internal object DoctorGaps {
         )
     }
 
+    /** Another module's file the task reaches with no path a run could see: named in a class, or read by a task before it. */
+    private fun otherModules(facts: Doctor.TaskFacts): Outcome? {
+        val named = namedModules(facts)
+        val late = lateInputs(facts)
+        if (named is Evidence && late is Unread) return named.copy(details = named.details + "${late.what} could not be checked: ${late.cause}")
+        if (named !is Evidence || late !is Evidence) return late.takeIf { it is Evidence } ?: named ?: late
+        return named.copy(
+            details = named.details + late.sentence + late.details,
+            roots = (named.roots + late.roots).distinct(),
+        )
+    }
+
+    /** What a task before the tests gets to read after a run asked which modules it reads. */
+    private fun lateInputs(facts: Doctor.TaskFacts): Outcome? {
+        val late = facts.lateInputs ?: return null
+        late.unread?.let { return Unread("Whether a task before these tests gets another module's files late", it) }
+        val action = "an action the build or a plugin adds before a task's own (`doFirst`), on a task these tests depend on, may give it a file " +
+            "of another module to read. A run has asked by then, and leaves out a change to that file. If the action reads no other module, " +
+            "this setting is not needed for it"
+        val listener = "a listener of the task graph (`taskGraph.whenReady`) gives a task these tests depend on files of another module. " +
+            "It runs after a run has asked, which leaves out a change to them"
+        val given = late.modules.map { (task, modules) -> "$task may read ${firstOf(modules)}" }
+        val dirs = facts.moduleDirs.filterValues { path -> late.modules.values.any { path in it } }.keys.sorted()
+        return when {
+            late.actions.isEmpty() && given.isEmpty() -> null
+            late.actions.isEmpty() -> Evidence(listener, given, roots = dirs)
+            // Which module the action reads only shows as it runs.
+            else -> Evidence(action, listOf(firstOf(late.actions)) + if (given.isEmpty()) emptyList() else listOf(listener) + given, roots = dirs + UNTOLD_ROOT)
+        }
+    }
+
     /**
      * Other modules whose directory a compiled class of the task names, as a test does that joins a
      * module's path from single names: their changed files a selecting run leaves out where the
      * task can neither load nor name the file itself. On Maven those are its POM and the files under
      * its `src/`; any other counts.
      */
-    private fun otherModules(facts: Doctor.TaskFacts): Outcome? {
+    private fun namedModules(facts: Doctor.TaskFacts): Outcome? {
         val modules = facts.hostEvidence[SettingsCatalog.otherModulesStrict.closes!!.token].orEmpty()
         if (modules.isEmpty()) return null
         val named = facts.namedInClasses(modules)?.sorted()
