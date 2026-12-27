@@ -3229,7 +3229,8 @@ def case_every_test_jvm_s_part_reaches_the_row():
                  (stale - 120, stale - 120))
         _decisions(directory, notes=[("record-version", "2"), ("rows", "1"), ("outcome", "narrowed")],
                    rows=[("y", "included", "NOT_IN_MAP")])
-        record = run.read_decision_record(directory, stale - 60)
+        # A start well before the shared file's write: Linux dates files by a clock some milliseconds behind.
+        record = run.read_decision_record(directory, stale - 90)
         if record is None or record["included"] != ["y"]:
             failures += fail(f"a stale part displaced the shared file: {record and record['included']}")
         # A staging file is not a part.
