@@ -79,6 +79,7 @@ def row_cost(row):
     """What one row cost in seconds: its gate and every arm it ran, never its follow-up re-runs."""
     gate = row.get("gate_seconds")
     return ((gate if isinstance(gate, (int, float)) else UNRECORDED_ROW_SECONDS)
+            + ((row.get("ordered") or {}).get("seconds") or 0)
             + sum(row.get(arm) or 0 for arm in ("selected_seconds", "full_seconds",
                                                  "complement_seconds")))
 
@@ -96,6 +97,14 @@ def ran_all(row):
         return True
     return (row.get("decision_outcome") == "narrowed" and bool(row.get("decision_rows"))
             and row.get("decision_included") == row.get("decision_rows"))
+
+
+def ordered_seconds(row):
+    """What the run in fail-fast order adds to an edit, as far as an earlier row says: its selected arm
+    again where that narrowed and the edit broke a test."""
+    if row.get("decision_outcome") != "narrowed" or not row.get("induced"):
+        return 0.0
+    return row.get("selected_seconds") or 0.0
 
 
 def edit_seconds(row, both_arms=False, paired=()):

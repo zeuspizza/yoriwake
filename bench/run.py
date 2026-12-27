@@ -101,6 +101,7 @@ import mutations  # noqa: E402
 import config_cost  # noqa: E402  (the plugin's counters file has one reader)
 import sweep_data  # noqa: E402
 import maven_build  # noqa: E402  (the Maven side of every build seam)
+import ordered_run  # noqa: E402  (a row's run in fail-fast order)
 import first_build  # noqa: E402  (a project's first build of a sweep, and whose failure it is)
 # Re-exported deliberately. These moved out on a seam the review named; every existing caller,
 # including the tests, still says `run.STALLED` and `run.run`.
@@ -1329,7 +1330,7 @@ def gradle(checkout, project, task_args, log_path, timeout=None, before_rerun=No
         if why is not None:
             root, ext = os.path.splitext(log_path)
             kept = f"{root}.network-1{ext}"
-            for suffix in ("", ".tasks.tsv", ".counters.tsv", ".outcomes.tsv"):
+            for suffix in ("", ".tasks.tsv", ".counters.tsv", ".outcomes.tsv", sweep_data.TEST_TIMES_SUFFIX):
                 if os.path.exists(log_path + suffix):
                     os.replace(log_path + suffix, kept + suffix)
             pause = network_retry_pause(why)
@@ -1421,7 +1422,10 @@ def _build_once(checkout, project, task_args, log_path, timeout=None):
     times = log_path + ".tasks.tsv"
     counters = log_path + ".counters.tsv"
     outcomes = log_path + ".outcomes.tsv"
-    for stale in (times, counters, outcomes):
+    test_times = log_path + sweep_data.TEST_TIMES_SUFFIX
+    asked_times = sweep_data.TEST_TIMES_ASKED in task_args
+    task_args = [arg for arg in task_args if arg != sweep_data.TEST_TIMES_ASKED]
+    for stale in (times, counters, outcomes, test_times):
         if os.path.exists(stale):
             os.remove(stale)
     instruments = ["-I", sweep_data.TASK_TIMES_INIT, f"-Dyoriwake.harness.taskTimes={times}"]
@@ -1432,6 +1436,8 @@ def _build_once(checkout, project, task_args, log_path, timeout=None):
     if "--no-configuration-cache" in task_args:
         instruments += ["-I", sweep_data.TEST_OUTCOMES_INIT,
                         f"-D{sweep_data.TEST_OUTCOMES_PROPERTY}={outcomes}"]
+        if asked_times:
+            instruments.append(f"-D{sweep_data.TEST_TIMES_PROPERTY}={test_times}")
     if any(arg == INIT_SCRIPT for arg in task_args):
         instruments.append(f"-Pyoriwake.internal.counters={counters}")
     launched = time.time()
@@ -5050,6 +5056,8 @@ def run_first_build(checkout, project, seams, scratch, task_path, read_tests):
 # machine and build it ran on, what the capture and baseline builds cost, and where its raw evidence
 # was archived. Filled by `main`; every field is listed in docs/sweep-data-dictionary.md.
 RUN_STAMPS = {}
+# When this module was loaded: for a slice, the start of its job's measuring step.
+RUN_STARTED = time.time()
 
 
 # THE MAVEN PLUGIN SOURCE THE PUBLISHED MAVEN JAR WAS BUILT FROM, for a Maven project's
@@ -5332,6 +5340,67 @@ def narrow_dependencies_refusal(args):
     return None
 
 
+def ordered_refusal(args):
+    """Why `--ordered` cannot run as given, or None: it is a second look at the shared arm's rows."""
+    if args.ordered and (args.isolated_capture or args.isolated_budget or args.control
+                         or args.accepted_out or args.narrow_line_only):
+        return ("--ordered runs the shared arm's own rows once more: not with --isolated-capture, "
+                "--isolated-budget, --control, --accepted-out or --narrow-line-only")
+    return None
+
+
+def set_aside(directory, copy):
+    """A copy of a directory, for `put_back`; None where there is none."""
+    remove_tree(copy) if os.path.isdir(copy) else None
+    return shutil.copytree(directory, copy) if os.path.isdir(directory) else None
+
+
+def put_back(copy, directory):
+    """The directory as `set_aside` found it, absent where it was."""
+    remove_tree(directory) if os.path.isdir(directory) else None
+    if copy:
+        shutil.copytree(copy, directory)
+
+
+def run_in_order(checkout, project, task_path, select_flags, stem, scratch, map_dir, map_backup, keys,
+                 broken, selected_log, read, timeout, last_results=None, kept_results=None):
+    """A row's `ordered` field (`ordered_run`): its selecting run once more with the fail-fast order, on
+    the tree as it stands and from the map the row started from. The map is left as this found it, and so
+    is `last_results`, the task's binary results, in whose place it starts from `kept_results`."""
+    log = os.path.join(scratch, f"ordered-{stem}.log")
+    found = backup_map(map_dir, scratch, "map-before-ordered")
+    results = last_results and set_aside(last_results, os.path.join(scratch, "results-before-ordered"))
+    started = time.time()
+    try:
+        restore_map(map_backup, map_dir)
+        if last_results:
+            put_back(kept_results, last_results)
+        code, seconds = gradle(checkout, project,
+                               [*INIT_SCRIPT_ARGS, task_path, "-Pyoriwake.select", "-Pyoriwake.base=HEAD",
+                                ordered_run.FLAG, sweep_data.TEST_TIMES_ASKED]
+                               + select_flags + TIMING_ARM_FLAGS, log, timeout=timeout)
+    finally:
+        restore_map(found, map_dir)
+        if last_results:
+            put_back(results, last_results)
+    if code == STALLED:
+        return {"status": "stalled", "seconds": seconds}
+    if read(started, log)[0] is None:
+        return {"status": "no-tests", "seconds": seconds}
+
+    def key(test):
+        # As the row names its failures, less an identity hash, which differs from run to run.
+        cls, ancestors, display = test[:3]
+        return stable_name(method_key(cls, ancestors, display) if keys.scheme == PER_METHOD
+                           else (cls, display.removesuffix("()")))
+
+    default, ordered = (sweep_data.read_test_times(path + sweep_data.TEST_TIMES_SUFFIX, task_path)
+                        for path in (selected_log, log))
+    return ordered_run.compare(default, ordered,
+                               {stable_name(test) for test in broken}, key,
+                               ordered_run.order_said(log, task_path), seconds)
+
+
 def maven_refusal(args):
     """Why this run cannot measure a Maven project, or None.
 
@@ -5450,6 +5519,11 @@ def argument_parser():
     parser.add_argument("--budget-recordings", type=int, default=1, metavar="N",
                         help="with --isolated-budget --capture-only: record N budgeted maps in a "
                              "row, each over the last (default 1)")
+    # THE FAIL-FAST ORDER, TIMED ON THE SAME EDITS: see ordered_run.py. Off, no build, field or file of
+    # a sweep is other than without it.
+    parser.add_argument("--ordered", action="store_true",
+                        help="run each narrowed edit that broke a test once more in fail-fast order, and "
+                             "keep both runs' time to the first failure in the row's `ordered`")
     parser.add_argument("--isolated-forks", type=int, default=os.cpu_count() or 1, metavar="N",
                         help="maxParallelForks for the isolated recording only (default: cores)")
     # THE SAME TARGETS, AND ONE GROUND TRUTH FOR BOTH ARMS. The full arm asks which tests the mutated
@@ -5537,7 +5611,7 @@ def main():
     if args.isolated_budget and not (args.capture_only or args.pair_with):
         parser.error("--isolated-budget records its map with --capture-only over the shared arm's "
                      "map, and measures rows with --pair-with; one of them")
-    refusal = budget_recordings_refusal(args)
+    refusal = budget_recordings_refusal(args) or ordered_refusal(args)
     if refusal:
         parser.error(refusal)
     if args.isolated_budget and args.recapture:
@@ -6665,6 +6739,8 @@ def main():
     if complement_off:
         queue_remeasure(0)
     stamped = None
+    # What an ordered run's reset removed since the last row's: that row's runs wrote it, not this one's.
+    reset_by_ordered = set()
     while passes and not stop_all:
         phase, items = passes.pop(0)
         rerunning = phase == "rerun"
@@ -6710,6 +6786,9 @@ def main():
                 stop_all = True
                 break
             reset = reset_untracked(checkout, project, snapshot) if snapshot is not None else False
+            if reset_by_ordered:
+                reset = sorted({*reset, *reset_by_ordered})
+                reset_by_ordered.clear()
             if reset:
                 print(f"    removed {len(reset)} file(s) earlier runs wrote: {', '.join(reset[:3])}"
                       f"{' ...' if len(reset) > 3 else ''}", flush=True)
@@ -6940,6 +7019,12 @@ def main():
             # hundreds of seconds long, so one sample for the pair would describe neither of them.
             selected_conditions = machine_conditions()
             started = time.time()
+            # What the edit itself added to the tree, which a reset before the ordered run must leave.
+            edited = (snapshot | untracked_files(checkout, project)
+                      if args.ordered and snapshot is not None else None)
+            # The classes Gradle runs first are read from the last run's binary results (`ordered_run`).
+            last_results = test_progress_paths(checkout, project)[0] if args.ordered and not maven else None
+            kept_results = last_results and set_aside(last_results, os.path.join(scratch, "results-before-row"))
             selected_code, selected_seconds = gradle(
                 checkout, project,
                 # Diffed against the pinned commit, not against whatever the plugin would pick by
@@ -6952,7 +7037,9 @@ def main():
                 # measuring the harness. The mutation is an uncommitted working-tree change, so HEAD
                 # makes the change set exactly the mutation, which is the only question being asked.
                 [*INIT_SCRIPT_ARGS, task_path,
-                 "-Pyoriwake.select", "-Pyoriwake.base=HEAD"] + select_flags + TIMING_ARM_FLAGS,
+                 "-Pyoriwake.select", "-Pyoriwake.base=HEAD"]
+                + ([sweep_data.TEST_TIMES_ASKED] if args.ordered and not maven else [])
+                + select_flags + TIMING_ARM_FLAGS,
                 selected_log)
             if stalled(selected_code, label, findings, "selected"):
                 continue
@@ -7199,6 +7286,7 @@ def main():
             # Last, and only on the survivors, because it is the most expensive question asked here and
             # the cheaper ones have already removed most candidates. Nothing below reads the mutated
             # tree; the next row restores and re-applies before anything needs one.
+            tree_restored = bool(missed)
             if missed:
                 if not restore(checkout):
                     print("    the checkout could not be restored, so the control arm would run "
@@ -7248,6 +7336,30 @@ def main():
             # "checked" inflates the headline: detekt's first sweep reported 18 measured, of which 10
             # had no failure at all, so "0 missed" rested on 8 questions rather than 18.
             status = "checked" if induced else "no-effect"
+            measured_map = map_fields(map_dir)
+            # The edit's own failures: one that failed before it and stays in `induced` only because a
+            # sibling shares its key would be timed as if the edit had broken it.
+            broken = {test for test in induced if test not in shared_key
+                      or not {test, xml_key(test)} & set(already_failing[1])}
+            elapsed = time.time() - RUN_STARTED
+
+            def run_again():
+                # What the row's other runs wrote goes, as before any row; the next row still says so.
+                if edited is not None:
+                    reset_by_ordered.update(reset_untracked(checkout, project, edited))
+                try:
+                    return run_in_order(
+                        checkout, project, task_path, select_flags, stem, scratch, map_dir, map_backup, keys,
+                        broken, selected_log,
+                        lambda since, log: read_results(checkout, results_dir, since, task_name, log),
+                        min(3600, ordered_run.LATEST_SECONDS - elapsed), last_results, kept_results)
+                finally:
+                    if edited is not None:
+                        reset_untracked(checkout, project, edited)
+
+            ordered_field = ordered_run.field(
+                args.ordered and ordered_run.is_for(paired_row is not None, broken, decisions),
+                ordered_run.why_not(maven, tree_restored, elapsed, selected_seconds), run_again)
             findings.append({
                 "target": label,
                 "kind": kind,
@@ -7358,6 +7470,7 @@ def main():
                 "result_keys_fallback": keys.fallback,
                 **keys.failure_fields(induced),
                 "ci": ci_stamp(),
+                **ordered_field,
                 "selected_seconds": selected_seconds,
                 "full_seconds": full_seconds,
                 # The compile gate since the last accepted row, rejected draws included, and the
@@ -7374,7 +7487,7 @@ def main():
                     decisions, len(selected_ran),
                     (suite_profile["suite_distinct"] if truth == COMPLEMENT_TRUTH
                      else len(full_ran)))),
-                **map_fields(map_dir),
+                **measured_map,
                 # Of the map the selecting arm READ: a forced arm re-records it, in shared JVMs.
                 **map_facts(replay_map),
                 "selected_conditions": selected_conditions,

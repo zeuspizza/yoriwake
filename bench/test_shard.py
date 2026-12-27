@@ -68,7 +68,7 @@ def case_a_row_over_the_default_budget_gets_its_own_slice():
     return 0 if slices == [[0, 1], [1, 2], [2, 3]] else fail(f"a 100-minute row: {slices}")
 
 
-def _sliced(accepted, bench=None, sweeps=None, factor="3", isolated=False, budget=False):
+def _sliced(accepted, bench=None, sweeps=None, factor="3", isolated=False, budget=False, ordered=False):
     """`shard.py`'s slices and its per-slice costs for this list, with `bench` as the bench
     directory a record job's header and the qualification table are read from."""
     with tempfile.TemporaryDirectory() as root:
@@ -82,6 +82,7 @@ def _sliced(accepted, bench=None, sweeps=None, factor="3", isolated=False, budge
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 shard.main([path, "--factor", factor] + (["--isolated"] if isolated else [])
                            + (["--budget"] if budget else [])
+                           + (["--ordered"] if ordered else [])
                            + (["--last-sweeps", sweeps] if sweeps else []))
         finally:
             sweep_corpus.BENCH = saved
@@ -274,6 +275,35 @@ def case_the_factor_scales_only_the_qualification_table():
         _, at_three = _sliced(_accepted(1, recall_only=True), bench=bench, factor="3")
     if not at_one or abs(at_three[0] - 3 * at_one[0]) > 1:
         failures += fail(f"qualification seconds at factor 1 and 3: {at_one}, {at_three}")
+    return failures
+
+
+def case_an_ordered_run_is_priced_on_the_edits_that_narrowed_and_broke_a_test():
+    """From the last sweep, that edit's selecting run again; from a record's header alone, on every
+    row, since which will need one is not known. Off, the slices are what they were."""
+    failures = 0
+    row = {"status": "checked", "gate_seconds": 0, "selected_seconds": 600, "full_seconds": 1200}
+    kinds = [{"decision_outcome": "narrowed", "induced": ["p.A::a"]}, {"decision_outcome": "narrowed", "induced": []},
+             {"decision_outcome": "full-run", "induced": ["p.A::a"]}]
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "1"))
+        rows = [{**row, **kinds[i % 3], "target": f"A{i}", "kind": "body", "index": i} for i in range(3)]
+        with open(os.path.join(root, "1", "kafka.json"), "w", encoding="utf-8") as handle:
+            json.dump({"baseline_seconds": 360, "mutations": rows}, handle)
+        off = _sliced(_accepted(3, recall_only=True), sweeps=root)
+        on = _sliced(_accepted(3, recall_only=True), sweeps=root, ordered=True)
+    # Two arms of the narrowed edits and one of the forced, 70 minutes; and one selected arm more.
+    if off != ([[0, 3]], [70.0]) or on != ([[0, 3]], [80.0]):
+        failures += fail(f"off {off}, with the ordered runs {on}")
+    with tempfile.TemporaryDirectory() as bench:
+        os.makedirs(os.path.join(bench, "results"))
+        with open(os.path.join(bench, "results", "kafka.json"), "w", encoding="utf-8") as handle:
+            json.dump({"baseline_seconds": 720, "mutations": []}, handle)
+        _, minutes = _sliced(_accepted(2, recall_only=True), bench=bench, ordered=True)
+    # Each row: the gate's estimate, both arms, and the selecting run again.
+    each = (shard.cost.UNRECORDED_ROW_SECONDS + 3 * 720) / 60
+    if len(minutes) != 1 or abs(minutes[0] / 2 - each) > 0.5:
+        failures += fail(f"rows of three 12-minute runs from a header: {minutes}")
     return failures
 
 

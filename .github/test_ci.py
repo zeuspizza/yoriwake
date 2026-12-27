@@ -8138,7 +8138,7 @@ def _release_stub(root):
 
 
 def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=(),
-                 releases=(), upload_fails=False, first_builds=None):
+                 releases=(), upload_fails=False, first_builds=None, ordered="off"):
     """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments,
     to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`
     and `first_builds`;
@@ -8169,7 +8169,7 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
                      "open('merged/sweep.json', 'w'))\n")
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": n} for n in plan]), "ARM": arm, "RUN": "7",
-           "ISOLATED": isolated, "REPO": "o/r", **({"STUB_UPLOAD_FAILS": "1"} if upload_fails else {})}
+           "ISOLATED": isolated, "ORDERED": ordered, "REPO": "o/r", **({"STUB_UPLOAD_FAILS": "1"} if upload_fails else {})}
     return subprocess.run(["bash", "-c", merge], cwd=root, env=env, capture_output=True, text=True)
 
 
@@ -8900,7 +8900,7 @@ def case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects():
         wrote = []
         code, output, asked, _ = _sweep_completion_plan("maven", only, "", (detection,), outputs=wrote)
         if (code or asked is None or "--only" in asked or "--arm full --build maven" not in " ".join(asked)
-                or wrote != ["tier=full\nisolated=paired\nbudget=off\nprojects=[]\nnarrow=[]\n"]
+                or wrote != ["tier=full\nisolated=paired\nbudget=off\nordered=off\nprojects=[]\nnarrow=[]\n"]
                 or "::warning::" in output or "moved" in output):
             problems += fail(f"tier=maven, only={only!r}: exit {code}, planned {asked}, handed on {wrote}, "
                              f"said {output!r}")
@@ -8925,7 +8925,7 @@ def case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects():
         if (code or (planned is None) is not (arm is None) or "--build" in (planned or "")
                 or (arm and f"--arm {arm}" not in planned)
                 or wrote != [f"tier={tier}\nisolated={'paired' if tier == 'full' else 'off'}\n"
-                             f"budget=off\nprojects=[]\nnarrow=[]\n"] or bool(warning) is not warned
+                             f"budget=off\nordered=off\nprojects=[]\nnarrow=[]\n"] or bool(warning) is not warned
                 or (warned and not (mojo in warning[0] and "tier=maven" in warning[0]))):
             problems += fail(f"a selector change over {changed}, only={only!r}: exit {code}, "
                              f"planned {asked}, handed on {wrote}, said {output!r}")
@@ -9102,7 +9102,7 @@ def case_a_record_job_archives_the_checkout_the_plan_names():
     return problems
 
 
-def _record_step(root, published, budget_skipped="", exits=0):
+def _record_step(root, published, budget_skipped="", exits=0, **more):
     """sweep-project.yml's record step for demo, `run.py` and `shard.py` stubbed; with `published`,
     the last full sweep has rows for demo, and `budget_skipped` is its file's skip of the
     budget arm, under a paired one; `exits` is `run.py`'s exit status. What `shard.py` was asked, and the step's outputs."""
@@ -9130,13 +9130,67 @@ def _record_step(root, published, budget_skipped="", exits=0):
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "NAME": "demo", "ARGS": '["bench/projects/demo.toml"]', "CHECKOUT": "checkouts/demo",
            "FACTOR": "", "RUNNER_TEMP": temp, "GITHUB_OUTPUT": os.path.join(root, "output"),
-           "BUDGET": "paired"}
+           "BUDGET": "paired", **more}
     done = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
     asked = open(os.path.join(root, "shard-args")).read().split() \
         if os.path.exists(os.path.join(root, "shard-args")) else None
     outputs = dict(line.split("=", 1) for line in open(env["GITHUB_OUTPUT"]).read().splitlines()) \
         if os.path.exists(env["GITHUB_OUTPUT"]) else {}
     return done, asked, outputs, os.path.join(temp, "last-sweeps")
+
+
+def case_the_ordered_runs_are_off_unless_asked_and_reach_the_slices_and_the_merge():
+    """`ordered=paired` of a full run that measures rows prices the slices for it, asks each slice's
+    shared pass for it and the merge for its figure; without it none of the three is asked."""
+    problems = 0
+    for inputs, wanted in (({"tier": "full"}, "off"), ({"tier": "full", "ORDERED": "paired"}, "paired"),
+                           ({"tier": "reduced", "ORDERED": "paired"}, "off"),
+                           ({"tier": "full", "ORDERED": "paired", "REPLAY_ONLY": "true", "COMMITS": "8"}, "off")):
+        wrote = []
+        _sweep_plan(inputs.pop("tier"), "demo", outputs=wrote, **inputs)
+        if f"ordered={wanted}\n" not in wrote[0]:
+            problems += fail(f"a plan of {inputs} hands on {wrote}, not ordered={wanted}")
+    try:
+        _sweep_plan("full", "demo", ORDERED="both")
+        problems += fail("the plan accepted ordered=both")
+    except subprocess.CalledProcessError:
+        pass
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        sweep = handle.read()
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        project = handle.read()
+    for job, needed in (("plan", "      ordered: ${{ steps.plan.outputs.ordered }}\n"),
+                        ("plan", "          ORDERED: ${{ inputs.ordered }}\n"),
+                        ("merge", "          ORDERED: ${{ needs.plan.outputs.ordered }}\n")):
+        if needed not in _job(sweep, job):
+            problems += fail(f"sweep.yml's {job} job lacks {needed.strip()!r}")
+    if "      ordered: ${{ needs.plan.outputs.ordered }}\n" not in _job(sweep, "project") \
+            or project.count("          ORDERED: ${{ inputs.ordered }}\n") != 2:
+        problems += fail("the plan's ordered runs do not reach the record job and the slices")
+    slice_step = _sweep_step(project, "\n      - name: measure this slice")
+    for ordered in ("paired", "off", None):
+        with tempfile.TemporaryDirectory() as root:
+            env = {} if ordered is None else {"ORDERED": ordered}
+            done, asked, _, _ = _record_step(root, False, "", **env)
+            priced = asked is not None and "--ordered" in asked
+        with tempfile.TemporaryDirectory() as root:
+            _stub(root, "python3", f"import sys\nopen({os.path.join(root, 'asked')!r}, 'w').write(' '.join(sys.argv[1:]))\n")
+            os.makedirs(os.path.join(root, "bench", "logs", "demo"))
+            os.makedirs(os.path.join(root, "record", "demo"))
+            _stub(os.path.join(root, "bench"), "machine_sampler.sh", "")
+            with tarfile.open(os.path.join(root, "record", "demo", "state.tar.gz"), "w:gz"):
+                pass
+            _run_step(slice_step, cwd=root, RUNNER_TEMP=root, NAME="demo", SHARD="1/2",
+                      PATH=root + os.pathsep + os.environ["PATH"],
+                      ARGS='["bench/projects/demo.toml", "--recapture"]', **env)
+            asked = open(os.path.join(root, "asked")).read().split() if os.path.exists(os.path.join(root, "asked")) else []
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            _sweep_merge(root, ("okio",), ordered=ordered or "")
+            merged = json.load(open(os.path.join(root, "merge-args")))
+        if "--shard" not in asked or not priced == ("--ordered" in asked) == ("--ordered" in merged) == (ordered == "paired"):
+            problems += fail(f"ordered={ordered}: priced {priced}, the slice was asked {asked}, the merge {merged}")
+    return problems
 
 
 def case_a_record_job_hands_its_slices_the_last_full_sweeps_whether_or_not_they_hold_it():
@@ -10276,6 +10330,7 @@ CASES = (
     case_a_clean_build_only_yoriwake_breaks_turns_the_sweep_red_and_a_broken_project_does_not,
     case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_all,
     case_a_record_job_hands_its_slices_the_last_full_sweeps_whether_or_not_they_hold_it,
+    case_the_ordered_runs_are_off_unless_asked_and_reach_the_slices_and_the_merge,
     case_a_record_job_leaves_no_untracked_file_in_the_checkout_its_isolated_recording_builds,
     case_an_isolated_recording_that_fails_is_not_reported_as_one_out_of_time,
     case_every_arm_of_a_sweep_project_says_how_it_ended,

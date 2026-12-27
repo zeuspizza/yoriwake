@@ -53,6 +53,11 @@ name: sweep
 # that is all the run does, and the merge keeps each project's picks in a draft
 # `budget-recordings-<run>`.
 #
+# With `ordered` at `paired` (off by default; a full sweep that measures rows), a slice runs the selected tests of each edit that narrowed
+# and broke a test once more with `-Pyoriwake.failFastOrder`, after the edit's other runs, and keeps both
+# runs' time to the first failure (bench/ordered_run.py). They are fields of their own, in the rows and
+# in `sweep.json`; without it no build and no field is other than before.
+#
 # The `narrow` tier measures `-Pyoriwake.narrowLineOnlyChanges` on the projects its rows can reach
 # (bench/sweep_corpus.py NARROW_LINE_ONLY_ARM): one unsharded job per project captures its map and
 # runs `forcing/v1`'s line-only rows with the flag on, each also explained without it; `only` takes
@@ -114,6 +119,11 @@ on:
         description: budgeted recordings in a row, each over the last; above 1 with replay_only and commits 0 records them alone
         type: string
         default: '1'
+      ordered:
+        description: paired also runs each narrowed edit that broke a test in fail-fast order (full tier only, not with replay_only)
+        type: choice
+        options: ['off', paired]
+        default: 'off'
 
 permissions:
   contents: read
@@ -137,6 +147,7 @@ jobs:
       narrow: ${{ steps.plan.outputs.narrow }}
       isolated: ${{ steps.plan.outputs.isolated }}
       budget: ${{ steps.plan.outputs.budget }}
+      ordered: ${{ steps.plan.outputs.ordered }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -187,6 +198,7 @@ jobs:
           ISOLATED: ${{ inputs.isolated }}
           BUDGET: ${{ inputs.budget }}
           RECORDINGS: ${{ inputs.budget_recordings }}
+          ORDERED: ${{ inputs.ordered }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -199,6 +211,10 @@ jobs:
           case ${BUDGET:-off} in
             paired|off) ;;
             *) echo "budget takes paired or off, not '$BUDGET'"; exit 1 ;;
+          esac
+          case ${ORDERED:-off} in
+            paired|off) ;;
+            *) echo "ordered takes paired or off, not '$ORDERED'"; exit 1 ;;
           esac
           case ${COMMITS:-8} in
             *[!0-9]*) echo "commits takes a count, not '$COMMITS'"; exit 1 ;;
@@ -302,6 +318,10 @@ jobs:
           [ "$TIER" = full ] && { [ "$REPLAY_ONLY" != true ] || [ "$recordings_only" = true ]; } && budget=${BUDGET:-off}
           echo "budget=$budget" >> "$GITHUB_OUTPUT"
           echo "budget arm: $budget"
+          ordered=off
+          [ "$TIER" = full ] && [ "$REPLAY_ONLY" != true ] && ordered=${ORDERED:-off}
+          echo "ordered=$ordered" >> "$GITHUB_OUTPUT"
+          echo "ordered runs: $ordered"
           projects='[]'
           if [ "$TIER" = reduced ] || [ "$TIER" = full ]; then
             only=()
@@ -590,6 +610,7 @@ jobs:
       isolated: ${{ needs.plan.outputs.isolated }}
       budget: ${{ needs.plan.outputs.budget }}
       budget_recordings: ${{ inputs.budget_recordings }}
+      ordered: ${{ needs.plan.outputs.ordered }}
 
   merge:
     needs: [plan, publish, project]
@@ -631,6 +652,7 @@ jobs:
           REPLAY_ONLY: ${{ inputs.replay_only }}
           ISOLATED: ${{ needs.plan.outputs.isolated }}
           BUDGET: ${{ needs.plan.outputs.budget }}
+          ORDERED: ${{ needs.plan.outputs.ordered }}
         run: |
           set -euo pipefail
           mapfile -t planned < <(jq -r '.[].project' <<< "$PLAN")
@@ -834,6 +856,7 @@ jobs:
           isolated=()
           [ "${ISOLATED:-off}" != paired ] || isolated=(--isolated)
           [ "${BUDGET:-off}" != paired ] || isolated+=(--budget)
+          [ "${ORDERED:-off}" != paired ] || isolated+=(--ordered)
           python3 bench/merge.py art --planned "${planned[@]}" "${missing_args[@]+"${missing_args[@]}"}" \
             --arm "$ARM" --out merged "${replayed[@]+"${replayed[@]}"}" \
             "${completes[@]+"${completes[@]}"}" "${isolated[@]+"${isolated[@]}"}"

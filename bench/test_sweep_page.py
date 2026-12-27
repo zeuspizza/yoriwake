@@ -338,6 +338,38 @@ def case_the_budget_arm_counts_the_projects_whose_pick_was_empty_by_design():
     return problems
 
 
+def case_the_fail_fast_order_has_a_section_only_where_it_was_run():
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        merged = _sweep(root, {"demo": _project("demo", [_row("x")])})
+        if "Fail-fast order" in _page(root, merged):
+            problems += fail("a sweep without ordered runs has their section")
+        path = os.path.join(merged, "sweep.json")
+        with open(path, encoding="utf-8") as handle:
+            sweep = json.load(handle)
+        sweep["ordered"] = {
+            "rows": 9, "timed_rows": 6, "timed_projects": 2, "default_seconds_median": 8.4,
+            "ordered_seconds_median": 0.25, "ratio_median": 0.03, "sooner": 5, "later": 1,
+            "orders": {"fail-fast": 6, "off: no Jupiter": 1}, "not_run": {"a Maven project": 2},
+            "not_shown": {"okio": [["T::body::x", [f"p.A::t{n}" for n in range(7)]]]}, "shown_only_ordered": {},
+            "ran_other_tests": {"okio": ["T::body::y"]}}
+        for figure, wanted in (
+                (sweep["ordered"], ("### Fail-fast order (6 of 9 edits timed, 2 projects)", "median 8.40 s in the suite's order, 0.25 s",
+                                    "median ratio 0.03; sooner on 5, later on 1", "- not ordered, off: no Jupiter: 1",
+                                    "- not run, a Maven project: 2", "failed in the suite's order only", "and 2 more",
+                                    "the two runs held other tests on 1 edit(s)")),
+                ({**sweep["ordered"], "timed_rows": 0, "timed_projects": 0, "default_seconds_median": None,
+                  "ordered_seconds_median": None, "ratio_median": None}, ("median n/a in the suite's order",)),
+                ({"rows": 1}, ("The fail-fast order's figure could not be shown", "### Projects (1)"))):
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({**sweep, "ordered": figure}, handle)
+            text = _page(root, merged)
+            for needed in wanted:
+                if needed not in text:
+                    problems += fail(f"the page lacks {needed!r}: {text.split('### Projects')[0]}")
+    return problems
+
+
 def case_the_already_failing_tests_are_each_named_once_after_the_table():
     problems = 0
     with tempfile.TemporaryDirectory() as root:
@@ -678,6 +710,7 @@ CASES = (
     case_a_shape_set_folder_is_read_as_the_default_set_is,
     case_no_sweep_file_is_said_and_exits_0,
     case_a_target_with_a_pipe_stays_in_its_cell,
+    case_the_fail_fast_order_has_a_section_only_where_it_was_run,
     case_a_paired_isolated_arm_is_shown_beside_the_shared_one_or_its_reason_is,
     case_why_rows_did_not_narrow_is_counted_per_project_and_cause,
 )

@@ -4517,12 +4517,16 @@ def _scripted_builds(outcomes):
         now = int(time.time() * 1000)
         with open(times, "a", encoding="utf-8") as handle:
             handle.write(f":m:compileJava\t{now}\t{now + 5}\texecuted\n")
+        for arg in argv:
+            if arg.startswith("-Dyoriwake.harness.testTimes="):
+                with open(arg.split("=", 1)[1], "a", encoding="utf-8") as handle:
+                    handle.write(f"attempt {len(seen)}\n")
         return code, 0.0
 
     return fake, seen
 
 
-def _rerun(outcomes):
+def _rerun(outcomes, arguments=(), argvs=None):
     """(result, builds run, the record, files beside the log) of one harness build over `outcomes`."""
     with tempfile.TemporaryDirectory() as directory:
         log = os.path.join(directory, "build.log")
@@ -4530,13 +4534,15 @@ def _rerun(outcomes):
         original = run.run, run.test_progress_paths, time.sleep
         run.run, run.test_progress_paths, time.sleep = fake, (lambda checkout, project: []), PAUSES.append
         try:
-            result = run.gradle(run.ROOT, {}, [":m:test"], log)
+            result = run.gradle(run.ROOT, {}, [":m:test", *arguments], log)
         finally:
             run.run, run.test_progress_paths, time.sleep = original
         files = {}
         for name in sorted(os.listdir(directory)):
             with open(os.path.join(directory, name), encoding="utf-8") as handle:
                 files[name] = handle.read()
+        if argvs is not None:
+            argvs += seen
         return result, len(seen), run.arm_stats(log), files
 
 
@@ -4562,6 +4568,22 @@ def case_a_guest_build_that_failed_on_a_download_runs_once_more():
         failures += fail(f"the record's task times are not the rerun's alone: {tasks}")
     if files.get("build.network-1.log.tasks.tsv", "").count("\n") != 1:
         failures += fail("the first attempt's task times were not kept beside its log")
+    return failures
+
+
+def case_a_build_writes_test_times_only_where_it_is_asked_to():
+    """Asked, the listener gets a file for them, and a rerun's first attempt keeps its own; not asked,
+    no argument names one. The request itself never reaches Gradle."""
+    failures = 0
+    asked, uncached = sweep_data.TEST_TIMES_ASKED, "--no-configuration-cache"
+    for arguments, wanted in (((uncached, asked), True), ((uncached,), False), ((asked,), False)):
+        argvs = []
+        _, _, _, files = _rerun([(_fixture("download-failure-429.txt"), 1), ("BUILD SUCCESSFUL\n", 0)], arguments, argvs)
+        named = [arg for argv in argvs for arg in argv if sweep_data.TEST_TIMES_PROPERTY in arg]
+        kept = [files.get(f"build{name}.log{sweep_data.TEST_TIMES_SUFFIX}") for name in (".network-1", "")]
+        if asked in named or len(named) != (2 if wanted else 0) \
+                or kept != (["attempt 1\n", "attempt 2\n"] if wanted else [None, None]):
+            failures += fail(f"{arguments}: the builds were given {named} and left {kept}")
     return failures
 
 
@@ -6981,6 +7003,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_projects_fork_cap_bounds_the_isolated_recording_and_is_stamped,
          case_a_guest_build_that_failed_on_a_download_runs_once_more,
          case_a_guest_build_that_failed_for_another_reason_runs_once,
+         case_a_build_writes_test_times_only_where_it_is_asked_to,
          case_the_harness_reads_a_download_failure_as_the_ci_script_does,
          case_a_maven_guest_pauses_longer_after_a_rate_limit,
          case_the_publish_of_the_plugin_under_test_reruns_once_on_a_download_failure,

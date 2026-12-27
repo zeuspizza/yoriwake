@@ -15,6 +15,9 @@ name: sweep-project
 # own test forks, over the shared one before the isolated recording discards it, and each slice
 # measures its rows against that map last. Extra in the same way.
 #
+# With `ordered` at `paired` a slice runs each of its narrowed edits that broke a test once more, in
+# fail-fast order, within its shared arm's step (bench/ordered_run.py).
+#
 # Each job writes how each arm it ran ended, and why where it measured nothing, to
 # `arms/<project>/<arm>[-<k>-of-<n>].json` in an `arms-*` artifact, also when the job fails: the
 # merge names every arm that measured nothing by it, rather than by a warning in a job that stayed
@@ -50,6 +53,10 @@ on:
         description: budgeted recordings in a row, each over the last; above 1 also under replay_only
         type: string
         default: '1'
+      ordered:
+        description: paired also runs each narrowed edit that broke a test in fail-fast order
+        type: string
+        default: 'off'
 
 permissions:
   contents: read
@@ -179,6 +186,7 @@ jobs:
           FACTOR: ${{ inputs.factor }}
           ISOLATED: ${{ inputs.isolated }}
           BUDGET: ${{ inputs.budget }}
+          ORDERED: ${{ inputs.ordered }}
         run: |
           set -euo pipefail
           # Where the step above could not start the clock.
@@ -221,6 +229,7 @@ jobs:
           budget_skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("budget_capture_skipped", ""))' "${args[0]}")
           [ "${ISOLATED:-off}" != paired ] || [ "$build" = maven ] || [ -n "$skipped" ] || paired=(--isolated)
           [ "${BUDGET:-off}" != paired ] || [ "$build" = maven ] || [ -n "$budget_skipped" ] || paired+=(--budget)
+          [ "${ORDERED:-off}" != paired ] || [ "$build" = maven ] || paired+=(--ordered)
           # The dispatch input's default, for a run that has none.
           shards=$(python3 bench/shard.py "bench/logs/$NAME/accepted.json" --factor "${FACTOR:-1.5}" \
             --last-sweeps "$RUNNER_TEMP/last-sweeps" "${paired[@]+"${paired[@]}"}")
@@ -683,6 +692,7 @@ jobs:
           ARGS: ${{ toJSON(fromJSON(inputs.project).args) }}
           GITHUB_TOKEN: ${{ fromJSON(inputs.project).project == 'bitwarden-android' && github.token || '' }}
           SHARD: ${{ matrix.shard }}/${{ needs.record.outputs.of }}
+          ORDERED: ${{ inputs.ordered }}
         run: |
           set -euo pipefail
           # What the second pass below may still spend is counted from here.
@@ -699,6 +709,7 @@ jobs:
           # not the record's as its own.
           find "bench/logs/$NAME" bench/logs/"$NAME".* -name classes-task.log -delete 2>/dev/null || true
           mapfile -t args < <(jq -r '.[] | select(. != "--recapture")' <<< "$ARGS")
+          [ "${ORDERED:-off}" != paired ] || args+=(--ordered)
           # Its last line is the cause of the slice's arms if it fails, named below.
           python3 bench/run.py "${args[@]}" --accepted "bench/logs/$NAME/accepted.json" \
             --shard "$SHARD" 2>&1 | tee "$RUNNER_TEMP/slice.log"

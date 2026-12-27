@@ -13,6 +13,10 @@
  * an XML key; this file keeps them apart. Fields escape `\`, tab, CR and newline as the agent's
  * decision record does.
  *
+ * With -Dyoriwake.harness.testTimes, a second file gets the same line for each test with its start and
+ * end after it, in milliseconds since the epoch, and one for each test class, with `CLASS` as its result:
+ * a class starts before its set-up, its first test after. The first file is the same with it and without.
+ *
  * A TestListener in the daemon, not the test JVM: no test classpath, task input or anything the
  * plugin digests changes. Each line is written as its test finishes, so a failed task keeps its
  * lines. Every task it listens to prints `yoriwake-harness: test outcomes <taskPath>` when its run
@@ -20,8 +24,10 @@
  * builds run with --no-configuration-cache.
  */
 def out = System.getProperty('yoriwake.harness.testOutcomes')
+def timesOut = System.getProperty('yoriwake.harness.testTimes')
 if (out != null) {
     def file = new File(out)
+    def times = timesOut == null ? null : new File(timesOut)
     def escape = { String value ->
         (value ?: '').replace('\\', '\\\\').replace('\t', '\\t').replace('\r', '\\r').replace('\n', '\\n')
     }
@@ -35,7 +41,14 @@ if (out != null) {
                     }
                 }
 
-                void afterSuite(TestDescriptor suite, TestResult result) {}
+                void afterSuite(TestDescriptor suite, TestResult result) {
+                    if (times == null || suite.className == null) return
+                    def line = [path, suite.className, suite.displayName, suite.name, 'CLASS']
+                            .collect { escape(it as String) }.join('\t')
+                    synchronized (file) {
+                        times << "${line}\t${result.startTime}\t${result.endTime}\n"
+                    }
+                }
 
                 void beforeTest(TestDescriptor test) {}
 
@@ -65,9 +78,10 @@ if (out != null) {
                     if (nested && runner != cls) ancestors.add(0, "class ${runner}")
                     def fields = [path, cls] + (parent == null ? [] : ancestors) +
                             [test.displayName, test.name, result.resultType.toString()]
-                    def line = fields.collect { escape(it as String) }.join('\t') + '\n'
+                    def line = fields.collect { escape(it as String) }.join('\t')
                     synchronized (file) {
-                        file << line
+                        file << line + '\n'
+                        if (times != null) times << "${line}\t${result.startTime}\t${result.endTime}\n"
                     }
                 }
             })

@@ -987,6 +987,37 @@ def case_an_unstable_test_that_is_missed_stays_missed():
     return failures
 
 
+def case_the_ordered_runs_are_a_figure_of_their_own_and_move_no_other():
+    """With `--ordered` the figure is beside the sweep's others, which read the same rows as without."""
+    plain = [{**_row(i, narrowed=True, broke=True), "decision_outcome": "narrowed"} for i in range(2)]
+    rows = [{**row, "ordered": {"status": "ran", "order": "fail-fast", "seconds": 3.0,
+                                "first_failure_seconds": {"default": 4.0, "ordered": 1.0},
+                                "not_shown": ["p.A::a"]}} for row in plain]
+    got = {}
+    for name, shared, flags in (("off", plain, []), ("on", rows, ["--ordered"])):
+        with tempfile.TemporaryDirectory() as root:
+            _project(os.path.join(root, "art"), "demo", shared)
+            code, got[name] = _merge([os.path.join(root, "art"), "--planned", "demo", "--arm", "full",
+                                      *flags, "--out", os.path.join(root, "out")])
+        if code:
+            return fail(f"ordered runs {name}: refused, {got[name]}")
+    failures = 0
+    figure = got["on"].pop("ordered", None)
+    if not figure or (figure["timed_rows"], figure["ratio_median"]) != (2, 0.25) \
+            or figure["not_shown"] != {"demo": [[row["target"], ["p.A::a"]] for row in rows]}:
+        failures += fail(f"the ordered runs' figure: {figure}")
+    if got["on"] != got["off"]:
+        failures += fail(f"the ordered runs moved the sweep's other figures: {got}")
+    # A completion that asks for none still sums the rows it joins.
+    with tempfile.TemporaryDirectory() as root:
+        _project(os.path.join(root, "art"), "demo", rows)
+        _, summary = _merge([os.path.join(root, "art"), "--planned", "demo", "--arm", "full", "--out",
+                             os.path.join(root, "out")])
+    if summary.get("ordered") != figure:
+        failures += fail(f"rows with ordered runs in a merge not asked for them: {summary.get('ordered')}")
+    return failures
+
+
 def test_merge():
     failures = 0
     for name, case in sorted(globals().items()):

@@ -569,9 +569,10 @@ def controls_suite():
 
 def sharding_suite():
     """The CI sweep without a build: the merge's refusals and truncation, the slicing, the tier a
-    change asks for, the dependency pack its jobs share, and a project's first build."""
+    change asks for, the dependency pack its jobs share, a project's first build and a row's run in
+    fail-fast order."""
     return [line for script in ("bench/test_merge.py", "bench/test_shard.py", "bench/test_tier.py",
-                                "bench/test_deps_pack.py", "bench/test_first_build.py")
+                                "bench/test_deps_pack.py", "bench/test_first_build.py", "bench/test_ordered_run.py")
             for line in _python_checks(script)]
 
 
@@ -9582,6 +9583,18 @@ MUTATIONS = [
     ("a shard measures a list drawn under another grammar", "bench/run.py",
      "        if accepted.get(key) != stamps.get(key):", "        if False:", python_suite,
      "a list drawn under another grammar was accepted"),
+    ("an ordered run is handed the edit's own failures first by Gradle", "bench/run.py",
+     "            put_back(kept_results, last_results)\n", "            pass\n", sharding_suite, "to run first"),
+    ("an ordered run leaves its map to the row's other answers", "bench/run.py",
+     "        restore_map(found, map_dir)\n        if last_results:", "        if last_results:", sharding_suite,
+     "the ordered run left the map"),
+    ("an ordered run of an edit that broke nothing, or that narrowed nothing", "bench/ordered_run.py",
+     "    return (not paired and bool(broken)\n", "    return (not paired\n", sharding_suite, "broke set()"),
+    ("a class's set-up is left out of the time to a failure", "bench/ordered_run.py",
+     "min(start for _, start, _ in times)", "min(start for test, start, _ in times if test[-1] != sweep_data.CLASS_TIME)",
+     sharding_suite, "of set-up"),
+    ("a slice's price leaves its ordered runs out", "bench/shard.py",
+     "prices[-1][1] + cost.ordered_seconds(row))", "prices[-1][1])", sharding_suite, "with the ordered runs"),
     ("the budget recording falls back to the setting's default count unsaid", "bench/run.py",
      "    count = recorded_forks(shared_log, task_path)\n", "    count = recorded_forks(shared_log, task_path) or 4\n",
      python_suite, "a log without the task's count gave"),
@@ -13220,7 +13233,7 @@ SUITE_TESTS = {
     "same build": ("scripts/test_same_build.py",),
     "ci": (".github/test_ci.py",),
     "sharding": ("bench/test_merge.py", "bench/test_shard.py", "bench/test_tier.py",
-                 "bench/test_deps_pack.py", "bench/test_first_build.py"),
+                 "bench/test_deps_pack.py", "bench/test_first_build.py", "bench/test_ordered_run.py"),
     "controls": ("bench/test_controls.py", "bench/test_cost.py"),
     "maven harness": ("bench/test_maven_build.py",),
     "preflight": ("bench/test_sweep_preflight.py",),

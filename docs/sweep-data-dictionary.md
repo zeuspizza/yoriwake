@@ -82,6 +82,19 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   `capture_picks`. Gradle only. With `budget_recordings` above 1 (`--budget-recordings N`) the
   budget map is recorded N times in a row on one commit, each over the last, under `replay_only`
   too; an empty pick is then kept rather than refused, and a slice refuses to measure rows on it.
+- **Fail-fast order, on Actions** (`sweep.yml`, input `ordered`: `off` by default; `run.py --ordered`):
+  each edit of the shared arm that narrowed and broke a test runs its selected tests once more with
+  `-Pyoriwake.failFastOrder`, after its other runs, on the same edited tree and from the map the row
+  started from, and from the binary results Gradle reads its previously failed classes from as that
+  row's selecting run found them. What it finds is in the row's `ordered` alone, and `merge.py --ordered` sums it in
+  `sweep.json`'s `ordered`; no recall figure reads either. Gradle only: a Maven report gives no
+  test's time. Off, no build and no field is other than before the option existed. `sweep.json`'s
+  `ordered`: `rows` that were for it; `not_run`, of those, by status and reason; `orders`, the others by
+  what the plugin said; `timed_rows` and `timed_projects`, those the plugin ordered, whose two runs
+  held the same tests and both failed one the edit broke, which alone are in `default_seconds_median`,
+  `ordered_seconds_median`, `ratio_median` (of each row's ordered time over its default one, where that
+  is above 0), `sooner` and `later`; and by project `not_shown` and `shown_only_ordered` (`[target,
+  tests]`) and `ran_other_tests` (targets whose two runs held other tests).
 - **What measured nothing** (`sweep.json`'s `not_measured`, from `merge.py`): one entry per
   planned project and arm (`shared`, `isolated`, `budget`, `replay`) that measured nothing, also
   per slice where the rest of the arm did: `project`, `arm`, `slice` (`k/n`, null for the whole
@@ -308,6 +321,7 @@ failure would save more hours and keep fewer of those rows.
 | `ran_but_passed` on a `complement` row | None: not measured | |
 | `control` | true on a planted-miss control row; None in older files | refused in every figure |
 | `gate_seconds` | the compile gate since the last accepted row, rejected draws included; None in older files | cost projection and report |
+| `ordered` | with `--ordered`, on a narrowed row of the shared arm whose edit broke a test: `status` (`ran`; `not-run` with `why`: a Maven project, the row's re-runs took its edit back, no time left in the job; `stalled`, `no-tests`, `no-times`, `failed` with the error as `why`), `order` (`fail-fast`, or the plugin's reason after `off: `; `this run does not narrow` where a tracked file the row's full run wrote counts as a change), the invocation's `seconds` (absent where none ended), `first_failure_seconds` of both runs (`default`, `ordered`: from the start of that run's first test class, its set-up included, to the end of the first test that failed of those the edit broke, over every test JVM, from Gradle's own test events; None when none failed), `ran_only_default` and `ran_only_ordered` (tests one run held and the other did not), `not_shown` and `shown_only_ordered` (the edit's failures only one order showed: never a missed test). Absent on every other row | how much sooner the order shows a failure, and what it hides |
 | `followup_seconds` | the isolated re-runs a miss triggered; None in older files | left out of every cost figure |
 | `revert_commit`, `census_labels`, `revert_labels`, `revert_stratum` | `revert/v1` (`revert_commit` and `census_labels` on `forcing/v1`'s `dependency-revert` rows too): the reverted commit, its census labels, the same labels as the revert makes them (an added member or file becomes a deleted one; labels of paths the row left in place are dropped) and its stratum (`single-file`, `several-files`, `several-modules`) | a revert figure per shape; "not reached by revert/v1" |
 | `revert_variant`, `revert_scope` | `revert/v1` only: `main` (main code under the roots) or `full` (the measured module's tests too, after a test-compile failure); the commit's paths the row did not revert | what a revert row changed; `change_files` and `change_modules` count the reverted tree |

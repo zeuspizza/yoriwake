@@ -29,6 +29,7 @@ import assert_recall  # noqa: E402
 import checkout  # noqa: E402
 import config_cost  # noqa: E402
 import replay_decisions  # noqa: E402
+import ordered_run  # noqa: E402
 import run  # noqa: E402
 
 # The checkout whose sources the harness measures.
@@ -259,6 +260,12 @@ def case_the_u31_names_the_harness_reads_are_the_ones_the_product_writes():
             != run.ISOLATED_CAPTURE_BUDGET_FLAG:
         failures += fail("SettingNames.ISOLATED_CAPTURE_BUDGET is "
                          f"{_kotlin_constant(names, 'ISOLATED_CAPTURE_BUDGET')!r}")
+    if "-P" + (_kotlin_constant(names, "FAIL_FAST_ORDER") or "") != ordered_run.FLAG:
+        failures += fail(f"SettingNames.FAIL_FAST_ORDER is {_kotlin_constant(names, 'FAIL_FAST_ORDER')!r}")
+    summary = _read(os.path.join(AGENT, "select", "SelectionSummary.java"))
+    if f'prefix(task) + "{ordered_run.ORDERED_LINE.lstrip()}' not in summary \
+            or f'prefix(task) + "{ordered_run.OFF_LINE.lstrip()}"' not in summary:
+        failures += fail("the plugin's line on the fail-fast order is no longer the one ordered_run.py reads")
     if "-P" + (_kotlin_constant(names, "ISOLATED_CAPTURE_FORKS") or "") \
             != run.ISOLATED_CAPTURE_FORKS_FLAG:
         failures += fail("SettingNames.ISOLATED_CAPTURE_FORKS is "
@@ -346,6 +353,9 @@ def case_the_outcome_listener_writes_what_the_reader_reads():
         failures += fail(f"the listener no longer reads -D{sweep_data.TEST_OUTCOMES_PROPERTY}")
     if f'println "{sweep_data.TEST_OUTCOMES_MARKER}${{path}}"' not in script:
         failures += fail(f"the listener no longer prints {sweep_data.TEST_OUTCOMES_MARKER!r}")
+    if f"System.getProperty('{sweep_data.TEST_TIMES_PROPERTY}')" not in script \
+            or 'if (times != null) times << "${line}\\t${result.startTime}\\t${result.endTime}\\n"' not in script:
+        failures += fail(f"the listener no longer writes each test's times under -D{sweep_data.TEST_TIMES_PROPERTY}")
     return failures
 
 
