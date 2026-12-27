@@ -44,6 +44,13 @@ public final class AgentContract {
     public static final String MODE_PROPERTY = "yoriwake.mode";
 
     /**
+     * {@code true} on a selecting run with {@code failFastOrder}: a test JVM that narrows and records
+     * nothing puts its JUnit Jupiter tests in fail-fast order. It changes no verdict, so it is no input
+     * of the decision.
+     */
+    public static final String FAIL_FAST_ORDER_PROPERTY = "yoriwake.failFastOrder";
+
+    /**
      * {@code true} when this run executes every test and records, beside each row, the verdict a
      * selecting run of the same inputs would have given. Set beside {@link #SELECT_PROPERTY}, which
      * still decides what that verdict is.
@@ -689,10 +696,26 @@ public final class AgentContract {
     public static final String JOURNAL_SUFFIX = ".journal";
 
     /**
-     * Follows the name of a journal that could not be written to its end: what it holds happened, and
-     * what it lacks says nothing.
+     * Follows the name of a journal, or of a list of failures, that could not be written to its end: what
+     * it holds happened, and what it lacks says nothing.
      */
     public static final String JOURNAL_LOST_SUFFIX = ".lost";
+
+    /**
+     * {@code failures-<build>} beside the map, {@code build} as {@link #BUILD_PROPERTY} names it: what failed
+     * in the test JVMs of that build's run. Not in {@link #RAW_DIR}, which another build of the same test
+     * task clears as it starts.
+     */
+    public static final String FAILURES_DIR = "failures";
+
+    /**
+     * Ends the name of the file in {@link #FAILURES_DIR} that lists what failed in one test JVM, one
+     * {@code <build> \t <id>} a line, as it happens; a test JVM in which nothing failed leaves none, or an
+     * empty one. A later test JVM of the run leaves out nothing it lists: a retry is handed a failed test
+     * without the others that made it run. Where {@link #JOURNAL_LOST_SUFFIX} follows, a failure may be
+     * missing from the list, and a later test JVM leaves out no test at all.
+     */
+    public static final String FAILURES_SUFFIX = ".failures";
 
     /** {@code jvm \t <epoch ms> \t <build>}: the test JVM started, for that {@link #BUILD_PROPERTY}. The first line. */
     public static final String JOURNAL_JVM = "jvm";
@@ -1137,6 +1160,36 @@ public final class AgentContract {
      * left out and the safe rule runs is recorded {@code LOOSENED}.
      */
     public static final String MODE_NOTE = "mode";
+
+    /**
+     * What a test JVM did about {@link #FAIL_FAST_ORDER_PROPERTY}: one of the {@code ORDER_*} values;
+     * absent when it was not asked.
+     */
+    public static final String ORDER_NOTE = "order";
+
+    /** {@link #ORDER_NOTE}: the Jupiter tests ran in fail-fast order. */
+    public static final String ORDER_FAIL_FAST = "fail-fast";
+
+    /** {@link #ORDER_NOTE}: the run records, and a map must hold the suite's own order. */
+    public static final String ORDER_OFF_RECORDING = "off:recording";
+
+    /** {@link #ORDER_NOTE}: the run leaves nothing out, or leaves out what another run ran. */
+    public static final String ORDER_OFF_RUNS_EVERYTHING = "off:runs-everything";
+
+    /** {@link #ORDER_NOTE}: the build or the suite sets Jupiter's default order itself. */
+    public static final String ORDER_OFF_BUILD_ORDER = "off:build-order";
+
+    /** {@link #ORDER_NOTE}: the run is under {@code nestedLauncherStrict}. */
+    public static final String ORDER_OFF_NESTED_STRICT = "off:nested-launcher-strict";
+
+    /** {@link #ORDER_NOTE}: yoriwake's JUnit Platform listener is switched off. */
+    public static final String ORDER_OFF_LISTENERS_OFF = "off:listeners-off";
+
+    /** {@link #ORDER_NOTE}: Jupiter 5.8 or later ordered no class or method here. */
+    public static final String ORDER_OFF_NO_JUPITER = "off:no-jupiter";
+
+    /** {@link #ORDER_NOTE}: the order could not be worked out. */
+    public static final String ORDER_OFF_FAILED = "off:failed";
 
     /**
      * The refusal token: copied from {@link #REFUSED_KIND_PROPERTY}, or raised by the agent itself

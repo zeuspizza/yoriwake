@@ -114,6 +114,27 @@ class QueryFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a pin of the class that declares an inherited nested class is in the answer, as the run keeps its test`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        // Runs before BetaTest, so it shares no JVM window with the change. The id names the declaring class from 5.14.5 on.
+        sample(
+            dir, "build.gradle.kts" to minimalBuild.replace("junit-bom:5.11.4", "junit-bom:5.14.5") +
+                "\nyoriwake { alwaysRun.add(\"dev.sample.A0Contract\") }\n",
+            "src/test/java/dev/sample/A0Contract.java" to
+                "package dev.sample;\nabstract class A0Contract { @org.junit.jupiter.api.Nested class Save { @org.junit.jupiter.api.Test void works() {} } }\n",
+            "src/test/java/dev/sample/A0PgTest.java" to "package dev.sample;\nclass A0PgTest extends A0Contract {}\n",
+        )
+        changeBeta(dir)
+
+        val listed = listedIds(query(dir))
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        val kept = decisionReasons(dir).filterValues { it != "SKIPPED" }
+        assertEquals("ALWAYS_RUN", kept.entries.single { "A0PgTest" in it.key }.value, "$kept")
+        assertEquals(kept.keys, listed)
+    }
+
+    @Test
     fun `a build script edit runs everything, and the answer has no list to read as none`(@TempDir root: File) {
         val dir = File(root, "project").apply { mkdirs() }
         sample(dir)

@@ -29,7 +29,7 @@ class UnmatchedDeclarationsTest {
         val git = Listing("docker/compose.yaml", "src/main/resources/db/migration/V1.sql")
 
         val unmatched = UnmatchedDeclarations.unmatched(
-            listOf("docker/compose.yaml", "docker/compose.yml", "src/main/resources/db/migrations/**"), git,
+            listOf("docker/compose.yaml", "docker/compose.yml", "src/main/resources/db/migrations/**"), git = git,
         )
 
         assertEquals(setOf("docker/compose.yml", "src/main/resources/db/migrations/**"), unmatched.keys)
@@ -39,7 +39,7 @@ class UnmatchedDeclarationsTest {
     fun `the listing is narrowed to each glob's literal directory`() {
         val git = Listing()
 
-        UnmatchedDeclarations.unmatched(listOf("docker/compose.yml", "docker/*.sql", "a/b/**/c.txt"), git)
+        UnmatchedDeclarations.unmatched(listOf("docker/compose.yml", "docker/*.sql", "a/b/**/c.txt"), git = git)
 
         assertEquals(
             listOf("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(literal)docker", ":(literal)a/b"),
@@ -51,13 +51,13 @@ class UnmatchedDeclarationsTest {
     fun `a glob starting with a wildcard is answered from the whole root`() {
         val git = Listing("deploy/compose.yml")
 
-        assertEquals(emptyMap(), UnmatchedDeclarations.unmatched(listOf("**/compose.yml"), git))
+        assertEquals(emptyMap(), UnmatchedDeclarations.unmatched(listOf("**/compose.yml"), git = git))
         assertEquals(".", git.asked.single().last())
     }
 
     @Test
     fun `a double star over no file at all is reported`() {
-        assertEquals(setOf("empty/**"), UnmatchedDeclarations.unmatched(listOf("empty/**"), Listing()).keys)
+        assertEquals(setOf("empty/**"), UnmatchedDeclarations.unmatched(listOf("empty/**"), git = Listing()).keys)
     }
 
     @Test
@@ -81,6 +81,24 @@ class UnmatchedDeclarationsTest {
         }
 
         assertEquals(setOf("build/fixtures/*.json"), unmatched.keys)
+    }
+
+    @Test
+    fun `an untracked file below a build directory does not count, a tracked one there does`(@TempDir dir: File) {
+        fun git(vararg arguments: String) = check(
+            ProcessBuilder(listOf("git") + arguments).directory(dir).redirectErrorStream(true).start().waitFor() == 0,
+        )
+        git("init", "-q")
+        for (path in listOf("lib/target/data.json", "lib/target/kept/data.json", "lib/targets/data.json")) {
+            File(dir, path).apply { parentFile.mkdirs() }.writeText("{}\n")
+        }
+        git("add", "lib/target/kept/data.json")
+
+        val unmatched = UnmatchedDeclarations.unmatched(
+            listOf("lib/target/data.json", "lib/target/kept/*.json", "lib/targets/*.json", "lib/**/kept/data.json"), listOf("lib/target"),
+        ) { ChangeDetection.rawGit(dir, it) }
+
+        assertEquals(setOf("lib/target/data.json"), unmatched.keys)
     }
 
     @Test

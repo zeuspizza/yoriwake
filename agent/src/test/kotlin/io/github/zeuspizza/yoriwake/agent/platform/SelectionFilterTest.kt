@@ -1014,6 +1014,11 @@ class SelectionFilterTest {
 
         assertEquals(listOf(true, true), answers(tests[0]))
         assertEquals(listOf(false, false), answers(*tests.toTypedArray()))
+
+        // A retry asks for both, as nothing tells them apart, and one was the one that failed.
+        System.setProperty(AgentContract.MAP_DIR_PROPERTY, dir.absolutePath)
+        failedEarlier(dir, tests[0].uniqueId.toString())
+        assertEquals(listOf(true, true), answers(*tests.toTypedArray()))
     }
 
     /** The decision record [filter] would write. */
@@ -2694,5 +2699,91 @@ class SelectionFilterTest {
         System.setProperty(AgentContract.REFUSED_PROPERTY, "tests were named")
 
         assertTrue(SelectionFilter(false).apply(Descriptor(testId("Alpha"), test = true)).included())
+    }
+
+    /** What an earlier test JVM of the run into [dir] leaves of its [failed] tests, an id each. */
+    private fun failedEarlier(dir: File, vararg failed: String) = File(dir, "failures-/1-2.failures").run {
+        parentFile.mkdirs()
+        writeText(failed.joinToString("") { "\t$it\n" })
+    }
+
+    @Test
+    fun `a test that failed in an earlier test JVM of the run is run again though nothing selects it now`(@TempDir dir: File) {
+        val again = true to "NOT_KNOWN_TO_PASS"
+
+        // The retry's filter keeps one test, and a runner not known to drop one listed both at first.
+        val own = File(dir, "own")
+        val alone = listedBy(VintageSuites.OwnFilter::class.java, "first")
+        val unknown = reachingOnly(own, null, alone)
+        failedEarlier(own, alone[0].uniqueId.toString())
+        assertEquals(again, unknown.apply(alone[0]).let { it.included() to it.reason.orElse(null) })
+        assertContains(tallyOf(unknown), "not-known-to-pass=1")
+
+        val suite = File(dir, "suite")
+        val runner = suiteTree(case to "testOne")
+        val held = leavesOf(runner)
+        val filter = reachingOnly(suite, null, held)
+        failedEarlier(suite, held[0].uniqueId.toString())
+        assertEquals(again, filter.visit(runner).getValue(held[0].uniqueId.toString()))
+        assertTrue(runner.parent.isPresent, "the suite was left out")
+    }
+
+    @Test
+    fun `a method is run again for its failed row, a class's tests for its failed set-up, and one that passed is judged as before`(
+        @TempDir dir: File,
+    ) {
+        val rows = "[engine:junit-jupiter]/[class:Rows]/[test-template:rows(int)]"
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"), record("Setup", "com.acme.B"),
+            "SUCCESSFUL\t1000000\tcom.acme.B\t$rows/[test-template-invocation:#1]")
+        selectingAgainst(dir, "com.acme.A")
+        failedEarlier(dir, "$rows/[test-template-invocation:#2]", "[engine:junit-jupiter]/[class:Setup]")
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.apply(Descriptor(rows, test = false)).included())
+        assertTrue(filter.apply(Descriptor(testId("Setup"), test = true)).included())
+        assertFalse(filter.apply(Descriptor(testId("Beta"), test = true)).included())
+    }
+
+    @Test
+    fun `an observing run judges a test that failed earlier in it as before`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
+        failedEarlier(dir, testId("Beta"))
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.apply(Descriptor(testId("Beta"), test = true)).included())
+        assertContains(recordOf(filter, dir), "SKIPPED")
+    }
+
+    @Test
+    fun `a complement run runs a test again that failed earlier in it, though the record lists it`(@TempDir dir: File) {
+        complementing(dir, testId("Alpha"), testId("Beta"))
+        System.setProperty(AgentContract.MAP_DIR_PROPERTY, dir.absolutePath)
+        failedEarlier(dir, testId("Alpha"))
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.apply(Descriptor(testId("Alpha"), test = true)).included())
+        assertTrue(filter.apply(Descriptor(testId("Beta"), test = true)).excluded())
+    }
+
+    @Test
+    fun `a selecting run whose listener is switched off leaves nothing out in a later test JVM`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        fun runs(jvm: String): Boolean {
+            val journal = OutcomeJournal(File(dir, "raw/outcomes/$jvm.journal"))
+            val before = OutcomeJournal.use(journal)
+            try {
+                return SelectionFilter(false).apply(Descriptor(testId("Beta"), test = true)).included()
+            } finally {
+                OutcomeJournal.use(before)
+                journal.close()
+            }
+        }
+        assertEquals(listOf(false, false), listOf(runs("1-1"), runs("2-1")))
+
+        System.setProperty(ListenerSwitch.PARAMETER, "*")
+        assertEquals(listOf(false, true), listOf(runs("3-1"), runs("4-1")))
     }
 }

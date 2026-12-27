@@ -135,6 +135,9 @@ class PremainCaptureTest {
         fun journal(script: String): List<String> {
             val run = nextRun()
             premain(script, run = run, properties = listOf("${AgentContract.MAP_DIR_PROPERTY}=${run.home}"))
+            // One that ended by itself takes its empty list of failures with it.
+            val lists = File(run.home, "${AgentContract.FAILURES_DIR}-").listFiles()!!.toList()
+            assertEquals(if (script == "halt") listOf(0L) else emptyList(), lists.map(File::length), "$lists")
             val file = File(run.home, "${AgentContract.RAW_DIR}/${AgentContract.OUTCOMES_DIR}").listFiles()!!.single()
             assertTrue(file.name.endsWith(AgentContract.JOURNAL_SUFFIX), file.name)
             return file.readLines().map { it.substringBefore('\t') }

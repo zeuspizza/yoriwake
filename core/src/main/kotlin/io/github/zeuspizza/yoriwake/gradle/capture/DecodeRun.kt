@@ -83,6 +83,8 @@ internal class DecodeRun(
     private val logger: Log,
     /** Untracked paths the host's tools write, which leave the tree clean for the selection record. */
     private val buildState: (String) -> Boolean = { false },
+    /** The directories whose untracked files are no change, from [WorkingTree.buildOutput]. */
+    private val buildOutput: Collection<String> = emptyList(),
     /** Whether the run selected in optimistic mode, which prints its warning on every run. */
     private val optimistic: Boolean = false,
     /** Whether the build lists a full-run branch or sets a scheduled full run. */
@@ -155,7 +157,7 @@ internal class DecodeRun(
         runCatching {
             val tags = UnmatchedDeclarations.tags(mapDir, projectDir).orEmpty()
             if (tags.isEmpty()) return
-            val unmatched = UnmatchedDeclarations.unmatched(tags.map { it.resolved }) { ChangeDetection.rawGit(rootDir, it) }
+            val unmatched = UnmatchedDeclarations.unmatched(tags.map { it.resolved }, buildOutput) { ChangeDetection.rawGit(rootDir, it) }
             tags.filter { it.resolved in unmatched }.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it, unmatched[it.resolved])) }
         }
     }
@@ -828,6 +830,7 @@ internal class DecodeRun(
             decided = merged.sharedJvm
             if (!observing) merged.plainLine(taskPath)?.let(logger::lifecycle)
             if (!observing) merged.uncoveredLine(taskPath)?.let(logger::lifecycle)
+            merged.orderLine(taskPath)?.let(logger::lifecycle)
             // A run that counted no test says nothing of its pins either.
             val line = merged.line(taskPath) ?: return
             // An observing run's own line joins these verdicts with outcomes.

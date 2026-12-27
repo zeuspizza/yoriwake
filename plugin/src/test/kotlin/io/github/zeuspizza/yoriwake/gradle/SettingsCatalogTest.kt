@@ -93,7 +93,8 @@ class SettingsCatalogTest {
             val actualType = if (list) "List<$element>" else element
             val actual = when (val value = getter.invoke(extension)) {
                 is ListProperty<*> -> value.orNull ?: emptyList<Any>()
-                is Property<*> -> value.orNull
+                // Left unset, so that a build's own `false` can be told from none.
+                is Property<*> -> value.orNull ?: if (entry == SettingsCatalog.failFastOrder) false else null
                 else -> "not a property"
             }
             when {

@@ -136,6 +136,29 @@ class DoctorFunctionalTest {
     }
 
     @Test
+    fun `Maven warns of a misspelt setting alone, and a value yoriwake cannot read fails in its own words`(@TempDir dir: File) {
+        val project = committed(dir)
+        fun configure(settings: String) = File(project, "pom.xml").edit {
+            it.replace(Regex("<extensions>true</extensions>(\\s*<configuration>.*</configuration>)?"), "<extensions>true</extensions><configuration>$settings</configuration>")
+        }
+        for (version in listOf(maven, FunctionalMaven.MATRIX.last())) {
+            configure(
+                "<pathIgnore><path>docs/**</path></pathIgnore><alwaysRun><test>dev.demo.lib.CounterTest</test></alwaysRun>" +
+                    "<strict>false</strict><pathIgnor><path>docs/**</path></pathIgnor>",
+            )
+            val output = FunctionalMaven.run(version, project, "test-compile", "yoriwake:doctor", "yoriwake:audit", "-pl", "lib").succeeded().output
+
+            val unknown = output.lines().filter { "Parameter '" in it && "is unknown" in it }
+            assertTrue(unknown.isNotEmpty() && unknown.all { "'pathIgnor'" in it }, output)
+
+            configure("<strict>maybe</strict>")
+            val refused = FunctionalMaven.run(version, project, "yoriwake:doctor", "-pl", "lib")
+            assertTrue(refused.exitCode != 0, refused.output)
+            assertContains(refused.output, "=maybe is not a boolean. Use true or false.")
+        }
+    }
+
+    @Test
     fun `the build section prints once, and a workflow that runs Maven without caching the map is named`(@TempDir dir: File) {
         val project = committed(
             dir, "",

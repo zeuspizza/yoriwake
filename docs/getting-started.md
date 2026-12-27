@@ -231,6 +231,17 @@ edited resource, names the path:
 [yoriwake] :test would run everything: changed paths the coverage map cannot see: src/main/resources/demo.properties
 ```
 
+A path no test reads can be left out: list it in `pathIgnore`, on Gradle in the `yoriwake { }` block,
+on Maven in the plugin's `<configuration>` ([Paths no test reads](reference.md#paths-no-test-reads)):
+
+```kotlin
+yoriwake { pathIgnore = listOf("notes/**") }
+```
+
+```xml
+<configuration><pathIgnore><path>notes/**</path></pathIgnore></configuration>
+```
+
 Every reason, and what to do about it:
 [When it refuses to select](reference.md#when-it-refuses-to-select). Changes to a build file:
 [Build file edits](reference.md#build-file-edits).

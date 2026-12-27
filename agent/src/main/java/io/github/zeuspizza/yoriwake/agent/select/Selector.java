@@ -38,6 +38,7 @@ public final class Selector {
         private Map<String, AbsenceCheck> uncovered = Collections.emptyMap();
         private volatile Rules rules;
         private volatile Decision safe;
+        private volatile FailFastRank failFastRank;
 
         private Decision(Set<String> selectedTestIds, String fullRunReason, FullRunKind fullRunKind,
                 Set<String> knownTestIds) {
@@ -157,6 +158,15 @@ public final class Selector {
          */
         public Decision safe() {
             return safe;
+        }
+
+        /** Where each test stands in {@code failFastOrder}; null unless the test JVM was asked for it and narrows. */
+        public FailFastRank failFastRank() {
+            return failFastRank;
+        }
+
+        void attach(FailFastRank computed) {
+            this.failFastRank = computed;
         }
 
         void attachSafe(Decision decided) {

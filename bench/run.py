@@ -1644,7 +1644,8 @@ def budget_recordings_refusal(args):
 
 def capture_pick(map_dir, capture_seconds):
     """One budgeted recording, as `capture_picks` keeps it: the classes the map's pick names, the
-    pick stamp's isolated wall seconds and predicted extra (which tie it to this recording), the
+    pick stamp's isolated wall seconds and predicted extra (which tie it to this recording), whether
+    the test task ran the picked classes itself, the
     recording-wall record's figures as it stands after it, and the whole invocation's seconds."""
     def rows(name):
         try:
@@ -1664,6 +1665,7 @@ def capture_pick(map_dir, capture_seconds):
     return {"classes": sorted(row[2] for row in stamp if row[0] == "class" and len(row) > 2),
             "isolated_wall_seconds": number(stamp, "isolated-wall-seconds"),
             "predicted_extra": number(stamp, "predicted-extra"),
+            "in_test_task": number(stamp, "in-test-task") is not None,
             "shared_wall_seconds": number(wall, "shared-wall-seconds"),
             "budgeted_wall_seconds": number(wall, "budgeted-wall-seconds"),
             "wall_isolated_seconds": number(wall, "isolated-wall-seconds"),

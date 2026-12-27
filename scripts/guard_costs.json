@@ -4,9 +4,12 @@
   {"run": 43377912747, "commit": "99ad9fc2", "modes": ["fast"]}
  ],
  "estimated": [
+  "maven/AddedAgentFunctionalTest",
+  "functional/FailFastOrderFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
-  "maven/AddedAgentFunctionalTest"
+  "functional/UnignoredBuildOutputFunctionalTest",
+  "maven/UnignoredBuildOutputFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -91,9 +94,11 @@
   "functional/DoctorFunctionalTest": {"baseline": 19, "guard": 14},
   "functional/EarlyClasspathFunctionalTest": {"baseline": 43, "guard": 57},
   "functional/EnvironmentFingerprintFunctionalTest": {"baseline": 32, "guard": 27},
+  "functional/FailFastOrderFunctionalTest": {"baseline": 45, "guard": 40},
   "functional/FullRunRequestFunctionalTest": {"baseline": 30, "guard": 30},
   "functional/GeneratedClasspathFilesFunctionalTest": {"baseline": 36, "guard": 32},
   "functional/GeneratedPackagesFunctionalTest": {"baseline": 34, "guard": 29},
+  "functional/GradleRetryFunctionalTest": {"baseline": 55, "guard": 40},
   "functional/HostCoverageFunctionalTest": {"baseline": 34, "guard": 31},
   "functional/InJvmParallelismCharacterizationTest": {"baseline": 52, "guard": 52},
   "functional/InitScriptFunctionalTest": {"baseline": 36, "guard": 33},
@@ -140,6 +145,7 @@
   "functional/TestTaskKeyFunctionalTest": {"baseline": 33, "guard": 29},
   "functional/TestWrittenFilesFunctionalTest": {"baseline": 44, "guard": 48},
   "functional/TrialFunctionalTest": {"baseline": 39, "guard": 38},
+  "functional/UnignoredBuildOutputFunctionalTest": {"baseline": 150, "guard": 50},
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 58, "guard": 55},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 38, "guard": 37},
   "maven/AbsenceAttemptsFunctionalTest": {"baseline": 64, "guard": 54},
@@ -172,6 +178,7 @@
   "maven/ScopeFunctionalTest": {"baseline": 38, "guard": 36},
   "maven/SelectionFunctionalTest": {"baseline": 68, "guard": 66},
   "maven/SequentialRecordingFunctionalTest": {"baseline": 43, "guard": 27},
-  "maven/SiblingSelectionFunctionalTest": {"baseline": 44, "guard": 56}
+  "maven/SiblingSelectionFunctionalTest": {"baseline": 44, "guard": 56},
+  "maven/UnignoredBuildOutputFunctionalTest": {"baseline": 110, "guard": 60}
  }
 }

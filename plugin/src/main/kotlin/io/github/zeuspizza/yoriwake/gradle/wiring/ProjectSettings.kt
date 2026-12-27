@@ -69,6 +69,11 @@ internal object ProjectSettings {
         SettingsCatalog.looseSourcesUnread to { s: Source ->
             s.settings.looseSourcesUnread ?: s.extension { it.looseSourcesUnread.getOrElse(false) } ?: false
         },
+        // The build's own `false` holds against the flag: it keeps a suite that depends on its order.
+        SettingsCatalog.failFastOrder to { s: Source ->
+            val build = s.extension { it.failFastOrder.orNull }
+            if (build == false) false else s.settings.failFastOrder ?: build ?: false
+        },
         SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
         SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
         SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },

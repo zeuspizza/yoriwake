@@ -43,20 +43,21 @@ public final class ClassVerdicts {
      */
     public static ClassVerdicts of(UnaryOperator<String> inputs, Selector.Decision decision,
             Predicate<String> pinned, List<String> ids, String keepReason) {
-        return of(inputs, decision, pinned, id -> false, ids, keepReason);
+        return of(inputs, decision, pinned, id -> false, id -> false, ids, keepReason);
     }
 
     /**
      * As {@link #of(UnaryOperator, Selector.Decision, Predicate, List, String)}, with {@code
      * declared} saying whether a test declares a dependency on a changed path, which selects it
-     * after a pin and before the map.
+     * after a pin and before the map, and {@code failedEarlier} whether it failed in an earlier test
+     * JVM of the run, which no class may be left out with.
      */
-    public static ClassVerdicts of(UnaryOperator<String> inputs, Selector.Decision decision,
-            Predicate<String> pinned, Predicate<String> declared, List<String> ids, String keepReason) {
+    public static ClassVerdicts of(UnaryOperator<String> inputs, Selector.Decision decision, Predicate<String> pinned,
+            Predicate<String> declared, Predicate<String> failedEarlier, List<String> ids, String keepReason) {
         Map<String, Verdict> verdicts = new LinkedHashMap<>();
         boolean allSkipped = !ids.isEmpty();
         for (String id : ids) {
-            Verdict verdict = verdictFor(inputs, decision, pinned, declared, id, keepReason);
+            Verdict verdict = verdictFor(inputs, decision, pinned, declared, failedEarlier, id, keepReason);
             verdicts.put(id, verdict);
             allSkipped &= verdict == Verdict.SKIPPED || verdict == Verdict.LOOSENED;
         }
@@ -77,7 +78,8 @@ public final class ClassVerdicts {
      * then the selector.
      */
     private static Verdict verdictFor(UnaryOperator<String> inputs, Selector.Decision decision,
-            Predicate<String> pinned, Predicate<String> declared, String id, String keepReason) {
+            Predicate<String> pinned, Predicate<String> declared,
+            Predicate<String> failedEarlier, String id, String keepReason) {
         Verdict verdict = FilterRule.verdictFor(inputs, decision, id, true);
         if (verdict == Verdict.DAEMON_REFUSED || verdict == Verdict.SELECTION_NOT_REQUESTED) {
             return verdict;
@@ -91,6 +93,9 @@ public final class ClassVerdicts {
         if (verdict == Verdict.FULL_RUN) {
             return verdict;
         }
-        return keepReason != null ? Verdict.CLASS_RUNS_WHOLE : verdict;
+        if (keepReason != null) {
+            return Verdict.CLASS_RUNS_WHOLE;
+        }
+        return !verdict.included() && failedEarlier.test(id) ? Verdict.NOT_KNOWN_TO_PASS : verdict;
     }
 }

@@ -153,6 +153,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.narrowLineOnlyChanges` | Let a selecting run narrow an edit that changes only comments, blank lines or line breaks. Overrides the build's `narrowLineOnlyChanges`; `=false` turns it off. See [Line-only changes](reference.md#line-only-changes). |
 | `yoriwake.testWrittenPathsUnread` | Let a selecting run leave out an untracked file the recording saw and no test read, such as a log the tests write into the source tree. Overrides the build's `testWrittenPathsUnread`; `=false` turns it off. See [Files the tests write and never read](reference.md#files-the-tests-write-and-never-read). |
 | `yoriwake.looseSourcesUnread` | Let a selecting run leave out a tracked source file in no source set, such as a `.jbang/` script, that no class or build script names. Overrides the build's `looseSourcesUnread`; `=false` turns it off. See [Source files in no source set](reference.md#source-files-in-no-source-set). |
+| `yoriwake.failFastOrder` | Have a selecting run start with the JUnit Jupiter tests that reach the change, the shortest first; the same tests run. A build that sets `failFastOrder = false` is not overridden. See [Fail-fast order](reference.md#fail-fast-order). |
 | `yoriwake.isolatedCapture` | Record the map with a fresh test JVM per test class. Slower to record, narrower to select; a selecting run is unchanged. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. With `yoriwake.isolatedCaptureBudget`: on how many the picked classes run, 4 by default. Off by default, and does nothing without one of the two. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureBudget=<n>x` | Let a recording run take up to n times a shared recording, wall clock, and record the test classes the previous map ranks widest each in its own JVM. `1x` (the default) is off; `isolatedCapture` wins. See [Isolating only the widest classes, within a budget](reference.md#isolating-only-the-widest-classes-within-a-budget). |
@@ -221,6 +222,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `narrowLineOnlyChanges` | `Boolean` | `false` | Let a selecting run narrow an edit that changes only line information. See [Line-only changes](reference.md#line-only-changes). |
 | `testWrittenPathsUnread` | `Boolean` | `false` | Let a selecting run leave out an untracked file the recording saw and no test read. See [Files the tests write and never read](reference.md#files-the-tests-write-and-never-read). |
 | `looseSourcesUnread` | `Boolean` | `false` | Let a selecting run leave out a tracked source file in no source set that no class or build script names. See [Source files in no source set](reference.md#source-files-in-no-source-set). |
+| `failFastOrder` | `Boolean` | unset | Have a selecting run start with the JUnit Jupiter tests that reach the change; the same tests run. `false` holds against the command line. See [Fail-fast order](reference.md#fail-fast-order). |
 | `loadedClassesStrict` | `Boolean` | `false` | Record no list of the classes the test JVMs loaded, for a class only a process outside them loads. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `normalizationStrict` | `Boolean` | `false` | Count a change to what the build's runtime classpath normalization ignores, for a test that reads it. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `nativeReviewedStrict` | `Boolean` | `false` | Judge every native library load as unreviewed, for a reviewed library handed a class file, a jar or a generated file as data. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
@@ -260,6 +262,17 @@ yoriwake {
     dependsOn("test", "src/main/**", "*ContainerIT") // a changed class also runs those tests
     largeChangeThreshold = 20000           // more changed paths than this run everything
 }
+```
+
+On Maven the settings are elements of the plugin's `<configuration>`, and each list takes one child
+element per entry, whatever that element is called ([Maven](reference.md#maven)):
+
+```xml
+<configuration>
+  <pathIgnore><path>docs/**</path><path>**/*.md</path></pathIgnore>
+  <alwaysRun><pattern>com.acme.FlakyTest</pattern></alwaysRun>
+  <dependsOn><entry>default-test=/docker/**</entry></dependsOn>
+</configuration>
 ```
 
 A pattern naming a class pins every test in it, its nested classes' included (`Outer.Inner` or
@@ -319,7 +332,7 @@ everything anyway: a path no class is compiled from (a fixture, a migration) sti
 unless `pathIgnore` leaves it out. A declaration can
 only cause more tests to run. An entry that matches every path, or names no `Test` task of its
 project, fails the build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
-ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
+ignored, nor below a module's build directory) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
 Maven) warn about it, naming the
 entry and its task, or the tag, a test class carrying it and how many do; they never fail the
 build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.
@@ -345,7 +358,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. With several in one build, the last adds what the whole build's audits say of the payback. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
-| `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM. A finalizer of the test task; you do not call it. |
+| `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM, where the test task cannot run them itself; skipped elsewhere. A finalizer of the test task; you do not call it. |
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)); on the root project,

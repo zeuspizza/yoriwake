@@ -236,8 +236,11 @@ internal class Selection(
         plan.notes.forEach { host.lifecycle("[yoriwake] $name: $it") }
         // Explaining reports them itself, beside the tags.
         if (plan.selecting && !plan.observing && !explaining && dependsOn.isNotEmpty()) {
-            UnmatchedDeclarations.entries(dependsOn.map { it.resolved to it.glob }) { ChangeDetection.rawGit(root, it) }
+            UnmatchedDeclarations.entries(dependsOn.map { it.resolved to it.glob }, Recording.buildOutput(session, root)) { ChangeDetection.rawGit(root, it) }
                 .forEach { host.warn(UnmatchedDeclarations.entryLine(name, it)) }
+        }
+        if (plan.selecting && !plan.observing && module[SettingsCatalog.failFastOrder]) {
+            host.property(AgentContract.FAIL_FAST_ORDER_PROPERTY, "true")
         }
         // In the run file only when this execution selects: absent, the fork applies the safe rule.
         if (optimistic) {
@@ -285,7 +288,7 @@ internal class Selection(
 
         val settled = SelectionSetup.settle(
             plan.widening!!,
-            { ChangeDetection.changedPaths(git, root, it) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) } },
+            { ChangeDetection.changedPaths(git, root, it, Recording.buildOutput(session, root)) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) } },
             settings.largeChangeThreshold,
         ) { base, changed -> LargeChange.counted(changed, declaration(ignore, listOf(base), changed), ignore.notReadByTests) }
         val selected = when (settled) {

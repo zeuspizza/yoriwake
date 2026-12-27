@@ -587,4 +587,17 @@ class ConfigurationCacheAfterEditFunctionalTest : FunctionalTestSupport() {
         assertContains(output, Regex("""inc[/\\]\.gradle[/\\]yoriwake[/\\]\S+ scope=\S+ includes=\[org\.inc\.\*] """))
         assertContains(output, Regex("""(?<!inc)[/\\]\.gradle[/\\]yoriwake[/\\]\S+ scope=\S+ includes=\[dev\.sample\.\*] """))
     }
+
+    @Test
+    fun `a selecting run keeps its entry when a file appears in a build directory git does not ignore`(@TempDir dir: File) {
+        twoModules(dir)
+        File(dir, ".gitignore").writeText("")
+        commit(dir, "nothing ignored")
+        run(dir, "stored", "recording", ":app:test")
+        alphaIs(dir, "return n + n;")
+        val select = arrayOf(":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+        run(dir, "stored", "first selection", *select)
+        File(dir, "app/build/new.txt").writeText("x")
+        run(dir, "reused", "a new file under build", *select)
+    }
 }

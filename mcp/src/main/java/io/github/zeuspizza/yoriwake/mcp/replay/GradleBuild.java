@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.mcp.replay;
 
 import io.github.zeuspizza.yoriwake.mcp.Json;
+import io.github.zeuspizza.yoriwake.mcp.MapFiles;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;

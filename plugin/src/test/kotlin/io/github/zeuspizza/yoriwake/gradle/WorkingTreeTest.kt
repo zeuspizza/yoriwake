@@ -189,6 +189,29 @@ class WorkingTreeTest {
     }
 
     @Test
+    fun `a build directory that is or holds a module or its sources is no build output`(@TempDir dir: File) {
+        fun output(buildDirs: List<String>, vararg modules: String) = WorkingTree.buildOutput(
+            dir, buildDirs.map { File(dir, it).path }, modules.map { File(dir, it).path },
+        )
+
+        assertEquals(listOf("lib/target", "target"), output(listOf("target", "lib/target"), "", "lib"))
+        // The module's own directory, its `src`, and one that a module lies below.
+        assertEquals(emptyList(), output(listOf("lib", "app/src", "generated"), "lib", "app", "generated/api"))
+        assertEquals(emptyList(), output(listOf("", "src"), ""))
+        assertEquals(listOf("generated/api/target"), output(listOf("generated", "generated/api/target"), "", "generated/api"))
+        // Beside a module or its `src`, or below it, under a name that starts alike.
+        assertEquals(listOf("lib-out", "lib/src-gen", "lib/src/out"), output(listOf("lib-out", "lib/src-gen", "lib/src/out"), "lib"))
+        // The sources a build script or a POM declares elsewhere than below `src`.
+        val declared = listOf("gen/java", "app/src/main/java").map { File(dir, it).path }
+        assertEquals(
+            listOf("lib/target"),
+            WorkingTree.buildOutput(dir, listOf("gen", "app/src/main", "lib/target").map { File(dir, it).path }, listOf(dir.path), declared),
+        )
+        // Shared by several modules, and outside the root.
+        assertEquals(listOf("out"), output(listOf("out", "out", "../elsewhere"), "lib", "../lib"))
+    }
+
+    @Test
     fun `a stat that vouches for a file is trusted, and a racy one is not`(@TempDir dir: File) {
         val root = repo(dir)
         val file = File(root, "fixture.local").also { it.writeText("content") }

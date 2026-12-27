@@ -9,6 +9,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -224,14 +227,20 @@ class ServeTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void theToolIsNotReadOnlyAndTakesNoDirectory() {
+    void onlyTheLookupIsReadOnlyAndNeitherToolTakesADirectory() {
         Map<String, Object> list = result(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{" + CURRENT_META + "}}").get(0));
 
         Map<String, Object> tool = cast(((List<Object>) list.get("tools")).get(0));
         assertEquals(false, cast(tool.get("annotations")).get("readOnlyHint"));
         assertEquals(true, cast(tool.get("annotations")).get("openWorldHint"));
-        assertFalse(cast(cast(tool.get("inputSchema")).get("properties")).containsKey("project"));
-        assertEquals(false, cast(tool.get("inputSchema")).get("additionalProperties"));
+        Map<String, Object> lookup = cast(((List<Object>) list.get("tools")).get(1));
+        assertEquals(2, ((List<Object>) list.get("tools")).size());
+        assertEquals("yoriwake_tests_for", lookup.get("name"));
+        assertEquals(true, cast(lookup.get("annotations")).get("readOnlyHint"));
+        for (Map<String, Object> one : List.of(tool, lookup)) {
+            assertFalse(cast(cast(one.get("inputSchema")).get("properties")).containsKey("project"));
+            assertEquals(false, cast(one.get("inputSchema")).get("additionalProperties"));
+        }
         assertEquals("private", list.get("cacheScope"));
         assertTrue(list.get("ttlMs") instanceof Long);
     }
@@ -334,6 +343,103 @@ class ServeTest {
 
         assertEquals(true, called.get("isError"));
         assertTrue(System.nanoTime() - start < 15_000_000_000L, "the build ran on after the cancel");
+    }
+
+    private static String lookup(int id, String arguments) {
+        return call(id, arguments, true).replace("yoriwake_select_tests", "yoriwake_tests_for");
+    }
+
+    private void map() throws IOException {
+        File dir = new File(root, ".gradle/yoriwake/test-0123abcd");
+        assertTrue(dir.mkdirs());
+        Files.writeString(new File(dir, "coverage.tsv").toPath(),
+                "SUCCESSFUL\t1\tdev.demo.Alpha\t[engine:junit-jupiter]/[class:dev.demo.AlphaTest]/[method:a()]\n");
+        Files.writeString(new File(dir, "schema-version").toPath(), MapFiles.SCHEMA_VERSION + "\n");
+    }
+
+    @Test
+    void aLookupStartsNoBuildAndIsAnsweredThoughTheInputEndsAtOnce() throws IOException {
+        map();
+
+        Map<String, Object> called = result(serve(lookup(1, "{\"classes\":[\"Alpha\"]}")).get(0));
+
+        assertEquals(false, called.get("isError"));
+        assertTrue(text(called).contains("dev.demo.AlphaTest"), text(called));
+        assertTrue(cast(called.get("structuredContent")).containsKey("answers"));
+        assertNull(buildArguments());
+    }
+
+    @Test
+    void aLookupIsAnsweredWhileASelectCallRunsWhichCanStillBeCancelled() throws IOException {
+        map();
+        Files.writeString(new File(root, "hang").toPath(), "");
+        PipedOutputStream client = new PipedOutputStream();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ServeEntry entry = new ServeEntry(new PipedInputStream(client), 60_000);
+        Thread server = new Thread(() -> entry.run(new String[] {"--project", root.getPath()},
+                new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8)));
+        server.start();
+
+        send(client, call(1, "{}", true));
+        await(() -> new File(root, "args.txt").isFile(), "the build never started");
+        send(client, lookup(2, "{\"classes\":[\"Alpha\"]}"));
+        await(() -> out.toString(StandardCharsets.UTF_8).contains("dev.demo.AlphaTest"), "the lookup waited behind the build");
+        assertFalse(out.toString(StandardCharsets.UTF_8).contains("\"id\":1"), out.toString(StandardCharsets.UTF_8));
+        // The cancel reaches the build while a second lookup is still reading.
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        Lookup.afterCoverageForTests = () -> {
+            reading.countDown();
+            try {
+                cancelled.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        send(client, lookup(3, "{\"classes\":[\"Alpha\"]}"));
+        await(() -> reading.getCount() == 0, "the second lookup never read the map");
+        send(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}");
+        try {
+            await(() -> out.toString(StandardCharsets.UTF_8).contains("\"id\":1"), "the build ran on after the cancel");
+        } finally {
+            cancelled.countDown();
+            Lookup.afterCoverageForTests = null;
+        }
+        client.close();
+        try {
+            server.join(30_000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        assertFalse(server.isAlive(), "the server never ended");
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("\"id\":3"), out.toString(StandardCharsets.UTF_8));
+    }
+
+    private static void send(PipedOutputStream client, String line) throws IOException {
+        client.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        client.flush();
+    }
+
+    private static void await(java.util.function.BooleanSupplier done, String otherwise) {
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        while (!done.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, otherwise);
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @Test
+    void aLookupOfNothingOrOfSomethingElseIsAToolError() throws IOException {
+        map();
+        for (String arguments : List.of("{}", "{\"project\":\"/elsewhere\"}", "{\"classes\":\"Alpha\"}", "{\"classes\":[\"Alpha\"],\"limit\":0}",
+                "{\"test\":\"\"}")) {
+            assertEquals(true, result(serve(lookup(1, arguments)).get(0)).get("isError"), arguments);
+        }
     }
 
     @Test

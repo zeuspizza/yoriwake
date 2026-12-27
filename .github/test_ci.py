@@ -17,7 +17,6 @@ a function that asserted would be collected by pytest and pass however many chec
 
 import concurrent.futures
 import contextlib
-import fnmatch
 import hashlib
 import io
 import json
@@ -1877,7 +1876,8 @@ def case_a_dispatch_runs_only_its_named_shards_while_nothing_deciding_the_others
         (["docs/plans/x.md", "README.md", ""], set(), [3, 6]),
         ([], set(), [3, 6]),
         (["docs/contract.md"], set(), every),
-        (["SECURITY.md"], set(), every),
+        (["llms.txt"], set(), every),
+        (["samples/demo-maven/README.md"], set(), every),
         (["scripts/prove_guards.py"], set(), every),
         (["scripts/guard_costs.json"], set(), every),
         (["plugin/src/main/kotlin/A.kt", "README.md"], set(), every),
@@ -1886,8 +1886,9 @@ def case_a_dispatch_runs_only_its_named_shards_while_nothing_deciding_the_others
         # The `ci` suite's guards check the workflows: their shards run again, the others stand.
         ([".github/workflows/verify.yml"], {1, 4}, [1, 3, 4, 6]),
         ([".github/workflows/verify.yml"], {3}, [3, 6]),
-        # Its badge check reads the README.
+        # Its cases read the README and SECURITY.md.
         (["README.md"], {1, 4}, [1, 3, 4, 6]),
+        (["SECURITY.md"], {1, 4}, [1, 3, 4, 6]),
     ):
         got = ci.shards_to_run([3, 6], 8, {i: changed for i in every if i not in (3, 6)}, holders)
         if got[0] != expected or (got[1] is None) != (expected != every):
@@ -2300,36 +2301,88 @@ def case_guard_results_with_timings_read_as_those_without():
     return problems
 
 
+# What a change to these paths runs: `nothing`, `ci` (test_ci.py and actionlint alone), `docs` (the
+# tests and the guards that read a document, and test_ci.py), or `code` (what the paths beside the
+# documents need, never a narrowing the documents give).
+DOCUMENT_CHANGES = {
+    ("CHANGELOG.md", "changelog.d/a-fix.md"): "nothing",
+    ("docs/ci.md", "docs/images/chart.svg", "docs/images/demo.gif"): "nothing",
+    ("docs/plans/x.md",): "nothing",
+    ("docs/images/a.png",): "nothing",
+    ("docs/images/a.jpg",): "nothing",
+    ("docs/images/a.webp",): "nothing",
+    ("docs/images/a.gif",): "nothing",
+    ("docs/images/a.svg",): "nothing",
+    ("README.md",): "ci",
+    ("SECURITY.md", "CHANGELOG.md"): "ci",
+    ("docs/reference.md",): "docs",
+    ("docs/contract.md", "README.md"): "docs",
+    ("docs/getting-started.md",): "docs",
+    ("llms.txt",): "docs",
+    ("README.md", "docs/reference.md", "docs/commands.md", "docs/history.md", "llms.txt", "CHANGELOG.md"): "docs",
+    ("docs/reference.md", "plugin/src/main/kotlin/A.kt"): "code",
+    ("docs/reference.md", "_config.yml"): "code",
+    ("docs/reference.md", "bench/run.py"): "code",
+    ("docs/reference.md", ".github/ci.py"): "code",
+    # A file moved into docs/ is listed under its old name too.
+    ("docs/a.md", "src/A.java"): "code",
+    ("docs/tool.py",): "code",
+    ("docs/data.json",): "code",
+    ("docs/reference.md", "docs/data.json"): "code",
+    ("samples/demo-maven/README.md",): "code",
+    ("plugin/src/main/resources/a.md",): "code",
+    ("changelog.d/notes.txt",): "code",
+    ("changelog.d/deep/a.md",): "code",
+    ("docs/a\nb.md",): "code",
+    ("LICENSE",): "code",
+    ("notes.txt",): "code",
+    (".github/workflows/verify.yml",): "code",
+    (): "code",
+    ("",): "code",
+}
+
+
+def push_starts(patterns, path):
+    """Whether GitHub starts a push workflow with this `paths` list for a change to `path`: the last
+    pattern matching it decides."""
+    def matches(pattern):
+        glob = "".join({"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}.get(part, re.escape(part))
+                       for part in re.split(r"(\*\*/|\*\*|\*)", pattern))
+        return re.fullmatch(glob, path, re.S)
+    deciding = [pattern for pattern in patterns if matches(pattern.lstrip("!"))]
+    return bool(deciding) and not deciding[-1].startswith("!")
+
+
 def case_only_a_docs_change_skips_the_checks():
-    """A wrong "docs only" skips every check, which GitHub counts as passing: each way in is tested."""
+    """A wrong "documents only" skips checks, which GitHub counts as passing: each way in is tested,
+    and every rule that asks answers alike."""
     problems = 0
-    cases = {
-        ("README.md",): False,
-        ("docs/ci.md", "CHANGELOG.md"): False,
-        ("docs/contract.md",): True,
-        ("docs/reference.md", "README.md"): True,
-        ("docs/getting-started.md",): True,
-        ("SECURITY.md",): True,
-        ("README.md", "plugin/build.gradle.kts"): True,
-        ("docs/images/chart.svg",): False,
-        (".github/workflows/verify.yml",): True,
-        (): True,
-        ("",): True,
-    }
-    for paths, expected in cases.items():
-        if ci.needs_checks(list(paths)) != expected:
-            problems += fail(f"needs_checks({list(paths)}) should be {expected}")
-    # A push to main has no `changes` job: its path filter must let the same docs through. GitHub
-    # applies the patterns in order, so the last one matching a doc decides.
     with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
         listed = re.search(r"^  push:\n.*?^    paths: \[(.*?)\]$", handle.read(), re.M | re.S).group(1)
     patterns = [item.strip().strip("'") for item in listed.split(",")]
-    for doc in sorted(ci.CHECKED_DOCS):
-        # GitHub's leading `**/` also matches no directory at all.
-        matching = [pattern for pattern in patterns if any(
-            fnmatch.fnmatchcase(doc, glob) for glob in {pattern.lstrip("!"), pattern.lstrip("!").removeprefix("**/")})]
-        if not matching or matching[-1].startswith("!"):
-            problems += fail(f"verify.yml's push paths skip {doc}, which the checks read")
+    documents = {"unit": False, "maven": False, "gradle": False}
+    for paths, runs in DOCUMENT_CHANGES.items():
+        paths = list(paths)
+        if ci.needs_checks(paths) != (runs != "nothing"):
+            problems += fail(f"needs_checks({paths}) should be {runs != 'nothing'}")
+        if ci.documents_only(paths) != (runs != "code"):
+            problems += fail(f"documents_only({paths}) should be {runs != 'code'}")
+        scope = ci.scope(paths)
+        if runs != "code" and scope != documents:
+            problems += fail(f"scope({paths}) is {scope}: a change to documents alone runs {runs}")
+        if ci.needs_doc_tests(paths) != (runs == "docs"):
+            problems += fail(f"needs_doc_tests({paths}) should be {runs == 'docs'}")
+        if runs != "code" and ci.narrows_guards(paths) != (runs != "nothing"):
+            problems += fail(f"narrows_guards({paths}) should be {runs != 'nothing'}")
+        # A push to main has no `changes` job before its trigger: its path filter must answer alike.
+        # But for a name no page has, which GitHub's `*` may match.
+        if any(paths) and "docs/a\nb.md" not in paths and any(push_starts(patterns, path) for path in paths) != ci.needs_checks(paths):
+            problems += fail(f"verify.yml's push paths {'skip' if ci.needs_checks(paths) else 'start for'} {paths}")
+    for doc in sorted(ci.CHECKED_DOCS | ci.CI_DOCS):
+        if not ci.is_documentation(doc) or not push_starts(patterns, doc):
+            problems += fail(f"{doc}, which the checks read, is no document or verify.yml's push paths skip it")
+    if set(ci.CHECKED_DOCS) & set(ci.CI_DOCS):
+        problems += fail("a document is listed both as the unit tests' and as test_ci.py's alone")
     return problems
 
 
@@ -2384,7 +2437,8 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         (".github/workflows/guards.yml",): none,
         (".github/test_ci.py",): none,
         ("_config.yml", ".github/pages/prepare.py", ".github/workflows/pages.yml"): none,
-        ("llms.txt",): (True, False, False),
+        ("llms.txt",): none,
+        ("llms.txt", "bench/run.py"): (True, False, False),
         (".github/workflows/verify.yml",): every,
         (".github/ci.py",): every,
         (".github/central-mirror.init.gradle",): every,
@@ -2399,14 +2453,18 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         ("samples/demo/build.gradle.kts",): every,
         ("plugin/build.gradle.kts",): (True, False, True),
         ("docs/plans/x.md",): none,
-        # Only the unit build reads the checked docs: its tests and this script.
-        ("docs/reference.md",): (True, False, False),
-        ("docs/contract.md", "README.md"): (True, False, False),
+        # Only the unit build's tests and this script read the checked docs: alone they run those tests.
+        ("docs/reference.md",): none,
+        ("docs/contract.md", "README.md"): none,
+        ("docs/contract.md", "bench/run.py"): (True, False, False),
         # Its own job runs with the unit build.
         ("fixtures/same-build/jar-rewriting/app/build.gradle.kts",): (True, False, False),
         ("scripts/same_build.py", "scripts/test_same_build.py"): (True, False, False),
         ("fixtures/sample-project/build.gradle.kts",): every,
-        ("SECURITY.md", "bench/run.py"): (True, False, False),
+        # Only this script reads SECURITY.md and the README, and it runs on both.
+        ("SECURITY.md", "bench/run.py"): none,
+        ("docs/tool.py", "docs/reference.md"): every,
+        ("maven/NOTES.md",): (True, True, False),
         ("docs/reference.md", "plugin/src/main/kotlin/A.kt"): (True, False, True),
         ("plugin/src/main/kotlin/A.kt", "docs/reference.md"): (True, False, True),
         ("docs/reference.md", "maven/src/main/kotlin/A.kt"): (True, True, False),
@@ -2442,7 +2500,7 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         ci.main(["scope", "no-such-base", "no-such-head"])
-    if printed.getvalue().split() != ["unit=true", "maven=true", "gradle=true"]:
+    if printed.getvalue().split() != ["unit=true", "maven=true", "gradle=true", "docs=false"]:
         problems += fail(f"scope on refs git cannot read printed {printed.getvalue().split()}")
     # The lists follow what reads them: a .github/ file verify.yml, a script it runs or a build file
     # names is no "no suite reads it", and a plugin/ path the Maven build compiles is not the
@@ -2475,7 +2533,7 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
     for path in compiled:
         if not (path.rstrip("/") + "/").startswith(ci.PLUGIN_SHARED_WITH_MAVEN):
             problems += fail(f"maven/build.gradle.kts compiles {path}, which a plugin-only change would skip")
-    # A checked doc runs the unit build alone, so no functional suite may read one.
+    # A checked doc runs no functional suite, so no functional suite may read one.
     for module in ("plugin", "maven"):
         for dirpath, _, filenames in os.walk(os.path.join(root, module, "src", "functionalTest")):
             for name in filenames:
@@ -2510,6 +2568,9 @@ def verify_scope_problems(text):
         shards = ci.SHARD_NAME.search(name)
         if shards and f"shard: [{', '.join(map(str, range(1, int(shards.group(1)) + 1)))}]" not in block:
             problems.append(f"job {job}'s matrix is not shards 1 to {shards.group(1)}")
+        counts = set(re.findall(r"matrix\.shard \}\}(?:/|-of-)(\d+)", block))
+        if shards and counts != {shards.group(1)}:
+            problems.append(f"job {job} counts its shards two ways: {sorted(counts)}")
         if not condition or f"needs.changes.outputs.{answer} != 'false'" not in condition.group(1):
             problems.append(f"job {job} does not run on the {answer} answer")
         # A failed `changes` job answers nothing, and `== 'true'` would then skip the job.
@@ -2520,10 +2581,33 @@ def verify_scope_problems(text):
         if (not step.strip().startswith("- ") or "actions/checkout@" in step or "python3 .github/test_ci.py" in step
                 or "name: actionlint\n" in step):
             continue
-        if "needs.changes.outputs.unit != 'false'" not in step:
+        if not re.search(r"needs\.changes\.outputs\.(?:unit|docs) != 'false'", step):
             problems.append(f"a build step runs when no Gradle suite is needed: {step.strip().splitlines()[0]}")
+    if "if: failure() && (needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false')" not in build:
+        problems.append("the build job keeps no results of the documents' tests that failed")
     if "python3 .github/test_ci.py" not in build:
         problems.append("the build job no longer runs test_ci.py")
+    # The jobs a change to documents alone runs, and those a detector that said nothing does.
+    alone = {"code": "true", "unit": "false", "maven": "false", "gradle": "false", "docs": "true"}
+    for what, answers, expected in (
+            ("on documents the unit tests read", alone, {"build", "maven", "build-windows", "run-summary"}),
+            ("on documents test_ci.py alone reads", dict(alone, docs="false"), {"build", "maven", "run-summary"}),
+            ("on documents no check reads", dict(alone, code="false", docs="false"), set()),
+            ("when the detector failed", dict.fromkeys(alone, ""), set(ci.VERIFY_JOBS) - {"gradle-seed"})):
+        ran = {job for job in jobs if job != "changes" and _runs_on(_job_condition(text, job), answers)}
+        if ran != expected:
+            problems.append(f"{what}, {sorted(ran ^ expected)} should be {'skipped' if ran - expected else 'run'}")
+    for job, tests, whole in (("build", "python3 .github/ci.py doc-tests -- ", "./gradlew build "),
+                              ("build-windows", "python .github/ci.py doc-tests --gradle -- ", "./gradlew build ")):
+        steps = re.split(r"\n(?=      - )", (_job_block(text, job) or "").split("    steps:\n", 1)[-1])
+        for command, on_documents in ((tests, True), (whole, False)):
+            held = [step for step in steps if command in step]
+            condition = re.search(r"^(?:      - |        )if: (.*)$", held[0], re.M) if len(held) == 1 else None
+            if (not condition or _runs_on(condition.group(1), alone) != on_documents
+                    or _runs_on(condition.group(1), dict(alone, unit="true", docs="false")) == on_documents
+                    or _runs_on(condition.group(1), dict.fromkeys(alone, "")) == on_documents):
+                problems.append(f"job {job} does not run `{command.strip()}` "
+                                f"{'only for documents alone' if on_documents else 'for everything but documents alone'}")
     maven = _job_block(text, "maven") or ""
     if not re.search(r"if: needs\.changes\.outputs\.maven != 'false' && needs\.maven-shard\.result != 'success'",
                      maven):
@@ -2531,6 +2615,24 @@ def verify_scope_problems(text):
     if "scope \"$BASE\" \"$HEAD\"" not in (_job_block(text, "changes") or ""):
         problems.append("the changes job does not ask ci.py scope")
     return problems + push_reuse_problems(text)
+
+
+def _job_condition(text, job):
+    found = re.search(r"^    if: (.*)$", _job_block(text, job) or "", re.M)
+    return found.group(1) if found else "true"
+
+
+def _runs_on(condition, answers, event="pull_request"):
+    """What a job's or step's `if` says for these answers of the `changes` job, with nothing failed or
+    cancelled. A term it does not know raises: a condition nobody can read proves nothing."""
+    text = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", condition.strip())
+    text = re.sub(r"needs\.changes\.outputs\.(\w+)", lambda m: repr(answers[m.group(1)]), text)
+    text = text.replace("github.event_name", repr(event)).replace("always()", "True").replace("!cancelled()", "True")
+    text = text.replace("&&", " and ").replace("||", " or ")
+    left = re.sub(r"'[^']*'|\bTrue\b|\band\b|\bor\b|==|!=|[()\s]", "", text)
+    if left:
+        raise ValueError(f"cannot read the condition {condition!r}: {left!r}")
+    return bool(eval(text, {"__builtins__": {}}))
 
 
 def push_reuse_problems(text):
@@ -2544,12 +2646,19 @@ def push_reuse_problems(text):
     for needed, why in (("if: github.event_name == 'push'", "runs on more than a push"),
                         ("continue-on-error: true", "can fail the changes job"),
                         ("timeout-minutes:", "has no time limit"),
-                        ("ci.py reuse-on-push", "does not ask ci.py reuse-on-push")):
+                        ("ci.py reuse-on-push", "does not ask ci.py reuse-on-push"),
+                        ("runs?branch=main&event=push&status=success", "does not ask for main's green push runs")):
         if needed not in reuse:
             problems.append(f"the reuse step {why}")
     decide = next((step for step in steps if "id: decide" in step), "")
+    outputs = changes.split("    outputs:\n", 1)[-1].split("    steps:\n", 1)[0]
+    for name in ci.REUSABLE + ("docs", "reused"):
+        if f"          {name.upper()}: ${{{{ steps.reuse.outputs.{name} }}}}\n" not in decide:
+            problems.append(f"decide does not read the reuse step's {name}")
+        if f"      {name}: ${{{{ steps.decide.outputs.{name} }}}}\n" not in outputs:
+            problems.append(f"the changes job does not hand on decide's {name}")
     if ("UNIT: ${{ steps.reuse.outputs.unit }}" not in decide
-            or "unit=true maven=true gradle=true" not in decide):
+            or "unit=true maven=true gradle=true docs=false" not in decide):
         problems.append("decide does not run everything unless the reuse step answered")
     if not re.search(r"\npermissions:\n  contents: read\n\n", text):
         problems.append("the workflow grants more than contents: read")
@@ -2576,7 +2685,7 @@ def case_verify_runs_each_job_on_the_answer_its_suites_need():
          "maven-shard does not run on the maven answer"),
         (text.replace(block, block.replace("outputs.maven != 'false'", "outputs.maven == 'true'"), 1),
          "only when an answer is true"),
-        (text.replace("        if: needs.changes.outputs.unit != 'false'\n        with:\n          distribution", "        with:\n          distribution", 1),
+        (text.replace("        if: needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false'\n        with:\n          distribution", "        with:\n          distribution", 1),
          "a build step runs"),
         (text.replace("needs.changes.outputs.maven != 'false' && needs.maven-shard.result", "needs.maven-shard.result", 1),
          "the maven check"),
@@ -2594,8 +2703,28 @@ def case_verify_runs_each_job_on_the_answer_its_suites_need():
         (text.replace("    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - name: every shard",
                       "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      actions: read\n"
                       "    steps:\n      - name: every shard", 1), "not to the changes job alone"),
-        (text.replace("          unit=true maven=true gradle=true reused=", "          unit=$UNIT maven=true gradle=true reused=", 1),
+        (text.replace("          unit=true maven=true gradle=true docs=false", "          unit=$UNIT maven=true gradle=true docs=false", 1),
          "decide does not run everything"),
+        (text.replace("          DOCS: ${{ steps.reuse.outputs.docs }}\n", "", 1), "decide does not read the reuse step's docs"),
+        (text.replace("      docs: ${{ steps.decide.outputs.docs }}\n", "", 1), "does not hand on decide's docs"),
+        (text.replace("name: coverage-linux-functionalTest-${{ matrix.shard }}-of-8", "name: coverage-linux-functionalTest-${{ matrix.shard }}-of-6", 1),
+         "functional-shard counts its shards two ways"),
+        (text.replace("if: failure() && (needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false')",
+                      "if: failure() && needs.changes.outputs.unit != 'false'", 1), "keeps no results of the documents' tests"),
+        (text.replace("(needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false') }}",
+                      "needs.changes.outputs.unit != 'false' }}", 1), "['build-windows'] should be run"),
+        (text.replace("  same-build:\n    name: the same build with and without yoriwake\n    needs: changes\n"
+                      "    if: ${{ !cancelled() && needs.changes.outputs.unit != 'false' }}",
+                      "  same-build:\n    name: the same build with and without yoriwake\n    needs: changes\n"
+                      "    if: ${{ !cancelled() && (needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false') }}", 1),
+         "['same-build'] should be skipped"),
+        (text.replace("        if: needs.changes.outputs.unit == 'false' && needs.changes.outputs.docs != 'false'\n        run:",
+                      "        if: needs.changes.outputs.unit == 'false'\n        run:", 1).replace(
+            "python3 .github/ci.py doc-tests -- --build-cache", "python3 .github/ci.py doc-tests -- --no-daemon", 1),
+         "a build step runs"),
+        (text.replace("python .github/ci.py doc-tests --gradle -- ", "python .github/ci.py find-map ", 1),
+         "job build-windows does not run `python .github/ci.py doc-tests"),
+        (text.replace("runs?branch=main&event=push&status=success", "runs?event=push&status=success", 1), "main's green push runs"),
     ):
         if edited == text:
             problems += fail(f"the fixture edit for {expected!r} no longer applies to verify.yml")
@@ -2655,7 +2784,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
         ("a bench-only change skipped all three", {"jobs": _pr_jobs(skipped=("unit", "maven", "gradle"))}, everything),
         ("the Windows unit build was skipped, the Linux one succeeded", {"jobs": _pr_jobs(skipped=("unit",))},
          {"unit": True, "maven": False, "gradle": False}),
-        ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/6)",))},
+        ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/8)",))},
          {"unit": True, "maven": False, "gradle": True}),
         ("a shard is missing", {"jobs": {"total_count": len(_pr_jobs()["jobs"]) - 1, "jobs": [
             job for job in _pr_jobs()["jobs"] if job["name"] != "functional on Maven (shard 6/6)"]}},
@@ -2688,7 +2817,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
             "jobs": _pr_jobs(summary="failure")}, {"unit": False, "maven": False, "gradle": False}),
         ("the run summary and a shard failed", {"runs": {"workflow_runs": [
             dict(run, id=7, status="completed", conclusion="failure", created_at="2026-11-20T09:00:00Z")]},
-            "jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/6)",), summary="failure")}, everything),
+            "jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/8)",), summary="failure")}, everything),
         ("a run of another event", {"runs": {"workflow_runs": [dict(older_green, event="push")]}}, everything),
         ("jobs of another run", {"jobs": _pr_jobs(run_id=8)}, everything),
         ("a jobs page short of the total", {"jobs": dict(_pr_jobs(), total_count=40)}, everything),
@@ -2714,6 +2843,159 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
     return problems
 
 
+# The functional tests that can skip and skip in no matrix cell, by the condition no cell meets. The
+# matrix refuses the skip should one meet it after all.
+SKIPS_IN_NO_CELL = {
+    "no cell runs as root, whom no file is denied to": (
+        "ComplementFunctionalTest.a record that cannot be read runs every test, as having no record",
+        "UnloadableChangeFunctionalTest.under otherModulesStrict an untracked file that cannot be read does not fail the build",
+    ),
+    "every cell installs several JDKs": (
+        "EnvironmentFingerprintFunctionalTest.a selecting run on another installed JDK runs everything",
+    ),
+    "every cell's image has an Android SDK, and a missing one fails in CI": (
+        "MultiplatformAndroidFunctionalTest.a build edit that leaves the test tasks as recorded runs nothing extra, "
+        "an Android unit test task among them",
+        "MultiplatformAndroidFunctionalTest.an Android module on a plain JVM module runs its tests in a clean build, "
+        "on the jar the build makes, and reuses its configuration",
+        "MultiplatformAndroidFunctionalTest.an Android unit test on plain JUnit 4 that fails is listed with the change it ran",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform library module beside a JVM target",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform library module with no JVM target",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform module that lists AGP before Kotlin",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform module that lists Kotlin before AGP",
+        "MultiplatformAndroidFunctionalTest.the plugin applied after AGP attaches to a multiplatform module with an Android target",
+        "MultiplatformAndroidFunctionalTest.the plugin applied before AGP attaches to a multiplatform module with an Android target",
+        "MultiplatformAndroidFunctionalTest.the plugin attaches to a multiplatform library module with no JVM target",
+    ),
+    "no cell narrows the test JVMs, which only a local run does": (
+        "TestJvmRangeFunctionalTest.test JVM on JDK 11",
+        "TestJvmRangeFunctionalTest.test JVM on JDK 17",
+        "TestJvmRangeFunctionalTest.test JVM on JDK 21",
+    ),
+}
+
+
+def case_a_test_that_can_skip_is_listed_before_the_matrix_refuses_it():
+    """The matrix runs in a release check, too late to learn that a new test skips on Windows."""
+    problems = 0
+    sources = {}
+    for directory, _, names in os.walk(functional_shards.SOURCES):
+        path = os.path.relpath(directory, REPOSITORY).replace(os.sep, "/")
+        # The break attempts run in no matrix cell.
+        if not path.endswith("/breaking") and "/breaking/" not in path:
+            for name in (name for name in names if name.endswith(".kt")):
+                with open(os.path.join(directory, name), encoding="utf-8") as handle:
+                    sources[f"{path}/{name}"] = handle.read()
+    with open(matrix_check.SKIPS, encoding="utf-8") as handle:
+        allowed = [entry for entry, _, _ in matrix_check.skip_allowlist(handle.read())]
+    never = [test for tests in SKIPS_IN_NO_CELL.values() for test in tests]
+    problems += sum(fail(problem) for problem in matrix_check.unlisted_skips(sources, allowed, never))
+    # Each entry taken off its list is reported, but for a case's own name, which no source holds.
+    without = matrix_check.unlisted_skips(sources, [], [])
+    for entry in (entry for entry in allowed + never if any(entry.split(".", 1)[1] in text for text in sources.values())):
+        if not any(f": {entry} can skip" in problem for problem in without):
+            problems += fail(f"{entry}, listed as a test that can skip, holds no skip this check sees: the entry is dead, "
+                             "or the check blind to its shape")
+    test = "plugin/src/functionalTest/kotlin/NewFunctionalTest.kt"
+
+    def judged(body, allowed=(), head=""):
+        return matrix_check.unlisted_skips({test: f"package x\n\n{head}class NewFunctionalTest : Support() {{\n{body}\n}}\n"},
+                                           allowed, [])
+    plain = "    @Test\n    fun `narrows it`(@TempDir dir: File) {\n        run(dir)\n    }\n"
+    quotes = '"' * 3
+    for what, body, head, expected in (
+            ("an assumption in a test", "    @Test\n    fun `a one`(@TempDir dir: File) {\n        assumeTrue(x, \"why\")\n    }\n" + plain, "",
+             ["a one"]),
+            ("a qualified one in an expression body", "    @Test fun `a one`() = org.junit.jupiter.api.Assumptions.assumeFalse(x)\n" + plain,
+             "", ["a one"]),
+            ("an abort", "    @Test fun `a one`() { if (x) abort<Unit>(\"why\") }\n" + plain, "", ["a one"]),
+            ("a condition on a test", "    @Test\n    @DisabledOnOs(OS.WINDOWS, disabledReason = \"links (all)\")\n    fun `a one`() {\n    }\n"
+             + plain, "", ["a one"]),
+            ("a condition before the test's annotation", "    @EnabledIfSystemProperty(named = \"a\", matches = \"b\") @Test fun plainName() { }\n" + plain,
+             "", ["plainName"]),
+            ("a condition on the class", plain, "@DisabledOnOs(OS.WINDOWS)\ninternal ", ["narrows it"]),
+            ("a helper", "    private fun links(dir: File): File {\n        assumeFalse(windows)\n        return dir\n    }\n"
+             "    @Test fun `a one`() { links(dir) }\n" + plain, "", ["a one"]),
+            ("a helper through another, in a template", "    private fun links(): File { assumeFalse(windows); return dir }\n"
+             "    private fun linked() = \"x=${links().path}\"\n    @Test fun `a one`() {\n        write(\"a ${linked()} b\")\n    }\n" + plain, "",
+             ["a one"]),
+            ("a function before each test", "    @BeforeEach\n    fun `on this system`() {\n        assumeTrue(x)\n    }\n" + plain, "",
+             ["narrows it"]),
+            ("a function before all tests", "    companion object {\n        @JvmStatic @BeforeAll fun `once`() { assumeTrue(x) }\n    }\n" + plain, "",
+             ["narrows it"]),
+            ("a function after each test", "    @AfterEach fun `after`() { assumeTrue(x) }\n" + plain, "", ["narrows it"]),
+            ("a helper a property calls", "    private fun home(): File { assumeTrue(x); return dir }\n    private val sdk = home()\n" + plain, "",
+             ["narrows it"]),
+            ("annotations by their full names", "    @org.junit.jupiter.api.Test @org.junit.jupiter.api.Disabled fun `a one`() { }\n" + plain, "", ["a one"]),
+            ("an assumption over a block", "    @Test fun `a one`() { assumingThat(x) { run(dir) } }\n" + plain, "", ["a one"]),
+            ("one in nested comments", "    /* a /* nested */ assumeTrue(x) */\n" + plain, "", []),
+            ("a property", "    private val sdk = home().also { assumeTrue(it != null) }\n" + plain, "", ["narrows it"]),
+            ("a property after an expression body", "    private fun home() = File(\"x\")\n"
+             "    private val sdk = home().also { assumeTrue(it.exists()) }\n" + plain, "", ["narrows it"]),
+            ("a nested class's test", "    @Nested\n    inner class Deep {\n        @Test fun `a one`() { assumeTrue(x) }\n    }\n" + plain, "",
+             ["NewFunctionalTest$Deep.a one"]),
+            ("a fixture's own", f"    @Test fun `writes one`() {{\n        write({quotes}\n            @Disabled class T {{ @Test void a() {{ assumeTrue(false); }} }}\n"
+             f"        {quotes}, \"assumeTrue(\\\"x\\\")\") // assumeTrue(x)\n        /* assumeTrue(x) */\n    }}\n", "", []),
+            ("another assumption", "    @Test fun `a one`() { assumeThat(x, y) }\n" + plain, "", ["a one"]),
+            ("a thrown one", "    @Test fun `a one`() { throw TestAbortedException(\"why\") }\n" + plain, "", ["a one"]),
+            ("one handed on", "    @Test fun `a one`() { listOf(x).forEach(Assumptions::assumeTrue) }\n" + plain, "", ["a one"]),
+            ("an abort of a nested type", "    @Test fun `a one`() { abort<List<String>>(\"why\") }\n" + plain, "", ["a one"]),
+            ("an infix helper", "    private infix fun File.needs(x: Boolean) = assumeTrue(x)\n    @Test fun `a one`() { dir needs x }\n" + plain, "",
+             ["a one"]),
+            ("a character that is a quote", "    @Test fun `a one`() { split('\"'); assumeTrue(x); split('\\'') }\n" + plain, "", ["a one"]),
+            ("no skip", plain, "", [])):
+        found = judged(body, head=head)
+        names = [name if "." in name else f"NewFunctionalTest.{name}" for name in expected]
+        if len(found) != len(names) or not all(f": {name} can skip" in problem for name, problem in zip(names, found)):
+            problems += fail(f"{what}: {found}, expected {names}")
+        if names and judged(body, names, head):
+            problems += fail(f"{what}: listed, and still reported: {judged(body, names, head)}")
+    named_by_case = ("    @ParameterizedTest(name = \"{0}\")\n    @MethodSource(\"all\")\n    fun `each of them`(a: String) { assumeTrue(x) }\n")
+    if len(judged(named_by_case)) != 1 or judged(named_by_case, ["NewFunctionalTest.on Windows"]):
+        problems += fail("a test whose cases name themselves does not ask for one entry of its class")
+    for kind in ("RepeatedTest(3)", "TestFactory", "TestTemplate", "Test @DisplayName(\"on Windows\")"):
+        if judged(f"    @{kind} fun each() {{ assumeTrue(x) }}\n", ["NewFunctionalTest.on Windows"]) \
+                or len(judged(f"    @{kind} fun each() {{ assumeTrue(x) }}\n")) != 1:
+            problems += fail(f"a @{kind} is not taken for a test whose cases name themselves")
+    other = f"package x\n\nclass OtherFunctionalTest {{\n{plain}}}\n"
+    if not any("each of them can skip" in problem for problem in matrix_check.unlisted_skips(
+            {test: f"package x\n\nclass NewFunctionalTest {{\n{named_by_case}}}\n", "Other.kt": other}, ["OtherFunctionalTest.on Windows"], [])):
+        problems += fail("another class's entry stands for a test whose cases name themselves")
+    for cut in ('val a = "x', "/* x", 'val a = "${x"'):
+        try:
+            matrix_check.without_literals(cut)
+            problems += fail(f"{cut!r}, cut short, was read as a whole source")
+        except ValueError:
+            pass
+    beside = "    @Test fun `a one`() { assumeTrue(y) }\n" + named_by_case
+    if len(judged(beside, ["NewFunctionalTest.a one"])) != 1 or judged(beside, ["NewFunctionalTest.a one", "NewFunctionalTest.on Windows"]):
+        problems += fail("another test's entry stands for a test whose cases name themselves")
+    # Calls are followed within a file: a skip another file reaches would name only this one's tests.
+    helper = "package x\n\ninternal fun need(dir: File) { assumeTrue(x) }\nclass AFunctionalTest {\n    @Test fun `a one`() { need(dir) }\n}\n"
+    base = ("package x\n\nabstract class Base {\n    @BeforeEach fun ready() { assumeTrue(x) }\n    @Test fun `a one`() { }\n}\n")
+    for what, there, here, expected in (
+            ("a helper of two files", helper, "class BFunctionalTest {\n    @Test fun `b one`() { need(dir) }\n}\n", 1),
+            ("a base class's", base, "class BFunctionalTest : Base() {\n    @Test fun `b one`() { }\n}\n", 1),
+            ("a helper of one file", helper, "class BFunctionalTest {\n    @Test fun `b one`() { \"need(dir)\" }\n}\n", 0)):
+        listed = ["AFunctionalTest.a one", "Base.a one"] if there is base else ["AFunctionalTest.a one"]
+        found = [problem for problem in matrix_check.unlisted_skips({"A.kt": there, "B.kt": here}, listed, []) if "B.kt reaches" in problem]
+        if len(found) != expected:
+            problems += fail(f"{what}: {found}")
+    if not judged(plain, head="import org.junit.jupiter.api.Assumptions.assumeTrue as only\n\n"):
+        problems += fail("an assumption imported under another name was not reported")
+    for body, allowed_here, expected in (
+            (plain, ["NewFunctionalTest.gone since"], "NewFunctionalTest.gone since, which no functional test is"),
+            (plain, ["GoneFunctionalTest.narrows it"], "GoneFunctionalTest.narrows it, which no functional test is"),
+            ("    private fun links() { assumeTrue(x) }\n" + plain, [], "a skip no test of this file reaches")):
+        found = judged(body, allowed_here)
+        if len(found) != 1 or expected not in found[0]:
+            problems += fail(f"expected one problem saying {expected!r}: {found}")
+    located = judged("    @Test fun `a one`() {\n        assumeTrue(x)\n    }\n")
+    if not located or not located[0].startswith(f"{test}:5: "):
+        problems += fail(f"the message does not name the file and the line of the skip: {located}")
+    return problems
+
+
 def case_reuse_on_push_prints_what_decide_reads():
     """decide takes the answers only as ci.py prints them; anything else runs everything."""
     problems = 0
@@ -2723,8 +3005,10 @@ def case_reuse_on_push_prints_what_decide_reads():
     for what, files, expected in (
         ("a reusing push", {"pulls.json": pulls, "runs.json": runs, "jobs.json": _pr_jobs(skipped=("maven",)),
                             "changes.log": f"2026-11-20T09:00:05.1Z tested tree {PUSHED_TREE}\n"},
-         ["unit=true", "maven=true", "gradle=false"]),
-        ("a push no pull request merged", {"pulls.json": []}, ["unit=true", "maven=true", "gradle=true"]),
+         ["unit=true", "maven=true", "gradle=false", "docs=false"]),
+        ("a push no pull request merged", {"pulls.json": []}, ["unit=true", "maven=true", "gradle=true", "docs=false"]),
+        ("a proved list that is no list", {"pulls.json": [], "proved.json": "not json"},
+         ["unit=true", "maven=true", "gradle=true", "docs=false"]),
     ):
         with tempfile.TemporaryDirectory() as root:
             for name, content in files.items():
@@ -2734,8 +3018,173 @@ def case_reuse_on_push_prints_what_decide_reads():
             with contextlib.redirect_stdout(out):
                 code = ci.main(["reuse-on-push", root, "--sha", PUSHED, "--tree", PUSHED_TREE])
         lines = out.getvalue().splitlines()
-        if code != 0 or lines[:3] != expected or len(lines) != 4 or not lines[3].startswith("reused="):
+        if code != 0 or lines[:4] != expected or len(lines) != 5 or not lines[4].startswith("reused="):
             problems += fail(f"{what}: ci.py reuse-on-push printed {lines} (exit {code})")
+    return problems
+
+
+def _green(run, commit, **changes):
+    return dict({"id": run, "event": "push", "head_branch": "main", "status": "completed", "conclusion": "success",
+                 "head_sha": commit, "created_at": f"2026-11-20T{run:02}:00:00Z",
+                 "html_url": f"https://example.org/run/{run}"}, **changes)
+
+
+def case_a_push_of_documents_runs_only_their_tests_when_main_was_proved():
+    """A newer push cancels an older one's run, so the parent of a documents' push may hold code no run
+    tested: the push is compared with the last commit a green push run proved."""
+    problems = 0
+    tests, script = dict.fromkeys(ci.REUSABLE, False) | {"docs": True}, dict.fromkeys(ci.REUSABLE + ("docs",), False)
+    with tempfile.TemporaryDirectory() as root:
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+        a = _git_commit(root, [("plugin/A.kt", "a\n"), ("docs/reference.md", "one\n"), ("README.md", "one\n")], "code")
+        b = _git_commit(root, [("docs/reference.md", "two\n")], "a document")
+        readme = _git_commit(root, [("README.md", "two\n")], "the README")
+        code = _git_commit(root, [("plugin/A.kt", "b\n")], "code nothing proved")
+        c = _git_commit(root, [("docs/reference.md", "three\n")], "a document after it")
+        moved = _git_commit(root, [("plugin/A.kt", None), ("docs/a.md", "b\n")], "code moved into docs/")
+        subprocess.run(["git", "checkout", "-q", "-b", "side", a], cwd=root, check=True)
+        beside = _git_commit(root, [("CHANGELOG.md", "x\n")], "beside main")
+        ancestor = lambda commit, head: subprocess.run(["git", "merge-base", "--is-ancestor", commit, head],
+                                                       cwd=root, capture_output=True).returncode == 0
+        diff = lambda since, head: subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", since, head], cwd=root,
+                                                  capture_output=True, text=True, check=True).stdout.split("\0")
+        for what, sha, runs, expected in (
+            ("the parent was proved", b, [_green(1, a)], tests),
+            ("a second push of documents stands on the first's run", readme, [_green(2, b), _green(1, a)], script),
+            ("documents since an older proved commit", readme, [_green(1, a)], tests),
+            ("the parent's code was cancelled", c, [_green(2, readme), _green(1, a)], None),
+            ("a cancelled run is not among the green", c, [_green(3, code, conclusion="cancelled"), _green(1, a)], None),
+            ("the parent's code was proved", c, [_green(1, a), _green(3, code)], tests),
+            ("code was moved into docs/", moved, [_green(1, c)], None),
+            ("the proved commit is not an ancestor", b, [_green(1, beside)], None),
+            ("the newest green run is beside this push, an older one before it", b, [_green(2, beside), _green(1, a)], tests),
+            ("a run of another branch", b, [_green(1, a, head_branch="release/0.9")], None),
+            ("a dispatched run", b, [_green(1, a, event="workflow_dispatch")], None),
+            ("a run still in progress", b, [_green(1, a, status="in_progress", conclusion=None)], None),
+            ("nothing changed since", b, [_green(1, b)], None),
+            ("no run", b, [], None),
+            ("a run that is no run", b, ["x", {"head_sha": 3}], None),
+            ("a pushed commit that is none", "HEAD", [_green(1, a)], None),
+        ):
+            got = ci.documents_since_proved(sha, {"workflow_runs": runs}, ancestor, diff)
+            if (got and got[0]) != expected:
+                problems += fail(f"{what}: {got}, expected {expected}")
+            if got and ("https://example.org/run/" not in got[1] or "\n" in got[1]):
+                problems += fail(f"{what}: the reason does not name the run in one line: {got[1]!r}")
+        for runs in (None, [], {}, {"workflow_runs": None}):
+            if ci.documents_since_proved(b, runs, ancestor, diff) is not None:
+                problems += fail(f"an answer of {runs!r} was taken for a proof")
+        if ci.documents_since_proved(b, {"workflow_runs": [_green(1, a)]}, ancestor, lambda *_: None) is not None:
+            problems += fail("a comparison git could not make was taken for documents only")
+        problems += _reuse_step_problems(root, a, b, c)
+    return problems
+
+
+def _reuse_step_problems(root, a, b, c):
+    """The `reuse` and `decide` steps of verify.yml, run on a repository with GitHub's answers stubbed."""
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
+        changes = _job_block(handle.read(), "changes")
+    reuse, decide = (_script_of(changes, step) for step in ("reuse", "decide"))
+    everything = "unit=true maven=true gradle=true docs=false".split()
+    documents = "unit=false maven=false gradle=false docs=true".split()
+    os.makedirs(os.path.join(root, ".github"), exist_ok=True)
+    shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "ci.py"), os.path.join(root, ".github"))
+    for what, sha, answers, expected in (
+        ("documents since the proved commit", b, {"push": {"workflow_runs": [_green(1, a)]}}, documents),
+        ("code since the proved commit", c, {"push": {"workflow_runs": [_green(1, a)]}}, everything),
+        ("no answer for the green runs", b, {}, everything),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            _stub(tmp, "gh", "import json, sys\n"
+                             f"answers = json.loads({json.dumps(json.dumps(answers))})\n"
+                             "asked = sys.argv[2]\n"
+                             "if 'branch=main' in asked:\n"
+                             "    print(json.dumps(answers['push'])) if 'push' in answers else sys.exit('HTTP 500')\n"
+                             "else:\n    print('[]')\n")
+            _stub(tmp, "sleep", "")
+            output = os.path.join(tmp, "output")
+            subprocess.run(["git", "checkout", "-q", "--detach", sha], cwd=root, check=True)
+            env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": tmp, "REPO": "o/r",
+                   "SHA": sha, "GH_TOKEN": "x", "GITHUB_API_URL": "https://example.org", "GITHUB_OUTPUT": output}
+            ran = subprocess.run(["bash", "-c", reuse], cwd=root, capture_output=True, text=True, env=env)
+            said = _outputs(output)
+            os.remove(output) if os.path.exists(output) else None
+            done = subprocess.run(["bash", "-c", decide], cwd=root, capture_output=True, text=True,
+                                  env={**env, "EVENT": "push", "BASE": "", "HEAD": "", "OUTCOME": "success",
+                                       **{name.upper(): said.get(name, "") for name in ("unit", "maven", "gradle", "docs", "reused")}})
+            decided = _outputs(output)
+        got = [f"{name}={decided.get(name)}" for name in ("unit", "maven", "gradle", "docs")]
+        if ran.returncode or done.returncode or got != expected or decided.get("code") != "true":
+            problems += fail(f"{what}: decided {decided}: {ran.stderr[-300:]}{done.stderr[-300:]}")
+    # Only the answers ci.py can give are taken: `docs` beside a suite, or a missing one, is none.
+    for answers, expected in ((("false", "false", "false", "true"), documents),
+                              (("true", "true", "false", "true"), everything),
+                              (("false", "false", "false", ""), everything), (("", "", "", ""), everything)):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = os.path.join(tmp, "output")
+            subprocess.run(["bash", "-c", decide], cwd=root, capture_output=True, text=True,
+                           env={**os.environ, "EVENT": "push", "BASE": "", "HEAD": "", "OUTCOME": "success", "REUSED": "r",
+                                "GITHUB_OUTPUT": output, **dict(zip(("UNIT", "MAVEN", "GRADLE", "DOCS"), answers))})
+            decided = _outputs(output)
+        if [f"{name}={decided.get(name)}" for name in ("unit", "maven", "gradle", "docs")] != expected:
+            problems += fail(f"decide took {answers} for {decided}")
+    return problems
+
+
+def _script_of(job, step):
+    """The `run: |` script of the step with this id."""
+    held = next(part for part in re.split(r"\n(?=      - )", job) if f"      - id: {step}\n" in "\n" + part + "\n")
+    lines = held.split("        run: |\n", 1)[1].split("\n")
+    body = []
+    for line in lines:
+        if line.strip() and not line.startswith("          "):
+            break
+        body.append(line[10:])
+    return "\n".join(body) + "\n"
+
+
+def _outputs(path):
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        return dict(line.split("=", 1) for line in handle.read().splitlines() if "=" in line)
+
+
+def case_the_tests_that_read_a_document_run_whole():
+    """Every part of doc-tests runs, any failure fails it, and Windows leaves the Python ones out."""
+    problems = 0
+    for what, gradle_only, codes, expected in (
+            ("all pass", False, {}, 0),
+            ("the build fails", False, {"./gradlew": 1}, 1),
+            ("test_ci.py fails", False, {".github/test_ci.py": 1}, 1),
+            ("the last script fails", False, {ci.DOC_TEST_SCRIPTS[-1]: 1}, 1),
+            ("Gradle's alone", True, {}, 0),
+            ("Gradle's alone fail", True, {"./gradlew": 1}, 1)):
+        builds, called = [], []
+        code = ci.doc_tests(gradle_only, ["-Pa=b"], run=lambda c: builds.append(c) or codes.get(c[0], 0),
+                            call=lambda c: called.append(c) or codes.get(c[1], 0))
+        wanted = [] if gradle_only else [[sys.executable, ".github/test_ci.py", *ci.DOC_TEST_CASES],
+                                         *([sys.executable, script] for script in ci.DOC_TEST_SCRIPTS)]
+        if code != expected or len(builds) != 1 or called != wanted:
+            problems += fail(f"{what}: exit {code}, {len(builds)} builds, scripts {called}")
+        for task, classes in ci.DOC_TEST_CLASSES.items():
+            after = builds[0][builds[0].index(task) + 1:]
+            wanted = [part for name in classes for part in ("--tests", f"*.{name}")]
+            if after[:len(wanted)] != wanted:
+                problems += fail(f"{what}: {task} does not run {classes}: {builds[0]}")
+        if builds[0][-1] != "-Pa=b" or "--continue" not in builds[0]:
+            problems += fail(f"{what}: the Gradle arguments are not passed on: {builds[0]}")
+    saved, asked = ci.doc_tests, []
+    ci.doc_tests = lambda gradle_only, arguments: asked.append((gradle_only, arguments)) or 0
+    try:
+        ci.main(["doc-tests", "--gradle", "--", "--build-cache"])
+        ci.main(["doc-tests", "--", "-PreleaseVersion=1.2.3"])
+        ci.main(["doc-tests"])
+    finally:
+        ci.doc_tests = saved
+    if asked != [(True, ["--build-cache"]), (False, ["-PreleaseVersion=1.2.3"]), (False, [])]:
+        problems += fail(f"doc-tests read its arguments as {asked}")
     return problems
 
 
@@ -2747,6 +3196,13 @@ def case_only_the_jobs_that_read_an_answer_prove_it():
         problems += fail(f"unit is proved by {sorted(ci.verify_job_names('unit'))}")
     if ci.verify_job_names("maven") != {f"functional on Maven (shard {i}/6)" for i in (1, 2, 3, 4, 5, 6)}:
         problems += fail(f"maven is proved by {sorted(ci.verify_job_names('maven'))}")
+    # A run of documents alone ran their tests on Windows and skipped the same build: it proved no group.
+    jobs = _pr_jobs(skipped=("maven", "gradle"))
+    jobs["jobs"] = [dict(job, conclusion="skipped") if job["name"] == "the same build with and without yoriwake" else job
+                    for job in jobs["jobs"]]
+    answer, why = _reuse_on_push(jobs=jobs)
+    if answer != {"unit": True, "maven": True, "gradle": True}:
+        problems += fail(f"a run of documents' tests alone proved a group: {answer}, {why}")
     jobs = _pr_jobs()
     jobs["jobs"] = [dict(job, conclusion="skipped") if job["name"] == "unit and agent suites on windows" else job
                     for job in jobs["jobs"]]
@@ -2867,7 +3323,13 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
         ("plugin/src/main/kotlin/A.kt", "scripts/guard_costs.json"): True,
         (".github/guard_shards.py",): False,
         ("bench/checkout.py",): False,
-        ("README.md",): False,
+        # Documents alone: only the guards on one, or whose suite reads one, can be affected.
+        ("README.md",): True,
+        ("docs/reference.md", "llms.txt"): True,
+        ("docs/reference.md", "bench/run.py"): False,
+        ("docs/reference.md", ".github/ci.py"): False,
+        ("docs/tool.py",): False,
+        ("CHANGELOG.md",): False,
         (".github/ci.py",): False,
         (".github/central-mirror.init.gradle",): False,
         ("maven/src/main/kotlin/A.kt",): True,
@@ -2939,11 +3401,12 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
                 path = f"{directory}/{module}.py"
                 if os.path.exists(os.path.join(root, path)) and path not in ci.GUARD_MACHINERY:
                     problems += fail(f"{script} imports {path}, which GUARD_MACHINERY leaves out")
-    printed = io.StringIO()
-    with contextlib.redirect_stdout(printed):
-        ci.main(["narrows-guards", "no-such-base", "no-such-head"])
-    if printed.getvalue().strip() != "false":
-        problems += fail("narrows-guards on refs git cannot read did not keep fast mode")
+    for command in ("narrows-guards", "documents-only"):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            ci.main([command, "no-such-base", "no-such-head"])
+        if printed.getvalue().strip() != "false":
+            problems += fail(f"{command} on refs git cannot read did not keep fast mode")
     with open(os.path.join(WORKFLOWS, "guards.yml"), encoding="utf-8") as handle:
         text = handle.read()
     changes, shard, check = (_job_block(text, job) or "" for job in ("changes", "fast-shard", "fast"))
@@ -2954,15 +3417,25 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
         problems += fail("guards.yml: the narrowing step does not ask ci.py narrows-guards")
     elif 'git show "$BASE:.github/ci.py"' not in narrow.group(1) or "python3 .github/ci.py narrows-guards" in narrow.group(1):
         problems += fail("guards.yml: the narrowing step asks the pull request's own ci.py, which may narrow itself")
+    elif 'documents=$(python3 "$RUNNER_TEMP/base_ci.py" documents-only "$BASE" "$HEAD" || echo false)' not in narrow.group(1):
+        problems += fail("guards.yml: whether the benchmark's tests run is not the base's ci.py's answer")
     if not re.search(r"      - (?:name: [^\n]+\n        )?if: needs\.changes\.outputs\.narrow != 'true'\n        run: python3 scripts/prove_guards\.py --mode fast",
                      shard):
         problems += fail("guards.yml: fast mode is not skipped on a narrowed pull request, or skipped on any other")
+    if "      documents: ${{ steps.narrow.outputs.documents }}\n" not in changes:
+        problems += fail("guards.yml: the changes job does not hand on whether only documents changed")
+    if check.count("if: always() && needs.changes.outputs.narrow == 'true' && needs.changes.outputs.documents != 'true'\n") != 2:
+        problems += fail("guards.yml: the benchmark's tests and their JDK do not run on one condition")
+    if ('if [ "$since" = "$SHA" ] || [ "$(python3 .github/ci.py needs-checks "$since" "$SHA")" = false ]; then\n'
+            not in changes):
+        problems += fail("guards.yml: the daily run stands down on another answer than needs-checks, which knows every document a guard's suite reads")
     if "needs.changes.outputs.fast_shards != '[]'" not in shard.split("\n    steps:", 1)[0]:
         problems += fail("guards.yml: a narrowed pull request whose change selects no guard still starts a shard")
     if "!(needs.changes.outputs.narrow == 'true' && needs.changes.outputs.fast_shards == '[]')" not in check:
         problems += fail("guards.yml: the check fails on the skipped shards of a change that selects no guard")
     bench = re.search(r"      - name: the benchmark's tests pass\n((?:        .*\n)*)", check)
-    if not bench or "if: always() && needs.changes.outputs.narrow == 'true'" not in bench.group(1) \
+    if not bench or ("if: always() && needs.changes.outputs.narrow == 'true' && needs.changes.outputs.documents != 'true'\n"
+                     not in bench.group(1)) \
             or "for test in bench/test_*.py" not in bench.group(1):
         problems += fail("guards.yml: a narrowed pull request does not run the benchmark's tests")
     elif check.index("the benchmark's tests pass") > check.index("download-artifact@"):
@@ -5240,11 +5713,8 @@ REHEARSAL_FILES = [":plugin:publishAllPublicationsToBuildLocalRepository",
                    ":maven:publishMavenPluginPublicationToBuildLocalRepository", ":plugin:bundleAgent", ":plugin:mergeSbom"]
 RELEASE_ONLY = REHEARSAL_FILES + [":plugin:checkSbom", ":agent:verifyNoRuntimeDependencies",
                                   ":mcp:verifyNoRuntimeDependencies", ":maven:checkShadedStrings"]
-# The unit tests that compare a doc with the code, which a reused rehearsal does not vouch for when the
-# doc changed since: no doc reaches a shipped file.
-DOC_TESTS = [":plugin:test", ":agent:test"]
-DOC_TEST_CLASSES = ("ReferenceTest", "SettingsCatalogTest", "PublishedTokensTest", "LastRunTest", "AgentContractTest")
-DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree")
+# The tests that read a document run on a tag whose reused rehearsal does not vouch for one changed
+# since: no document reaches a shipped file.
 DOC_TESTS_IF = ("github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && "
                 "steps.decision.outputs.checked_docs != 'false'")
 FULL_BUILD_IF = "github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'"
@@ -5605,7 +6075,7 @@ def release_problems(text):
     if found:
         return found
     allowed = {
-        "verify": [REHEARSAL_FILES, RELEASE_ONLY, DOC_TESTS, ["build", ":maven:functionalTest"]],
+        "verify": [REHEARSAL_FILES, RELEASE_ONLY, ["build", ":maven:functionalTest"]],
         "publish": [[":plugin:signReleaseRepository"], [":plugin:publishReleaseRepository"]],
         "attest": [],
         "attest-rehearsal": [],
@@ -5679,10 +6149,9 @@ def release_problems(text):
     docs = _named_step(verify, "the docs the tests read")
     if f"        if: {DOC_TESTS_IF}\n" not in docs:
         found.append(f"`verify` reuses a rehearsal without the tests of a changed doc (`if: {DOC_TESTS_IF}`)")
-    for needed in [f"--tests '*{name}'" for name in DOC_TEST_CLASSES] + [
-            "python3 .github/test_ci.py " + " ".join(DOC_TEST_CASES)]:
-        if needed not in docs:
-            found.append(f"`verify`'s run of the tests that read docs lacks `{needed}`")
+    needed = '        run: python3 .github/ci.py doc-tests -- -PreleaseVersion="$VERSION"\n'
+    if needed not in docs:
+        found.append(f"`verify`'s run of the tests that read docs is not `{needed.strip()}`")
     collect = _named_step(verify, "collect the release files")
     if '    echo "tested-by.json"\n          } >> files' not in collect or "release_reuse.py record release/tested-by.json" not in collect:
         found.append("`verify` lists no `tested-by.json` with the files, so no attestation names the run that tested them")
@@ -5830,8 +6299,7 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "a tag checks out one commit": text.replace("          fetch-depth: 0\n", "", 1),
         "a changed doc's tests are skipped": text.replace(
             "&& steps.decision.outputs.checked_docs != 'false'", "&& steps.decision.outputs.checked_docs == 'true'", 1),
-        "the doc tests leave a class out": text.replace(" --tests '*PublishedTokensTest'", "", 1),
-        "the doc tests leave a case out": text.replace(" case_security_names_the_release_key", "", 1),
+        "the doc tests leave test_ci.py's out": text.replace("ci.py doc-tests -- ", "ci.py doc-tests --gradle -- ", 1),
         "the record is not listed": text.replace('            echo "tested-by.json"\n', "", 1),
         "the record is not attached": text.replace(" release/tested-by.json\n", "\n", 1),
         "the comparison builds the release version": text.replace(
@@ -6435,6 +6903,7 @@ REHEARSED_FILES = ["yoriwake-gradle-plugin-0.0.0-rehearsal.jar", f"yoriwake-grad
                    "yoriwake-maven-plugin-0.0.0-rehearsal.jar", f"yoriwake-gradle-plugin-0.0.0-rehearsal.cdx.json",
                    "yoriwake-agent.jar"]
 RELEASE_REUSE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_reuse.py")
+CI_RULES = os.path.join(os.path.dirname(RELEASE_REUSE), "ci.py")
 
 
 def _attestation(source, run=7, ref="refs/heads/main", signer=None):  # run may be any text, to forge a URI
@@ -6460,10 +6929,10 @@ def _git_commit(cwd, changes, message):
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def _decide(answers, changes=(), missing=(), source=None):
+def _decide(answers, changes=(), missing=(), source=None, rules=None):
     """Runs the tag's decision step at a tagged commit H, which `changes` made from a commit R; a commit
     N beside H, off R, changes README.md alone. `answers(R, H, N)` gives the attestations of each
-    compared file by name, or "down". Returns the exit code, the output file, the summary, the log and
+    compared file by name, or "down". `source` stands in for release_reuse.py, `rules` for ci.py. Returns the exit code, the output file, the summary, the log and
     the reuse record, None if there is none."""
     with open(RELEASE, encoding="utf-8") as handle:
         script = verify_step(handle.read(), "did a green run test these files")
@@ -6472,9 +6941,12 @@ def _decide(answers, changes=(), missing=(), source=None):
         os.makedirs(os.path.join(work, ".github"))
         with open(os.path.join(work, ".gitignore"), "w", encoding="utf-8") as handle:
             handle.write("plugin/build/\nmaven/build/\n")
-        shutil.copy(os.path.join(os.path.dirname(RELEASE_REUSE), "ci.py"), os.path.join(work, ".github"))
-        with open(os.path.join(work, ".github", "release_reuse.py"), "w", encoding="utf-8") as handle:
-            handle.write(source if source is not None else open(RELEASE_REUSE, encoding="utf-8").read())
+        shutil.copy(RELEASE_REUSE, os.path.join(work, ".github"))
+        shutil.copy(CI_RULES, os.path.join(work, ".github"))
+        for name, text in (("release_reuse.py", source), ("ci.py", rules)):
+            if text is not None:
+                with open(os.path.join(work, ".github", name), "w", encoding="utf-8") as handle:
+                    handle.write(text)
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=work, check=True)
         r = _git_commit(work, [("README.md", "readme\n"), ("CHANGELOG.md", "log\n"), ("docs/reference.md", "ref\n"),
                                ("changelog.d/a-fix.md", "### Fixed\n\n- A fix.\n"), ("src/x.txt", "x\n")], "R")
@@ -6524,6 +6996,10 @@ REUSE_SCENARIOS = (
     ("a rehearsal before the release pull request's docs", lambda r, h, n: _every(r), DOCS_ONLY, (), "r", "true"),
     ("a rehearsal before a fragment's removal alone", lambda r, h, n: _every(r), [("changelog.d/a-fix.md", None)], (),
      "r", "false"),
+    ("a rehearsal before llms.txt named the version", lambda r, h, n: _every(r), [("llms.txt", "pinned\n")], (), "r", "true"),
+    ("a rehearsal before the README named it", lambda r, h, n: _every(r), [("README.md", "pinned\n")], (), "r", "true"),
+    ("an image changed since", lambda r, h, n: _every(r), [("docs/images/a.svg", "x\n")], (), "r", "false"),
+    ("a script under docs/ changed since", lambda r, h, n: _every(r), [("docs/tool.py", "x\n")], (), None, None),
     ("the nearest of two rehearsals", lambda r, h, n: {k: v + [_attestation(r, run=5)] for k, v in _every(h, run=9).items()},
      DOCS_ONLY, (), "h", "false"),
     ("a rehearsal on a release branch", lambda r, h, n: _every(r, ref="refs/heads/release/0.9"), DOCS_ONLY, (), "r", "true"),
@@ -6549,14 +7025,14 @@ REUSE_SCENARIOS = (
 )
 
 
-def _reuse_problems(source=None, first=False):
+def _reuse_problems(source=None, first=False, rules=None):
     """Each scenario's failures as text, from the decision step running this source of the rules; only
     the first when `first` (a mutant needs one red scenario, and each costs a git repository)."""
     found = []
     for what, answers, changes, missing, reused, checked in REUSE_SCENARIOS:
         if first and found:
             break
-        code, output, summary, log, record, (r, h, n) = _decide(answers, changes, missing, source)
+        code, output, summary, log, record, (r, h, n) = _decide(answers, changes, missing, source, rules)
         if reused is None:
             if code or output != "decision=full\n" or record is not None or "Tests run in full" not in summary:
                 found.append(f"{what} gave exit {code}, {output!r}, record {record}; expected the full build: {log}")
@@ -6583,31 +7059,41 @@ def case_a_tag_skips_its_tests_only_when_one_green_rehearsal_tested_the_same_cod
 def case_a_reuse_rule_left_out_lets_a_tag_skip_its_tests():
     with open(RELEASE_REUSE, encoding="utf-8") as handle:
         text = handle.read()
+    with open(CI_RULES, encoding="utf-8") as handle:
+        rules = handle.read()
     mutants = {
         "any commit": text.replace("        elif is_ancestor(commit, head):\n", "        elif True:\n", 1),
         "any branch": text.replace(" and REHEARSAL_REF.fullmatch(ref)", "", 1),
         "a workflow at another commit": text.replace(" and signer == source", "", 1),
         "any change since": text.replace("refused = [p for p in paths if not is_documentation(p)]", "refused = []", 1),
-        "any Markdown file": text.replace('    if "/" not in path:\n        return path.endswith(".md")\n',
-                                          '    if path.endswith(".md"):\n        return True\n', 1),
-        "a control character in a path": text.replace(" or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path)", "", 1),
         "files vouched for by different runs": text.replace("common & pairs", "common | pairs", 1),
         "the lookup's limit": text.replace("    if len(attestations) >= LIMIT:\n", "    if False:\n", 1),
         "a failed lookup": text.replace("    except Exception as error:", "    except OSError as error:", 1),
-        "the checked docs": text.replace("checked = any(p in CHECKED_DOCS for p in paths)", "checked = False", 1),
-        "fragments of any kind": text.replace(
-            '    return path.startswith("changelog.d/") and path.count("/") == 1 and path.endswith(".md")\n',
-            '    return path.startswith("changelog.d/")\n', 1),
+        "the checked docs": text.replace("checked = any(p in CHECKED_DOCS | CI_DOCS for p in paths)", "checked = False", 1),
+        "the documents test_ci.py reads": text.replace("CHECKED_DOCS | CI_DOCS for p", "CHECKED_DOCS for p", 1),
         "a run URI unchecked": text.replace(" and RUN.fullmatch(run)", "", 1).replace(
             'patterns = {"run": RUN,', 'patterns = {"run": re.compile(r"(?s).*"),', 1),
+    }
+    # What a document is, in ci.py.
+    documents = {
+        "any Markdown file": rules.replace('    if "/" not in path:\n        return path.endswith(".md") or path == "llms.txt"\n',
+                                           '    if path.endswith(".md"):\n        return True\n', 1),
+        "a control character in a path": rules.replace(" or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path)", "", 1),
+        "any file under docs/": rules.replace('        return path.endswith((".md",) + DOCUMENT_IMAGES)\n', "        return True\n", 1),
+        "fragments of any kind": rules.replace(
+            '    return path.startswith("changelog.d/") and path.count("/") == 1 and path.endswith(".md")\n',
+            '    return path.startswith("changelog.d/")\n', 1),
+        "llms.txt": rules.replace(' or path == "llms.txt"\n', "\n", 1),
     }
     problems = 0
     # Side by side: each mutant runs its scenarios in its own temporary repositories.
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         caught = dict(zip(mutants, pool.map(lambda m: m != text and bool(_reuse_problems(m, first=True)),
                                             mutants.values())))
-    for what, mutant in mutants.items():
-        if mutant == text:
+        caught.update(zip(documents, pool.map(lambda m: m != rules and bool(_reuse_problems(first=True, rules=m)),
+                                              documents.values())))
+    for what, mutant in {**mutants, **documents}.items():
+        if mutant in (text, rules):
             problems += fail(f"the reuse mutant `{what}` changed nothing; its anchor moved")
         elif not caught[what]:
             problems += fail(f"the reuse rules without `{what}` passed every scenario")
@@ -6636,31 +7122,182 @@ def case_the_release_record_names_the_run_that_tested_its_files():
     return problems
 
 
-def case_the_doc_tests_cover_every_doc_a_test_reads():
-    """A reused rehearsal does not vouch for a doc changed since, so the tag runs the tests that read
-    it; a doc a build script declares as a test input, or a test opens by path, must be among them."""
-    problems = 0
-    root = REPOSITORY
-    tracked = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True).stdout.split("\n")
-    for path in (p for p in tracked if p.endswith(".gradle.kts")):
-        with open(os.path.join(root, path), encoding="utf-8") as handle:
-            for doc in re.findall(r'rootProject\.file\("([^"]+)"\)', handle.read()):
-                if (doc.endswith(".md") or doc.startswith("docs/")) and doc not in ci.CHECKED_DOCS:
-                    problems += fail(f"{path} declares {doc} a test input; it is not in ci.py's CHECKED_DOCS")
-    for path in (p for p in tracked if re.search(r"/src/(?:test|functionalTest)/.*\.(?:kt|java|groovy)$", p)):
-        with open(os.path.join(root, path), encoding="utf-8") as handle:
-            text = handle.read()
-        docs = set(re.findall(r'"(?:\.\./)*(docs/[^"]+)"', text)) | set(re.findall(r'"(?:\.\./)+([^"/]+\.md)"', text))
-        for doc in (d for d in docs if os.path.isfile(os.path.join(root, d))):
-            if doc not in ci.CHECKED_DOCS:
-                problems += fail(f"{path} reads {doc}; it is not in ci.py's CHECKED_DOCS")
-            elif os.path.splitext(os.path.basename(path))[0] not in DOC_TEST_CLASSES:
-                problems += fail(f"{path} reads {doc}; release.yml's step `the docs the tests read` does not run it")
-    names = {case.__name__ for case in CASES}
-    for case in DOC_TEST_CASES:
-        if case not in names:
-            problems += fail(f"release.yml's step `the docs the tests read` runs {case}, which test_ci.py has not")
+# The scripts that name a checked page and whose tests need not run when it changes: the guard table and
+# its tests, which every pull request runs; the script DOC_TEST_SCRIPTS' test imports; and a path given to
+# a rule as an example.
+NAMES_A_PAGE = {"scripts/prove_guards.py", "scripts/test_prove_guards.py", "scripts/same_build.py", "bench/test_tier.py"}
+TRACKED_DOCUMENT = re.compile(r'"(?:\.\./)*(docs/[^"\n]+)"'  # by a path only this repository has
+                              r'|"(?:\.\./)+([^"/\n]+)"'  # or from a module's directory up to the root
+                              r'|\b(?:root|rootDir|repository)(?:, |\.resolve\(|, *child *= *)"([^"\n]+)"'
+                              r'|\brootProject\.(?:file|layout\.projectDirectory\.file)\("([^"\n]+)"\)')
+
+
+def documents_read(text, documents):
+    """The tracked documents a Gradle test or build script opens, by the path it writes."""
+    return {name for found in TRACKED_DOCUMENT.findall(text) for name in found if name in documents}
+
+
+def pages_named(text, documents):
+    """The pages a source's strings name in any way but a link: whole, by their file's name alone, or as a
+    path put together below this repository's `docs/`, which `documents_read` cannot follow."""
+    text = re.sub(r"(?ms)^[ \t]*/\*\*.*?\*/|^[ \t]*(?://|#)[^\n]*$", "", text)
+    named = {doc for doc in documents if re.search(rf'"[^"\n:# ]*(?<![\w-]){re.escape(os.path.basename(doc))}"', text)}
+    if re.search(r'"(?:\.\./)+docs/?["$]|\broot(?:Dir)?(?:, |\.resolve\()"docs/\$', text):
+        named.add("docs/")
+    return named
+
+
+def document_reader_problems(files, documents, checked=None, classes=None):
+    """Where the documents and the classes ci.py lists are not those `files` (path to text) read, both
+    ways: a reader left out is not run on a change to its document, and one listed that reads none is
+    a list nobody can trust. A path the rules cannot follow is a reader too, unless its class is listed."""
+    checked = ci.CHECKED_DOCS if checked is None else checked
+    classes = ci.DOC_TEST_CLASSES if classes is None else classes
+    problems, read, readers = [], set(), set()
+    for path, text in sorted(files.items()):
+        found = documents_read(text, documents)
+        problems += [f"{path} reads {doc}, which ci.py's CHECKED_DOCS leaves out" for doc in sorted(found - checked)]
+        if path.endswith(".kts"):
+            continue
+        module, source_set = re.match(r"(.+)/src/(\w+)/", path).groups()
+        task, name = f":{module.replace('/', ':')}:{source_set}", os.path.splitext(os.path.basename(path))[0]
+        # A functional test writes projects with a docs/ of their own; that none reads a checked page is asked
+        # where the job groups are. A listed class may name a page as it likes, but still write its path whole.
+        if source_set != "functionalTest":
+            problems += [f"{path} names {page}: when it reads the page, write the path whole, and list {name} for {task} in "
+                         "ci.py's DOC_TEST_CLASSES" for page in sorted(pages_named(text, checked) - found)
+                         if page == "docs/" or name not in classes.get(task, ())]
+        if not found:
+            continue
+        read |= found
+        readers.add((task, name))
+        if not functional_shards.TEST_ANNOTATION.search(text):
+            problems.append(f"{path} reads {sorted(found)[0]} and holds no test, so no list can run its callers: read it in the test's own class")
+        elif name not in classes.get(task, ()):
+            problems.append(f"{path} reads {sorted(found)[0]}; {name} is not among {task}'s in ci.py's DOC_TEST_CLASSES")
+    listed = {(task, name) for task, names in classes.items() for name in names}
+    problems += [f"ci.py's DOC_TEST_CLASSES lists {name} for {task}, which reads no document" for task, name in sorted(listed - readers)]
+    problems += [f"ci.py's CHECKED_DOCS lists {doc}, which no Gradle test reads" for doc in sorted(checked - read)]
     return problems
+
+
+def _tracked():
+    return [path for path in subprocess.run(["git", "ls-files", "-z"], cwd=REPOSITORY, capture_output=True, text=True,
+                                            check=True).stdout.split("\0") if path]
+
+
+def case_the_doc_tests_cover_every_doc_a_test_reads():
+    """A change to a document alone, on a pull request, on main or since a tag's rehearsal, runs only the
+    tests listed as reading one: each reader must be listed, and each listed one must read one."""
+    problems = 0
+    tracked = _tracked()
+    documents = {path for path in tracked if ci.is_documentation(path)}
+    files = {}
+    for path in tracked:
+        # A sample is a project of its own: its files name its own documents.
+        if not path.startswith(("samples/", "fixtures/")) and (
+                path.endswith(".gradle.kts") or re.search(r"/src/(?!main/)\w+/.*\.(?:kt|java|groovy)$", path)):
+            with open(os.path.join(REPOSITORY, path), encoding="utf-8") as handle:
+                files[path] = handle.read()
+    problems += sum(fail(problem) for problem in document_reader_problems(files, documents))
+    test = "plugin/src/test/kotlin/NewTest.kt"
+    for what, more, expected in (
+            ("a new test of a checked document", {test: '    @Test fun a() = File("../docs/commands.md").readText()'},
+             "NewTest is not among :plugin:test's"),
+            ("one through the root", {test: '    @Test fun a() = File(root, "llms.txt").readText()'}, "NewTest is not among :plugin:test's"),
+            ("one that puts the path together", {test: '    @Test fun a() = File(root, "docs/$page").readText()'}, "NewTest.kt names docs/"),
+            ("one that resolves the page", {test: '    @Test fun a() = File("../docs").resolve("x.md")'}, "NewTest.kt names docs/"),
+            ("one that names the page alone", {test: '    @Test fun a() = docs.resolve("reference.md")'}, "NewTest.kt names docs/reference.md"),
+            ("a helper", {"plugin/src/test/kotlin/Pages.kt": 'val page = File("../docs/commands.md")'}, "Pages.kt reads docs/commands.md and holds no test"),
+            ("one of a document no check read", {test: 'File(root, "docs/history.md").readText()'}, "docs/history.md, which"),
+            ("one of the README", {test: 'File("../README.md").readText()'}, "README.md, which"),
+            ("a functional test", {"plugin/src/functionalTest/kotlin/NewFunctionalTest.kt": '    @Test fun a() = File("../docs/reference.md")'},
+             "not among :plugin:functionalTest's"),
+            ("a build script's input", {"maven/build.gradle.kts": 'inputs.file(rootProject.file("CHANGELOG.md"))'}, "CHANGELOG.md, which")):
+        found = document_reader_problems({**files, **more}, documents)
+        if not any(expected in problem for problem in found):
+            problems += fail(f"{what} was not reported: {found}")
+    for what, kwargs, expected in (
+            ("a listed class that reads none", {"classes": {**ci.DOC_TEST_CLASSES, ":mcp:test": ("IdleTest",)}}, "IdleTest for :mcp:test"),
+            ("a listed document nothing reads", {"checked": ci.CHECKED_DOCS | {"docs/history.md"}}, "docs/history.md, which no Gradle"),
+            ("a class taken off the list", {"classes": {**ci.DOC_TEST_CLASSES, ":agent:test": ()}}, "AgentContractTest is not among"),
+            ("a document taken off the list", {"checked": ci.CHECKED_DOCS - {"llms.txt"}}, "llms.txt, which ci.py's")):
+        found = document_reader_problems(files, documents, **kwargs)
+        if not any(expected in problem for problem in found):
+            problems += fail(f"{what} was not reported: {found}")
+    fixture = {test: 'File(dir, "README.md").writeText("x"); captured(dir, "CHANGELOG.md" to "x")'}
+    if document_reader_problems({**files, **fixture}, documents):
+        problems += fail("a fixture project's own README was taken for this repository's")
+    # The benchmark's and the scripts' tests run on no change to documents alone but DOC_TEST_SCRIPTS, and
+    # the guard table's, which every pull request runs.
+    for path in (p for p in tracked if p.startswith(("bench/", "scripts/")) and p.endswith((".py", ".sh"))):
+        with open(os.path.join(REPOSITORY, path), encoding="utf-8") as handle:
+            pages = pages_named(handle.read(), ci.CHECKED_DOCS)
+        if pages and path not in NAMES_A_PAGE | set(ci.DOC_TEST_SCRIPTS):
+            problems += fail(f"{path} names {sorted(pages)[0]}: a test that reads the page joins ci.py's DOC_TEST_SCRIPTS, and a file "
+                             "that only names it NAMES_A_PAGE")
+    for page in same_build.REFERENCES:
+        name = os.path.relpath(page, REPOSITORY).replace(os.sep, "/")
+        if name not in ci.CHECKED_DOCS or "scripts/test_same_build.py" not in ci.DOC_TEST_SCRIPTS:
+            problems += fail(f"scripts/test_same_build.py reads {name}, which ci.py's lists leave out")
+    return problems
+
+
+# The tracked documents each case opened, as `main` runs them.
+DOCUMENTS_OPENED = {}
+RUNNING = [None]
+# Whether `main` runs every case.
+WHOLE = [False]
+RAN = set()
+
+
+def watch_documents():
+    """Records every tracked document this process opens, with the case that opened it. A child
+    process's reads are not seen: a case that hands one a document names it in DOC_TEST_CASES itself."""
+    documents = {os.path.join(REPOSITORY, *path.split("/")): path for path in _tracked() if ci.is_documentation(path)}
+
+    def opened(event, args):
+        if event == "open" and RUNNING[0] and isinstance(args[0], (str, os.PathLike)):
+            name = documents.get(os.path.abspath(os.fspath(args[0])))
+            if name:
+                DOCUMENTS_OPENED.setdefault(name, set()).add(RUNNING[0])
+    sys.addaudithook(opened)
+
+
+def opened_document_problems(opened, documents=None, listed=None):
+    """Where ci.py's lists are not what the cases of this file opened (document to cases), both ways."""
+    documents = ci.CHECKED_DOCS | ci.CI_DOCS if documents is None else documents
+    listed = set(ci.DOC_TEST_CASES if listed is None else listed)
+    cases = set().union(*opened.values()) if opened else set()
+    return ([f"{sorted(opened[doc])[0]} reads {doc}, which ci.py's CI_DOCS leaves out" for doc in sorted(set(opened) - documents)]
+            + [f"{case} reads a document; ci.py's DOC_TEST_CASES leaves it out" for case in sorted(cases - listed)]
+            + [f"ci.py's DOC_TEST_CASES lists {case}, which reads no document" for case in sorted(listed - cases)]
+            + [f"ci.py's CI_DOCS lists {doc}, which no case reads" for doc in sorted((ci.CI_DOCS & documents) - set(opened))])
+
+
+def case_the_cases_that_read_a_document_are_listed():
+    """After every other case: a change to a document alone runs in full only on the pull request that
+    changes it, a tag runs the listed cases, and a document no list names runs none."""
+    problems = 0
+    good = {"README.md": {"case_a"}, "SECURITY.md": {"case_b"}, "docs/reference.md": {"case_c"}}
+    cases = ("case_a", "case_b", "case_c")
+    for what, opened, listed, expected in (
+            ("the lists as they should be", good, cases, []),
+            ("a document outside the lists", {**good, "docs/history.md": {"case_a"}}, cases, ["docs/history.md, which"]),
+            ("a case off the list", {**good, "README.md": {"case_a", "case_d"}}, cases, ["case_d reads"]),
+            ("a listed case that reads none", good, cases + ("case_e",), ["case_e, which"]),
+            ("a listed document nothing reads", {k: v for k, v in good.items() if k != "SECURITY.md"}, cases[:1] + cases[2:],
+             ["SECURITY.md, which no case"])):
+        found = opened_document_problems(opened, listed=listed)
+        if len(found) != len(expected) or not all(part in problem for part, problem in zip(expected, found)):
+            problems += fail(f"{what}: {found}")
+    left = {case.__name__ for case in CASES} - RAN - {"case_the_cases_that_read_a_document_are_listed"}
+    if left and WHOLE[0]:
+        return problems + fail(f"it runs before {sorted(left)[0]}, whose reads it would miss: it stays last in CASES")
+    if left:
+        print(f"  the lists are compared only after every other case: {len(left)} did not run")
+        return problems
+    return problems + sum(fail(problem) for problem in opened_document_problems(DOCUMENTS_OPENED))
 
 
 INIT_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "yoriwake.init.gradle.kts")
@@ -9312,7 +9949,10 @@ CASES = (
     case_verify_runs_each_job_on_the_answer_its_suites_need,
     case_a_push_to_main_skips_only_what_its_pull_request_run_proved,
     case_only_the_jobs_that_read_an_answer_prove_it,
+    case_a_test_that_can_skip_is_listed_before_the_matrix_refuses_it,
     case_reuse_on_push_prints_what_decide_reads,
+    case_a_push_of_documents_runs_only_their_tests_when_main_was_proved,
+    case_the_tests_that_read_a_document_run_whole,
     case_every_verify_job_has_a_time_limit,
     case_a_sweep_names_the_pull_requests_it_makes_wait,
     case_a_plan_step_with_no_pull_request_open_ends_green,
@@ -9479,6 +10119,8 @@ CASES = (
     case_a_warning_fails_the_run_unless_it_is_recorded,
     case_the_run_s_warnings_are_read_from_its_finished_jobs,
     case_every_recorded_warning_has_a_reason,
+    # Last: it judges what the others opened.
+    case_the_cases_that_read_a_document_are_listed,
 )
 
 
@@ -9504,9 +10146,16 @@ def main(argv=None):
         return 1
     chosen = tuple(case for case in every if case.__name__ in names) if names else every
     problems = 0
+    WHOLE[0] = not names
+    watch_documents()
     for case in chosen:
         print(case.__name__)
-        problems += case()
+        RUNNING[0] = case.__name__
+        try:
+            problems += case()
+        finally:
+            RUNNING[0] = None
+        RAN.add(case.__name__)
     if problems:
         print(f"\n{problems} failed check(s)")
         return 1

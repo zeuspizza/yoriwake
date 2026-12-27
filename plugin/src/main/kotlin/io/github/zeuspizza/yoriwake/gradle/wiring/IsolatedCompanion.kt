@@ -21,10 +21,11 @@ import org.gradle.api.tasks.testing.testng.TestNGOptions
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 /**
- * `<task>YoriwakeIsolated`: on a recording run under `-Pyoriwake.isolatedCaptureBudget`, runs the
- * test classes the budget picked, which the test task left out, each in a JVM of its own, with the
- * test task's classpath, framework, JVM arguments and environment, into the same records. Runs only
- * when the test task recorded and picked something; the decode runs after it, so one decode writes
+ * `<task>YoriwakeIsolated`: on a recording run under `-Pyoriwake.isolatedCaptureBudget` whose test
+ * task cannot run the picked classes itself ([runWithin]), runs the test classes the budget picked,
+ * which the test task left out, each in a JVM of its own, with the test task's classpath, framework,
+ * JVM arguments and environment, into the same records. Runs only when the test task recorded and
+ * left something to it; the decode runs after it, so one decode writes
  * one map. When it does not run, the picked classes' tests are missing from the map, and a test not
  * in the map runs.
  */
@@ -45,6 +46,27 @@ internal object IsolatedCompanion {
      */
     fun leftToRun(testTask: Test): File =
         testTask.project.layout.buildDirectory.file("tmp/${testTask.name}/yoriwake-left-to-run").get().asFile
+
+    /** For the functional suites: the companion runs the picked classes on every version of Gradle. */
+    private const val ALWAYS_PROPERTY = "yoriwake.internal.isolatedTask"
+
+    /**
+     * Has [test], which is about to execute, run [pick]'s classes itself, each in a JVM of its own and
+     * [atOnce] at a time, and keeps in [pending] how long they took. Returns null, or why it cannot, and
+     * then the companion has to.
+     */
+    fun runWithin(test: Test, pick: IsolatedPick.Stamp, pending: File, atOnce: Int): String? {
+        if (System.getProperty(ALWAYS_PROPERTY).toBoolean()) return "$ALWAYS_PROPERTY is set"
+        val within = pick.copy(inTestTask = true)
+        runCatching { writeAtomically(pending, within.encode()) }.onFailure { return "$pending could not be written ($it)" }
+        val classFiles = pick.classes.keys.flatMapTo(HashSet()) { IsolatedPick.scanPatterns(it, pick.nested) }
+        return TwoRounds.installPicked(test, classFiles, atOnce) { seconds ->
+            // What a JVM start costs here, for the next pick to plan with; or that nothing ran alone, for
+            // the next one to start from scratch.
+            val ran = if (seconds == null) within.copy(classes = emptyMap(), candidateClasses = null) else IsolatedPick.measured(within, seconds, atOnce)
+            runCatching { writeAtomically(pending, ran.encode()) }
+        }
+    }
 
     /** Registers the companion of [testName]; [mapDir] answers null for a task the plugin declined. */
     fun register(project: Project, testName: String, forks: IsolatedCaptureForks?, mapDir: (Test) -> File?) {

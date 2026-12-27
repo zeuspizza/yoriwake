@@ -32,6 +32,9 @@ abstract class FunctionalTestSupport {
         return dir
     }
 
+    /** Has a budgeted recording run its pick in a task beside the test task on every version of Gradle. */
+    protected val secondTask = "-Dyoriwake.internal.isolatedTask=true"
+
     /**
      * Every functional build runs with the configuration cache on, as most host builds worth
      * speeding up do, so a cache violation fails here rather than in someone's build.

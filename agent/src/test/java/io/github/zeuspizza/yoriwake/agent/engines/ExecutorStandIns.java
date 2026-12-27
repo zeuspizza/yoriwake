@@ -76,6 +76,36 @@ public final class ExecutorStandIns {
         }
     }
 
+    /** Gradle 9.10's: as Gradle 9's, with the ids of the class's tests to run. */
+    public static class Gradle910 {
+        public Request request(Class<?> testClass) {
+            return buildFilteredRequest(testClass, java.util.Collections.emptySet());
+        }
+
+        private Request buildFilteredRequest(Class<?> testClass, java.util.Set<String> testIds) {
+            Request request = Request.aClass(testClass);
+            Runner runner = request.getRunner();
+            List<Filter> filters = new ArrayList<>();
+            if (runner instanceof Filterable && !filters.isEmpty()) {
+                Filterable filterable = (Filterable) runner;
+                for (Filter filter : filters) {
+                    try {
+                        filterable.filter(filter);
+                    } catch (NoTestsRemainException e) {
+                        return null;
+                    }
+                }
+            } else if (allTestsFiltered(runner, filters)) {
+                return null;
+            }
+            return request;
+        }
+
+        private boolean allTestsFiltered(Runner runner, List<Filter> filters) {
+            return false;
+        }
+    }
+
     /** An executor whose method has none of the shape the rewrite looks for. */
     public static class Unknown {
         private void runTestClass(String name) {

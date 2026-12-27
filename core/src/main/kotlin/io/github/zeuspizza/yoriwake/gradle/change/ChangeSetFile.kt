@@ -43,6 +43,9 @@ internal object ChangeSetFile {
     /** There once another build ran the test task while [process] did; see [BuildsAtOnce]. */
     fun overlapped(mapDir: File, process: String = this.process) = File(mapDir, "$OVERLAPPED-$process")
 
+    /** The directory in which [process]'s test JVMs list what failed; see [AgentContract.FAILURES_DIR]. */
+    fun failures(mapDir: File, process: String = this.process) = File(mapDir, "${AgentContract.FAILURES_DIR}-$process")
+
     /** The processes other than this one that left a [running] file and may not have ended. */
     fun othersRunning(mapDir: File): List<String> = mapDir.listFiles().orEmpty()
         .filter { it.name.startsWith("$RUNNING-") && !isOver(it) }.map { it.name.removePrefix("$RUNNING-") }.filter { it != process }
@@ -57,7 +60,7 @@ internal object ChangeSetFile {
     fun sweep(mapDir: File) {
         val files = mapDir.listFiles() ?: return
         for (file in files) {
-            if (isOver(file)) runCatching { file.delete() }
+            if (isOver(file)) runCatching { file.deleteRecursively() }
         }
     }
 
@@ -85,7 +88,7 @@ internal object ChangeSetFile {
     private val SHARED = setOf(AgentContract.CHANGE_SET_FILE, AgentContract.RUN_FILE, COMPARED, AgentContract.COMPLEMENT_RECORD_FILE, IsolatedPick.PENDING_FILE)
 
     /** A file of any kind, or the temporary one it is written through. */
-    private val NAMED = listOf(AgentContract.CHANGE_SET_FILE, RUN, COMPARED, AgentContract.COMPLEMENT_RECORD_FILE, IsolatedPick.PENDING_FILE, RUNNING, OVERLAPPED)
+    private val NAMED = listOf(AgentContract.CHANGE_SET_FILE, RUN, COMPARED, AgentContract.COMPLEMENT_RECORD_FILE, IsolatedPick.PENDING_FILE, RUNNING, OVERLAPPED, AgentContract.FAILURES_DIR)
         .joinToString("|", prefix = "(?:", postfix = ")") { Regex.escape(it) }
         .let { kinds -> Regex("""$kinds-(.+)-(\d+)(?:\.properties)?(?:\.tmp)?""") }
 
