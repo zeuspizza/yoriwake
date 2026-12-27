@@ -257,7 +257,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
-| `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM. A finalizer of the test task; you do not call it. |
+| `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM, where the test task cannot run them itself; skipped elsewhere. A finalizer of the test task; you do not call it. |
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](https://zeuspizza.github.io/yoriwake/llms.txt)); on the root project,

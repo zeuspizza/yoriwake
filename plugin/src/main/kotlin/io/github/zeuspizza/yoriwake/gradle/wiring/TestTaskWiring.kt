@@ -105,6 +105,7 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
+import org.gradle.api.tasks.testing.testng.TestNGOptions
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.gradle.testing.jacoco.tasks.JacocoReportBase
 
@@ -981,10 +982,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
-     * With `-Pyoriwake.isolatedCaptureBudget`, on a run that records the whole task, moves the test
-     * classes the previous map ranks highest, as many as the budget allows, out of this task and
-     * into [IsolatedCompanion], which runs each in a JVM of its own into the same records. Hands it
-     * the JVM arguments this task's JVMs start with. A run with nothing to rank records shared.
+     * With `-Pyoriwake.isolatedCaptureBudget`, on a run that records the whole task, gives the test
+     * classes the previous map ranks highest, as many as the budget allows, a JVM each. In this task,
+     * where [TwoRounds] can be set; else it moves them out of this task and into [IsolatedCompanion],
+     * which runs them into the same records, and hands that the JVM arguments this task's JVMs start
+     * with. A run with nothing to rank records shared.
      *
      * With or without a budget, the task is not up to date while an earlier recording's classes were
      * left to a companion that did not run them, and no run finds the pick of an earlier one.
@@ -1001,7 +1003,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Gone only once this task's tests passed with every class in it: a build killed earlier leaves
         // Gradle the outputs of the one before. Kept beside another build, whose it may be.
         test.doLast(YORIWAKE_ACTION) {
-            if (IsolatedPick.Stamp.read(ChangeSetFile.isolatedPick(mapDir))?.classes.isNullOrEmpty() && BuildsAtOnce.other(mapDir) == null) left.delete()
+            val ranHere = IsolatedPick.Stamp.read(ChangeSetFile.isolatedPick(mapDir)).let { it == null || it.classes.isEmpty() || it.inTestTask }
+            if (ranHere && BuildsAtOnce.other(mapDir) == null) left.delete()
         }
         val budget = settings.isolatedCaptureBudget
         if (budget == null) {
@@ -1048,6 +1051,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 )
                 return@doFirst
             }
+            // TestNG runs the suites whatever classes it is handed: each JVM of a picked class would run them all.
+            if ((test.options as? TestNGOptions)?.getSuites(test.temporaryDir)?.isNotEmpty() == true) {
+                test.logger.lifecycle(
+                    "[yoriwake] ${test.path}: $flag isolates no class, as TestNG suites name the tests that run here, so " +
+                        "this run records every class in shared JVMs"
+                )
+                return@doFirst
+            }
             val ranking = IsolatedPick.rank(mapDir)
             if (ranking == null) {
                 test.logger.lifecycle(
@@ -1070,6 +1081,13 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path}: $flag picked no test class: none ranks above 0 or fits the budget, so " +
                         "this run records every class in shared JVMs"
+                )
+                return@doFirst
+            }
+            val why = IsolatedCompanion.runWithin(test, pick, pending, parallel) ?: run {
+                test.logger.lifecycle(
+                    "[yoriwake] ${test.path}: recording ${pick.classes.size} test classes in their own JVM ($flag), up to " +
+                        "$parallel at a time, the rest in shared JVMs"
                 )
                 return@doFirst
             }
@@ -1106,7 +1124,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             })
             test.logger.lifecycle(
                 "[yoriwake] ${test.path}: recording ${pick.classes.size} test classes in their own JVM ($flag) in " +
-                    "$companion, the rest in shared JVMs"
+                    "$companion ($why), the rest in shared JVMs"
             )
         }
     }

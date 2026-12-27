@@ -78,7 +78,9 @@ class TwoRoundsTest {
 
     private fun rounds(
         gradles: Gradles, cancelled: () -> Boolean = { false }, ownJvm: (JvmTestExecutionSpec) -> Set<String> = { tests },
-    ) = TwoRounds(gradles, ownJvm, restForkEvery = 0, restForks = 2, cancelled, Logging.getLogger(TwoRoundsTest::class.java))
+    ) = TwoRounds(
+        gradles, ownJvm, rest = Jvms(0, 2), alone = null, definitionsAlone = true, cancelled, Logging.getLogger(TwoRoundsTest::class.java),
+    )
 
     @Test
     fun `every class file is in one round, the helpers with the build's own forks`() {
@@ -248,5 +250,72 @@ class TwoRoundsTest {
         test.useJUnit()
         assertNotNull(install())
         assertNull(executer())
+    }
+
+    private fun installPicked(gradleVersion: String = "8.14") =
+        TwoRounds.installPicked(test, setOf("p/ATest.class"), 3, gradleVersion) {}
+
+    /** The rounds of a budgeted recording that picked ATest, on a task set to a new JVM every 7 classes, 4 at once. */
+    private fun picked(gradles: Gradles, ownJvm: () -> Set<String> = { setOf("p/ATest.class") }, took: (Double?) -> Unit = {}): TwoRounds {
+        test.setForkEvery(7L)
+        return TwoRounds(
+            gradles, { ownJvm() }, rest = null, alone = Jvms(1, 3), definitionsAlone = false, { false },
+            Logging.getLogger(TwoRoundsTest::class.java), tookAlone = took,
+        )
+    }
+
+    private fun specNow() = TestTask::class.java.getDeclaredMethod("createTestExecutionSpec")
+        .apply { isAccessible = true }.invoke(test) as JvmTestExecutionSpec
+
+    @Test
+    fun `the picked classes run after the others, which keep the JVMs the build set`() {
+        val gradles = Gradles()
+
+        picked(gradles).execute(specNow(), Seen())
+
+        assertEquals(listOf(helpers + "p/BTest.class", setOf("p/ATest.class")), gradles.rounds.map { it.classes })
+        assertEquals(listOf(7L to 4, 1L to 3), gradles.rounds.map { it.forkEvery to it.forks })
+    }
+
+    @Test
+    fun `the time of the picked classes alone is told, once, though one failed`() {
+        val took = ArrayList<Double?>()
+        val gradles = Gradles { round, _ -> if (round == 2) error("crashed") }
+
+        assertFailsWith<IllegalStateException> { picked(gradles, took = took::add).execute(specNow(), Seen()) }
+
+        assertNotNull(took.single())
+    }
+
+    @Test
+    fun `a pick that cannot be set apart runs with the rest, and is told to have`() {
+        val took = ArrayList<Double?>()
+        val gradles = Gradles()
+
+        picked(gradles, ownJvm = { error("no such directory") }, took = took::add).execute(specNow(), Seen())
+
+        assertEquals(helpers + tests, gradles.rounds.single().classes)
+        assertEquals(7L, gradles.rounds.single().forkEvery)
+        assertEquals(listOf<Double?>(null), took)
+    }
+
+    @Test
+    fun `a pick is set on a task of any test framework, unless it cannot run in the task itself`() {
+        assertContains(assertNotNull(installPicked("9.10.0")), "Gradle 9.10.0")
+        test.jvmArgs("-agentlib:jdwp=transport=dt_socket,server=y,address=5005")
+        assertContains(assertNotNull(installPicked()), "a debugger")
+        test.jvmArgs = emptyList<String>()
+        test.timeout.set(java.time.Duration.ofMinutes(5))
+        assertContains(assertNotNull(installPicked()), "limits how long")
+        test.timeout.set(null as java.time.Duration?)
+        test.failFast = true
+        assertContains(assertNotNull(installPicked()), "first failure")
+        test.failFast = false
+        assertNull(executer())
+        test.useJUnit()
+
+        assertNull(installPicked())
+
+        assertTrue(executer() is TwoRounds)
     }
 }
