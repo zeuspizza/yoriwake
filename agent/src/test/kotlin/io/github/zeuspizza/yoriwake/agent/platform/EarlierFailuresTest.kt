@@ -216,6 +216,14 @@ class EarlierFailuresTest {
             journals.forEach(OutcomeJournal::close)
             file.delete()
         }
+
+        // No file system makes a directory of so long a name, and none is there: nothing but this JVM's own list,
+        // which it cannot write, says that an earlier one's is missing.
+        System.setProperty(AgentContract.BUILD_PROPERTY, "b".repeat(300))
+        assertFalse(earlier().covers(a), "not told by the name alone")
+        OutcomeJournal.use(journal("3-4"))
+        assertTrue(File(outcomes, "3-4.journal").isFile, "the journal itself can be written")
+        assertTrue(earlier().covers(a), "a list no test JVM of this build can write")
     }
 
     @Test
