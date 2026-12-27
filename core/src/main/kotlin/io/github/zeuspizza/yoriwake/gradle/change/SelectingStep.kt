@@ -26,6 +26,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
+import io.github.zeuspizza.yoriwake.gradle.capture.WorktreeMaps
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
@@ -78,6 +79,9 @@ internal object SelectingStep {
 
         /** What a person runs to explain this run without running it, which writes `explain.json`. */
         val explain: String
+
+        /** What a person runs in a new git worktree to copy another one's map, as this host's command line has it. */
+        val fetchMaps: String
 
         /**
          * Whether this selecting run is in optimistic mode, which never captures: not when it narrows,
@@ -139,6 +143,8 @@ internal object SelectingStep {
         val loadedClassesStrict: Boolean = false,
         /** Whether `ideStateStrict` is on: a tracked IDE file counts as a change. */
         val ideStateStrict: Boolean = false,
+        /** The task's own map directory when [mapDir] is a copy of it. */
+        val shownMapDir: File? = null,
         /** Whether `buildOutputStrict` is on: a file the map's tests read by path under a build directory counts by content. */
         val buildOutputStrict: Boolean = false,
     ) {
@@ -334,6 +340,7 @@ internal object SelectingStep {
         }
         if (noMap) {
             host.lifecycle("[yoriwake] ${host.name}: no map was found at $mapDir, so every test runs and this run builds one")
+            WorktreeMaps.hint(rootDir, inputs.shownMapDir ?: mapDir, host.fetchMaps)?.let { host.lifecycle("[yoriwake] ${host.name}: $it") }
         }
         val changed = if (widening.forces) {
             // Unknown, not "nothing": selection is switched off and everything executes, as

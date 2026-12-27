@@ -87,6 +87,22 @@ internal object EnvironmentFingerprint {
     /** What stands for a property the recording set itself, so that what they made of it is not known. */
     private const val UNKNOWN = "not-known"
 
+    /**
+     * Starts a component every recording holds of where its test JVMs ran: what they take from the machine
+     * and its user, whatever the build's settings are. No selecting run compares one, so another zone or
+     * an operating system's update costs no full run; [checkPlace] does, before a map recorded in another
+     * place is used.
+     */
+    private const val PLACE = "place."
+    private const val PLACE_ZONE = PLACE + "zone"
+    private const val PLACE_LOCALE = PLACE + "locale"
+
+    /** What a reason calls each [PLACE] component; the last three are in every recording that holds any. */
+    private val PLACES = linkedMapOf(
+        PLACE_ZONE to "the machine's time zone", PLACE_LOCALE to "the machine's locale", PLACE + "os.version" to "os.version",
+        PLACE + "user.name" to "user.name", PLACE + "user.home" to "user.home",
+    )
+
     /** The variables the JVM and its launcher take arguments from, compared under `jvmArgumentsStrict`. */
     val OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 
@@ -433,6 +449,7 @@ internal object EnvironmentFingerprint {
                 when {
                     component.startsWith(PROPERTY) -> !rules.ignoresProperty(component.removePrefix(PROPERTY))
                     component.startsWith(VARIABLE) -> component in values
+                    component.startsWith(PLACE) -> false
                     component.startsWith(STRICT) -> component in current.plain
                     component == READS -> rules.environmentReads
                     component == ACTIONS -> rules.doFirstEnvironment
@@ -480,7 +497,7 @@ internal object EnvironmentFingerprint {
         val pending = readPending(mapDir) ?: return false
         val salt = saltOf(mapDir)
         val now = see(view, rules, machine)
-        val components = now.plain.keys + now.values.keys + pending.keys.filter { it != ValueDigests.PROTECTION }.map(::ownerOf)
+        val components = now.plain.keys + now.values.keys + pending.keys.filter { it != ValueDigests.PROTECTION && !it.startsWith(PLACE) }.map(::ownerOf)
         val unknown = own.map { PROPERTY + it }.toSet()
         val changed = (components.toSet() - unknown).flatMap { component ->
             val before = pending.filterKeys { ownerOf(it) == component }
@@ -590,7 +607,38 @@ internal object EnvironmentFingerprint {
     fun writePending(
         mapDir: File, view: View, rules: Rules, protection: ValueDigests.Protection = rules.protection(), machine: MachineDefaults = MachineDefaults(),
     ) {
-        records.writePending(mapDir, compute(view, saltOf(mapDir), rules, protection, machine).components)
+        val salt = saltOf(mapDir)
+        records.writePending(mapDir, compute(view, salt, rules, protection, machine).components + placeOf(view, rules, machine, salt))
+    }
+
+    /**
+     * Digested as they are: [Rules.normalize] puts one placeholder for every home directory and OS version.
+     * A zone or locale the build sets itself is compared by what sets it, and has no component.
+     */
+    private fun placeOf(view: View, rules: Rules, machine: MachineDefaults, salt: ByteArray): Map<String, String> = (
+        mapOf(PLACE_ZONE to machine.zoneOf(view, rules::isListed), PLACE_LOCALE to machine.localeOf(view, rules::isListed)) +
+            machine.facts().mapKeys { PLACE + it.key }
+        ).mapNotNull { (name, value) -> value?.let { name to digest(salt, name, it) } }.toMap()
+
+    /**
+     * Whether every test JVM of the map ran where [view]'s would: [Verdict.Matches] when each did, what
+     * differs as [Verdict.Changed], or [Verdict.Unrecorded] for a map recorded before the place was.
+     */
+    fun checkPlace(mapDir: File, view: View, rules: Rules, machine: MachineDefaults = MachineDefaults()): Verdict {
+        val salt = readSalt(mapDir) ?: return Verdict.Unrecorded(UNRECORDED)
+        val recorded = runCatching { readRecorded(mapDir, jvmsWithPositions(mapDir)) }.getOrNull()
+            ?: return Verdict.Unrecorded(UNRECORDED)
+        val now = placeOf(view, rules, machine, salt)
+        for (fingerprint in recorded) {
+            val then = fingerprint.filterKeys { it.startsWith(PLACE) }
+            if (machine.facts().keys.any { PLACE + it !in then }) return Verdict.Unrecorded(
+                "the map does not say in which time zone, locale and operating system version, and as which user, its tests ran, " +
+                    "as one recorded by an earlier yoriwake"
+            )
+            val differing = PLACES.keys.firstOrNull { then[it] != now[it] } ?: continue
+            return Verdict.Changed(differing, "${PLACES[differing]} is not what it was when the map was recorded")
+        }
+        return Verdict.Matches
     }
 
     /**

@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
@@ -160,18 +161,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val strictStart = StrictStart.of(module)
         var unseenStart: Pair<RefusalKind, String>? = null
         val environment = runCatching {
-            val configuration = (each.execution.configuration as? Xpp3Dom)?.let { Xpp3Dom(it) } ?: Xpp3Dom("configuration")
-            // The run's configuration carries Surefire's default, which reads the `jvm` user property.
-            if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
-            val fork = Recording.ForkEnvironment(session, root)
-            val execution = Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version)
-            val arguments = Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty())
-            if (strictStart.names.isNotEmpty()) unseenStart = strictStart.refusal(fork.agents(project, configuration, arguments, classpath).foreign)
-            fork.of(
-                project, execution, configuration, arguments,
-                Settings.Environment.of(module, session).ignoring(ANSWER_SKIPS),
-                classpath, strictStart, fork.origins(project),
-            )
+            answeredEnvironment(session, project, root, each, module, classpath, strictStart) { foreign -> unseenStart = strictStart.refusal(foreign) }
         }.getOrNull()
         // The goal's own switch is no part of the comparison, so a map that was recorded under it is said to be.
         ANSWER_SKIPS.filter { EnvironmentFingerprint.recordsProperty(mapDir, it) }.forEach {
@@ -440,4 +430,27 @@ internal class Explaining(private val session: MavenSession, private val project
     private companion object {
         val consoleLog = LoggerFactory.getLogger(ExplainMojo::class.java)
     }
+}
+
+/**
+ * The environment a selecting run of [each] would start its test JVM in, for a goal that answers for that run and
+ * was itself asked to run no test: the switches it is asked by are no part of the comparison. Under a setting on how
+ * the JVM starts, [agents] is told the Java agents it was not reviewed with.
+ */
+internal fun answeredEnvironment(
+    session: MavenSession, project: MavenProject, root: File, each: TestExecutions.Found, module: SettingValues, classpath: List<File>,
+    strictStart: StrictStart, agents: (List<JavaAgents.Found>) -> Unit = {},
+): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> {
+    val configuration = (each.execution.configuration as? Xpp3Dom)?.let { Xpp3Dom(it) } ?: Xpp3Dom("configuration")
+    // The run's configuration carries Surefire's default, which reads the `jvm` user property.
+    if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
+    val fork = Recording.ForkEnvironment(session, root)
+    val execution = Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version)
+    val arguments = Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty())
+    if (strictStart.names.isNotEmpty()) agents(fork.agents(project, configuration, arguments, classpath).foreign)
+    return fork.of(
+        project, execution, configuration, arguments,
+        Settings.Environment.of(module, session).ignoring(ANSWER_SKIPS),
+        classpath, strictStart, fork.origins(project),
+    )
 }

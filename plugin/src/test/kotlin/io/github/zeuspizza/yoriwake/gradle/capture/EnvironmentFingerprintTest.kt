@@ -1143,4 +1143,82 @@ class EnvironmentFingerprintTest {
         assertEquals("set", components("a")["secret:sys:opts/token"])
         assertFalse(components("a")["sys:opts"] == components("b")["sys:opts"])
     }
+
+    private fun place(zone: String = "Europe/Vienna", locale: String = "de-AT", os: String = "6.8.0-1015-azure", user: String = "ci", home: String = "/home/ci") =
+        MachineDefaults({ zone }, { locale }, { mapOf("os.version" to os, "user.name" to user, "user.home" to home) })
+
+    /** The rules of the build on that machine, which take its own home and OS version out of the values they compare. */
+    private fun rulesOn(machine: MachineDefaults) = machine.facts().let {
+        EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/work/checkout", "/gradle", it.getValue("user.home"), it.getValue("os.version"))
+    }
+
+    private fun recordedIn(machine: MachineDefaults, view: EnvironmentFingerprint.View = view(), jvm: String = "run/worker-1", retained: List<String> = emptyList()) {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText((retained + jvm).joinToString("") { Tsv.join(it, "1", "[engine:junit-jupiter]/[class:A]") + "\n" })
+        EnvironmentFingerprint.writePending(mapDir, view, rulesOn(machine), machine = machine)
+        EnvironmentFingerprint.write(mapDir, retained, listOf(jvm), EnvironmentFingerprint.readPending(mapDir))
+    }
+
+    private fun placeOn(machine: MachineDefaults, view: EnvironmentFingerprint.View = view()) =
+        EnvironmentFingerprint.checkPlace(mapDir, view, rulesOn(machine), machine)
+
+    @Test
+    fun `a map recorded in another place is told by each fact alone, and a selecting run there still matches`() {
+        recordedIn(place())
+        assertEquals(Verdict.Matches, placeOn(place()))
+        mapOf(
+            "time zone" to place(zone = "Etc/UTC"), "locale" to place(locale = "en-US"), "os.version" to place(os = "6.8.0-1020-azure"),
+            "user.name" to place(user = "dev"), "user.home" to place(home = "/root"),
+        ).forEach { (what, elsewhere) ->
+            val reason = assertIs<Verdict.Changed>(placeOn(elsewhere), what).reason
+            assertContains(reason, what)
+            assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, view(), rulesOn(elsewhere), null, elsewhere).verdict, what)
+        }
+        assertFalse(listOf("Europe/Vienna", "6.8.0", "/home/ci").any { it in mapFiles() }, mapFiles())
+    }
+
+    @Test
+    fun `a home given to the build's own JVM is not the test JVM's`() {
+        val variables = mapOf("HOME" to "/home/dev", "USER" to "dev")::get
+        assertEquals(System.getProperty("user.home"), MachineDefaults.factsOf(listOf("-Xmx1g"), variables)["user.home"])
+        val given = MachineDefaults.factsOf(listOf("-Duser.home=/tmp/maven-home", "-Duser.name=x"), variables)
+        assertEquals("/home/dev", given["user.home"])
+        assertEquals("dev", given["user.name"])
+    }
+
+    @Test
+    fun `every test JVM of the map counts for its place`() {
+        recordedIn(place(zone = "Etc/UTC"), jvm = "run/worker-1")
+        recordedIn(place(), jvm = "run/worker-2", retained = listOf("run/worker-1"))
+        assertIs<Verdict.Changed>(placeOn(place()))
+        assertIs<Verdict.Changed>(placeOn(place(zone = "Etc/UTC")))
+    }
+
+    @Test
+    fun `a zone the build sets is no fact of the place`() {
+        val pinned = view(environment = mapOf("TZ" to "UTC"))
+        recordedIn(place(), pinned)
+        assertEquals(Verdict.Matches, placeOn(place(zone = "Asia/Tokyo"), pinned))
+        assertIs<Verdict.Changed>(placeOn(place()))
+    }
+
+    @Test
+    fun `a map that does not say where it was recorded is not known to be from here`() {
+        recordedIn(place())
+        val blocks = File(mapDir, AgentContract.ENVIRONMENT_FINGERPRINTS_FILE)
+        val rows = blocks.readLines().map { Tsv.split(it).toList() }.filterNot { it[1].startsWith("place.") }
+        val id = EnvironmentFingerprint.idOf(rows.associate { it[1] to it[2] })
+        blocks.writeText(rows.joinToString("") { Tsv.join(id, it[1], it[2]) + "\n" })
+        File(mapDir, AgentContract.ENVIRONMENT_FILE).writeText(Tsv.join("run/worker-1", id) + "\n")
+        assertIs<Verdict.Unrecorded>(placeOn(place()))
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, view(), rules()).verdict)
+    }
+
+    @Test
+    fun `what the build's own first actions change is no change of the place`() {
+        EnvironmentFingerprint.writePending(mapDir, view(), rulesOn(place()), machine = place())
+        val before = EnvironmentFingerprint.readPending(mapDir)!!.filterKeys { it.startsWith("place.") }
+        assertTrue(EnvironmentFingerprint.writeAfterActions(mapDir, view(jvmArgs = listOf("-Dfeature.x=off")), rulesOn(place()), machine = place()))
+        val after = EnvironmentFingerprint.readPending(mapDir)!!
+        assertEquals(before, after.filterKeys { "place." in it })
+    }
 }

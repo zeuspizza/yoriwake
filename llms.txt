@@ -51,6 +51,11 @@ Commit the build edit before the first run: until then it is part of every chang
 | 3. Observe: every test runs; reports what selection would have skipped and any would-be miss | `./gradlew test -Pyoriwake.observe` | `mvn verify -Dyoriwake.observe` |
 | 4. Select, once observing shows no miss | `./gradlew test -Pyoriwake.select` | `mvn verify -Dyoriwake.select` |
 
+In a new git worktree of a clone that has a map, run `./gradlew yoriwakeFetchMaps`
+(`mvn package -DskipTests yoriwake:fetch-map`) once, before any test and in a build of its own: it copies
+the map, so the first selecting run selects. It prints `fetch-copied`, or why it copied none, and
+never fails the build; the next run then runs every test and records.
+
 Also: `./gradlew yoriwakeAuditTest` (`mvn yoriwake:audit`) says how far a change reaches on this
 suite and what blocks narrowing; `yoriwakeExplainTest` (`mvn package -DskipTests yoriwake:explain`)
 says what would run for the change in front of you. On Maven the flags are `-D` properties with the
@@ -260,6 +265,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](https://zeuspizza.github.io/yoriwake/docs/reference.html#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
+| `yoriwakeFetchMap<Task>` | Copies the map another git worktree of the clone holds for this task, for a new worktree's first selecting run. Compiles what the test task compiles, runs no tests and never fails the build; `yoriwakeFetchMaps` runs it for every test task of the project. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
 | `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM, where the test task cannot run them itself; skipped elsewhere. A finalizer of the test task; you do not call it. |
 

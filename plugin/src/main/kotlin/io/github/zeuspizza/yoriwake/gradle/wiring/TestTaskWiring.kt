@@ -77,6 +77,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.configuredListing
 import io.github.zeuspizza.yoriwake.gradle.change.head
 import io.github.zeuspizza.yoriwake.gradle.change.validated
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.memo
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
@@ -94,6 +95,7 @@ import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.FetchMapTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.QueryTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.allProjectPackages
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.applyJacocoIncludes
@@ -204,6 +206,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
         names.forEach { name ->
             // The denominator every per-task figure needs: `Test` tasks, not projects.
             buildMemo?.count(TEST_TASKS_COUNTER)
@@ -226,7 +229,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 configureCost = project.provider { BuildMemo.of(project)?.configureCost() },
             )
             DoctorTask.register(
-                project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR),
+                project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR),
                 outcome = { t -> configured.getValue(t.name).let { it.mapDir to it.outcome as? ScopeOutcome.NotApplied } },
                 settings = values,
             )
@@ -235,6 +238,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
             if (wired) {
                 ExplainTask.register(project, name, settings, values, environment, declarations, query) { t ->
                     configured.getValue(t.name).let { Triple(it.mapDir, it.outcome, it.fromBuildScript) }
+                }
+                FetchMapTask.register(project, name, values, environment) { t ->
+                    configured.getValue(t.name).let { it.mapDir to it.outcome }
                 }
                 DecodeTask.register(project, name) { t -> configured.getValue(t.name).decode }
                 if (settings.isolatedWithinBudget != null) {
@@ -278,7 +284,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         declarations: List<Declarations.Declaration>,
     ) {
         val schedule = Schedule.Limits(values[SettingsCatalog.fullRunEveryBuilds], values[SettingsCatalog.fullRunEveryDays])
-        val mapDir = MapLocation.forTask(project.cacheDir(), test.path)
+        val mapDir = MapLocation.forTask(project.mapsHome(), test.path)
         val scopeOutcome = applyJacocoIncludes(project, test, scope)
         // Every build script has run: after any doFirst they added, however early.
         LastLook.moveLast(test)
@@ -2419,6 +2425,17 @@ internal fun refuse(test: Test, kind: RefusalKind, reason: String) {
  */
 internal fun Project.cacheDir(): File =
     gradle.startParameter.projectCacheDir ?: File(rootDir, ".gradle")
+
+/**
+ * Where this build keeps its maps and what a run leaves beside them: [cacheDir], or a directory of this
+ * git worktree's below one it shares ([MapLocation.homeFor]). A replay's builds run in a worktree of their
+ * own with a cache directory nobody shares, where the replay reads the maps.
+ */
+internal fun Project.mapsHome(): File {
+    val shared = gradle.startParameter.projectCacheDir ?: return cacheDir()
+    if (SettingsTableService.isReplayed(this)) return shared
+    return MapLocation.homeFor(rootDir, shared, linked = MapLocation.isLinkedWorktree(rootDir))
+}
 
 /**
  * Whether the run's own test filter leaves the whole task to run, and what was read to decide. Its

@@ -44,6 +44,14 @@ internal object BuildsAtOnce {
         ChangeSetFile.overlapped(mapDir).takeIf(File::exists)?.let { runCatching { it.readText() }.getOrDefault("unknown") }
 
     /**
+     * The build, this process's own included, that runs the test task of [mapDir] now, or was stopped before
+     * its decode, or null. Only asks: another build's files beside a map are not touched.
+     */
+    fun runningIn(mapDir: File): String? =
+        ChangeSetFile.process.takeIf { began(mapDir) }
+            ?: ChangeSetFile.othersRunning(mapDir).firstOrNull { !outlived(ChangeSetFile.running(mapDir, it), it) }
+
+    /**
      * Told as this build's test JVMs end. What they saw fail is in files another build may clear, so
      * this build says for itself whether all of them [passed].
      */

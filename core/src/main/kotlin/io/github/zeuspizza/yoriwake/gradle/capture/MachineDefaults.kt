@@ -11,7 +11,12 @@ import java.util.Locale
  * them. The build's own JVM can have been given either (Gradle's daemon arguments, `.mvn/jvm.config`)
  * without handing it on to the test JVM, so its defaults answer only where the machine cannot be asked.
  */
-internal class MachineDefaults(val zone: () -> String = ::machineZone, val locale: ((String) -> Boolean) -> String = ::machineLocale) {
+internal class MachineDefaults(
+    val zone: () -> String = ::machineZone,
+    val locale: ((String) -> Boolean) -> String = ::machineLocale,
+    /** The system properties a JVM takes from the machine and its user, by name. */
+    val facts: () -> Map<String, String> = ::machineFacts,
+) {
 
     /** What decides the locale of a test JVM, where no option it takes from a variable or a file does. */
     enum class LocaleFrom {
@@ -124,7 +129,22 @@ internal class MachineDefaults(val zone: () -> String = ::machineZone, val local
             return if (texts == formats) texts else "$texts, formats $formats"
         }
 
+        private fun machineFacts() = factsOf(buildArguments(), System::getenv)
+
+        /** As [localeOf]: one of [arguments] that names the user or the home is the build JVM's own, so the [variables] answer. */
+        fun factsOf(arguments: List<String>, variables: (String) -> String?): Map<String, String> {
+            fun own(name: String, value: String?, vararg names: String) =
+                name to (if (arguments.none { it.startsWith("-D$name=") }) value else names.firstNotNullOfOrNull(variables)).orEmpty()
+            return mapOf(
+                own("os.version", System.getProperty("os.version")),
+                own("user.name", System.getProperty("user.name"), "USER", "USERNAME"),
+                own("user.home", System.getProperty("user.home"), "HOME", "USERPROFILE"),
+            )
+        }
+
+        private fun buildArguments() = runCatching { ManagementFactory.getRuntimeMXBean().inputArguments }.getOrNull().orEmpty()
+
         private fun machineLocale(secret: (String) -> Boolean): String =
-            localeOf(runCatching { ManagementFactory.getRuntimeMXBean().inputArguments }.getOrNull().orEmpty(), secret)
+            localeOf(buildArguments(), secret)
     }
 }

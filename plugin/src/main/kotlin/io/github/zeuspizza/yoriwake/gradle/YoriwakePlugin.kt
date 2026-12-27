@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestTaskWiring
 import io.github.zeuspizza.yoriwake.gradle.wiring.TrialWiring
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
+import io.github.zeuspizza.yoriwake.gradle.wiring.mapsHome
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
@@ -67,6 +68,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         // build script has run. See LastLook.
         if (!settings.disabled) {
             val cacheDir = project.cacheDir()
+            val maps = project.mapsHome()
             // Where the wiring puts the agent, so the configuration read again leaves it out too.
             val agentArgument = if (AgentJar.isBundled()) {
                 AgentJar.argument(AgentJar.locationUnder(cacheDir))
@@ -76,8 +78,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             // Asked when the configuration cache stores the action or the action runs: the build script sets them later.
             val strict = project.provider { StrictStart.of(ProjectSettings.of(project, extension, settings, validate = false)) }
             project.tasks.withType(Test::class.java).configureEach { test ->
-                val records = MapLocation.forTask(cacheDir, IsolatedCompanion.sourceOf(test.path))
-                val look = LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument, strict, extension.secretNames, records)
+                val records = MapLocation.forTask(maps, IsolatedCompanion.sourceOf(test.path))
+                val look = LastLook(MapLocation.forTask(maps, test.path), agentArgument, strict, extension.secretNames, records)
                 wiring.lastLooks[test.name] = look
                 test.doFirst(LastLook.NAME, look)
             }
@@ -154,10 +156,10 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         )
         project.tasks.withType(Test::class.java).names.toList().forEach { name ->
             AuditTask.register(project, name, settings, { test ->
-                Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)
+                Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
-            DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
-                MapLocation.forTask(project.cacheDir(), test.path) to refusal
+            DoctorTask.register(project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR), { test ->
+                MapLocation.forTask(project.mapsHome(), test.path) to refusal
             })
         }
     }
@@ -204,10 +206,10 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         )
         project.tasks.withType(Test::class.java).names.toList().forEach { name ->
             AuditTask.register(project, name, settings, { test ->
-                Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)
+                Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
-            DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
-                MapLocation.forTask(project.cacheDir(), test.path) to refusal
+            DoctorTask.register(project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR), { test ->
+                MapLocation.forTask(project.mapsHome(), test.path) to refusal
             }, crossProject = false)
         }
     }
@@ -259,10 +261,10 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         project.logger.warn("[yoriwake] ${project.path} declined, ${refusal.kind.token}: ${refusal.detail}")
         tests.forEach { name ->
             AuditTask.register(project, name, settings, { test ->
-                Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)
+                Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
-            DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
-                MapLocation.forTask(project.cacheDir(), test.path) to refusal
+            DoctorTask.register(project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR), { test ->
+                MapLocation.forTask(project.mapsHome(), test.path) to refusal
             })
         }
     }

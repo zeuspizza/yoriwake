@@ -20,6 +20,30 @@ import java.util.Locale
  */
 internal object MapLocation {
 
+    /**
+     * What stands in for the project cache directory [cacheDir] above the maps of the build at [rootDir]: a
+     * directory of its own below it when [linked], a git worktree beside another, keeps it somewhere else,
+     * where the main checkout or another worktree may keep it too. Two worktrees never write one map.
+     */
+    fun homeFor(rootDir: File, cacheDir: File, linked: Boolean): File {
+        val root = canonical(rootDir)
+        if (!linked || canonical(cacheDir).startsWith(root)) return cacheDir
+        return File(cacheDir, "$OF_WORKTREES/${fingerprint(root.path)}")
+    }
+
+    /** Whether [rootDir] lies in a git worktree beside the clone's main one: its `.git` is a file that names a directory of the clone's. */
+    fun isLinkedWorktree(rootDir: File): Boolean = runCatching {
+        val git = generateSequence(rootDir.absoluteFile, File::getParentFile).map { File(it, ".git") }.firstOrNull(File::exists)
+        if (git == null || !git.isFile) return false
+        val named = File(git.readText().trim().removePrefix("gitdir:").trim())
+        // A submodule's own directory, which `.git` names as well, shares nothing and has no such file.
+        File(if (named.isAbsolute) named else File(git.parentFile, named.path), "commondir").isFile
+    }.getOrDefault(false)
+
+    private fun canonical(file: File): File = runCatching { file.canonicalFile }.getOrDefault(file.absoluteFile)
+
+    private const val OF_WORKTREES = "yoriwake-worktrees"
+
     /** The map directory for one test task. */
     fun forTask(gradleUserSubdir: File, taskPath: String): File =
         File(File(gradleUserSubdir, AgentContract.MAP_ROOT_DIR), sanitize(taskPath))

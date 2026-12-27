@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.agent.select.Rule
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.agent.select.Verdict
+import io.github.zeuspizza.yoriwake.gradle.capture.WorktreeMaps
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.DigestSilence
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
@@ -85,6 +86,7 @@ class PublishedTokensTest {
         add("forcing-path-origin", ForcingPaths.Origin.entries.map { it.token })
         add("path-ignore-protection", PathIgnore.Protection.entries.map { it.token })
         add("path-ignore-evidence", PathIgnore.Evidence.entries.map { it.token })
+        add("fetch-outcome", WorktreeMaps.Result.entries.map { it.token })
         add("filter-verdict", listOf(FilterVerdict.UNFILTERED, FilterVerdict.FILTERED))
         add("framework", listOf(Audit.TaskFacts.PLATFORM))
         add("refusals-key", listOf(INLINE_REFUSAL_KEY))
