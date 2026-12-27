@@ -96,6 +96,14 @@ class PublishedTokensTest {
             ),
         )
         add(
+            "test-order",
+            listOf(
+                AgentContract.ORDER_FAIL_FAST, AgentContract.ORDER_OFF_RECORDING, AgentContract.ORDER_OFF_RUNS_EVERYTHING,
+                AgentContract.ORDER_OFF_BUILD_ORDER, AgentContract.ORDER_OFF_NESTED_STRICT, AgentContract.ORDER_OFF_LISTENERS_OFF,
+                AgentContract.ORDER_OFF_NO_JUPITER, AgentContract.ORDER_OFF_FAILED,
+            ),
+        )
+        add(
             "capture-mode",
             listOf(AgentContract.MODE_ISOLATED, AgentContract.MODE_SHARED, CoverageDecoder.MIXED_MODES),
         )

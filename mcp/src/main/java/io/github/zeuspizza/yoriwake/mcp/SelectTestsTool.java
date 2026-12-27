@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The one tool: which tests a selecting run of the pending change, plus what the call adds, would
+ * {@code yoriwake_select_tests}: which tests a selecting run of the pending change, plus what the call adds, would
  * run, and why. Its answer never looks narrower than the run: a failure is a tool error, a full run
  * has no list, and whatever only the run can add is named with {@code complete: false}.
  */
@@ -74,7 +74,7 @@ final class SelectTestsTool {
         try {
             request = new BuildQuery.Request(strings(args, "files"), strings(args, "classes"),
                     string(args, "patch", true), string(args, "base", false), string(args, "testTask", false));
-            limit = limit(args.get("limit"));
+            limit = limit(args.get("limit"), ServeEntry.DEFAULT_LIMIT);
             // The one value that reaches the command line: a ref's characters only, none cmd.exe reads
             // (so no ^: HEAD~1, not HEAD^).
             if (request.base != null && !request.base.matches("[A-Za-z0-9._/~@{}:+-]+")) {
@@ -213,7 +213,7 @@ final class SelectTestsTool {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<String> strings(Map<String, Object> args, String name) {
+    static List<String> strings(Map<String, Object> args, String name) {
         Object value = args.get(name);
         if (value == null) {
             return new ArrayList<>();
@@ -231,7 +231,7 @@ final class SelectTestsTool {
         return found;
     }
 
-    private static String string(Map<String, Object> args, String name, boolean multiline) {
+    static String string(Map<String, Object> args, String name, boolean multiline) {
         Object value = args.get(name);
         if (value == null) {
             return null;
@@ -256,9 +256,9 @@ final class SelectTestsTool {
         return value;
     }
 
-    private static int limit(Object value) {
+    static Integer limit(Object value, Integer byDefault) {
         if (value == null) {
-            return ServeEntry.DEFAULT_LIMIT;
+            return byDefault;
         }
         if (!(value instanceof Long) || (Long) value < 1 || (Long) value > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("'limit' must be a positive integer");

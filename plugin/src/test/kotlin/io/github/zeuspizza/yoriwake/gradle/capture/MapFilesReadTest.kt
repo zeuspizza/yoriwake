@@ -15,6 +15,7 @@ class MapFilesReadTest {
     private val excluded = mapOf(
         "RAW_DIR" to "the run's own records, cleared before it starts",
         "DECISIONS_FILE" to "written by the run, read by nothing that decides",
+        "FAILURES_DIR" to "what failed in the test JVMs of one build's run, which a later one of that run repeats",
         "EXPLANATION_FILE" to "a report",
         "AUDIT_FILE" to "a report",
         "OBSERVATION_FILE" to "an observing run's report, read by nothing that decides",

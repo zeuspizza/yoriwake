@@ -371,4 +371,25 @@ class TestNgTestsTest {
     private companion object {
         const val DRY_RUN = "testng.mode.dryrun"
     }
+
+    /** A retry's round: a new test JVM is handed [handed] alone, after [failed] failed in the one before. */
+    private fun retried(dir: File, failed: String, vararg handed: String): Set<String> {
+        val root = engine(*all)
+        val filter = selecting(dir, root, "Order.byOtherClass")
+        File(dir, "failures-/1-2.failures").run {
+            parentFile.mkdirs()
+            writeText("\t$failed\n")
+        }
+        return filter.filter(root) { test -> FilterResult.includedIf(nameOf(test) in handed) }
+    }
+
+    @Test
+    fun `a retry handed a failed TestNG test without the one that depends on it runs it and what it depends on`(@TempDir dir: File) {
+        val steps = "[engine:testng]/[class:testngtrees.Steps]"
+
+        assertEquals(setOf("Steps.fills"), retried(File(dir, "test"), "$steps/[method:fills()]", "Steps.fills"))
+        assertEquals(setOf("Steps.fills"), retried(File(dir, "row"), "$steps/[method:fills()]/[invoc:1]", "Steps.fills"))
+        val whole = arrayOf("Steps.alone", "Steps.closes", "Steps.fills", "Steps.opens")
+        assertEquals(whole.toSet(), retried(File(dir, "class"), steps, *whole))
+    }
 }

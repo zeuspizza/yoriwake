@@ -54,12 +54,18 @@ class BuildsAtOnceTest {
         assertNull(BuildsAtOnce.other(dir))
         assertTrue(BuildsAtOnce.began(dir))
         ChangeSetFile.overlapped(dir).writeText("another-1")
+        // A daemon's process outlives a build that was killed: the next build has the same name.
+        val left = File(ChangeSetFile.failures(dir), "1-2.failures.lost").apply { parentFile.mkdirs(); writeText("") }
         // The daemon's next run of the task.
         BuildsAtOnce.begin(dir)
         assertNull(BuildsAtOnce.other(dir))
+        assertFalse(left.exists())
 
+        left.apply { parentFile.mkdirs() }.writeText("")
         BuildsAtOnce.end(dir)
+        // What only a sweep takes.
         ChangeSetFile.running(dir, ended).delete()
+        ChangeSetFile.failures(dir, ended).deleteRecursively()
 
         assertFalse(BuildsAtOnce.began(dir))
         assertEquals(emptyList(), dir.list().orEmpty().toList())

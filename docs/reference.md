@@ -202,7 +202,7 @@ Reasons, one per test:
 |---|---|
 | `reaches-change` | its recorded coverage touches a changed class, or its own test class changed |
 | `shares-jvm-with-change` | it ran at or after the point its test JVM first loaded or executed a changed class, or read its class or source file, or read a build-produced classpath file that changed, or reached a jar a dependency bump moved, could see a line-only change's line numbers, read a path `pathIgnore` left out, or stopped being fully observed; [why, and what to do](#recording-each-test-class-in-its-own-jvm); see [what coverage does not record](#what-coverage-does-not-record) and [generated files on the test classpath](#generated-files-on-the-test-classpath) |
-| `not-known-to-pass` | the map does not record it as having passed, so it runs whatever changed; this includes a test recorded `FLAKY`, see [retrying failed tests](#retrying-failed-tests) |
+| `not-known-to-pass` | the map does not record it as having passed, so it runs whatever changed; this includes a test recorded `FLAKY`, and one that failed in an earlier test JVM of this run, see [retrying failed tests](#retrying-failed-tests) |
 | `not-in-map` | the map has never seen it, so no change could be shown not to reach it |
 | `engine-runs-everything` | its engine runs every test it discovered or none, so it is never left out; see [Kotlin](#kotlin) |
 | `class-runs-whole` | its class's runner runs it whatever selection leaves out, so it is never left out; see [The vintage engine](#the-vintage-engine) |
@@ -1391,15 +1391,16 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
 - If that file cannot be written, the console says that an image made from there lacks the tests, and
   on Gradle the test task is not up to date for the next build.
 - **A budgeted recording** (`-Pyoriwake.isolatedCaptureBudget`, Gradle) in a build that makes the image
-  records every class in shared JVMs, since the classes it isolates run in a later task the image build
+  records every class in shared JVMs, since the classes it isolates can run in a later task the image build
   does not wait for.
 - **A project that turns on JUnit's `UniqueIdTrackingListener` itself**, without GraalVM's plugin, gets
   the ids of the tests that ran and no others, unless a task of the same Gradle build makes a native test
   image from them.
 - **On Maven the lists stay until `mvn clean`**, JUnit's and this one: the image can still name a test
   since renamed or removed, as it does without yoriwake.
-- **Not covered:** `nativeTest -x test` after a budgeted recording whose `testYoriwakeIsolated` did not
-  run builds the image without the classes it was to run; run `test nativeTest` instead.
+- **Not covered:** `nativeTest -x test` after a budgeted recording that left classes to
+  `testYoriwakeIsolated`, which then did not run, builds the image without them; run `test nativeTest`
+  instead.
 
 ## Kover
 
@@ -1656,9 +1657,6 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   [Other limits](#other-limits), "Build output a test reads by path".
 - **Gradle: a library's JUnit filter shares the tests out over shards by a count** (new in 0.13.0), and selection
   leaves out a JUnit 3 `suite()` class. See [The vintage engine](#the-vintage-engine).
-- **Previews of Gradle 9.10, with Gradle's own test retry on** (new in 0.13.0): a broken TestNG test that ran only
-  because a test of another class depends on it can end in a green build. See [Retrying failed
-  tests](#retrying-failed-tests).
 - **Gradle: a build edit changes what a task writes, and only tasks yoriwake does not follow stand between it
   and the test task,** such as a compilation or a jar, and a test only lists the folder, asks the file's size, or
   reads it outside the project. See [Build file edits](#build-file-edits).
@@ -1698,7 +1696,10 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`, or every
   test class carrying an annotation, `alwaysRun.add("@com.acme.OrderDependent")`
   ([Properties and tasks](commands.md#properties-and-tasks)). A pin only ever adds tests, and a
-  pattern that matches nothing is reported. A test that relies on the order of same-named members
+  pattern that matches nothing is reported. A pin of the class that declares a `@Nested` class holds for
+  that nested class's tests in every subclass that inherits it, not for the subclass's other tests; a
+  [query](../llms.txt) lists them as pinned only on JUnit 5.14.5 or 6.2 and later, whose test ids name
+  the declaring class. A test that relies on the order of same-named members
   (`getDeclaredConstructors()[0]`) is flaky by itself: reflection's order is not specified, and
   JaCoCo's added method can move it.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM
@@ -1881,6 +1882,8 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   Gradle 9 itself can fail in such a build, whatever yoriwake does: both builds write their test
   results to `build/test-results/test`, and the test task then ends with a `java.io.EOFException`,
   even where its tests passed. Run it again alone.
+  Each build keeps its own list of what failed, so a [test retry](#retrying-failed-tests) repeats every
+  failed test though another build begins before it.
 - **A working directory the complement stamp does not see.** The record's stamp does not include
   the test task's `workingDir`, so a [complement run](#running-what-a-selection-skipped) whose task
   differs from the selecting run's only there uses its record, unless
@@ -2427,8 +2430,8 @@ selecting builds run your tests exactly as they did.
   to the test task, so a test yoriwake did not see in one of them runs too, in the shared JVM, and
   its class gets its own in the next recording that finds this map. When in doubt a class gets its
   own JVM, and so does each directory of test definitions (`testDefinitionDirs`).
-  - It works on the JUnit Platform with the Jupiter, Vintage and suite engines, on Gradle 8.14, 9.0,
-    9.3, 9.4, 9.5, 9.7, 9.8 and 9.9. With another engine only inner classes (`@Nested`, local) share
+  - It works on the JUnit Platform with the Jupiter, Vintage and suite engines, on Gradle 8.14 and 9.0
+    to 9.9. With another engine only inner classes (`@Nested`, local) share
     a JVM, which Gradle never runs by themselves. On another Gradle version, where another plugin
     (Develocity's test distribution, for one) runs the tests, or where your build sets `forkEvery`
     to 1 itself, each class file gets a JVM of its own, as before: the same map, more slowly. `--info`
@@ -2438,9 +2441,11 @@ selecting builds run your tests exactly as they did.
   - It uses a part of Gradle that is not public API, which is why it is limited to versions it was
     tested on.
   - Maven needs none of this: Surefire starts a JVM only for a class with a test.
-- **A test retry costs a whole round.** When a test fails and your build retries it, Gradle goes
-  over all test classes again: each gets a new JVM, although only the failed test runs in it. So
-  each retry makes an isolated recording about one round longer.
+- **A test retry runs in JVMs as your build sets them** (new in 0.14.0; before, it started one for every test
+  class again). With one fork, that is one JVM more for each round, whatever failed. Several failed classes can share it,
+  and the map is then `mixed`; one that passes only beside another is recorded `FLAKY` and runs on every change. The
+  retry still starts a JVM for every class file where the classes without a test do not share one: on a Gradle version not
+  listed above, on a task without the JUnit Platform, and where another plugin runs the tests.
 - **It is meant for a nightly or main-branch job** that records the map other builds restore, not
   for every build. Recording takes several times longer: every test class pays for a JVM start,
   instrumentation against a cold JIT, and any setup a shared JVM would have reused.
@@ -2542,17 +2547,14 @@ recording's test task is never from the build cache; a selecting run's still can
   JVMs: the classes of your project that JVM had first loaded at or before a test, less those the
   test covers itself. That counts the changes that would select the test only because of its JVM.
   The first recording of a task has no map, records shared and says so; the next one picks.
-- **It is `UP-TO-DATE` only once both parts have run.** Until the isolated part has run the classes
-  your task left to it, your task runs again, as it does under another budget. It is never from the
-  build cache: which classes it leaves out is decided as it runs. A build in which the isolated part
-  never started, as when the build script switches it off, fails; one that excludes it with `-x` passes.
+- **Your task runs again under another budget:** which classes get a JVM of their own is decided as it runs.
 - **The budget is wall clock.** The first budgeted recording, and one whose task's test classes
   changed by more than a quarter, picks from scratch: a class costs what its own JVM took when
   recorded alone, else a shared JVM's start overhead (its time less its tests') plus its tests'
   recorded time times how much slower tests ran alone than shared, measured over every class
   recorded alone under the budget (twice until a recording has measured it, so the first budgeted
   recording may run over), plus what an isolated JVM took beyond its own clock, as last measured.
-  The picked classes are shared out over the JVMs the isolated part runs at once (4, or
+  The picked classes are shared out over the JVMs that run them at once (4, or
   `-Pyoriwake.isolatedCaptureForks`, and never more than the machine's processors), each to the
   least busy, and take as long as the busiest. Classes are taken by score, each that fits within
   (n - 1) times the shared recording: its test task's wall time, recorded by every recording (its
@@ -2566,29 +2568,46 @@ recording's test task is never from the build cache; a selecting run's still can
   took, with the dropped classes' tests back in it, and the kept classes on the isolated JVMs. Two
   recordings of one pick differ by up to about 5%, so a pick settled there stays within the budget.
   The recording after a pick from scratch settles it there even when it was within the budget.
-  A test retry starts a JVM for every picked class even when nothing failed; yoriwake expects fewer of
-  these when it picks fewer classes.
   When it took 15% or more under, it adds a few classes, by score: a tenth of those picked, at
   least one, each costing what it adds to the busiest isolated JVM less its tests' time in your
   task, while it stays 10% under. In between, nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
   score it was picked with, stamped beside the map in `isolated-pick` with the budget, its cost and
   the shared recording it was picked against.
-- **The picked classes run in `<task>YoriwakeIsolated`**, a test task the plugin registers beside
-  yours and runs after it, one JVM per class, with your task's classpath, framework, JVM arguments,
-  system properties and environment. It runs only the picked classes, and of their nested classes
-  only those the map recorded tests for, whatever includes your build sets on every test task.
-  Your task leaves them out through its scan patterns, so the
-  run still records the whole task, and one map holds both: `mixed`. They have their own results
-  and reports, and your task's extensions (test retry, a JaCoCo report reading your task's data) do
-  not see them. If that task does not run, their tests are missing from the map and run on every
-  selecting build until the next recording.
+- **The picked classes run in your own test task** (since 0.14.0; before, always in a second one), after its
+  other classes, one JVM each. Their results, reports and JaCoCo coverage are your task's, and a failure
+  there is your task's failure. Of a picked class's nested classes, those the map recorded tests for get a
+  JVM too. One map holds both kinds of JVM: `mixed`.
+  - **A test retry** repeats a picked class's failed test as the build set it, in a shared JVM.
+- **They share JVMs after all**, and the run says so, where TestNG runs suite files, which name the tests
+  themselves, or where the build attaches a debugger only as the task starts.
+- **In some builds they run in a second task**, `<task>YoriwakeIsolated`, which the plugin registers beside
+  yours and which runs after it, with your task's classpath, framework, JVM arguments, system properties
+  and environment. The recording's line says why. This is so:
+  - on a Gradle version other than 8.14 and 9.0 to 9.9, as running them in your task uses a
+    part of Gradle that is not public API;
+  - where another plugin runs the task's tests in a way of its own;
+  - with a debugger (`--debug-jvm`, or one among the task's JVM arguments);
+  - with `failFast`, whose stop would always leave out the classes that come last;
+  - where the task has a `timeout`: each of the two tasks then has the whole of it.
+
+  What differs there:
+  - The picked classes have their own results and reports, and your task's extensions (test retry, a JaCoCo
+    report reading your task's data) do not see them. A retry of test-retry or Develocity set on that task
+    too starts a JVM for every picked class even when nothing failed; yoriwake expects fewer of these when
+    it picks fewer classes.
+  - Your task is `UP-TO-DATE` only once both parts have run. Until the second task has run the classes
+    yours left to it, yours runs again.
+  - A build in which the second task never started, as when the build script switches it off, fails; one
+    that excludes it with `-x` passes. The excluded tests are then missing from the map and run on every
+    selecting build until the next recording.
 - **Earlier measurements** on one machine, before 0.7.0, are in [the history](history.md#isolated-recording-measured-before-070).
 - **Not used:** a class-data-sharing archive to start the isolated JVMs faster. Gradle puts class
   directories first on the test classpath, and a dynamic archive refuses them.
 - It does not catch order dependence, as above.
 
 `yoriwakeExplain<Task>` says how the map was recorded: `isolated`, `shared`, or `mixed` for a map
-that holds both, as a budgeted recording's does or a map from an earlier release can. For a map
+that holds both, as a budgeted recording's does, an isolated one whose test retry repeated several classes in
+one JVM, or a map from an earlier release can. For a map
 recorded within a budget it adds how many classes were recorded alone, and under which budget, and
 how many isolated JVMs of the recording before ran no test, if any did.
 
@@ -2601,7 +2620,8 @@ goes full, captures, and resets the map's age.
 ### Retrying failed tests
 
 `org.gradle.test-retry` (checked with 1.6.6) and Develocity's own test retry (checked with the
-Develocity plugin 4.6.0) run a failed test again inside the same test task, in a new test JVM.
+Develocity plugin 4.6.0), like the one [Gradle 9.10 has of its own](#gradle-910s-own-retry), run a
+failed test again inside the same test task, in a new test JVM.
 Every round is recorded:
 
 - A capture in which a test both passed and failed, in either order, records it `FLAKY`. Each of
@@ -2609,24 +2629,25 @@ Every round is recorded:
   selecting run whatever changed, until a capture sees it pass every time. A test that failed every
   round stays `FAILED`.
 - A retry round does not stop a capture of the whole suite dating the map.
-- A build edit leaves either retry's own test task actions trusted. Develocity's retry settings are
+- A build edit leaves the test task actions of test-retry and Develocity trusted. Develocity's retry settings are
   not task inputs, so a build edit changing only them can narrow; they change only the outcome of a
   test that passed or was skipped after a retry, and such a test is `FLAKY`.
 - On a selecting run, a retry round decides as the first round did, so every test that round ran
   and saw fail runs again, one its class alone selected included. `decisions.tsv` lists each test
   once. A test that flipped there is kept as failed, as any failure on a selecting run is.
-- One failed test is not run again: a [TestNG test on the JUnit Platform](#testng-on-the-junit-platform) that ran
-  only because a test of another class depends on it (`depended-on`). The retry round holds only the
-  failed tests, so nothing there depends on it.
-  - With the `org.gradle.test-retry` plugin the build fails ("could not be retried, which is unexpected"), also when
-    the test would have passed the second time. Seen on Gradle 8.14 and 9.9.4. On 0.12.0 TestNG ran no test there,
-    and the build could end green over a broken one.
-  - **On the previews of Gradle 9.10 the build can end green although the test is broken** (new in 0.13.0). They have a retry of their
-    own, the `retry { }` block of every test task, which counts a round without a failure as passed. Seen on
-    9.10.0-milestone-3. Gradle 9.10 is not released and not a [tested version](#supported-matrix). On a preview, leave
-    `maxRetries` at 0 in the runs that select, or run without `-Pyoriwake.select`.
-  - An `alwaysRun` entry for the test others depend on, by its class or by class and method, helps with both: the
-    test is then run again as without yoriwake. Tried on 8.14, 9.9.4 and 9.10.0-milestone-3.
+- What failed in a test JVM is never left out in a later one of the same run, so a retry repeats every failed
+  test, also one that ran only for another test's sake: a [TestNG test](#testng-on-the-junit-platform) that a test
+  of another class depends on (`depended-on`), or a test under a JUnit 4 runner that runs its class whole. New in 0.14.0:
+  before, the TestNG test was not repeated, and on the previews of Gradle 9.10 the build then ended green over a
+  broken one. An `alwaysRun` entry added for that can go. Where a test JVM could not write down its failures, the
+  later ones of that run leave nothing out, and say so.
+
+#### Gradle 9.10's own retry
+
+Gradle 9.10 has a retry of its own, the `retry { }` block of every test task (tried on 9.10.0-milestone-3;
+9.10 is not released and not a [tested version](#supported-matrix)). All of the above holds for it. With the
+`org.gradle.test-retry` plugin beside it nothing is repeated twice, as the plugin's block is then Gradle's own. Its
+settings are no task inputs, so a build edit changing only them can narrow, as with Develocity's.
 
 ### Forcing a full run
 
@@ -3745,7 +3766,7 @@ Each failure:
 | `id` | The JUnit Platform's unique id, as in the map, or `[engine:junit4]/[class:...]/[method:...]` and `[engine:testng]/...` off the Platform. There it holds the name a parameterized JUnit 4 test gives each run, as the build's own report does |
 | `type` | `test`, or `container` for a class or set-up that failed as a whole: for plain JUnit 4 and TestNG the class or suite whose `@BeforeClass`, `@AfterMethod` or the like failed, or that could not be initialized |
 | `outcome` | `FAILED`, or `DID_NOT_FINISH` for what was running when its test JVM ended |
-| `passedOnRetry` | Whether a retry of this run passed it. Said only where the build retries (test-retry or Develocity's retry on Gradle, `rerunFailingTestsCount` on Maven) and the pass is certainly a later round's, or where TestNG's own retry analyzer passed it. For plain JUnit 4 and TestNG, where several runs share an id, that takes more: see [Plain JUnit 4 and TestNG](#failures-of-plain-junit-4-and-testng). None is marked where the build fails over such a pass (`failOnPassedAfterRetry`, `failOnFlakeCount`), or when the task failed and every failure would be |
+| `passedOnRetry` | Whether a retry of this run passed it. Said only where the build retries (test-retry, Develocity's retry or Gradle 9.10's own on Gradle, `rerunFailingTestsCount` on Maven) and the pass is certainly a later round's, or where TestNG's own retry analyzer passed it. For plain JUnit 4 and TestNG, where several runs share an id, that takes more: see [Plain JUnit 4 and TestNG](#failures-of-plain-junit-4-and-testng). None is marked where the build fails over such a pass (`failOnPassedAfterRetry`, `failOnFlakeCount`), or when the task failed and every failure would be |
 | `throwable` | The class of what it failed with, or null. Never its message, which can hold a secret |
 | `inMap` | Whether the map knows it. A new invocation of a parameterized test or a factory counts as known when the test is; null when the map could not be read |
 | `outcomeAtCapture` | How it ended when the map was recorded: `SUCCESSFUL`, `FLAKY`, `FAILED`, `SKIPPED` or another status, null when the map does not say. For a container, the best among its tests |
@@ -3816,7 +3837,7 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
   suite. One failing run lists the id. A test that failed within its `successPercentage` is no failure.
 - On Gradle `passedOnRetry` is said of a test that a later round passed only where the build surely
   retries every failure: not where a retry `filter` is set, once `maxFailures` was reached, or where
-  test-retry and Develocity both retry. On Maven it is said
+  two of test-retry, Develocity and Gradle itself retry. On Maven it is said
   of a JUnit 4 method that Surefire repeated before another class ran, never of a class, nor of TestNG,
   which Surefire does not repeat. In doubt the test is listed as failed.
 - A suite's own failure is listed under the suite's class, which the map does not know: `not-in-map`.
@@ -4526,6 +4547,49 @@ What it cannot see, until [`complementStampStrict`](#closing-the-known-gaps) is 
   complement run has;
 - the test task's working directory.
 
+## Fail-fast order
+
+`failFastOrder = true` in the extension (or `-Pyoriwake.failFastOrder` for one invocation; on Maven
+`<failFastOrder>` or `-Dyoriwake.failFastOrder`) has a selecting run start with the tests most likely to
+fail, so a red build shows its first failure sooner. **The same tests run, in another order.** Off by
+default. It pays off with a run that stops at the first failure:
+
+```bash
+./gradlew test -Pyoriwake.select -Pyoriwake.failFastOrder --fail-fast
+```
+
+(On Maven `-Dsurefire.skipAfterFailureCount=1`.)
+
+- **What comes first,** in each test JVM: the JUnit Jupiter tests whose recorded coverage reaches the
+  change, and those the map does not hold. Among them, the ones the map recorded as failed, then the
+  shortest; one with no recorded time counts as the shortest. Every other test follows in the order it would have had. Classes are ordered so, the
+  methods in each class, and its `@Nested` classes; under a `@Suite`, the Jupiter classes it selects.
+- **What keeps its order:** other engines (Vintage, Spock, Kotest, TestNG) and plain JUnit 4 and TestNG
+  tasks; a class with `@TestMethodOrder` or `@TestClassOrder`; a suite or build that sets
+  `junit.jupiter.testclass.order.default` or `junit.jupiter.testmethod.order.default`, as a system
+  property of the test JVM, a launcher parameter (Surefire's `configurationParameters`) or in
+  `junit-platform.properties`, either key keeping both orders; a Jupiter older than 5.8; a launcher a test
+  starts itself; a run under `nestedLauncherStrict`, or with yoriwake's JUnit Platform listener switched
+  off. Which test JVM runs which class is the build tool's.
+  Where Surefire runs each class in a test plan of its own (`forkCount` above 1 with `reuseForks`), only
+  the methods are ordered.
+- **A run that records is never reordered,** so the map holds the order the suite has by itself: a
+  recording run, and a selecting run that runs everything and records.
+- **Tests that depend on their order** can pass or fail differently, as in any reordering.
+  `failFastOrder = false` in the module's build keeps its order whatever the command line says, unlike
+  the other settings, where the command line wins.
+- A run whose tests are up to date or come from the build cache runs none, with the setting or without:
+  it is no input of the test task.
+
+The build prints one line per test task that leaves tests out by name, `fail-fast order: …` or `fail-fast order off:` and why, and the
+decision record holds it as the note `order`.
+
+How much sooner is an estimate, not a timed run. On 165 generated edits that break a test, in 26
+open-source projects, the recorded times of the selected Jupiter tests up to the end of the first failing
+one add up to a median of 10.8 s in the suite's order and 0.10 s in this one. Class setup and the start of
+the build and the test JVM are not in either figure, and on about one edit in nine no failing test reached
+the change by its own coverage.
+
 ## Optimistic mode
 
 `-Pyoriwake.mode=optimistic` beside `-Pyoriwake.select` usually runs fewer tests than the safe rule, and
@@ -4644,7 +4708,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `isolatedCapture` only), `-Dyoriwake.isolatedCaptureBudget` (accepted; records shared),
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
-  `-Dyoriwake.looseSourcesUnread`,
+  `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -4660,7 +4724,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are the settings that
+  six. So is `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
@@ -4967,7 +5031,8 @@ every test, on the isolated map too, so its one failure could not be missed. At 
 ## For coding agents
 
 The query, its `query.json` and the MCP server are documented in [`llms.txt`](../llms.txt), the
-one self-contained page for coding agents.
+one self-contained page for coding agents. So is `yoriwake_tests_for`, which finds the recorded
+tests of a class to read, from the map and without a build; it never says which tests a change needs.
 
 ## Properties and tasks
 

@@ -58,7 +58,7 @@ public final class ListenerSwitch {
     }
 
     /** Where this JVM's configuration switches yoriwake's listener off, or null when it does not. */
-    static String here() {
+    public static String here() {
         String property = System.getProperty(PARAMETER);
         if (property != null) {
             return matches(property) ? "the system property " + PARAMETER + "=" + property : null;

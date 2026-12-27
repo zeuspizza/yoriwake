@@ -27,6 +27,7 @@ class ChangeSetFileNameTest {
         assertNotEquals(ChangeSetFile.isolatedPick(dir, one), ChangeSetFile.isolatedPick(dir, other))
         assertNotEquals(ChangeSetFile.running(dir, one), ChangeSetFile.running(dir, other))
         assertNotEquals(ChangeSetFile.overlapped(dir, one), ChangeSetFile.overlapped(dir, other))
+        assertNotEquals(ChangeSetFile.failures(dir, one), ChangeSetFile.failures(dir, other))
         // Containers number their processes alike.
         assertNotEquals(ChangeSetFile.idOf(1, "one"), ChangeSetFile.idOf(1, "other"))
         assertEquals(ChangeSetFile.idOf(ProcessHandle.current().pid()), ChangeSetFile.process)
@@ -54,12 +55,14 @@ class ChangeSetFileNameTest {
                 ChangeSetFile.of(dir, ChangeSetFile.idOf(Long.MAX_VALUE) + "0") +
                 listOf("change-set", "run.properties", "classpath-files.compared", "complement.record", "isolated-pick.pending").map { File(dir, it) }
             (kept + swept).forEach { it.writeText("x") }
+            val lists = listOf(ChangeSetFile.process, ChangeSetFile.idOf(ended.pid())).map { ChangeSetFile.failures(dir, it) }
+            lists.forEach { File(it, "1-2.failures").apply { parentFile.mkdirs() }.writeText("x") }
             // A build that runs for days still reads its own.
             (stale + all(ChangeSetFile.idOf(running.pid()))).forEach { it.setLastModified(old) }
 
             ChangeSetFile.sweep(dir)
 
-            assertEquals(kept.map(File::getName).sorted(), dir.list().orEmpty().sorted())
+            assertEquals((kept + lists.first()).map(File::getName).sorted(), dir.list().orEmpty().sorted())
         } finally {
             running.destroy()
         }

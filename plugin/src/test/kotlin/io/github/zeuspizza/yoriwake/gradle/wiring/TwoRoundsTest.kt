@@ -5,6 +5,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -40,7 +41,7 @@ class TwoRoundsTest {
     private val spec: JvmTestExecutionSpec = TestTask::class.java.getDeclaredMethod("createTestExecutionSpec")
         .apply { isAccessible = true }.invoke(test) as JvmTestExecutionSpec
 
-    private class Round(val classes: Set<String>, val forkEvery: Long, val forks: Int)
+    private class Round(val classes: Set<String>, val forkEvery: Long, val forks: Int, val framework: Any)
 
     /** Stands in for Gradle's executer: one root suite a call, its events, and what the test plants in a round. */
     private class Gradles(private val during: Gradles.(round: Int, to: TestResultProcessor) -> Unit = { _, _ -> }) : TestExecuter<JvmTestExecutionSpec> {
@@ -51,7 +52,7 @@ class TwoRoundsTest {
         override fun execute(spec: JvmTestExecutionSpec, processor: TestResultProcessor) {
             val classes = HashSet<String>()
             spec.candidateClassFiles.visit { if (!it.isDirectory) classes += it.relativePath.pathString }
-            rounds += Round(classes, spec.forkEvery, spec.maxParallelForks)
+            rounds += Round(classes, spec.forkEvery, spec.maxParallelForks, spec.testFramework)
             processor.started(DefaultTestSuiteDescriptor(spec.path, "root"), TestStartEvent(1L))
             try {
                 during(rounds.size, processor)
@@ -78,7 +79,9 @@ class TwoRoundsTest {
 
     private fun rounds(
         gradles: Gradles, cancelled: () -> Boolean = { false }, ownJvm: (JvmTestExecutionSpec) -> Set<String> = { tests },
-    ) = TwoRounds(gradles, ownJvm, restForkEvery = 0, restForks = 2, cancelled, Logging.getLogger(TwoRoundsTest::class.java))
+    ) = TwoRounds(
+        gradles, ownJvm, rest = Jvms(0, 2), alone = null, definitionsAlone = true, cancelled, Logging.getLogger(TwoRoundsTest::class.java),
+    )
 
     @Test
     fun `every class file is in one round, the helpers with the build's own forks`() {
@@ -179,17 +182,53 @@ class TwoRoundsTest {
     }
 
     @Test
-    fun `a retry's call goes to Gradle as it is, and a stop before it is forgotten`() {
+    fun `a retry's call keeps its class files and its framework, in JVMs as the build set them, and a stop before it is forgotten`() {
         val gradles = Gradles()
         val rounds = rounds(gradles)
         rounds.execute(spec, Seen())
         rounds.stopNow()
+        // What a retry puts beside the class files, to say which tests to repeat.
+        test.useJUnit()
+        val framework = specNow().testFramework
 
-        rounds.execute(spec, Seen())
+        rounds.execute(spec.copyWithTestFramework(framework), Seen())
 
         assertEquals(listOf(helpers, tests, helpers + tests), gradles.rounds.map { it.classes })
-        assertEquals(1L, gradles.rounds.last().forkEvery)
+        assertEquals(0L to 2, gradles.rounds.last().run { forkEvery to forks })
+        assertSame<Any>(framework, gradles.rounds.last().framework)
+        assertNotSame<Any>(framework, gradles.rounds.first().framework)
         assertEquals(1, gradles.stops)
+    }
+
+    @Test
+    fun `a retry's call that cannot be copied goes to Gradle as it is`() {
+        val gradles = Gradles()
+        val rounds = rounds(gradles)
+        rounds.execute(spec, Seen())
+
+        rounds.execute(Unreadable(spec), Seen())
+
+        assertEquals(helpers + tests, gradles.rounds.last().classes)
+        assertEquals(1L to 4, gradles.rounds.last().run { forkEvery to forks })
+    }
+
+    private class Unreadable(of: JvmTestExecutionSpec) : JvmTestExecutionSpec(
+        of.testFramework, of.classpath, of.modulePath, of.candidateClassFiles, of.isScanForTestClasses, of.testClassesDirs, of.path,
+        of.identityPath, of.forkEvery, of.javaForkOptions, of.maxParallelForks, of.previousFailedTestClasses, false,
+    ) {
+        override fun getPreviousFailedTestClasses(): Set<String> = error("not on this version")
+    }
+
+    @Test
+    fun `a retry of a budgeted recording keeps the JVMs the build set, which are the task's`() {
+        val gradles = Gradles()
+        val rounds = picked(gradles)
+        rounds.execute(specNow(), Seen())
+
+        rounds.execute(specNow(), Seen())
+
+        assertEquals(helpers + tests, gradles.rounds.last().classes)
+        assertEquals(7L to 4, gradles.rounds.last().run { forkEvery to forks })
     }
 
     @Test
@@ -218,11 +257,11 @@ class TwoRoundsTest {
 
     @Test
     fun `a version not tested keeps a JVM per class file`() {
-        for (version in listOf("9.10.0", "9.1.0", "10.0", "9.9.0-rc-1", "8.14.4-20260101000000+0000", "8.140")) {
+        for (version in listOf("9.10.0", "9.10.0-milestone-3", "9.11.0", "10.0", "9.9.0-rc-1", "8.14.4-20260101000000+0000", "8.140")) {
             assertContains(assertNotNull(install(version), version), "Gradle $version")
         }
         assertNull(executer())
-        for (version in listOf("8.14", "8.14.5", "9.0.0", "9.9.4")) assertTrue(TwoRounds.tested(version), version)
+        for (version in listOf("8.14", "8.14.5", "9.0.0", "9.1.0", "9.2.1", "9.6.1", "9.9.4")) assertTrue(TwoRounds.tested(version), version)
     }
 
     @Test
@@ -248,5 +287,72 @@ class TwoRoundsTest {
         test.useJUnit()
         assertNotNull(install())
         assertNull(executer())
+    }
+
+    private fun installPicked(gradleVersion: String = "8.14") =
+        TwoRounds.installPicked(test, setOf("p/ATest.class"), 3, gradleVersion) {}
+
+    /** The rounds of a budgeted recording that picked ATest, on a task set to a new JVM every 7 classes, 4 at once. */
+    private fun picked(gradles: Gradles, ownJvm: () -> Set<String> = { setOf("p/ATest.class") }, took: (Double?) -> Unit = {}): TwoRounds {
+        test.setForkEvery(7L)
+        return TwoRounds(
+            gradles, { ownJvm() }, rest = null, alone = Jvms(1, 3), definitionsAlone = false, { false },
+            Logging.getLogger(TwoRoundsTest::class.java), tookAlone = took,
+        )
+    }
+
+    private fun specNow() = TestTask::class.java.getDeclaredMethod("createTestExecutionSpec")
+        .apply { isAccessible = true }.invoke(test) as JvmTestExecutionSpec
+
+    @Test
+    fun `the picked classes run after the others, which keep the JVMs the build set`() {
+        val gradles = Gradles()
+
+        picked(gradles).execute(specNow(), Seen())
+
+        assertEquals(listOf(helpers + "p/BTest.class", setOf("p/ATest.class")), gradles.rounds.map { it.classes })
+        assertEquals(listOf(7L to 4, 1L to 3), gradles.rounds.map { it.forkEvery to it.forks })
+    }
+
+    @Test
+    fun `the time of the picked classes alone is told, once, though one failed`() {
+        val took = ArrayList<Double?>()
+        val gradles = Gradles { round, _ -> if (round == 2) error("crashed") }
+
+        assertFailsWith<IllegalStateException> { picked(gradles, took = took::add).execute(specNow(), Seen()) }
+
+        assertNotNull(took.single())
+    }
+
+    @Test
+    fun `a pick that cannot be set apart runs with the rest, and is told to have`() {
+        val took = ArrayList<Double?>()
+        val gradles = Gradles()
+
+        picked(gradles, ownJvm = { error("no such directory") }, took = took::add).execute(specNow(), Seen())
+
+        assertEquals(helpers + tests, gradles.rounds.single().classes)
+        assertEquals(7L, gradles.rounds.single().forkEvery)
+        assertEquals(listOf<Double?>(null), took)
+    }
+
+    @Test
+    fun `a pick is set on a task of any test framework, unless it cannot run in the task itself`() {
+        assertContains(assertNotNull(installPicked("9.10.0")), "Gradle 9.10.0")
+        test.jvmArgs("-agentlib:jdwp=transport=dt_socket,server=y,address=5005")
+        assertContains(assertNotNull(installPicked()), "a debugger")
+        test.jvmArgs = emptyList<String>()
+        test.timeout.set(java.time.Duration.ofMinutes(5))
+        assertContains(assertNotNull(installPicked()), "limits how long")
+        test.timeout.set(null as java.time.Duration?)
+        test.failFast = true
+        assertContains(assertNotNull(installPicked()), "first failure")
+        test.failFast = false
+        assertNull(executer())
+        test.useJUnit()
+
+        assertNull(installPicked())
+
+        assertTrue(executer() is TwoRounds)
     }
 }

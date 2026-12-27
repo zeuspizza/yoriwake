@@ -548,6 +548,29 @@ class AuditAndExplainFunctionalTest {
     }
 
     @Test
+    fun `the extracted jar says which recorded tests ran a class and starts no build`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "yoriwake:mcp-setup").succeeded()
+        listOf("mvnw", "mvnw.cmd").forEach { File(project, it).writeText("exit 1\n") }
+        val lookup = { name: String ->
+            val process = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").path, "-jar", ".yoriwake/yoriwake-mcp/yoriwake-mcp.jar", "lookup", "--class", name)
+                .directory(project).redirectErrorStream(true).redirectOutput(File(project, "target/lookup.txt").apply { parentFile.mkdirs() }).start()
+            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS), "the lookup did not end")
+            File(project, "target/lookup.txt").readText()
+        }
+        assertContains(lookup("Greeter"), "mvn verify")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a wrapper")
+
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+
+        val found = lookup("dev.demo.lib.Greeter")
+        assertContains(found, "Recorded at ${git(project, "rev-parse", "HEAD")}: dev.demo-lib-maven-surefire-plugin-default-test (")
+        assertContains(found, "dev.demo.lib.GreeterTest: ")
+        assertContains(lookup("dev.demo.lib.Greeetr"), "the map has never seen it")
+    }
+
+    @Test
     fun `an audit with no map says so and fails nothing`(@TempDir dir: File) {
         val project = committed(dir)
 

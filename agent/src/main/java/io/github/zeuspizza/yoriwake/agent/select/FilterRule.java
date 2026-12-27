@@ -328,6 +328,14 @@ public final class FilterRule {
             decision.attach(Rules.notComputed(AgentContract.RULES_FAILED,
                     Collections.<Selector.Decision.FullRunKind>emptyList()));
         }
+        // After the decision too, and never read by it: the order cannot change what runs.
+        if (Boolean.parseBoolean(orEmpty(property, AgentContract.FAIL_FAST_ORDER_PROPERTY))) {
+            try {
+                decision.attach(FailFastRank.of(map, decision));
+            } catch (Throwable failure) {
+                // No rank: the tests keep the order they had.
+            }
+        }
         return decision;
     }
 
@@ -369,6 +377,13 @@ public final class FilterRule {
     public static Selector.Decision.Reason reasonOf(
             Selector.Decision decision, String id, boolean isTest) {
         return isTest ? decision.reasonForTest(id) : decision.subtreeReason(id);
+    }
+
+    /** The reason {@code verdict} was reached for: the selector's, unless the test failed earlier in this run. */
+    public static Selector.Decision.Reason reasonOf(
+            Selector.Decision decision, String id, boolean isTest, Verdict verdict) {
+        return verdict == Verdict.NOT_KNOWN_TO_PASS ? Selector.Decision.Reason.NOT_KNOWN_TO_PASS
+                : reasonOf(decision, id, isTest);
     }
 
     public static String refusalFrom(UnaryOperator<String> property) {

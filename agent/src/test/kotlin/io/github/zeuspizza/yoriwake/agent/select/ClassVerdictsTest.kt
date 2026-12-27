@@ -43,6 +43,7 @@ class ClassVerdictsTest {
         pinned: (String) -> Boolean = { false },
         keepReason: String? = null,
         declared: (String) -> Boolean = { false },
+        failedEarlier: (String) -> Boolean = { false },
     ): ClassVerdicts {
         dir.mkdirs()
         File(dir, "coverage.tsv").writeText(lines.joinToString("\n", postfix = "\n"))
@@ -51,7 +52,7 @@ class ClassVerdictsTest {
         // An unset property reads as null, as System::getProperty gives it.
         @Suppress("UNCHECKED_CAST")
         val operator = java.util.function.UnaryOperator<String?> { inputs(it!!) } as java.util.function.UnaryOperator<String>
-        return ClassVerdicts.of(operator, FilterRule.decisionFrom(operator, dir), pinned, declared, ids, keepReason)
+        return ClassVerdicts.of(operator, FilterRule.decisionFrom(operator, dir), pinned, declared, failedEarlier, ids, keepReason)
     }
 
     @Test
@@ -156,5 +157,13 @@ class ClassVerdictsTest {
 
         assertFalse(judged.leaveOut())
         assertEquals(mapOf(alphaA to Verdict.CLASS_RUNS_WHOLE, alphaB to Verdict.ALWAYS_RUN), judged.verdicts())
+    }
+
+    @Test
+    fun `a class with a test that failed earlier in the run is kept`() {
+        val judged = judge(listOf(alphaA, alphaB), failedEarlier = { it == alphaA })
+
+        assertFalse(judged.leaveOut())
+        assertEquals(mapOf(alphaA to Verdict.NOT_KNOWN_TO_PASS, alphaB to Verdict.CLASS_GRANULARITY), judged.verdicts())
     }
 }

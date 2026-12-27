@@ -17,8 +17,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * {@code serve}: a Model Context Protocol server over stdio with one tool, which answers which tests
- * a change needs by running the build's own {@code yoriwakeQuery}. One JSON-RPC message per line;
+ * {@code serve}: a Model Context Protocol server over stdio with two tools: one answers which tests a
+ * change needs by running the build's own {@code yoriwakeQuery}, the other which recorded tests ran a
+ * class by reading the maps. One JSON-RPC message per line;
  * nothing but protocol messages on stdout, the build's output and diagnostics on stderr. Ends at the
  * end of its input.
  *
@@ -35,6 +36,7 @@ final class ServeEntry implements Entry {
     static final String VERSION_META = "io.modelcontextprotocol/protocolVersion";
     static final String SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
     static final String TOOL = "yoriwake_select_tests";
+    static final String LOOKUP_TOOL = "yoriwake_tests_for";
     static final int UNSUPPORTED_VERSION = -32022;
     static final long DEFAULT_TIMEOUT_MILLIS = 300_000;
     static final int DEFAULT_LIMIT = 500;
@@ -58,7 +60,7 @@ final class ServeEntry implements Entry {
 
     @Override
     public String summary() {
-        return "Serves the MCP tool that answers which tests a change needs [--project <dir>].";
+        return "Serves the MCP tools that answer which tests a change needs and which ran a class [--project <dir>].";
     }
 
     @Override
@@ -87,11 +89,9 @@ final class ServeEntry implements Entry {
         private final BuildQuery build;
         private final PrintStream out;
         private final PrintStream err;
-        private final ExecutorService calls = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "yoriwake-call");
-            thread.setDaemon(true);
-            return thread;
-        });
+        private final ExecutorService calls = oneThread("yoriwake-call");
+        /** Lookups start no build, so they never wait behind a call that holds {@link #calls} for minutes. */
+        private final ExecutorService lookups = oneThread("yoriwake-lookup");
         private volatile Object runningId;
         /** Calls cancelled before or while they ran. */
         private final java.util.Set<Object> cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -105,6 +105,14 @@ final class ServeEntry implements Entry {
             this.timeoutMillis = timeoutMillis;
         }
 
+        private static ExecutorService oneThread(String name) {
+            return Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, name);
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+
         void serve(InputStream input) {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
@@ -116,8 +124,10 @@ final class ServeEntry implements Entry {
                 err.println("[yoriwake] could not read input: " + e);
             }
             calls.shutdown();
+            lookups.shutdown();
             try {
                 calls.awaitTermination(timeoutMillis + 10_000, java.util.concurrent.TimeUnit.MILLISECONDS);
+                lookups.awaitTermination(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -172,6 +182,10 @@ final class ServeEntry implements Entry {
                     send(result(id, toolsList(current), current));
                     return;
                 case "tools/call":
+                    if (LOOKUP_TOOL.equals(params.get("name"))) {
+                        lookups.submit(() -> lookup(id, params, current));
+                        return;
+                    }
                     calls.submit(() -> {
                         if (build != null) {
                             build.clearCancel();
@@ -195,6 +209,24 @@ final class ServeEntry implements Entry {
                 default:
                     send(error(id, -32601, "Method not found: " + method, null));
             }
+        }
+
+        /** Leaves {@link #runningId} and the build's cancel alone: both belong to the call that may run beside it. */
+        private void lookup(Object id, Map<String, Object> params, boolean current) {
+            try {
+                send(result(id, cancelled.contains(id) ? SelectTestsTool.toolError("the call was cancelled", null)
+                        : LookupTool.call(build, arguments(params)), current));
+            } catch (RuntimeException | VirtualMachineError e) {
+                // An error too: a client waits for an answer the executor would drop.
+                send(error(id, -32603, "Internal error: " + e, null));
+            } finally {
+                cancelled.remove(id);
+            }
+        }
+
+        private static Object arguments(Map<String, Object> params) {
+            Object arguments = params.get("arguments");
+            return arguments == null ? new LinkedHashMap<>() : arguments;
         }
 
         @SuppressWarnings("unchecked")
@@ -237,7 +269,7 @@ final class ServeEntry implements Entry {
         }
 
         private Map<String, Object> toolsList(boolean current) {
-            Map<String, Object> result = BuildQuery.map("tools", List.of(SelectTestsTool.definition()));
+            Map<String, Object> result = BuildQuery.map("tools", List.of(SelectTestsTool.definition(), LookupTool.definition()));
             if (current) {
                 result.put("ttlMs", 3_600_000L);
                 result.put("cacheScope", "private");
@@ -249,8 +281,7 @@ final class ServeEntry implements Entry {
             if (!TOOL.equals(params.get("name"))) {
                 return SelectTestsTool.toolError("Unknown tool: " + params.get("name"), null);
             }
-            Object arguments = params.get("arguments");
-            return SelectTestsTool.call(build, arguments == null ? new LinkedHashMap<>() : arguments);
+            return SelectTestsTool.call(build, arguments(params));
         }
 
         private Map<String, Object> result(Object id, Map<String, Object> result, boolean current) {
@@ -283,5 +314,7 @@ final class ServeEntry implements Entry {
     private static final String INSTRUCTIONS =
             "Call yoriwake_select_tests before and after editing to learn which tests the change needs and why. "
                     + "Run the answer's runCommand to execute them; never turn the list into --tests filters, "
-                    + "which miss tests the map has never seen.";
+                    + "which miss tests the map has never seen. To find the tests of a class to read before editing it, or "
+                    + "the classes a test runs, call yoriwake_tests_for: it reads the recorded map and starts no build, "
+                    + "and it never says which tests a change needs.";
 }

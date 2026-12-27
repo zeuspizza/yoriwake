@@ -30,6 +30,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.platform.Concurrency;
 import io.github.zeuspizza.yoriwake.agent.platform.DecisionRecord;
+import io.github.zeuspizza.yoriwake.agent.platform.EarlierFailures;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -59,6 +60,10 @@ public final class SelectionRun {
     // Kept so a decision that failed fails each later test at once: reading the map again for
     // every test cost a large map's run every test (an out-of-memory read, retried per test).
     private Throwable decisionFailure;
+    // Made by decideEarly for a test to be judged by, and whether it ran out of what a map needs to be read.
+    private Selector.Decision early;
+    private Throwable earlyFailure;
+    private boolean triedEarly;
     private final Supplier<Selector.Decision> decider;
     private volatile UnaryOperator<String> inputs;
     private volatile boolean reported;
@@ -73,6 +78,8 @@ public final class SelectionRun {
 
     // A framework's own notes, added just before the record is written.
     private final Runnable beforeWrite;
+
+    private volatile Supplier<String> order;
 
     // Pins are counted apart from the tally: a pin is selection told not to apply, not an outcome.
     private final AlwaysRun alwaysRun = AlwaysRun.from(orEmpty(HostBuild.current().property(AgentContract.ALWAYS_RUN_PROPERTY)));
@@ -145,12 +152,20 @@ public final class SelectionRun {
                     // A framework's note that cannot be written must not cost the record.
                 }
                 noteOutcome();
+                if (order != null) {
+                    decisions.note(AgentContract.ORDER_NOTE, order.get());
+                }
                 noteDeclared();
                 noteTally();
                 Selector.Decision current = decision;
                 decisions.writeTo(mapDir(), current == null ? null : current.rules());
             }));
         }
+    }
+
+    /** Has the record hold {@code state} as it is when the JVM ends, as what came of {@code failFastOrder}. */
+    public void noteOrder(Supplier<String> state) {
+        order = state;
     }
 
     /** The record this run writes, for the notes a framework adds of its own. */
@@ -328,6 +343,29 @@ public final class SelectionRun {
         } catch (Throwable ignored) {
             // A row that cannot be recorded is not worth failing a build over.
         }
+    }
+
+    private EarlierFailures earlierFailures;
+
+    /**
+     * Whether {@code id} failed in an earlier test JVM of this run, or may have: a retry runs it again,
+     * whatever made it run at first. Not on an observing run, which leaves nothing out.
+     */
+    public boolean failedEarlier(String id) {
+        if (observing()) {
+            return false;
+        }
+        EarlierFailures earlier;
+        synchronized (this) {
+            if (earlierFailures == null) {
+                earlierFailures = EarlierFailures.in(mapDir());
+                if (earlierFailures.unknown() != null) {
+                    reportOnce("running everything: " + earlierFailures.unknown());
+                }
+            }
+            earlier = earlierFailures;
+        }
+        return earlier.covers(id);
     }
 
     /** Counts one test under the selector's reason, for the console tally. */
@@ -560,7 +598,10 @@ public final class SelectionRun {
         if (decision == null) {
             reportTallyOnExit();
             try {
-                Selector.Decision made = decider.get();
+                if (earlyFailure instanceof Error) {
+                    throw (Error) earlyFailure;
+                }
+                Selector.Decision made = early != null ? early : decider.get();
                 UnaryOperator<String> checked = FilterRule.refuseAnotherMap(inputs(), mapDir());
                 if (checked != inputs()) {
                     inputs = checked;
@@ -577,6 +618,28 @@ public final class SelectionRun {
             }
         }
         return decision;
+    }
+
+    /**
+     * The decision {@link #decide} will make, for something that must know it before any test is judged,
+     * or null when the map was replaced since its change set was computed. Asking says and notes nothing: a run in which no test is judged
+     * is recorded as one, whoever asked before.
+     */
+    public synchronized Selector.Decision decideEarly() {
+        if (decision == null && decisionFailure == null && !triedEarly) {
+            triedEarly = true;
+            try {
+                Selector.Decision made = decider.get();
+                // One for a map that was replaced is made again, and said, once a test asks.
+                early = FilterRule.refuseAnotherMap(inputs(), mapDir()) == inputs() ? made : null;
+            } catch (RuntimeException | Error failure) {
+                earlyFailure = failure;
+            }
+        }
+        if (decision == null && earlyFailure != null) {
+            throw new IllegalStateException("the decision failed: " + earlyFailure, earlyFailure);
+        }
+        return decision != null ? decision : early;
     }
 
     private void noteInputs() {
@@ -622,6 +685,7 @@ public final class SelectionRun {
      */
     public synchronized void refuse(String kind, String reason) {
         UnaryOperator<String> asked = inputs();
+        early = null;
         inputs = name -> AgentContract.REFUSED_PROPERTY.equals(name) ? reason
                 : REFUSED_KIND_PROPERTY.equals(name) ? kind : asked.apply(name);
         reportOnce("running everything: " + reason);

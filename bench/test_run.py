@@ -6236,18 +6236,18 @@ def case_repeated_budget_recordings_keep_each_pick():
             failures += fail(f"{given} was taken")
     with tempfile.TemporaryDirectory() as map_dir:
         empty = run.capture_pick(map_dir, 12.5)
-        if empty["classes"] != [] or empty["budgeted_wall_seconds"] is not None \
+        if empty["classes"] != [] or empty["in_test_task"] or empty["budgeted_wall_seconds"] is not None \
                 or empty["capture_seconds"] != 12.5:
             failures += fail(f"a map with no pick or wall record read as {empty}")
         with open(os.path.join(map_dir, run.ISOLATED_PICK_FILE), "w", encoding="utf-8") as handle:
-            handle.write("budget\t2.0\npredicted-extra\t4.0\nisolated-wall-seconds\t5.5\n"
+            handle.write("budget\t2.0\npredicted-extra\t4.0\nisolated-wall-seconds\t5.5\nin-test-task\t1\n"
                          "class\t12\tp.B\nclass\t7\tp.A\t1.5\n")
         with open(os.path.join(map_dir, run.RECORDING_WALL_FILE), "w", encoding="utf-8") as handle:
             handle.write("shared-wall-seconds\t10.0\nbudgeted-wall-seconds\t19.0\n"
                          "isolated-wall-seconds\t5.5\n")
         got = run.capture_pick(map_dir, 30.0)
         want = {"classes": ["p.A", "p.B"], "isolated_wall_seconds": 5.5, "predicted_extra": 4.0,
-                "shared_wall_seconds": 10.0, "budgeted_wall_seconds": 19.0,
+                "in_test_task": True, "shared_wall_seconds": 10.0, "budgeted_wall_seconds": 19.0,
                 "wall_isolated_seconds": 5.5, "capture_seconds": 30.0}
         if got != want:
             failures += fail(f"the pick read as {got}")

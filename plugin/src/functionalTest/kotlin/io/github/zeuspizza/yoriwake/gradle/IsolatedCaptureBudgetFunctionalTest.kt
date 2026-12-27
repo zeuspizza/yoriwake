@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -45,7 +46,11 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         }
     """.trimIndent()
 
-    private val budget = listOf("-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1")
+    /** The test task runs its pick itself, wherever the Gradle under test lets it. */
+    private val within = listOf("-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1")
+
+    /** The pick runs in the task beside it, as on a Gradle version that way was not tested on. */
+    private val budget = within + secondTask
 
     private fun sample(dir: File) {
         build(
@@ -615,7 +620,7 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         recordedWithinBudget(dir)
         assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test", *budget.toTypedArray()).build().task(":test")?.outcome)
 
-        val wider = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1").build()
+        val wider = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1", secondTask).build()
 
         assertEquals(TaskOutcome.SUCCESS, wider.task(":test")?.outcome, wider.output)
     }
@@ -650,10 +655,10 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         // shared JVM left to rank them in.
         sample(dir)
         runner(dir, "test").build()
-        runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x").build()
+        runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", secondTask).build()
         val first = picked(dir)
 
-        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "--rerun").build().output
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "--rerun", secondTask).build().output
 
         assertContains(first, "dev.sample.E2LaterTest")
         assertEquals(first, picked(dir))
@@ -697,7 +702,7 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         retryingSample(dir)
         runner(dir, "test").build()
         File(dir, "fail-once").writeText("")
-        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1").build().output
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1", secondTask).build().output
         assertEquals(3, picked(dir).size, output)
         assertFalse(File(dir, "fail-once").exists(), "no test failed: $output")
 
@@ -724,7 +729,7 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         listOf("isolated-pick", "recording-wall").forEach { file ->
             rewrite(dir, file) { row -> fixed[row[0]]?.let { listOf(row[0], it) } ?: row }
         }
-        val next = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=2x", "--rerun", "-Pyoriwake.isolatedCaptureForks=1").build().output
+        val next = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=2x", "--rerun", "-Pyoriwake.isolatedCaptureForks=1", secondTask).build().output
 
         assertContains(next, "recording 1 test classes in their own JVM")
     }
@@ -759,6 +764,275 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "Reusing configuration cache")
         listOf("test", "testYoriwakeIsolated").forEach {
             assertEquals(setOf("PIN=newfedcba9876543210fedcba9876543210"), printed(it).toSet(), "$it\n$output")
+        }
+    }
+
+    private fun recordedWithinTheTask(dir: File, vararg extra: String): BuildResult {
+        sample(dir)
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        return runner(dir, "test", *within.toTypedArray(), *extra).build()
+    }
+
+    private val everyClass = names("E0UnrelatedTest", "E1AdderTest", "E2LaterTest")
+
+    private fun wall(dir: File) = rows(dir, "recording-wall").associate { it[0] to it[1].toDouble() }
+
+    @Test
+    fun `the test task runs the picked class itself, in a JVM of its own, and no other task does`(@TempDir dir: File) {
+        val recorded = recordedWithinTheTask(dir)
+
+        assertContains(recorded.output, "recording 1 test classes in their own JVM")
+        assertEquals(TaskOutcome.SKIPPED, recorded.task(":testYoriwakeIsolated")?.outcome, recorded.output)
+        assertEquals(everyClass, ranTests(dir), recorded.output)
+        assertEquals(
+            mapOf("shared" to setOf(setOf("E0UnrelatedTest", "E1AdderTest")), "isolated" to setOf(setOf("E2LaterTest"))),
+            classesByMode(dir),
+        )
+        // The test task's time holds the picked class's, and the stamp says so.
+        val wall = wall(dir)
+        val isolated = wall.getValue("isolated-wall-seconds")
+        assertTrue(isolated > 0.5, "$wall")
+        // Two classes of half a second each beside it.
+        assertTrue(wall.getValue("budgeted-wall-seconds") >= isolated + 1.0, "$wall")
+        assertTrue(rows(dir, "isolated-pick").any { it[0] == "in-test-task" })
+        assertEquals(
+            TaskOutcome.UP_TO_DATE, runner(dir, "test", *within.toTypedArray()).build().task(":test")?.outcome,
+            "the classes are owed to a task that has nothing to run",
+        )
+    }
+
+    @Test
+    fun `a change that only the picked class's former JVM had met no longer selects it when the test task ran it`(@TempDir dir: File) {
+        recordedWithinTheTask(dir)
+        File(dir, "src/main/java/dev/sample/Adder.java").writeText(
+            "package dev.sample;\npublic class Adder { public int add(int a, int b) { return b + a; } }",
+        )
+
+        assertEquals(names("E1AdderTest"), selecting(dir))
+    }
+
+    @Test
+    fun `a coverage report made in a later build holds the picked class's coverage`(@TempDir dir: File) {
+        sample(dir)
+        // Only E2LaterTest runs this method.
+        File(dir, "build.gradle.kts").appendText("\ntasks.jacocoTestReport { reports { xml.required = true } }\n")
+        File(dir, "src/main/java/dev/sample/Late.java").writeText("package dev.sample;\npublic class Late { public int only() { return 7; } }")
+        File(dir, "src/test/java/dev/sample/E2LaterTest.java").run {
+            writeText(readText().replaceFirst("assertEquals(1, new Other().one());", "assertEquals(1, new Other().one()); assertEquals(7, new Late().only());"))
+        }
+        commit(dir, "a method one class covers")
+        runner(dir, "test").build()
+        val recorded = runner(dir, "test", *within.toTypedArray()).build()
+        assertContains(recorded.output, "recording 1 test classes in their own JVM")
+        assertEquals(listOf("dev.sample.E2LaterTest"), picked(dir))
+
+        runner(dir, "jacocoTestReport", "-x", "test").build()
+
+        val xml = File(dir, "build/reports/jacoco/test/jacocoTestReport.xml").readText()
+        val only = xml.substringAfter("<method name=\"only\"").substringBefore("</method>")
+        assertContains(only, "type=\"METHOD\" missed=\"0\" covered=\"1\"")
+    }
+
+    @Test
+    fun `a picked class that fails, or whose JVM dies, fails the test task, which runs again on the next build`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "src/test/java/dev/sample/E2LaterTest.java").run {
+            writeText(
+                readText().replaceFirst(
+                    "Thread.sleep",
+                    "if (new java.io.File(\"break\").exists()) Runtime.getRuntime().halt(1); " +
+                        "assertFalse(new java.io.File(\"fail\").exists(), \"told to\"); Thread.sleep",
+                ),
+            )
+        }
+        commit(dir, "a test that fails on demand")
+        runner(dir, "test").build()
+        for (how in listOf("fail", "break")) {
+            File(dir, how).writeText("")
+
+            repeat(2) {
+                val red = runner(dir, "test", *within.toTypedArray()).buildAndFail()
+                assertEquals(TaskOutcome.FAILED, red.task(":test")?.outcome, red.output)
+                assertContains(red.output, if (how == "fail") "E2LaterTest > later1() FAILED" else "non-zero exit value 1")
+            }
+            assertTrue(File(dir, how).delete())
+        }
+        val green = runner(dir, "test", *within.toTypedArray()).build()
+
+        assertEquals(TaskOutcome.SUCCESS, green.task(":test")?.outcome, green.output)
+        assertEquals(everyClass, ranTests(dir), green.output)
+    }
+
+    @Test
+    fun `a build that passes after a stop at its first failure has run the picked classes`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").appendText("\ntasks.test { failFast = providers.gradleProperty(\"fast\").isPresent; ignoreFailures = true }\n")
+        File(dir, "src/test/java/dev/sample/E0UnrelatedTest.java").run {
+            writeText(readText().replaceFirst("Thread.sleep(500);", "assertFalse(new java.io.File(\"fail\").exists()); Thread.sleep(500);"))
+        }
+        commit(dir, "fails on demand")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        File(dir, "fail").writeText("")
+
+        val recorded = runner(dir, "test", *within.toTypedArray(), "-Pfast").build()
+
+        assertContains(recorded.output, "in testYoriwakeIsolated (it stops at its first failure), the rest in shared JVMs")
+        assertTrue(File(dir, "build/test-results/testYoriwakeIsolated/TEST-dev.sample.E2LaterTest.xml").isFile, recorded.output)
+    }
+
+    @Test
+    fun `a test task with a time limit leaves its pick to a second task, and says why`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").run {
+            writeText("import java.time.Duration\n" + readText() + "\ntasks.test { timeout = Duration.ofMinutes(5) }\n")
+        }
+        commit(dir, "limits the time")
+        runner(dir, "test").build()
+
+        val recorded = runner(dir, "test", *within.toTypedArray()).build()
+
+        assertContains(recorded.output, "in testYoriwakeIsolated (the build limits how long it may take), the rest in shared JVMs")
+        assertEquals(TaskOutcome.SUCCESS, recorded.task(":testYoriwakeIsolated")?.outcome, recorded.output)
+    }
+
+    @Test
+    fun `a debugger the build adds as the test task runs keeps every class in shared JVMs`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").appendText(
+            """
+
+            tasks.test {
+                val debugged = providers.gradleProperty("debugged")
+                doFirst { if (debugged.isPresent) (this as Test).jvmArgs("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=0") }
+            }
+            """.trimIndent(),
+        )
+        commit(dir, "a debugger on demand")
+        runner(dir, "test").build()
+
+        val output = runner(dir, "test", *within.toTypedArray(), "-Pdebugged", "--info").build().output
+
+        assertContains(output, "every class in shared JVMs, as the picked ones could not be set apart")
+        assertEquals(setOf("shared"), classesByMode(dir).keys, output)
+        assertEquals(emptyList(), picked(dir))
+        // The next one picks from scratch, as if this had been a recording without a budget.
+        assertContains(runner(dir, "test", *within.toTypedArray(), "--rerun").build().output, "recording 1 test classes in their own JVM")
+    }
+
+    @Test
+    fun `a TestNG task that runs suite files isolates no class`(@TempDir dir: File) {
+        fun source(name: String) = "src/test/java/dev/sample/$name.java" to
+            "package dev.sample;\npublic class $name { @org.testng.annotations.Test public void runs() { new Other().one(); } }"
+        build(
+            dir,
+            "build.gradle.kts" to """
+                plugins { java; jacoco; id("io.github.zeuspizza.yoriwake") }
+                repositories { mavenCentral() }
+                dependencies { testImplementation("org.testng:testng:7.10.2") }
+                tasks.test { useTestNG { suites("suite.xml") } }
+            """.trimIndent(),
+            "suite.xml" to "<suite name=\"all\"><test name=\"one\"><classes><class name=\"dev.sample.ATest\"/><class name=\"dev.sample.BTest\"/></classes></test></suite>",
+            main("Other", "public class Other { public int one() { return 1; } }"), source("ATest"), source("BTest"),
+        )
+        committed(dir)
+        runner(dir, "test").build()
+
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x").build().output
+
+        assertContains(output, "isolates no class, as TestNG suites name the tests that run here")
+    }
+
+    @Test
+    fun `a retry repeats a picked class's failed test, and one that keeps failing fails the build`(@TempDir dir: File) {
+        retryingSample(dir)
+        runner(dir, "test").build()
+        val all = listOf("-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1", "--rerun")
+        File(dir, "fail-once").writeText("")
+
+        val passed = runner(dir, "test", *all.toTypedArray()).build().output
+
+        assertFalse(File(dir, "fail-once").exists(), "no test failed: $passed")
+        assertContains(passed, "recording 3 test classes in their own JVM")
+        // One JVM for each of the four classes, the one not picked included, and one for the test repeated.
+        assertEquals(5, rows(dir, AgentContract.JVM_MODE_FILE).size, passed)
+        File(dir, "src/test/java/dev/sample/E2LaterTest.java").run { writeText(readText().replace("@Test void later() {", "@Test void later() { fail(\"always\");")) }
+
+        val red = runner(dir, "test", *all.toTypedArray()).buildAndFail().output
+
+        assertContains(red, "E2LaterTest > later() FAILED")
+        assertContains(red, "There were failing tests")
+    }
+
+    @Test
+    fun `a picked class's nested classes run once each within the test task`(@TempDir dir: File) {
+        nestedSample(dir)
+        runner(dir, "test").build()
+        val shared = recordedTests(dir)
+
+        val output = runner(dir, "test", *within.toTypedArray()).build().output
+
+        assertEquals(setOf(setOf("E2LaterTest"), setOf("E2LaterTest\$Static")), classesByMode(dir)["isolated"], output)
+        assertEquals(shared, recordedTests(dir))
+    }
+
+    @Test
+    fun `a JUnit 4 test task runs its pick itself`(@TempDir dir: File) {
+        val classes = listOf("A" to 1, "B" to 1, "C" to 3).map { (name, tests) ->
+            "src/test/java/dev/sample/${name}Test.java" to "package dev.sample;\npublic class ${name}Test {\n" +
+                (1..tests).joinToString("\n") { "@org.junit.Test public void t$it() throws Exception { Thread.sleep(200); new $name().one(); }" } + "\n}"
+        }
+        val mains = listOf("A", "B", "C").map { main(it, "public class $it { public int one() { return 1; } }") }
+        build(
+            dir,
+            "build.gradle.kts" to """
+                plugins { java; jacoco; id("io.github.zeuspizza.yoriwake") }
+                repositories { mavenCentral() }
+                dependencies { testImplementation("junit:junit:4.13.2") }
+                tasks.test { useJUnit() }
+            """.trimIndent(),
+            *(classes + mains).toTypedArray(),
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        val shared = recordedTests(dir)
+
+        val recorded = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x").build()
+
+        assertEquals(TaskOutcome.SKIPPED, recorded.task(":testYoriwakeIsolated")?.outcome, recorded.output)
+        assertEquals(names("ATest", "BTest", "CTest"), ranTests(dir))
+        // The third class is left to the shared JVM, where it runs alone.
+        assertContains(recorded.output, "recording 2 test classes in their own JVM")
+        assertEquals(3, rows(dir, AgentContract.JVM_MODE_FILE).size, recorded.output)
+        assertEquals(shared, recordedTests(dir))
+    }
+
+    @Test
+    fun `classes an earlier build left to the second task are owed no more once the test task ran them`(@TempDir dir: File) {
+        recordedWithinBudget(dir, "-x", "testYoriwakeIsolated")
+        val owed = File(dir, "build/tmp/test/yoriwake-left-to-run")
+        assertTrue(owed.isFile)
+
+        val output = runner(dir, "test", *within.toTypedArray()).build().output
+
+        assertContains(output, "recording 1 test classes in their own JVM")
+        assertFalse(owed.exists(), output)
+    }
+
+    @Test
+    fun `a reused configuration cache entry runs the pick within the test task again`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test").build()
+        // Every class but the one the task keeps fits, so no recording moves the pick.
+        val all = arrayOf("test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1", "--rerun")
+
+        repeat(2) {
+            val output = runner(dir, *all).build().output
+
+            if (it == 1) assertContains(output, "Reusing configuration cache")
+            assertContains(output, "recording 2 test classes in their own JVM")
+            assertEquals(3, rows(dir, AgentContract.JVM_MODE_FILE).size, output)
         }
     }
 }

@@ -2,14 +2,19 @@ package io.github.zeuspizza.yoriwake.agent.engines
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import junit.framework.TestCase
+import io.github.zeuspizza.yoriwake.agent.select.writeSoloOrder
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.runner.Request
 import org.junit.runner.RunWith
 import org.junit.runners.BlockJUnit4ClassRunner
 import org.junit.runners.Parameterized
 import org.junit.runners.Suite
+import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TwoTests {
     @org.junit.Test fun a() {}
@@ -146,5 +151,56 @@ class JUnit4SelectionTest {
 
             assertEquals(emptySet(), JUnit4Selection.heldBack(runner.description, leaves, junit3), type.name)
         }
+    }
+
+    /**
+     * Whether a selecting run whose change reaches `com.acme.A` leaves [runner]'s class out, by a map of
+     * [covered], each test's class. [failed] are the ids that failed in an earlier test JVM of the run.
+     */
+    private fun leavesOut(dir: File, runner: org.junit.runner.Runner, covered: Map<String, String>, vararg failed: String): Boolean {
+        dir.resolve("failures-").mkdirs()
+        dir.resolve("coverage.tsv").writeText(
+            (covered + ("[engine:junit4]/[class:Alpha]/[method:a]" to "com.acme.A"))
+                .map { (id, type) -> "SUCCESSFUL\t1000000\t$type\t$id\n" }.joinToString(""),
+        )
+        writeSoloOrder(dir)
+        dir.resolve("schema-version").writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
+        dir.resolve("failures-/1-2.failures").run { if (failed.isNotEmpty()) writeText(failed.joinToString("") { "\t$it\n" }) }
+        val set = mapOf(
+            AgentContract.MAP_DIR_PROPERTY to dir.absolutePath, AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.A",
+            AgentContract.SELECT_PROPERTY to "true",
+        )
+        val active = JUnit4Selection::class.java.getDeclaredField("active").apply { isAccessible = true }
+        val before = active.get(null)
+        set.forEach(System::setProperty)
+        try {
+            active.set(null, null)
+            JUnit4Selection.activate()
+            return JUnit4Selection.leaveOut(runner)
+        } finally {
+            set.keys.forEach(System::clearProperty)
+            active.set(null, before)
+        }
+    }
+
+    private fun idOf(type: Class<*>, method: String) = "[engine:junit4]/[class:${type.name}]/[method:$method]"
+
+    @Test
+    fun `a class is left out unless a test that failed earlier in the run is in it, one JUnit 3 names itself included`(@TempDir dir: File) {
+        val renamed = idOf(LegacyRenamed::class.java, "testOne[eu]")
+        val runner = Request.aClass(LegacyRenamed::class.java).runner
+
+        assertTrue(leavesOut(File(dir, "passed"), runner, mapOf(renamed to "com.acme.B")))
+        assertFalse(leavesOut(File(dir, "failed"), runner, mapOf(renamed to "com.acme.B"), renamed))
+    }
+
+    @Test
+    fun `a class a filter left one test of is judged by the others too`(@TempDir dir: File) {
+        val type = LegacyPair::class.java
+        val filtered = Request.aClass(type).filterWith(org.junit.runner.Description.createTestDescription(type, "testOne")).runner
+        val one = idOf(type, "testOne") to "com.acme.B"
+
+        assertTrue(leavesOut(File(dir, "neither"), filtered, mapOf(one, idOf(type, "testTwo") to "com.acme.B")))
+        assertFalse(leavesOut(File(dir, "other"), filtered, mapOf(one, idOf(type, "testTwo") to "com.acme.A")))
     }
 }

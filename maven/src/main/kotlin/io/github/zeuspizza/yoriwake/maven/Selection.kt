@@ -239,6 +239,9 @@ internal class Selection(
             UnmatchedDeclarations.entries(dependsOn.map { it.resolved to it.glob }, Recording.buildOutput(session, root)) { ChangeDetection.rawGit(root, it) }
                 .forEach { host.warn(UnmatchedDeclarations.entryLine(name, it)) }
         }
+        if (plan.selecting && !plan.observing && module[SettingsCatalog.failFastOrder]) {
+            host.property(AgentContract.FAIL_FAST_ORDER_PROPERTY, "true")
+        }
         // In the run file only when this execution selects: absent, the fork applies the safe rule.
         if (optimistic) {
             val flag = "-D${SettingNames.MODE}=${Strictness.OPTIMISTIC.token()}"

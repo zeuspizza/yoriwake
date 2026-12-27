@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.engines
 
+import io.github.zeuspizza.yoriwake.agent.host.GradleHost
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContains
 import kotlin.test.assertNotNull
@@ -16,9 +17,11 @@ import kotlin.test.assertTrue
 class JUnit4ExecutorRewriteTest {
 
     private fun rewritten(type: Class<*>, method: String, descriptor: String): ByteArray? {
-        val bytes = type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.readBytes()
-        return JUnit4Hook.rewriteExecutor(bytes, method, descriptor)
+        return JUnit4Hook.rewriteExecutor(bytesOf(type), method, descriptor)
     }
+
+    private fun bytesOf(type: Class<*>): ByteArray =
+        type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.readBytes()
 
     private fun load(type: Class<*>, bytes: ByteArray): Any {
         val loader = object : ClassLoader(type.classLoader) {
@@ -48,6 +51,19 @@ class JUnit4ExecutorRewriteTest {
 
         val executor = load(ExecutorStandIns.Gradle9::class.java, bytes)
         assertNotNull(executor.javaClass.getMethod("request", Class::class.java).invoke(executor, TwoTests::class.java))
+    }
+
+    @Test
+    fun `the executor of Gradle 9 before 9_10 and from it on is rewritten by whichever of its methods it has`() {
+        val methods = GradleHost.junit4Executor("org/gradle/api/internal/tasks/testing/junit/JUnitTestExecutor")
+        for (type in listOf(ExecutorStandIns.Gradle9::class.java, ExecutorStandIns.Gradle910::class.java)) {
+            val bytes = assertNotNull(JUnit4Hook.rewriteExecutor(bytesOf(type), methods), type.simpleName)
+            assertContains(String(bytes, Charsets.ISO_8859_1), "io.github.zeuspizza.yoriwake.agent.engines.JUnit4Selection")
+
+            val executor = load(type, bytes)
+            assertNotNull(executor.javaClass.getMethod("request", Class::class.java).invoke(executor, TwoTests::class.java))
+        }
+        assertNull(JUnit4Hook.rewriteExecutor(bytesOf(ExecutorStandIns.Unknown::class.java), methods))
     }
 
     @Test

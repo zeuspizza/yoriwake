@@ -38,6 +38,9 @@ abstract class SettingsParameters : AbstractMojo() {
     private var looseSourcesUnread: PlexusConfiguration? = null
 
     @Parameter
+    private var failFastOrder: PlexusConfiguration? = null
+
+    @Parameter
     private var fullRunBranches: PlexusConfiguration? = null
 
     @Parameter

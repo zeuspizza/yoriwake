@@ -138,6 +138,9 @@ public final class QueryAnswer {
         for (String suite : suitesOf(id)) {
             pinned |= alwaysRun.matches(suite) | alwaysRun.matches(suite.replace('$', '.'));
         }
+        for (String declared : declaredNamesOf(id)) {
+            pinned |= alwaysRun.matches(declared) | alwaysRun.matches(declared.replace('$', '.'));
+        }
         String className = classOf(id);
         if (className != null) {
             String method = methodOf(id);
@@ -247,6 +250,33 @@ public final class QueryAnswer {
     }
 
     /**
+     * What the sources of a Jupiter test and of the classes it runs under name, which the filter reads at
+     * discovery: each class where it is declared, {@code com.acme.Base$Inner} for a nested one a supertype
+     * declares, and the last with the test's method. An id JUnit wrote before 5.14.5 does not say that a
+     * nested class is inherited, so it is named there as the subclass's own.
+     */
+    private static List<String> declaredNamesOf(String id) {
+        List<String> found = new ArrayList<>();
+        String declared = null;
+        for (String[] segment : FilterRule.segments(id)) {
+            String kind = segment[0].endsWith("class-template") ? segment[0].replaceFirst("-template$", "") : segment[0];
+            if ("class".equals(kind) || "fq-nested-class".equals(kind)) {
+                declared = segment[1];
+            } else if ("nested-class".equals(kind) && declared != null) {
+                declared = declared + "$" + segment[1];
+            } else {
+                continue;
+            }
+            found.add(declared);
+        }
+        String method = declared == null ? null : methodOf(id);
+        if (method != null) {
+            found.add(declared + "." + method);
+        }
+        return found;
+    }
+
+    /**
      * {@code Class.name} for a vintage test, {@code [test:name(Class)]}, as its engine's method source
      * names it: the class in the parentheses, not the runner's, which under a suite is the suite's.
      */
@@ -271,12 +301,23 @@ public final class QueryAnswer {
         return found;
     }
 
+    /**
+     * A method segment's value without the class Jupiter puts before it, as {@code com.other.Base#}, when
+     * a class of another package inherits a package-private method. A {@code #} of the method's own name,
+     * as Kotlin allows, stays.
+     */
+    static String undeclared(String method) {
+        int hash = method.indexOf('#');
+        return hash > 0 && BINARY_NAME.matcher(method.substring(0, hash)).matches() ? method.substring(hash + 1) : method;
+    }
+
     private static String methodOf(String id) {
         String found = null;
         for (String[] segment : FilterRule.segments(id)) {
             if ("method".equals(segment[0]) || "test-template".equals(segment[0]) || "test-factory".equals(segment[0])) {
                 int paren = segment[1].indexOf('(');
                 found = paren < 0 ? segment[1] : segment[1].substring(0, paren);
+                found = undeclared(found);
             }
         }
         return found;

@@ -23,6 +23,7 @@ internal object DecisionParts {
         private val unmatchedPins: List<String>,
         private val plain: Plain?,
         private val uncovered: String?,
+        private val order: String?,
         /**
          * What the task ran and why, for [SharedJvmAdvice], or on an observing run what a selecting one would
          * have run; null when the record does not hold the whole task.
@@ -44,6 +45,9 @@ internal object DecisionParts {
 
         /** Which changed classes ran every test for want of coverage, and why each was not left out; null when none did. */
         fun uncoveredLine(taskPath: String): String? = uncovered?.let { SelectionSummary.uncovered(taskPath, it) }
+
+        /** Whether the tests ran in fail-fast order, and why not; null when the run was not asked to. */
+        fun orderLine(taskPath: String): String? = order?.let { SelectionSummary.order(taskPath, it) }
 
         /**
          * The always-run entries no test JVM matched, or null when each matched somewhere, or may have:
@@ -213,6 +217,7 @@ internal object DecisionParts {
                 )
             },
             uncovered = of(AgentContract.UNCOVERED_NOTE).firstOrNull()?.firstOrNull()?.takeIf(String::isNotEmpty),
+            order = of(AgentContract.ORDER_NOTE).firstOrNull()?.firstOrNull(),
             sharedJvm = if (partial == null) sharedJvm(judged(rows, counted), counted) else null,
             text = text,
         )
