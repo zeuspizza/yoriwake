@@ -15,6 +15,8 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py touches-product <base-sha> <head-sha>
     python .github/ci.py scope <base-sha> <head-sha>
     python .github/ci.py narrows-guards <base-sha> <head-sha>
+    python .github/ci.py documents-only <base-sha> <head-sha>
+    python .github/ci.py doc-tests [--gradle] [-- gradle arguments]
     python .github/ci.py reuse-shards <earlier-artifacts> <out-dir> --run ID --head SHA --event E --workflow PATH --shards 3,6 --count 20
     python .github/ci.py changelog <base-sha> <head-sha>
     python .github/ci.py reverts <base-sha> <head-sha>
@@ -178,22 +180,67 @@ def discard_results(project_dir, drop_map=False):
     return removed
 
 
-# Docs the checks read: the agent's tests compare their constants with the contract, the plugin's
-# compare the names, flags, tokens and printed lines the contract, the reference, the commands, the
-# getting-started page and llms.txt quote with the code, test_ci.py
-# compares the reference's supported matrix with matrix.yml and SECURITY.md's key fingerprint with
-# RELEASE-KEY.asc. All of those run in the unit build; no functional suite reads them.
-CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "llms.txt", "SECURITY.md"}
+# Images a page under `docs/` shows. Any other file there may be data or a script.
+DOCUMENT_IMAGES = (".svg", ".gif", ".png", ".jpg", ".webp")
+
+
+def is_documentation(path):
+    """Top-level Markdown, `llms.txt`, a changelog fragment, or Markdown or an image under `docs/`:
+    nothing a build of the shipped files reads. A Markdown file anywhere else may be a resource or a
+    test's input, and any file in doubt is not a document."""
+    if not path or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path):
+        return False
+    if "/" not in path:
+        return path.endswith(".md") or path == "llms.txt"
+    if path.startswith("docs/"):
+        return path.endswith((".md",) + DOCUMENT_IMAGES)
+    return path.startswith("changelog.d/") and path.count("/") == 1 and path.endswith(".md")
+
+
+# The documents a check reads. test_ci.py finds each reader in the code and fails when one is missing
+# here, or listed and no longer read.
+#
+# What the unit tests compare with the code: the names, flags, tokens and printed lines these quote.
+# No functional suite reads one.
+CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "llms.txt"}
+# What test_ci.py alone reads: the README's coverage badge, SECURITY.md's key fingerprint.
+CI_DOCS = {"README.md", "SECURITY.md"}
+# The tests that read a document, by the task or script that runs them: a change to documents alone
+# runs these and no other test (doc-tests).
+DOC_TEST_CLASSES = {
+    ":plugin:test": ("ReferenceTest", "SettingsCatalogTest", "PublishedTokensTest", "LastRunTest"),
+    ":agent:test": ("AgentContractTest",),
+}
+DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree",
+                  "case_the_coverage_badge_states_the_gates_minimums")
+DOC_TEST_SCRIPTS = ("scripts/test_same_build.py",)
+
+
+def documents_only(paths):
+    """Whether a change to `paths` is one to documents alone. No paths is no answer, so it is not."""
+    paths = [path for path in paths if path.strip()]
+    return bool(paths) and all(map(is_documentation, paths))
 
 
 def needs_checks(paths):
-    """Whether a change to `paths` needs the build and its checks: anything but Markdown or `docs/`,
-    or a doc the checks read. No paths is an answer nobody could give, so it needs them: the wrong
+    """Whether a change to `paths` needs any check that reads files: anything but a document, or a
+    document a check reads. No paths is an answer nobody could give, so it needs them: the wrong
     "no" skips every check, and GitHub counts a skipped required check as passing."""
-    paths = [path for path in paths if path.strip()]
-    if not paths:
-        return True
-    return any(path in CHECKED_DOCS or not (path.endswith(".md") or path.startswith("docs/")) for path in paths)
+    return not documents_only(paths) or any(path in CHECKED_DOCS | CI_DOCS for path in paths)
+
+
+def doc_tests(gradle_only=False, arguments=(), run=None, call=subprocess.call):
+    """Runs every test that reads a document, and returns 0 when each passed. Every part runs, so one
+    failure does not hide another."""
+    run = run or rerun_on_download_failure
+    build = ["./gradlew"]
+    for task, classes in DOC_TEST_CLASSES.items():
+        build += [task] + [part for name in classes for part in ("--tests", f"*.{name}")]
+    failed = [run(build + ["--continue", "--console=plain", *arguments])]
+    if not gradle_only:
+        failed.append(call([sys.executable, ".github/test_ci.py", *DOC_TEST_CASES]))
+        failed += [call([sys.executable, script]) for script in DOC_TEST_SCRIPTS]
+    return 1 if any(failed) else 0
 
 
 # The sources a pull request must pass every guard for: what the plugin, the Maven extension, the
@@ -219,7 +266,7 @@ def touches_product(paths):
 NO_SUITE_READS_PREFIXES = ("bench/",)
 NO_SUITE_READS_FILES = {"scripts/prove_guards.py", "scripts/test_prove_guards.py", "scripts/guard_costs.py",
                         "scripts/guard_costs.json", "scripts/test_guard_costs.py", ".github/test_ci.py",
-                        "_config.yml", "llms.txt"}
+                        "_config.yml"}
 VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py",
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
                 ".github/run_warnings.py", ".github/recorded-warnings.txt",
@@ -247,20 +294,21 @@ FUNCTIONAL_SHARD_TABLE = ".github/functional-shards.json"
 def scope(paths, table_modules=None):
     """Which of verify.yml's job groups a change to `paths` needs: `unit` (the Gradle build),
     `maven` (the Maven suite's shards) and `gradle` (the Gradle functional suites, the map jobs and
-    the coverage gate). Docs only needs none; a change only to paths no suite reads needs none; a
-    checked doc or a file of the same-build check needs `unit`; one to `maven/` or `plugin/` besides
+    the coverage gate). Documents alone need none (`needs_doc_tests`); a change only to paths no suite
+    reads needs none; a document the unit tests read beside other files, or a file of the same-build
+    check, needs `unit`; one to `maven/` or `plugin/` besides
     those needs its own, and one to the shard table that of `table_modules`, the modules whose
     entries it changes; anything else, a table change with no such module, or no paths, needs all."""
     paths = [path for path in paths if path.strip()]
     if not paths:
         return {"unit": True, "maven": True, "gradle": True}
-    if not needs_checks(paths):
-        return {"unit": False, "maven": False, "gradle": False}
     answer = {"unit": False, "maven": False, "gradle": False}
+    if documents_only(paths):
+        return answer
     for path in paths:
         if path in CHECKED_DOCS or path.startswith(SAME_BUILD_PREFIXES):
             answer.update(unit=True)
-        elif path.endswith(".md") or path.startswith("docs/") or no_suite_reads(path):
+        elif is_documentation(path) or no_suite_reads(path):
             continue
         elif path.startswith("maven/"):
             answer.update(unit=True, maven=True)
@@ -271,6 +319,12 @@ def scope(paths, table_modules=None):
         else:
             return {"unit": True, "maven": True, "gradle": True}
     return answer
+
+
+def needs_doc_tests(paths):
+    """Whether a change to `paths` needs `doc_tests` and no job group: documents alone, one of which a
+    Gradle test reads. With any other file the groups that file needs run, and those tests in `unit`."""
+    return documents_only(paths) and any(path in CHECKED_DOCS for path in paths)
 
 
 def shard_table_modules(base, head, cwd=None):
@@ -299,9 +353,9 @@ GUARD_DATA = {"scripts/guard_costs.json"}
 
 def narrows_guards(paths, catalog_only=False):
     """Whether a pull request's guards job may run only the guards its change selects, without fast
-    mode or every guard: a change that leaves the guard machinery alone and either reaches the
-    shipped sources (every guard runs daily on main) or is not docs only and reaches no suite
-    verify.yml runs. An edit to the harness's catalog alone (`catalog_only`) leaves it alone:
+    mode or every guard: a change that leaves the guard machinery alone and reaches the shipped
+    sources (every guard runs daily on main) or no suite verify.yml runs, as documents alone do: they
+    can only turn a guard on one of them or one whose suite reads one. An edit to the harness's catalog alone (`catalog_only`) leaves it alone:
     `--changed` selects each guard whose entry it adds or edits. No paths runs fast mode."""
     paths = [path for path in paths if path.strip()]
     data = GUARD_DATA | ({GUARD_HARNESS} if catalog_only else set())
@@ -367,9 +421,12 @@ def changed_paths(base, head, cwd=None):
 
 GUARDS_WORKFLOW = ".github/workflows/guards.yml"
 WORKFLOWS_DIR = ".github/workflows/"
-# What the `ci` suite's tests read that `needs_checks` lets pass as a document: the workflows, and
-# the README whose coverage badge they compare with the gates.
-CI_SUITE_READS = (WORKFLOWS_DIR, "README.md")
+# What the `ci` suite's guards alone read, the documents test_ci.py reads included: a change to one
+# runs again the shards that hold such a guard, no other.
+def ci_suite_alone_reads(path):
+    return path.startswith(WORKFLOWS_DIR) or path in CI_DOCS
+
+
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SHARD_RESULTS = "full.json"
 # Where each shard's results say the guards in them ran: the run and the commit.
@@ -400,9 +457,9 @@ def shards_to_run(named, count, changed, ci_holders):
     """The shards a dispatch runs, and why it runs more than it named (None when it does not).
 
     `changed` maps each shard not named to the paths changed since the commit its earlier result
-    was proved at. That result stands only when every such path is a document no check reads, or a
-    workflow, by `needs_checks`' rule: anything else may change a verdict, so every shard runs. The
-    `ci` suite's guards read the workflows and the README, so a shard holding one (`ci_holders`)
+    was proved at. That result stands only when every such path is a document no check reads, by
+    `needs_checks`' rule, or one only the `ci` suite reads: anything else may change a verdict, so every
+    shard runs. The `ci` suite's guards read the workflows, the README and SECURITY.md, so a shard holding one (`ci_holders`)
     runs again when either changed. A change to guards.yml's own setup is not seen here: a kept
     shard ran under the earlier one."""
     everything = list(range(1, count + 1))
@@ -413,10 +470,10 @@ def shards_to_run(named, count, changed, ci_holders):
         if index in run:
             continue
         paths = [path for path in changed[index] if path.strip()]
-        code = [path for path in paths if needs_checks([path]) and not path.startswith(WORKFLOWS_DIR)]
+        code = [path for path in paths if needs_checks([path]) and not ci_suite_alone_reads(path)]
         if code:
             return everything, f"{code[0]} changed since shard {index}'s earlier result"
-        if index in ci_holders and any(path.startswith(CI_SUITE_READS) for path in paths):
+        if index in ci_holders and any(map(ci_suite_alone_reads, paths)):
             run.add(index)
     return sorted(run), None
 
@@ -613,6 +670,39 @@ def reuse_on_push(sha, tree, pulls, runs, jobs, log):
         return answer, f"nothing reused: {link} of pull request #{number} proved no group"
     return answer, (f"reused {link} of pull request #{number} at {head[:8]}, which tested this tree: "
                     f"{', '.join(taken)} not run again")
+
+
+def _is_ancestor(commit, head):
+    try:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", commit, head],
+                              capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def documents_since_proved(sha, runs, ancestor=_is_ancestor, diff=_diff):
+    """What a push of `sha` to main still needs when only documents changed since the last commit a
+    verify run proved there, and why, in one line; None when that cannot be said.
+
+    `runs` is the API's list of verify's green push runs on main. The commit compared with is the
+    newest one's that `sha` contains, never `sha`'s parent: a newer push cancels an older one's run,
+    so the parent's code may have been tested by nothing. A green run proved its whole tree, by its
+    own jobs, by the pull request's run it reused, or by the green run it stands on in turn."""
+    listed = runs.get("workflow_runs") if isinstance(runs, dict) else None
+    if not isinstance(listed, list) or not COMMIT.fullmatch(sha or ""):
+        return None
+    green = [run for run in listed if isinstance(run, dict) and run.get("event") == "push"
+             and run.get("head_branch") == "main" and run.get("status") == "completed"
+             and run.get("conclusion") == "success" and COMMIT.fullmatch(str(run.get("head_sha") or ""))]
+    green.sort(key=lambda run: (str(run.get("created_at") or ""), run.get("id") or 0), reverse=True)
+    proved = next((run for run in green if ancestor(run["head_sha"], sha)), None)
+    paths = diff(proved["head_sha"], sha) if proved else None
+    if paths is None or not documents_only(paths):
+        return None
+    name = f"run {proved.get('id')}"
+    link = f"[{name}]({proved['html_url']})" if proved.get("html_url") else name
+    return dict(scope(paths), docs=needs_doc_tests(paths)), (f"only documents changed since {proved['head_sha'][:8]}, which {link} proved on main: "
+                          "the tests that read one run, the suites do not run again")
 
 
 CHANGELOG = "CHANGELOG.md"
@@ -1494,11 +1584,11 @@ def main(argv=None):
     discard.add_argument("project_dir")
     discard.add_argument("--map", action="store_true", help="also delete the map directory")
 
-    checks = sub.add_parser("needs-checks", help="print true unless a pull request changes only docs")
+    checks = sub.add_parser("needs-checks", help="print true unless a pull request changes only documents no check reads")
     checks.add_argument("base")
     checks.add_argument("head")
 
-    scoped = sub.add_parser("scope", help="print unit=, maven= and gradle=: the job groups a pull request needs")
+    scoped = sub.add_parser("scope", help="print unit=, maven=, gradle= and docs=: the job groups a pull request needs")
     scoped.add_argument("base")
     scoped.add_argument("head")
 
@@ -1506,6 +1596,14 @@ def main(argv=None):
                             help="print true when a pull request's guards job runs only the change's own")
     narrow.add_argument("base")
     narrow.add_argument("head")
+
+    documents = sub.add_parser("documents-only", help="print true when a pull request changes only documents")
+    documents.add_argument("base")
+    documents.add_argument("head")
+
+    reading = sub.add_parser("doc-tests", help="run every test that reads a document")
+    reading.add_argument("--gradle", action="store_true", help="only those a Gradle task runs")
+    reading.add_argument("arguments", nargs=argparse.REMAINDER, help="-- then arguments for the Gradle build")
 
     product = sub.add_parser("touches-product",
                              help="print true unless a pull request leaves the shipped sources alone")
@@ -1524,8 +1622,8 @@ def main(argv=None):
     reuse.add_argument("--count", type=int, required=True)
 
     pushed = sub.add_parser("reuse-on-push",
-                            help="print unit=, maven=, gradle= and reused=: what a push to main still runs")
-    pushed.add_argument("answers", help="a directory of pulls.json, runs.json, jobs.json and changes.log")
+                            help="print unit=, maven=, gradle=, docs= and reused=: what a push to main still runs")
+    pushed.add_argument("answers", help="a directory of proved.json, pulls.json, runs.json, jobs.json and changes.log")
     pushed.add_argument("--sha", required=True)
     pushed.add_argument("--tree", required=True)
 
@@ -1669,10 +1767,11 @@ def main(argv=None):
                 log = handle.read()
         except OSError:
             log = None
-        answer, why = reuse_on_push(args.sha, args.tree, *(_read_json(os.path.join(args.answers, f"{name}.json"))
-                                                           for name in ("pulls", "runs", "jobs")), log)
-        for name in REUSABLE:
-            print(f"{name}={'true' if answer[name] else 'false'}")
+        proved, pulls, runs, jobs = (_read_json(os.path.join(args.answers, f"{name}.json"))
+                                     for name in ("proved", "pulls", "runs", "jobs"))
+        answer, why = documents_since_proved(args.sha, proved) or reuse_on_push(args.sha, args.tree, pulls, runs, jobs, log)
+        for name in REUSABLE + ("docs",):
+            print(f"{name}={'true' if answer.get(name) else 'false'}")
         print(f"reused={' '.join(why.split())}")
         return 0
 
@@ -1683,7 +1782,8 @@ def main(argv=None):
     if args.command == "scope":
         paths = changed_paths(args.base, args.head)
         answer = scope(paths if paths is not None else [], shard_table_modules(args.base, args.head))
-        for name in ("unit", "maven", "gradle"):
+        answer["docs"] = paths is not None and needs_doc_tests(paths)
+        for name in REUSABLE + ("docs",):
             print(f"{name}={'true' if answer[name] else 'false'}")
         return 0
 
@@ -1692,6 +1792,14 @@ def main(argv=None):
         catalog = paths is not None and GUARD_HARNESS in paths and catalog_only(args.base, args.head)
         print("true" if paths is not None and narrows_guards(paths, catalog) else "false")
         return 0
+
+    if args.command == "documents-only":
+        paths = changed_paths(args.base, args.head)
+        print("true" if paths is not None and documents_only(paths) else "false")
+        return 0
+
+    if args.command == "doc-tests":
+        return doc_tests(args.gradle, args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments)
 
     if args.command == "touches-product":
         paths = changed_paths(args.base, args.head)

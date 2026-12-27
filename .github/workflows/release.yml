@@ -11,7 +11,7 @@ name: release
 # the files of version `0.0.0-rehearsal` and asks GitHub whether one run of this workflow attested
 # every one of them: it does so only after every suite passed on them. That run must have been a
 # rehearsal on `main` or `release/*`, at this commit or at an ancestor whose difference from it is
-# only top-level Markdown, `docs/` and changelog fragments (the release pull request's changes). If
+# only documents, by .github/ci.py is_documentation (the release pull request's changes). If
 # one was, the suites are not run again, only the tests that read a changed doc, and `verify` builds
 # the release version, which differs from those files only by the version string, with the checks that
 # read the shipped files; otherwise it builds the same way, then tests in full and compares the files
@@ -249,13 +249,11 @@ jobs:
           retention-days: 30
           overwrite: true
       # The docs the unit tests compare with the code never reach a shipped file, so the byte comparison
-      # cannot see them: when one changed since the rehearsal, those tests run here. An answer that
-      # does not say "false" runs them.
+      # cannot see them: when one changed since the rehearsal, the tests that read one run here, as for
+      # a pull request of documents (.github/ci.py doc-tests). An answer that does not say "false" runs them.
       - name: the docs the tests read
         if: github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && steps.decision.outputs.checked_docs != 'false'
-        run: |
-          python3 .github/test_ci.py case_security_names_the_release_key case_the_reference_table_and_the_matrix_cells_agree
-          ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' --tests '*LastRunTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
+        run: python3 .github/ci.py doc-tests -- -PreleaseVersion="$VERSION"
       # A tag no rehearsal vouches for tests here, in one job. `build` leaves the Maven plugin's own suite
       # out; a tag publishes it only after that suite passed, here or in the rehearsal whose files the
       # decision matched. A rehearsal's suites run in the jobs below. The files are listed and uploaded.

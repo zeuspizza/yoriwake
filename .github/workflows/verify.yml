@@ -2,24 +2,25 @@ name: verify
 
 # Builds and tests the plugin, then checks the thing a local run cannot: that a coverage map built
 # on one machine selects correctly on another, from a cold checkout.
-# A pull request that changes only Markdown or docs runs nothing but the `changes` job, and every
-# other job reports skipped, which satisfies the required checks; docs/contract.md (the agent's
-# tests check its constants against it, the plugin's its published tokens), docs/reference.md (the
-# plugin's tests check the names, flags and printed lines it quotes against the code, test_ci.py its
-# supported matrix against matrix.yml), docs/commands.md, docs/getting-started.md and llms.txt (the
-# plugin's tests check the names, commands and printed lines they show) and SECURITY.md (test_ci.py checks its key fingerprint
-# against RELEASE-KEY.asc) count as code, but only the build job reads them, so a change to them
-# alone skips the functional suites. A pull request that changes only paths no suite reads
+# A pull request that changes only documents (.github/ci.py is_documentation: top-level Markdown,
+# llms.txt, changelog fragments, Markdown and images under docs/) runs the tests that read the ones
+# it changes: none for most, and every job but `changes` then reports skipped, which satisfies the
+# required checks; test_ci.py and actionlint for the README and SECURITY.md; and for a document the
+# unit tests compare with the code (.github/ci.py CHECKED_DOCS) those tests on Linux and Windows
+# too (doc-tests). test_ci.py fails when a test reads a document those lists leave out.
+# A pull request that changes only paths no suite reads
 # (the benchmark, the guard harness, the workflows and scripts this one does not run) runs
 # test_ci.py and actionlint alone; one that changes only maven/ or only plugin/ besides those, that
 # module's shard table entries included, skips the other's suites (.github/ci.py scope). A push to
-# main keeps the path filter, and runs only the job groups
+# main keeps the path filter. When only documents changed since the last commit a push run proved
+# there, it runs what a pull request of them does; else only the job groups
 # its pull request's run did not prove, when that run tested the pushed tree (.github/ci.py
 # reuse-on-push); anything else runs everything.
 on:
   push:
     branches: [main]
-    paths: ['**', '!**/*.md', '!docs/**', 'docs/contract.md', 'docs/commands.md', 'docs/getting-started.md', 'docs/reference.md', 'llms.txt', 'SECURITY.md']
+    # Every path but the documents no check reads, as .github/ci.py needs-checks has it.
+    paths: ['**', '!*.md', '!changelog.d/*.md', '!docs/**/*.md', '!docs/**/*.svg', '!docs/**/*.gif', '!docs/**/*.png', '!docs/**/*.jpg', '!docs/**/*.webp', 'docs/contract.md', 'docs/commands.md', 'docs/getting-started.md', 'docs/reference.md', 'llms.txt', 'README.md', 'SECURITY.md']
   # Only pull requests into main: a docs-only pull request into another branch, retargeted to main,
   # must not bring its skipped checks along. Retargeted, its required checks are missing until a push.
   pull_request:
@@ -51,12 +52,14 @@ env:
 jobs:
   # Whether this run needs the build at all, and which job groups its paths can affect
   # (.github/ci.py scope): `unit` the Gradle build, `maven` the Maven shards, `gradle` the Gradle
-  # functional suites, the map jobs and the coverage gate. A pull request that changes only docs
+  # functional suites, the map jobs and the coverage gate, `docs` the tests that read a document,
+  # when nothing else changed. A pull request that changes only documents no check reads
   # skips every job below, and a skipped job satisfies a required check, where a path filter on the
   # trigger would leave the required checks waiting forever. The jobs run unless this says `false`,
   # so a detector that failed or said nothing runs everything: a wrong "not needed" would skip a
   # check. A push to main skips a group only when the merged pull request's newest run passed, said
-  # it tested this tree, and every job of that group succeeded in it; a dispatch runs everything.
+  # it tested this tree, and every job of that group succeeded in it, or when only documents changed
+  # since main's last green push run; a dispatch runs everything.
   changes:
     name: what changed
     runs-on: ubuntu-24.04
@@ -71,6 +74,7 @@ jobs:
       unit: ${{ steps.decide.outputs.unit }}
       maven: ${{ steps.decide.outputs.maven }}
       gradle: ${{ steps.decide.outputs.gradle }}
+      docs: ${{ steps.decide.outputs.docs }}
       reused: ${{ steps.decide.outputs.reused }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +98,9 @@ jobs:
           set -eu
           dir="$RUNNER_TEMP/reuse"
           mkdir -p "$dir"
+          # The green push runs on main: the newest one this push contains proved its whole tree.
+          gh api "repos/$REPO/actions/workflows/verify.yml/runs?branch=main&event=push&status=success&per_page=50" \
+            > "$dir/proved.json" || rm -f "$dir/proved.json"
           gh api "repos/$REPO/commits/$SHA/pulls" > "$dir/pulls.json"
           # GitHub may link a commit to its pull request seconds after the push.
           if [ "$(jq length "$dir/pulls.json")" = 0 ]; then
@@ -125,6 +132,7 @@ jobs:
           UNIT: ${{ steps.reuse.outputs.unit }}
           MAVEN: ${{ steps.reuse.outputs.maven }}
           GRADLE: ${{ steps.reuse.outputs.gradle }}
+          DOCS: ${{ steps.reuse.outputs.docs }}
           REUSED: ${{ steps.reuse.outputs.reused }}
           OUTCOME: ${{ steps.reuse.outcome }}
         run: |
@@ -136,16 +144,18 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          unit=true maven=true gradle=true reused="nothing reused: a $EVENT run runs everything"
+          unit=true maven=true gradle=true docs=false reused="nothing reused: a $EVENT run runs everything"
           if [ "$EVENT" = push ]; then
             reused="nothing reused: the reuse step ended $OUTCOME without an answer"
-            # Only the answers ci.py can give: `maven` or `gradle` true keeps `unit` true.
-            case "$UNIT,$MAVEN,$GRADLE" in
-              true,true,true|true,true,false|true,false,true|true,false,false|false,false,false)
-                unit=$UNIT maven=$MAVEN gradle=$GRADLE reused=$REUSED ;;
+            # Only the answers ci.py can give: `maven` or `gradle` true keeps `unit` true, and `docs`
+            # stands alone.
+            case "$UNIT,$MAVEN,$GRADLE,$DOCS" in
+              true,true,true,false|true,true,false,false|true,false,true,false|true,false,false,false|false,false,false,false|false,false,false,true)
+                unit=$UNIT maven=$MAVEN gradle=$GRADLE docs=$DOCS reused=$REUSED ;;
             esac
           fi
-          printf 'code=true\nunit=%s\nmaven=%s\ngradle=%s\nreused=%s\n' "$unit" "$maven" "$gradle" "$reused" >> "$GITHUB_OUTPUT"
+          printf 'code=true\nunit=%s\nmaven=%s\ngradle=%s\ndocs=%s\nreused=%s\n' \
+            "$unit" "$maven" "$gradle" "$docs" "$reused" >> "$GITHUB_OUTPUT"
           echo "$reused"
 
   # The unit and agent suites and the release's checks; the Maven suite runs in shards below, and
@@ -159,18 +169,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        if: needs.changes.outputs.unit != 'false'
+        if: needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false'
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
-        if: needs.changes.outputs.unit != 'false'
+        if: needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false'
         with:
           # The release signing check's refusals fail builds by design; its steps tell what failed.
           add-job-summary: never
       # Optional by design: without it, builds resolve from Central as before.
       - name: Central's mirror first
-        if: needs.changes.outputs.unit != 'false'
+        if: needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false'
         continue-on-error: true
         run: python3 .github/ci.py central-mirror
       # The plugin's coverage gate needs the functional suites, which run in the shards below; the
@@ -179,6 +189,10 @@ jobs:
       # command repairs it.
       - run: python3 .github/ci.py rerun-on-download-failure -- ./gradlew build :agent:jacocoTestReport -x :plugin:functionalTest -x :plugin:functionalTestGradle9 -Pyoriwake.functional.coverage=false --build-cache --console=plain
         if: needs.changes.outputs.unit != 'false'
+      # A change to documents alone: the tests that read one, in place of the build and its checks.
+      - name: the tests that read a document
+        if: needs.changes.outputs.unit == 'false' && needs.changes.outputs.docs != 'false'
+        run: python3 .github/ci.py doc-tests -- --build-cache
       - run: python3 .github/test_ci.py
       # Every workflow's lint, shellcheck over each run script included: a finding fails the build.
       # Both pinned and checksum-checked, so a runner-image update cannot turn every pull request red.
@@ -232,7 +246,7 @@ jobs:
           retention-days: 7
       # The run summary and a person read it when the Linux unit build failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && needs.changes.outputs.unit != 'false'
+        if: failure() && (needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false')
         with:
           name: test-results-linux-unit
           path: |
@@ -242,7 +256,7 @@ jobs:
       # Last: with build capture off, setup-gradle no longer stops the daemons before saving the
       # cache, and a live daemon's files can lock a Windows save.
       - name: stop the Gradle daemons before the cache is saved
-        if: always() && needs.changes.outputs.unit != 'false'
+        if: always() && (needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false')
         run: ./gradlew --stop
 
   maven-shard:
@@ -1117,7 +1131,7 @@ jobs:
   build-windows:
     name: unit and agent suites on windows
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.unit != 'false' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.unit != 'false' || needs.changes.outputs.docs != 'false') }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -1137,7 +1151,13 @@ jobs:
         continue-on-error: true
         shell: bash
         run: python .github/ci.py central-mirror
-      - shell: bash
+      # A document checks out with CRLF here, which a test may read differently.
+      - name: the tests that read a document
+        if: needs.changes.outputs.unit == 'false' && needs.changes.outputs.docs != 'false'
+        shell: bash
+        run: python .github/ci.py doc-tests --gradle -- --build-cache
+      - if: needs.changes.outputs.unit != 'false'
+        shell: bash
         run: ./gradlew build -x functionalTest -x functionalTestGradle9 -Pyoriwake.functional.coverage=false --continue --build-cache --console=plain
       # A person reads it when the Windows unit build failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

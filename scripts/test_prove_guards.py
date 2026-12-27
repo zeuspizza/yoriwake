@@ -26,6 +26,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import prove_guards as pg  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github"))
+
+from ci import is_documentation  # noqa: E402
+
 
 def fail(message):
     print(f"  FAIL: {message}")
@@ -499,6 +503,128 @@ def case_a_tracked_edit_and_a_new_file_are_both_changes():
         for name in ("plugin/src/main/A.kt", "bench/new.py"):
             if name not in changed:
                 failures += fail(f"a change to {name} was not seen: {sorted(changed)}")
+    return failures
+
+
+def case_a_renamed_file_is_a_change_to_its_old_name():
+    """A guard on a renamed document, or whose suite reads it, is known by the old name alone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        home = os.path.join(tmp, "yoriwake")
+        _repo(home, {"docs/reference.md": "a line of the reference\n" * 20})
+        subprocess.run(["git", "-C", home, "mv", "docs/reference.md", "docs/manual.md"], check=True)
+        setting = os.environ.get(pg.yoriwake_checkout.SETTING)
+        try:
+            os.environ[pg.yoriwake_checkout.SETTING] = home
+            changed = pg.changed_files("HEAD")
+        finally:
+            if setting is None:
+                os.environ.pop(pg.yoriwake_checkout.SETTING, None)
+            else:
+                os.environ[pg.yoriwake_checkout.SETTING] = setting
+    return 0 if {"docs/reference.md", "docs/manual.md"} <= changed else fail(f"a rename gave only {sorted(changed)}")
+
+
+# A repository document as a unit test's source names it: from the module's directory, or below the root.
+DOCUMENT_PATH = re.compile(r'"(?:\.\./)+([^"\n]+)"|\broot, "([^"\n]+)"|"(docs/[^"\n]+)"')
+# The suites that hand `:plugin:test` only classes that read documents: a changed document selects each
+# of their guards. A suite of other classes too would select them all for a page two classes read.
+DOCUMENT_SUITES = ("reference",)
+
+
+def _members(text):
+    """A Kotlin test class's members by name, each with its own text and its comments left out."""
+    text = re.sub(r"(?ms)^[ \t]*/\*\*.*?\*/|^[ \t]*//[^\n]*$", "", text)
+    named = {}
+    for part in re.split(r"\n(?=    (?:@|private |internal |fun |val |lateinit |companion ))", text):
+        name = re.search(r"\b(?:fun|val) (?:`([^`]+)`|(\w+))", part)
+        if name:
+            named[name.group(1) or name.group(2)] = named.get(name.group(1) or name.group(2), "") + part
+    return named
+
+
+def documents_opened(text):
+    """The documents of this repository a source names, a fixture project's own left out."""
+    root = pg.yoriwake_checkout.root()
+    named = {path for found in DOCUMENT_PATH.findall(text) for path in found if path}
+    return {path for path in named if is_documentation(path) and os.path.isfile(os.path.join(root, path))}
+
+
+def tests_reading_documents(text):
+    """{test name: documents} of the tests of a class whose text a document's reaches, through any
+    member of the class they name."""
+    members = _members(text)
+    reads = {name: documents_opened(part) for name, part in members.items()}
+    grew = True
+    while grew:
+        grew = False
+        for name, part in members.items():
+            for other in members:
+                if other != name and " " not in other and re.search(rf"\b{re.escape(other)}\b", part) \
+                        and not reads[other] <= reads[name]:
+                    reads[name] |= reads[other]
+                    grew = True
+    return {name: found for name, found in reads.items() if found and " " in name}
+
+
+def guards_missing_their_document(mutations, sources, suite_tests):
+    """Each guard a change to a document could turn, that the change would not select: one whose
+    expected test uses a document's text and whose suite does not name every document its test
+    classes open. `sources` maps a test class's path to its text."""
+    reading = {path: found for path, text in sources.items() if (found := tests_reading_documents(text))}
+    problems = []
+    for label, _path, _old, _new, suite, expect in mutations:
+        name = pg.SUITE_NAMES[suite]
+        for path, tests in reading.items():
+            if not any(path.startswith(prefix) for prefix in suite_tests.get(name, ())):
+                continue
+            for test, documents in tests.items():
+                left = sorted(documents - set(suite_tests[name]))
+                if expect in test and left:
+                    problems.append(f"{label}: its test in {os.path.basename(path)} reads {left[0]}, which {name} does "
+                                    "not name in SUITE_TESTS: move the guard to the reference suite")
+    return problems
+
+
+def case_a_changed_document_selects_every_guard_whose_test_reads_it():
+    """A pull request of documents alone runs only what its change selects, so a guard whose test reads a
+    document is selected by that document, and by every document its class opens."""
+    failures = 0
+    root = pg.yoriwake_checkout.root()
+    sources = {}
+    for path in glob.glob(os.path.join(root, "*", "src", "test", "**", "*.kt"), recursive=True):
+        with open(path, encoding="utf-8") as handle:
+            sources[os.path.relpath(path, root).replace(os.sep, "/")] = handle.read()
+    failures += sum(fail(problem) for problem in guards_missing_their_document(pg.MUTATIONS, sources, pg.SUITE_TESTS))
+    before = pg._table(pg.MUTATIONS)
+    for name in DOCUMENT_SUITES:
+        suite = {n: fn for n, fn, _cost in pg.SUITES}[name]
+        _task, filters = _gradle_run_of(suite)
+        classes = [path for path in sources if any(
+            fnmatch.fnmatchcase(os.path.basename(path)[:-3], pattern) for pattern in filters)]
+        documents = set().union(*(documents_opened(sources[path]) for path in classes))
+        named = {entry for entry in pg.SUITE_TESTS[name] if not entry.endswith("/")}
+        if not classes or documents != named:
+            failures += fail(f"the {name} suite's classes open {sorted(documents)}, SUITE_TESTS names {sorted(named)}")
+        guards = {m[0] for m in pg.MUTATIONS if m[4] is suite}
+        for document in sorted(documents):
+            selected = {m[0] for m in pg.MUTATIONS if pg.why_affected(m, {document}, before)}
+            if selected != guards or not guards:
+                failures += fail(f"a change to {document} selects {len(selected)} guards, not the {len(guards)} of {name}")
+    test = ("class NewTest {\n    private val page = File(\"../docs/reference.md\")\n"
+            "    private fun said() = page.readText()\n"
+            "    @Test\n    fun `the page says so`() { said() }\n"
+            "    @Test\n    fun `reads nothing`() { }\n}\n")
+    for what, suite, expect, expected in (
+            ("a unit guard on a test that reads a page", pg.unit_suite, "the page says so", 1),
+            ("a unit guard on another test of the class", pg.unit_suite, "reads nothing", 0),
+            ("a reference guard on it", pg.reference_suite, "the page says so", 0)):
+        found = guards_missing_their_document([guard(suite=suite, expect=expect)],
+                                              {"plugin/src/test/kotlin/NewTest.kt": test}, pg.SUITE_TESTS)
+        if len(found) != expected:
+            failures += fail(f"{what}: {found}")
+    lacking = {**pg.SUITE_TESTS, "reference": ("plugin/src/test/",)}
+    if not guards_missing_their_document(pg.MUTATIONS, sources, lacking):
+        failures += fail("a reference suite that names no document was not reported")
     return failures
 
 
@@ -1936,6 +2062,8 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_every_mutation_anchor_matches_exactly_once_in_its_file,
          case_a_worker_tree_carries_the_uncommitted_state_and_leaves_its_source_unwritten,
          case_a_tracked_edit_and_a_new_file_are_both_changes,
+    case_a_renamed_file_is_a_change_to_its_old_name,
+    case_a_changed_document_selects_every_guard_whose_test_reads_it,
          case_a_functional_guard_runs_the_one_class_that_holds_its_test,
          case_every_functional_and_maven_guard_runs_only_its_named_tests,
          case_every_unit_guard_names_a_test_its_suite_runs,
