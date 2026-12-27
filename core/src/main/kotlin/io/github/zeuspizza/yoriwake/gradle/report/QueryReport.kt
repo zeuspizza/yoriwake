@@ -355,8 +355,10 @@ internal object QueryReport {
         val buildOutput: Collection<String> = emptyList(),
         /** The test tasks whose failures do not fail the build, of projects without the plugin too. */
         val failuresIgnored: Collection<String> = emptyList(),
-        /** The test tasks yoriwake has no part in: those that start no JVM tests, and those registered too late for it. */
+        /** The test tasks that start no JVM tests, which yoriwake has no part in. */
         val otherTestTasks: Collection<String> = emptyList(),
+        /** The JVM test tasks no project answers for, each with what a run's answer of it is called. */
+        val unwatched: List<Pair<String, String>> = emptyList(),
         val includedBuilds: Collection<String> = emptyList(),
         /** The modules of the reactor this build was told to leave out. */
         val leftOut: Collection<String> = emptyList(),
@@ -381,7 +383,8 @@ internal object QueryReport {
         outputDir.mkdirs()
         val json = "{\n  \"version\": 1,\n  \"project\": ${Json.string(project)},\n" +
             "  \"projects\": ${Json.strings(projects)},\n  \"answers\": {" +
-            answers.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " }" +
+            answers.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " },\n  \"unwatched\": {" +
+            beside.unwatched.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " }" +
             listOf(
                 "buildOutput" to beside.buildOutput, "failuresIgnored" to beside.failuresIgnored, "otherTestTasks" to beside.otherTestTasks,
                 "includedBuilds" to beside.includedBuilds, "leftOut" to beside.leftOut, "profileModules" to beside.profileModules, "unreached" to beside.unreached, "chosenElsewhere" to beside.chosenElsewhere,

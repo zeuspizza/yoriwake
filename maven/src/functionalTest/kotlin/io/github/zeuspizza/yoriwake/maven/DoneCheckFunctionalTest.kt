@@ -166,11 +166,20 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         lib(project, "2 - 1")
         File(project, "pom.xml").edit { it.replace("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>") }
         write(project, "slow/pom.xml", module("slow", ""))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a module of a profile")
+        // The map's commit has no such module yet.
+        mvn(maven, project, "verify").succeeded()
 
         val (exit, output) = check(project)
 
         assertEquals(0, exit, output)
         assertContains(output, "Not built, as their Maven profile is off: \"slow\".")
+
+        write(project, "slow/src/test/java/acme/SlowTest.java", "package acme;\nclass SlowTest { @org.junit.jupiter.api.Test void one() { throw new Error(); } }\n")
+        val (untested, no) = check(project)
+        assertEquals(1, untested, no)
+        assertContains(no, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
         assertContains(output, "Skipped by the build: \"app failsafe:integration-test (default)\".")
         assertContains(output, "Not part of `mvn verify`: \"app surefire:test (default-test)\".")
     }

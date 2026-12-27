@@ -95,6 +95,35 @@ final class TreeState {
         return moved;
     }
 
+    /**
+     * Those of {@code directories}, below {@code root}, that hold a change: against this state's commit, or
+     * against one of {@code commits}. All of them where git does not know such a commit.
+     */
+    Set<String> changedIn(File root, Collection<String> directories, Collection<String> commits) throws IOException {
+        if (directories.isEmpty()) {
+            return Set.of();
+        }
+        File top = new File(line(root, "rev-parse", "--show-toplevel"));
+        Set<String> changed = new TreeSet<>(digests.keySet());
+        for (String other : commits) {
+            byte[] names = other.matches("[0-9a-f]+") ? git(top, true, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", other, "--") : null;
+            if (names == null) {
+                return new TreeSet<>(directories);
+            }
+            changed.addAll(Arrays.asList(new String(names, StandardCharsets.UTF_8).split("\0")));
+        }
+        Set<String> holding = new TreeSet<>();
+        for (String directory : directories) {
+            Path module = new File(root, directory).getCanonicalFile().toPath();
+            for (String path : changed) {
+                if (!path.isEmpty() && new File(top.getCanonicalFile(), path).toPath().startsWith(module)) {
+                    holding.add(directory);
+                }
+            }
+        }
+        return holding;
+    }
+
     private static String digest(File file) throws IOException {
         Path path = file.toPath();
         if (Files.isSymbolicLink(path)) {

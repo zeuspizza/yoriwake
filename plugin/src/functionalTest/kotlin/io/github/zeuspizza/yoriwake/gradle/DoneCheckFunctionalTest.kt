@@ -135,11 +135,69 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         assertEquals(1, exit, no)
         for (task in listOf(":bare:test", ":plain:test")) assertContains(no, "- $task ran without yoriwake, and the build ignores its failures")
 
+        // Nothing the query configures shows it: only the task itself knows.
+        File(repo, "bare/src").deleteRecursively()
+        for (late in listOf(
+            "gradle.taskGraph.whenReady { tasks.test.get().ignoreFailures = true }", "tasks.test { doFirst { (this as Test).ignoreFailures = true } }",
+        )) {
+            File(repo, "plain/build.gradle.kts").writeText("$plainBuild\n$late\n")
+            val (unseen, said) = check(repo)
+            assertEquals(1, unseen, said)
+            assertContains(said, "- :plain:test ran without yoriwake, and the build ignores its failures", message = late)
+        }
+
         File(repo, "settings.gradle.kts").writeText("$settings\nincludeBuild(\"inc\")\n")
         assertTrue(File(repo, "src/test").deleteRecursively())
         val (nothing, elsewhere) = check(repo)
         assertEquals(1, nothing, elsewhere)
         assertContains(elsewhere, "no test ran that yoriwake can speak for: tests may be in \"inc\"")
+    }
+
+    /** Yoriwake watches neither the tasks of a project without the plugin nor one registered once it looked. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "the check starts the build with its shell wrapper")
+    fun `a test task yoriwake does not watch is run all the same, and must say what became of it`(@TempDir dir: File) {
+        val smoke = "\ntasks.register<Test>(\"smoke\") { testClassesDirs = sourceSets.test.get().output.classesDirs; classpath = sourceSets.test.get().runtimeClasspath; useJUnitPlatform() }\n"
+        val plainTest = "package dev.sample;\nclass PlainTest { @org.junit.jupiter.api.Test void one() { if (\"smoke\".equals(System.getProperty(\"kind\"))) throw new AssertionError(); } }\n"
+        val repo = repository(
+            dir, oneClass, oneTest, "build.gradle.kts" to minimalBuild,
+            "plain/build.gradle.kts" to plainBuild + smoke, "plain/src/test/java/dev/sample/PlainTest.java" to plainTest,
+            "empty/build.gradle.kts" to plainBuild,
+        )
+        File(repo, "settings.gradle.kts").writeText(
+            """
+            pluginManagement {
+                repositories { maven { url = uri("${File(localRepository).toURI()}") }; gradlePluginPortal(); mavenCentral() }
+                plugins { id("io.github.zeuspizza.yoriwake") version "$version" }
+            }
+            rootProject.name = "sample"
+            include("plain", "empty")
+            """.trimIndent(),
+        )
+        commit(repo, "the plugin by its id")
+        gradle(repo, "test", "yoriwakeMcpSetup")
+
+        val (passed, yes) = check(repo)
+        assertEquals(0, passed, yes)
+        assertContains(yes, "Run without yoriwake, by the build's exit code alone: \":plain:smoke\", \":plain:test\".")
+
+        // Under a name no watched task has.
+        File(repo, "plain/build.gradle.kts").appendText("tasks.named<Test>(\"smoke\") { systemProperty(\"kind\", \"smoke\") }\n")
+        check(repo).let { (exit, no) -> assertEquals(1, exit, no); assertContains(no, "':plain:smoke'") }
+
+        File(repo, "plain/build.gradle.kts").writeText("$plainBuild\ntasks.test { enabled = false }\n")
+        check(repo).let { (exit, skipped) -> assertEquals(0, exit, skipped); assertContains(skipped, "Skipped by the build: \":plain:test\".") }
+
+        File(repo, "plain/build.gradle.kts").writeText(plainBuild)
+        File(repo, "build.gradle.kts").writeText("$minimalBuild\ngradle.projectsEvaluated {${smoke.replace("smoke", "late").replace("useJUnitPlatform()", "useJUnitPlatform(); ignoreFailures = true")}}\n")
+        File(repo, "src/test/java/dev/sample/LateTest.java").writeText("package dev.sample;\nclass LateTest { @org.junit.jupiter.api.Test void one() { } }\n")
+        check(repo).let { (exit, late) -> assertEquals(1, exit, late); assertContains(late, "- :late ran without yoriwake, and the build ignores its failures") }
+        File(repo, "build.gradle.kts").writeText(minimalBuild)
+
+        // The wrapper is the build's own, and may leave out what it likes.
+        File(repo, "gradlew").renameTo(File(repo, "gradlew-real"))
+        File(repo, "gradlew").apply { writeText("#!/bin/sh\nset -- \"$@\" -x :plain:test\nexec \"$(dirname \"$0\")/gradlew-real\" \"$@\"\n") }.setExecutable(true)
+        check(repo).let { (exit, out) -> assertEquals(1, exit, out); assertContains(out, "- :plain:test left no answer") }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -207,7 +265,8 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         assertEquals(listOf<Any>(), project["chosenElsewhere"])
         assertEquals(listOf(dir.canonicalFile, File(dir, "plain").canonicalFile), (project["directories"] as List<*>).map { File(it as String).canonicalFile })
         assertEquals(dir.canonicalFile, File(project["root"] as String).canonicalFile)
-        assertEquals(listOf(":late"), project["otherTestTasks"])
+        assertEquals(listOf<Any>(), project["otherTestTasks"])
+        assertEquals(setOf(":late", ":plain:test"), (project["unwatched"] as Map<*, *>).keys)
         assertTrue((project["buildOutput"] as List<*>).containsAll(listOf("build", "plain/build")), project.toString())
         assertEquals(listOf(":", ":plain"), project["projects"])
     }

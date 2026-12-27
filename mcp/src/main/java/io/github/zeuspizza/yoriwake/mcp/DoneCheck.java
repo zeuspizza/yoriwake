@@ -112,8 +112,8 @@ final class DoneCheck {
             return unjudged("the build has no test task yoriwake answers for", List.of());
         }
         Set<String> names = new TreeSet<>();
-        for (Map<String, Object> task : asked.tasks) {
-            names.add(nameOf(String.valueOf(task.get("task"))));
+        for (BuildQuery.TestTask task : asked.testTasks) {
+            names.add(nameOf(task.name));
         }
         if (build.host == BuildQuery.Host.GRADLE) {
             for (String name : names) {
@@ -129,9 +129,10 @@ final class DoneCheck {
             // Taken after the query, which compiles, so what that writes into the tree is no edit.
             File base = asked.root == null ? build.root : new File(asked.root);
             TreeState before = TreeState.of(base, asked.buildOutput);
+            asked.changedUnbuilt.addAll(before.changedIn(base, asked.profileModules, mapCommits(asked)));
             BuildQuery.Ended ended = build.execute(build.safeRun(names, answers), TIMEOUT_MILLIS);
             Set<String> moved = TreeState.of(base, asked.buildOutput).movedSince(before);
-            return judge(build.host, asked, names, ended, moved, read(answers));
+            return judge(build.host, asked, names, ended, moved, read(answers), skipped(answers));
         } catch (BuildQuery.Failure failure) {
             return unjudged(failure.getMessage(), List.of());
         } catch (IOException e) {
@@ -158,6 +159,30 @@ final class DoneCheck {
         return answers;
     }
 
+    /** Why Gradle skipped a task, by the task's path; one that is missing here was not skipped but never came up. */
+    private static Map<String, String> skipped(File directory) throws IOException {
+        Map<String, String> skipped = new TreeMap<>();
+        File file = new File(directory, "skipped.tsv");
+        for (String line : file.isFile() ? Files.readAllLines(file.toPath()) : List.<String>of()) {
+            int tab = line.indexOf('\t');
+            if (tab > 0) {
+                skipped.put(line.substring(0, tab), line.substring(tab + 1));
+            }
+        }
+        return skipped;
+    }
+
+    /** The commits the build's maps were recorded at. */
+    private static Set<String> mapCommits(BuildQuery.Answers asked) {
+        Set<String> commits = new TreeSet<>();
+        for (Map<String, Object> task : asked.tasks) {
+            if (task.get("mapCommit") != null) {
+                commits.add(String.valueOf(task.get("mapCommit")));
+            }
+        }
+        return commits;
+    }
+
     /** The parts of the answer, gathered task by task. */
     private static final class Judged {
         final List<String> reasons = new ArrayList<>();
@@ -179,9 +204,9 @@ final class DoneCheck {
 
     /**
      * What a run that ended says, from {@code asked}, the tasks the build has, and {@code run}, what each
-     * left. {@code names} are those the run was asked for.
+     * left. {@code names} are those the run was asked for, {@code skipped} the tasks Gradle skipped and why.
      */
-    static Result judge(BuildQuery.Host host, BuildQuery.Answers asked, Set<String> names, BuildQuery.Ended ended, Set<String> moved, Map<String, Map<String, Object>> run) {
+    static Result judge(BuildQuery.Host host, BuildQuery.Answers asked, Set<String> names, BuildQuery.Ended ended, Set<String> moved, Map<String, Map<String, Object>> run, Map<String, String> skipped) {
         Judged judged = new Judged();
         if (ended.exit != 0) {
             judged.reasons.add("the build failed (exit " + ended.exit + ")");
@@ -198,20 +223,21 @@ final class DoneCheck {
         if (!unbuilt.isEmpty()) {
             judged.reasons.add("Maven could not build modules: " + list(unbuilt));
         }
+        if (!asked.changedUnbuilt.isEmpty()) {
+            judged.reasons.add("the change is in modules whose Maven profile is off, so their tests did not run: " + list(asked.changedUnbuilt));
+        }
         Set<String> expected = new HashSet<>();
-        Set<String> accounted = new HashSet<>();
         for (BuildQuery.TestTask task : asked.testTasks) {
             expected.add(task.file);
-            accounted.add(task.name);
             Map<String, Object> answer = run.get(task.file);
             if (answer != null) {
                 judgeTask(task.name, answer, task.failuresIgnored, judged);
             } else if (task.unreached) {
                 judged.unreached.add(task.name);
-            } else if (host == BuildQuery.Host.GRADLE && !task.selectable) {
-                // One yoriwake declines says so as it runs, or fails. Maven says of a skipped one that it is.
+            } else if (!task.selectable && "SKIPPED".equals(skipped.get(task.name))) {
+                // Of these Gradle says it, of one yoriwake watches its answer, and on Maven always that.
                 judged.skipped.add(task.name);
-            } else {
+            } else if (task.selectable || !"NO-SOURCE".equals(skipped.get(task.name))) {
                 judged.reasons.add(task.name + " left no answer: it did not run, or its answer cannot be read");
             }
         }
@@ -225,12 +251,6 @@ final class DoneCheck {
                 }
             }
         }
-        // Those of projects without the plugin, which leave no answer.
-        for (String task : asked.failuresIgnored) {
-            if (!accounted.contains(task) && names.contains(nameOf(task))) {
-                judged.reasons.add(ignores(task));
-            }
-        }
         for (String task : asked.chosenElsewhere) {
             if (names.contains(nameOf(task)) && !judged.elsewhere.contains(task)) {
                 judged.reasons.add(elsewhere(task));
@@ -239,7 +259,6 @@ final class DoneCheck {
         if (judged.reasons.isEmpty() && judged.passed == 0 && judged.declined.isEmpty()) {
             List<String> besides = new ArrayList<>(judged.skipped);
             besides.addAll(judged.unreached);
-            besides.addAll(asked.unanswered);
             besides.addAll(asked.otherTestTasks);
             besides.addAll(asked.includedBuilds);
             besides.addAll(asked.profileModules);
@@ -350,8 +369,7 @@ final class DoneCheck {
         say(text, "Skipped by the build", judged.skipped);
         say(text, "Not part of `mvn verify`", judged.unreached);
         say(text, "Not built, as their Maven profile is off", asked.profileModules);
-        say(text, "Projects without yoriwake", asked.unanswered);
-        say(text, "Not run, as yoriwake does not watch them", asked.otherTestTasks);
+        say(text, "Not run, as they are no JVM test tasks", asked.otherTestTasks);
         say(text, "Tests of included builds not run", asked.includedBuilds);
         return new Result(true, true, text.toString(), List.of(), judged.tasks, List.of());
     }

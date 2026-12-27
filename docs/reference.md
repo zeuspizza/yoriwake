@@ -5240,8 +5240,9 @@ MCP tool `yoriwake_done_check`) answers whether somebody who changed the code ma
 pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
 
 1. asks the build for its test tasks, as `yoriwakeQuery` does,
-2. runs the safe selection in all of them: on Gradle `--continue` with each test task's name and
-   `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline, and
+2. runs the safe selection in all of them, and in full the JVM test tasks yoriwake does not watch (of a
+   project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
+   with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline, and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 
@@ -5261,14 +5262,17 @@ place to start from than the working directory.
 
 `statement` is the one sentence to pass on. On a yes it also names what the check does not vouch for:
 
-- a test task yoriwake declines, which ran in full: the build's exit code alone speaks for it. Where the
+- a test task yoriwake declines or does not watch, which ran in full: the build's exit code alone speaks for it. Where the
   build ignores its failures (`ignoreFailures`, `testFailureIgnore`, `-fn`, or Failsafe without its
-  `verify` goal), Develocity runs or picks its tests, or a filter narrows this one run, that is a no;
-- a test task the build itself skips, a Maven execution `mvn verify` does not come to, and a module only a
-  Maven profile that is off adds;
-- a project without yoriwake, of which only the test tasks named as one yoriwake watches ran;
-- tests of included builds and of `buildSrc`, Kotlin Multiplatform's test tasks for JavaScript, Native and
-  Wasm, and a test task the build registers once every project is evaluated, which did not run;
+  `verify` goal, read as the task ends), Develocity runs or picks its tests, a filter narrows this one
+  run, or nothing says that the task ran or that the build skipped it, that is a no;
+- a test task the build itself skips, and a Maven execution `mvn verify` does not come to;
+- a module only a Maven profile that is off adds. The project leaves it out of its own `mvn verify`, and
+  two profiles may exclude each other, so its presence alone is no reason for a no. A change in it since
+  a map was recorded, or not yet committed, is one: name the profile in `.mvn/maven.config` or
+  `MAVEN_ARGS` to have it tested;
+- tests of included builds and of `buildSrc`, and Kotlin Multiplatform's test tasks for JavaScript, Native
+  and Wasm, which did not run. Where nothing else ran either, that is a no;
 - selected tests that did not execute, tests an assumption ended, and tests a retry passed.
 
 It cannot see a test that was deleted, disabled or left out by the build's own files, tests started by

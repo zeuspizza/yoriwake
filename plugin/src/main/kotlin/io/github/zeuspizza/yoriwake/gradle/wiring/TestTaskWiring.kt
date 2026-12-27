@@ -208,6 +208,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        UnwatchedTests.tell(project, names)
         FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
         names.forEach { name ->
             // The denominator every per-task figure needs: `Test` tasks, not projects.
@@ -301,8 +302,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             val ownPatterns = TestPatterns.of(test.filter)
             val answerName = MapLocation.sanitize(TaskFailures.treePath(project, test.name))
             test.doFirst(YORIWAKE_ACTION) {
-                // No decode follows to say it, and a task that is skipped does not come here. An answer that
-                // cannot be left fails the task: without it the task would count as skipped.
+                // No decode follows to say it, and a task that is skipped does not come here.
                 leaveDeclined(test, runAnswers.orNull, answerName, ownPatterns, scopeOutcome.kind.token)
                 deleteLeftHandOff(mapDir)
                 // The tests run, and the last run's failures are not theirs.
@@ -1598,7 +1598,7 @@ internal fun readFilterVerdict(test: Test, fromBuildScript: TestPatterns): Filte
 }
 
 /** Leaves in [dir], when somebody asked, that yoriwake declined [test] as [kind] says, and what of this one run its exit code does not tell. */
-private fun leaveDeclined(test: Test, dir: String?, name: String, ownPatterns: TestPatterns, kind: String) {
+internal fun leaveDeclined(test: Test, dir: String?, name: String, ownPatterns: TestPatterns, kind: String) {
     dir ?: return
     val narrowed = readFilterVerdict(test, ownPatterns).takeIf { it.ofThisRun }?.detail ?: RunStatus.DRY_RUN.takeIf { runsDry(test) }
     val (why, by) = if (narrowed == null) RunAnswers.Why.DECLINED to kind else RunAnswers.Why.FILTERED to narrowed

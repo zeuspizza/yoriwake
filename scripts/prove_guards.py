@@ -441,7 +441,7 @@ REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring
 AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
 QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
 QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
-QUERY_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/QueryTask.kt"
+UNWATCHED_TESTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/UnwatchedTests.kt"
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
@@ -12071,9 +12071,24 @@ MUTATIONS = [
     ("the done check passes over a module Maven could not build", MCP_DONE_CHECK,
      "        if (!unbuilt.isEmpty()) {", "        if (false) {",
      mcp_unit_suite, "mavenRunsTheReactorWithoutItsBuildCache"),
-    ("nothing names a test task registered after yoriwake looked", QUERY_TASK,
-     "late.map(project::absoluteProjectPath)", "emptyList()",
+    ("a test task yoriwake does not watch does not say that the build ignored its failures", UNWATCHED_TESTS,
+     "test.doLast(ACTION) { leaveDeclined(test, dir.orNull, name, patterns, DECLINE) }", "test.doLast(ACTION) { }",
+     functional_suite, "a test task yoriwake does not watch is run all the same, and must say what became of it"),
+    ("a test task registered after yoriwake looked is taken for a watched one", UNWATCHED_TESTS,
+     "name !in testNames && IsolatedCompanion.sourceOf(name) == name", "false",
      functional_suite, "the query's project file says what no answer does"),
+    ("the done check takes a test task that never came up for a skipped one", MCP_DONE_CHECK,
+     '!task.selectable && "SKIPPED".equals(skipped.get(task.name))', "!task.selectable",
+     mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
+    ("the done check forgets the test tasks no project answers for", MCP_BUILD_QUERY,
+     '            if (project.get("unwatched") instanceof Map) {', "            if (false) {",
+     mcp_unit_suite, "aTaskNoProjectAnswersForIsRunAndMustSaySo"),
+    ("the done check passes over a change in a module whose Maven profile is off", MCP_DONE_CHECK,
+     "        if (!asked.changedUnbuilt.isEmpty()) {", "        if (false) {",
+     mcp_unit_suite, "aChangeInAModuleWhoseProfileIsOffIsANo"),
+    ("a change committed since the map in a module whose Maven profile is off is not seen", MCP_TREE_STATE,
+     '            changed.addAll(Arrays.asList(new String(names, StandardCharsets.UTF_8).split("\\0")));\n', "",
+     mcp_unit_suite, "aChangeInAModuleWhoseProfileIsOffIsANo"),
     ("the done check does not name a module whose Maven profile is off", MCP_DONE_CHECK,
      '        say(text, "Not built, as their Maven profile is off", asked.profileModules);\n', "",
      mcp_unit_suite, "whatIsOutsideTheCheckIsNamedOrANo"),

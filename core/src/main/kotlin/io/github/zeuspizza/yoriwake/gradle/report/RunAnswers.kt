@@ -13,6 +13,17 @@ internal object RunAnswers {
     /** The directory, as a property of the build. Read as the run ends, and by nothing that decides what runs. */
     const val PROPERTY = "yoriwake.internal.runAnswers"
 
+    /** Beside [PROPERTY] on Gradle, and the same on every check: read as the build is configured, it lets a configuration be reused. */
+    const val CHECKING = "yoriwake.internal.doneCheck"
+
+    /** The tasks Gradle skipped, a line each: the path in the build tree, a tab, and its word for why. */
+    const val SKIPPED_FILE = "skipped.tsv"
+
+    fun skipped(dir: File, taskPath: String, why: String) {
+        dir.mkdirs()
+        File(dir, SKIPPED_FILE).appendText("$taskPath\t$why\n")
+    }
+
     /** Why a task has no run to tell of. */
     enum class Why(val token: String) {
         NO_TEST_CLASSES("no-test-classes"),

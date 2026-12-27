@@ -140,7 +140,7 @@ class DoneCheckTest {
 
         assertEquals("Done check passed: 6 tests ran in 3 test tasks and none failed; 6 left out, as no change since the map reaches them.", result.statement);
         List<String> command = Files.readAllLines(new File(root, "args-run").toPath());
-        assertEquals(List.of("--offline", "-q", "--console=plain", "--continue", "integrationTest", "--rerun", "test", "--rerun", "-Pyoriwake.select"),
+        assertEquals(List.of("--offline", "-q", "--console=plain", "--continue", "integrationTest", "--rerun", "test", "--rerun", "-Pyoriwake.select", "-Pyoriwake.internal.doneCheck"),
                 command.subList(0, command.size() - 1));
         assertFalse(result.text().contains("Report the work"), result.text());
         // The query meets the build as the run does: a build script may ignore failures under `--continue`.
@@ -217,7 +217,11 @@ class DoneCheckTest {
         asked("", ":a:test", ":b:test");
         ran(":a:test", PASSED);
         query(":b:test", ",\"selectable\":false,\"refusalKind\":\"no-jacoco-plugin\"");
-        // One that ran would have said that it is declined.
+        // One that ran would have said that it is declined, and one the build skips Gradle names.
+        assertNo(":b:test left no answer");
+        write("ran/skipped.tsv", ":compileJava\tNO-SOURCE\n:b:test\tNO-SOURCE\n");
+        assertFalse(assertYes().statement.contains(":b:test"));
+        write("ran/skipped.tsv", ":b:test\tSKIPPED\n");
         assertTrue(assertYes().statement.endsWith("Skipped by the build: \":b:test\"."));
         didNotRun(":b:test", "declined", "no-jacoco-plugin");
         assertTrue(assertYes().statement.endsWith("Run without yoriwake, by the build's exit code alone: \":b:test\"."));
@@ -244,10 +248,8 @@ class DoneCheckTest {
     @Test
     void aBuildWithNoTestIsAYesOnlyWhereNoneCanBeAnywhere() throws IOException {
         didNotRun(":test", "no-test-classes", null);
-        for (String elsewhere : List.of("\"projects\":[\":\",\":lib\"]", "\"otherTestTasks\":[\":jsTest\"]")) {
-            asked("," + elsewhere, ":test");
-            assertNo("no test ran that yoriwake can speak for");
-        }
+        asked(",\"otherTestTasks\":[\":jsTest\"]", ":test");
+        assertNo("no test ran that yoriwake can speak for");
         asked(",\"unreached\":[\":late\"]", ":test", ":late");
         assertNo("tests may be in \":late\"");
         // Theirs do not run, and here nothing else did.
@@ -274,18 +276,12 @@ class DoneCheckTest {
     @Test
     void whatIsOutsideTheCheckIsNamedOrANo() throws IOException {
         ran(":a:test", PASSED);
-        asked(",\"projects\":[\":\",\":lib\"],\"otherTestTasks\":[\":a:jsTest\"],\"includedBuilds\":[\"logic\"],\"unreached\":[\":b:late\"]", ":a:test", ":b:late");
+        asked(",\"otherTestTasks\":[\":a:jsTest\"],\"includedBuilds\":[\"logic\"],\"unreached\":[\":b:late\"]", ":a:test", ":b:late");
         assertTrue(assertYes().statement.endsWith(
-                "Not part of `mvn verify`: \":b:late\". Projects without yoriwake: \":lib\". Not run, as yoriwake does not watch them: \":a:jsTest\". Tests of included builds not run: \"logic\"."));
+                "Not part of `mvn verify`: \":b:late\". Not run, as they are no JVM test tasks: \":a:jsTest\". Tests of included builds not run: \"logic\"."));
 
         asked(",\"profileModules\":[\"its\"]", ":a:test");
         assertTrue(assertYes().statement.endsWith("Not built, as their Maven profile is off: \"its\"."));
-
-        // The run names the task `test` in every project, and nothing is heard of it there.
-        asked(",\"projects\":[\":\",\":lib\"],\"failuresIgnored\":[\":lib:test\"]", ":a:test");
-        assertNo(":lib:test ran without yoriwake");
-        asked(",\"failuresIgnored\":[\":lib:smoke\"]", ":a:test");
-        assertYes();
 
         asked(",\"leftOut\":[\"acme:b\"]", ":a:test");
         assertNo("Maven left out modules (-pl or -rf): \"acme:b\"");
@@ -293,6 +289,45 @@ class DoneCheckTest {
         asked("", ":a:test");
         ran(":logic:test", status("safe-selection", false, 0));
         assertNo(":logic:test (an included build's)");
+    }
+
+    /** Of a project without the plugin, or registered too late for it: each is run, and says what became of it. */
+    @Test
+    void aTaskNoProjectAnswersForIsRunAndMustSaySo() throws IOException {
+        ran(":a:test", PASSED);
+        String unwatched = ",\"unwatched\":{\":lib:smoke\":\"" + file(":lib:smoke") + "\"}";
+        asked(unwatched, ":a:test");
+        assertNo(":lib:smoke left no answer");
+        assertTrue(Files.readAllLines(new File(root, "args-run").toPath()).contains("smoke"));
+        didNotRun(":lib:smoke", "declined", "not-watched");
+        assertTrue(assertYes().statement.endsWith("Run without yoriwake, by the build's exit code alone: \":lib:smoke\"."));
+        asked(unwatched + ",\"failuresIgnored\":[\":lib:smoke\"]", ":a:test");
+        assertNo(":lib:smoke ran without yoriwake, and the build ignores its failures");
+    }
+
+    /** The build leaves such a module out of every run of its own, but a change in it is one nothing tested. */
+    @Test
+    void aChangeInAModuleWhoseProfileIsOffIsANo() throws IOException {
+        ran(":a:test", PASSED);
+        for (String module : List.of("its", "itself")) {
+            assertTrue(new File(root, module).mkdir());
+            write(module + "/pom.xml", "<project/>");
+        }
+        TreeStateTest.git(root, "add", ".");
+        TreeStateTest.git(root, "commit", "-q", "-m", "base");
+        String base = new String(new ProcessBuilder("git", "rev-parse", "HEAD").directory(root).start().getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        asked(",\"profileModules\":[\"its\"]", ":a:test");
+        write("itself/pom.xml", "<project></project>");
+        assertYes();
+        write("its/pom.xml", "<project></project>");
+        assertNo("the change is in modules whose Maven profile is off, so their tests did not run: \"its\"");
+        // Committed since the map, and since a commit nobody has.
+        TreeStateTest.git(root, "commit", "-q", "-am", "next");
+        assertYes();
+        query(":a:test", ",\"mapCommit\":\"" + base + "\"");
+        assertNo("so their tests did not run: \"its\"");
+        query(":a:test", ",\"mapCommit\":\"" + "0".repeat(40) + "\"");
+        assertNo("so their tests did not run: \"its\"");
     }
 
     @Test
@@ -403,11 +438,11 @@ class DoneCheckTest {
         BuildQuery.Answers asked = new BuildQuery.Answers(List.of(), List.of());
         asked.testTasks.add(new BuildQuery.TestTask("app test", "acme:app", "app.json", false, false, false));
         BuildQuery.Ended ended = new BuildQuery.Ended(0, List.of());
-        assertTrue(DoneCheck.judge(BuildQuery.Host.MAVEN, asked, java.util.Set.of(), ended, java.util.Set.of(), Map.of()).reasons.get(0).contains("app test left no answer"));
+        assertTrue(DoneCheck.judge(BuildQuery.Host.MAVEN, asked, java.util.Set.of(), ended, java.util.Set.of(), Map.of(), Map.of()).reasons.get(0).contains("app test left no answer"));
         // Under `-fn` a module that does not compile leaves the build green.
         BuildQuery.Answers broken = new BuildQuery.Answers(List.of(), List.of("acme:app", "acme:out"));
         broken.leftOut.add("acme:out");
-        assertTrue(DoneCheck.judge(BuildQuery.Host.MAVEN, broken, java.util.Set.of(), ended, java.util.Set.of(), Map.of()).reasons.contains("Maven could not build modules: \"acme:app\""));
+        assertTrue(DoneCheck.judge(BuildQuery.Host.MAVEN, broken, java.util.Set.of(), ended, java.util.Set.of(), Map.of(), Map.of()).reasons.contains("Maven could not build modules: \"acme:app\""));
         File answers = new File(temp, "answers");
         assertEquals(List.of("mvn", "-o", "-q", "-B", "--fail-at-end", "verify", "-Dyoriwake.select",
                 "-Dyoriwake.internal.runAnswers=" + answers.getAbsolutePath(), "-Dmaven.build.cache.enabled=false"), build.safeRun(List.of("x"), answers));

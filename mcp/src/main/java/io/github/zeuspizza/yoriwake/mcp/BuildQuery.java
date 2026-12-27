@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 
@@ -116,13 +117,15 @@ final class BuildQuery {
         final TreeSet<String> buildOutput = new TreeSet<>();
         /** Test tasks whose failures do not fail the build, of projects without the plugin too. */
         final TreeSet<String> failuresIgnored = new TreeSet<>();
-        /** Test tasks yoriwake has no part in: Kotlin Multiplatform's for JavaScript, say, or one registered too late. */
+        /** Test tasks that run no JVM tests, such as Kotlin Multiplatform's for JavaScript. */
         final TreeSet<String> otherTestTasks = new TreeSet<>();
         final TreeSet<String> includedBuilds = new TreeSet<>();
         /** Modules of a Maven reactor this build is told to leave out. */
         final TreeSet<String> leftOut = new TreeSet<>();
         /** Modules only a Maven profile that is off adds, by directory. */
         final TreeSet<String> profileModules = new TreeSet<>();
+        /** Those of {@link #profileModules} that hold a change, as {@link TreeState#changedIn} finds them. */
+        final TreeSet<String> changedUnbuilt = new TreeSet<>();
         /** Test tasks Develocity runs or chooses the tests of, or may. */
         final TreeSet<String> chosenElsewhere = new TreeSet<>();
         /** Where each project of the build is. */
@@ -293,6 +296,7 @@ final class BuildQuery {
                 command.add("--rerun");
             }
             command.add("-Pyoriwake.select");
+            command.add("-Pyoriwake.internal.doneCheck");
             command.add("-Pyoriwake.internal.runAnswers=" + answers.getAbsolutePath());
         } else {
             command.add("--fail-at-end");
@@ -539,6 +543,14 @@ final class BuildQuery {
         Answers answers = new Answers(tasks, new ArrayList<>(projects));
         said.forEach(answers::add);
         answers.testTasks.addAll(testTasks);
+        // Those of projects without the plugin, which each project that has it names.
+        TreeMap<String, String> unwatched = new TreeMap<>();
+        for (Map<String, Object> project : said) {
+            if (project.get("unwatched") instanceof Map) {
+                unwatched.putAll((Map<String, String>) project.get("unwatched"));
+            }
+        }
+        unwatched.forEach((task, file) -> answers.testTasks.add(new TestTask(task, "", file, false, answers.failuresIgnored.contains(task), false)));
         answers.tellApart();
         return answers;
     }
