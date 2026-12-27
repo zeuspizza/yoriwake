@@ -556,7 +556,7 @@ internal object WorkingTree {
         most: Int = 200_000,
         git: (List<String>) -> String?,
     ): List<String>? {
-        val listed = git(listOf("ls-files", "-z", "--others", "--directory", "--", ".") + excluded.map { ":(exclude,literal)$it" }) ?: return null
+        val listed = git(listOf("ls-files", "-z", "--others", "--directory", "--", ".") + leavingOut(excluded)) ?: return null
         val isBuildState = buildState(rootDir, excluded)
         val found = sortedSetOf<String>()
         var seen = 0

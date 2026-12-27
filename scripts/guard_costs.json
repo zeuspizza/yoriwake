@@ -6,6 +6,7 @@
  "estimated": [
   "maven/AddedAgentFunctionalTest",
   "functional/FailFastOrderFunctionalTest",
+  "functional/FetchMapFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
   "functional/UnignoredBuildOutputFunctionalTest",
@@ -95,6 +96,7 @@
   "functional/EarlyClasspathFunctionalTest": {"baseline": 43, "guard": 57},
   "functional/EnvironmentFingerprintFunctionalTest": {"baseline": 32, "guard": 27},
   "functional/FailFastOrderFunctionalTest": {"baseline": 45, "guard": 40},
+  "functional/FetchMapFunctionalTest": {"baseline": 34, "guard": 30},
   "functional/FullRunRequestFunctionalTest": {"baseline": 30, "guard": 30},
   "functional/GeneratedClasspathFilesFunctionalTest": {"baseline": 36, "guard": 32},
   "functional/GeneratedPackagesFunctionalTest": {"baseline": 34, "guard": 29},

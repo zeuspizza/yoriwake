@@ -6120,12 +6120,12 @@ MUTATIONS = [
      "Audit.TaskFacts.recordWorkers(mapDir, 1)", functional_suite,
      "parallel forks are not refused"),
     ("git creeps back into the configuration phase", TEST_TASK_WIRING,
-     "        val mapDir = MapLocation.forTask(project.cacheDir(), test.path)",
+     "        val mapDir = MapLocation.forTask(project.mapsHome(), test.path)",
      # Qualified, because ChangeDetection moved out of this file's imports with the selection
      # wiring; unqualified, the mutation stopped compiling and proved nothing.
      "        io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.head(project.providers, "
      "project.rootDir, buildMemo)\n"
-     "        val mapDir = MapLocation.forTask(project.cacheDir(), test.path)", guard_suite,
+     "        val mapDir = MapLocation.forTask(project.mapsHome(), test.path)", guard_suite,
      "a build that never selects asks git only where a capture starts"),
     # EVERY RULE BEHIND EACH DECISION, recorded for an optimistic mode decided on evidence. A
     # rule that stops being recorded changes nothing that runs, so nothing but these would notice:
