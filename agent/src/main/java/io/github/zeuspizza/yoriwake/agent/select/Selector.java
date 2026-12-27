@@ -1917,9 +1917,12 @@ public final class Selector {
      *
      * <p>Each touch must fall in a test's own window, before its JVM's first test, or between two
      * tests, where {@link #teardownOwners} adds the tests of the class whose teardown it ran in. One
-     * after the JVM's last test may be a shutdown hook's, which no test runs again. The name
-     * must match as coverage does: the wider match a Kotlin file's read allows only selects more
-     * where it opens a window, but here it would stand in for a force.
+     * after the JVM's last test may be a shutdown hook's, which no test runs again. In a JVM where
+     * no test ran such a touch is passed over: it dates nothing, and leaves the class to the JVMs
+     * that ran one. None of its tests is known to pass, so all of them run on every selecting run,
+     * and the setup and teardown around them again. The name must match as coverage does: the wider
+     * match a Kotlin file's read allows only selects more where it opens a window, but here it would
+     * stand in for a force.
      */
     private static boolean datedByTouch(MapReader.Result map, List<MapReader.Entry> tests, String prefix,
             Collection<String> changedClassPrefixes, Collection<String> exempt) {
@@ -1927,20 +1930,46 @@ public final class Selector {
             return false;
         }
         Map<String, TreeMap<Integer, MapReader.Entry>> ran = testsBySequence(map, tests);
+        Set<String> ranATest = null;
         boolean named = false;
         for (MapReader.FirstTouch touch : map.firstTouches()) {
             if (AgentContract.FIRST_TOUCH_ANY.equals(touch.className())
                     || !matchesSourceFile(touch.className(), prefix, changedClassPrefixes)) {
                 continue;
             }
-            named = true;
             TreeMap<Integer, MapReader.Entry> inJvm = ran.get(touch.jvm());
             if (inJvm != null && touch.sequence() > inJvm.firstKey() && !inJvm.containsKey(touch.sequence())
                     && (inJvm.higherKey(touch.sequence()) == null || !tornDownByClasses(teardownScopes(ran, touch)))) {
-                return false;
+                if (ranATest == null) {
+                    ranATest = jvmsThatRanATest(map, tests);
+                }
+                if (ranATest.contains(touch.jvm())) {
+                    return false;
+                }
+                continue;
             }
+            named = true;
         }
         return named && oneCapture(map);
+    }
+
+    /**
+     * The JVMs in which at least one test ran. A test that did not run (disabled, or under a
+     * container that failed or was skipped by an assumption) is recorded without a pass, with no
+     * duration and no class; anything else counts as run, and so does each JVM of a test the map
+     * holds several records of when one of them ran.
+     */
+    private static Set<String> jvmsThatRanATest(MapReader.Result map, List<MapReader.Entry> tests) {
+        Set<String> jvms = new HashSet<>();
+        for (MapReader.Entry test : tests) {
+            if (AgentContract.OUTCOME_SUCCESSFUL.equals(test.outcome()) || test.durationNanos() != 0
+                    || !test.coveredClasses().isEmpty()) {
+                for (MapReader.Position position : map.positionsOf(test.testId())) {
+                    jvms.add(position.jvm());
+                }
+            }
+        }
+        return jvms;
     }
 
     /** Whether every JVM the map holds a position or a first touch of was decoded from one capture. */
