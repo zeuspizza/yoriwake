@@ -2776,9 +2776,20 @@ MUTATIONS = [
      '":(exclude,glob)**/.gradle/**") +',
      unit_suite, "git's answer for the listing leaves the Kotlin plugin's state out"),
     ("the untracked paths' git answer carries the Kotlin plugin's state again", CHANGE_DETECTION,
-     '"--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**"))',
-     '"--exclude-standard"))',
+     '"--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**") +',
+     '"--exclude-standard", "--", ".") +',
      unit_suite, "git's answer for untracked files leaves an unignored Kotlin state directory out"),
+    # What a build writes into a directory git does not ignore is no change, but a file tracked there
+    # is one, and so is a new file where a build directory is or holds a module's own.
+    ("a tracked file below a build directory is no change", CHANGE_DETECTION,
+     "        val tracked = trackedPaths(git, projectDir, against) ?: return null\n        // A tracked path is never build state",
+     "        val tracked = trackedPaths(git, projectDir, against)?.filterNot { path -> buildOutput.any { path.startsWith(\"$it/\") } } ?: return null\n"
+     "        // A tracked path is never build state",
+     unit_suite, "an untracked file below a build directory is no change, one tracked now or at the base is"),
+    ("a build directory that holds a module's sources hides a new one", WORKING_TREE,
+     "        return excluded(rootDir, buildDirs).filterNot(holdSources::contains)",
+     "        return excluded(rootDir, buildDirs)",
+     unit_suite, "a build directory that is or holds a module or its sources is no build output"),
     ("the Kotlin plugin's session markers enter the change set again", WORKING_TREE,
      '".gradle" in directories || ".kotlin" in directories ||',
      '".gradle" in directories ||',
@@ -7457,10 +7468,6 @@ MUTATIONS = [
      "        everyPath || declarations.any { PathGlob.matches(it.resolved, path) } ||\n",
      "        everyPath ||\n",
      functional_suite, "a second edit of an unrelated module's class source runs the tests a dependsOn entry scopes to it"),
-    ("under otherModulesStrict a second edit of any changed path is not a task input", SELECTION_WIRING,
-     "everyPath = otherModulesStrict || !pathIgnoreDefaults, projectDir",
-     "everyPath = false, projectDir",
-     functional_suite, "under otherModulesStrict a second edit of another module's build output runs the test that reads it"),
     ("a second edit of a path coverage cannot see is not a task input", CONTENT_INPUTS,
      "(path.normalizeSeparators() in unseen || owner().let {",
      "(owner().let {",
@@ -7477,10 +7484,12 @@ MUTATIONS = [
      "    if (tagged.isNotEmpty()) {\n",
      "    if (false) {\n",
      functional_suite, "a second edit of an unrelated module's class source runs the test whose tag names it"),
-    ("what every run writes into a build directory git lists runs the task each time", CONTENT_INPUTS,
-     " || (buildState(path) && path in untracked) }",
-     " }",
-     functional_suite, "with nothing edited the task is up to date, also when git does not ignore the build directory"),
+    # A file that counts though it lies below a directory named as build output: content no input holds
+    # leaves the task up to date over a second edit of it.
+    ("a second edit of a fixture below a directory named as a build directory is not a task input", CONTENT_INPUTS,
+     "val noChange = { isIdeState(path) || declaredUnread(path) }",
+     "val noChange = { isIdeState(path) || declaredUnread(path) || \"/build/\" in path }",
+     functional_suite, "a new file below a directory named build or gradle's own in a source tree counts, and so does its next edit"),
     ("a file above the build's root is taken for one a pathIgnore entry leaves out", CONTENT_INPUTS,
      "ignore.matches(it) && it !in ignore.outsideRoot && ",
      "ignore.matches(it) && ",
@@ -9329,6 +9338,17 @@ MUTATIONS = [
     ("an unlisted path narrows verify's jobs", ".github/ci.py",
      '        else:\n            return {"unit": True, "maven": True, "gradle": True}',
      "        else:\n            continue", ci_suite, "should be (True, True, True)"),
+    # What counts as a document, whose change skips every suite; and the commit a push of documents is
+    # compared with, which must be one a green run proved.
+    ("any file under docs/ counts as a document", ".github/ci.py",
+     '        return path.endswith((".md",) + DOCUMENT_IMAGES)\n', "        return True\n", ci_suite,
+     "documents_only(['docs/tool.py']) should be False"),
+    ("a push takes code nothing proved for documents alone", ".github/ci.py",
+     "    if paths is None or not documents_only(paths):\n", "    if paths is None:\n", ci_suite,
+     "the parent's code was cancelled:"),
+    ("a push stands on a run beside it", ".github/ci.py",
+     '    proved = next((run for run in green if ancestor(run["head_sha"], sha)), None)', "    proved = next(iter(green), None)",
+     ci_suite, "the proved commit is not an ancestor:"),
     # A push to main skips a job group only for the tree its pull request's run tested.
     ("a push to main reuses a run that tested another tree", ".github/ci.py",
      "    if tested_tree(log) != tree:", "    if tested_tree(log) is None:", ci_suite,
@@ -9908,9 +9928,44 @@ MUTATIONS = [
     # Develocity's workspace id, untracked, is build state on Maven: kept in the change set, it
     # forces every selecting run on a project with the extension.
     ("Develocity's untracked workspace id forces a Maven selecting run", MAVEN_SELECTION,
-     "            { ChangeDetection.changedPaths(git, root, it) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) } },",
-     "            { ChangeDetection.changedPaths(git, root, it) },",
+     "            { ChangeDetection.changedPaths(git, root, it, Recording.buildOutput(session, root)) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) } },",
+     "            { ChangeDetection.changedPaths(git, root, it, Recording.buildOutput(session, root)) },",
      maven_suite, "Develocity's untracked workspace id does not force a selecting run"),
+    # Where git ignores neither `build/` nor `.gradle/`, every selecting run on Gradle was a full run.
+    ("Gradle build output git does not ignore forces a selecting run", SELECTION_WIRING,
+     "changedPaths(project.providers, project.rootDir, it, buildMemo, buildOutput) }",
+     "changedPaths(project.providers, project.rootDir, it, buildMemo) }",
+     functional_suite, "build output git does not ignore is no change"),
+    ("a directory anywhere that is named as a build directory is build output", WORKING_TREE,
+     '":(exclude,literal)$it"',
+     '":(exclude,glob)**/${it.substringAfterLast(\'/\')}/**"',
+     functional_suite, "a new file below a directory named build or gradle's own in a source tree counts, and so does its next edit"),
+    ("a Gradle module that builds into its own directory hides its new files", PROJECT_FACTS,
+     "at(modules), at(sources),",
+     "emptyList(), emptyList(),",
+     functional_suite, "a build directory of another name or shared by two modules is build output, one that holds sources is not"),
+    ("the output of an included build git does not ignore forces a selecting run", PROJECT_FACTS,
+     'val logic = includedBuildDirs() + "buildSrc"',
+     'val logic = listOf("buildSrc")',
+     functional_suite, "the output of buildSrc and of an included build is no change, and the doctor names none"),
+    ("explain counts build output git does not ignore", EXPLAIN_TASK,
+     "changedPaths(git, rootDir, it, buildOutput.get()) }",
+     "changedPaths(git, rootDir, it) }",
+     functional_suite, "the output of buildSrc and of an included build is no change, and the doctor names none"),
+    ("the doctor counts build output git does not ignore", DOCTOR_TASK,
+     "service.changeSet(buildOutput)",
+     "service.changeSet(emptyList())",
+     functional_suite, "the output of buildSrc and of an included build is no change, and the doctor names none"),
+    # `mvn verify` leaves a `pom.properties` below `target/`: where git does not ignore that directory,
+    # counting it forces every selecting run.
+    ("Maven build output git does not ignore forces a selecting run", MAVEN_SELECTION,
+     "ChangeDetection.changedPaths(git, root, it, Recording.buildOutput(session, root)) {",
+     "ChangeDetection.changedPaths(git, root, it) {",
+     maven_suite, "below target a tracked file and one on the test classpath still count, an untracked one read by path under buildOutputStrict alone"),
+    ("Maven calls every setting of the plugin's configuration unknown", MAVEN_DOCTOR,
+     "class DoctorMojo : SettingsParameters() {",
+     "class DoctorMojo : org.apache.maven.plugin.AbstractMojo() {",
+     maven_suite, "Maven warns of a misspelt setting alone, and a value yoriwake cannot read fails in its own words"),
     ("Develocity's untracked workspace id keeps a Maven complement from narrowing",
      "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/MavenStamp.kt",
      "            clean = ChangeDetection.status(git) { Recording.isBuildState(it) }?.isEmpty() == true,",
@@ -12660,7 +12715,7 @@ SUITE_TESTS = {
     "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
-    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "llms.txt"),
+    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "docs/getting-started.md", "llms.txt"),
     # The agent `test` task puts the boot fixture on the boot class path, so it proves agent guards.
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),
@@ -12744,9 +12799,10 @@ def _under(path, prefixes):
 
 
 def changed_files(base):
-    """Every path that differs from `base` in this tree, untracked files included."""
+    """Every path that differs from `base` in this tree, untracked files included, and both names of
+    a renamed one: its guards and tests are known by the old name."""
     names = set()
-    for command in (["git", "-C", yoriwake_checkout.root(), "diff", "--name-only", base],
+    for command in (["git", "-C", yoriwake_checkout.root(), "diff", "--name-only", "--no-renames", base],
                     ["git", "-C", yoriwake_checkout.root(), "ls-files", "--others",
                      "--exclude-standard"]):
         done = subprocess.run(command, capture_output=True, text=True, check=True)

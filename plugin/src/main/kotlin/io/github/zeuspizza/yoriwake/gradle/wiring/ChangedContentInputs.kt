@@ -11,7 +11,6 @@ import io.github.zeuspizza.yoriwake.gradle.change.KeptSourcesSource
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.TaggedContentSource
-import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.WrittenContentSource
 import io.github.zeuspizza.yoriwake.gradle.change.cachedRunner
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
@@ -43,7 +42,7 @@ internal fun hasContentJudgedByClasspath(test: Test): Boolean = test.extensions.
  *   (`buildSrc`, an included build); one a `dependsOn` entry matches; and with [everyPath] each one.
  * - `yoriwake.changedTagged`, those only a `yoriwake-depends-on:` tag can make count: another module's
  *   class source, which would run every unrelated module's task again on each edit, and an IDE's
- *   state, a [notReadByTests] entry's paths and untracked build output, which every run writes. Under
+ *   state and a [notReadByTests] entry's paths. Under
  *   [ideStateStrict] a tracked IDE file is among the first.
  * - `yoriwake.changedWritten`, under `testWrittenPathsUnread` alone: those of the first that a file the
  *   tests write and never read may be, which only the map tells ([WrittenContentSource]). Each is among
@@ -76,13 +75,10 @@ internal fun changedContentInputs(
     val git = ChangeDetection.cachedRunner(project.providers, rootDir, buildMemo)
     val unseen = unmappable.toSet()
     val declaredUnread = NotRead.declared(notReadByTests)
-    val buildState = WorkingTree.buildState(rootDir, projectFacts(project, buildMemo).excludedPaths, withIdeState = false)
-    // git's own list: a tracked file in a build directory is a change like any other.
-    val untracked by lazy { ChangeDetection.untrackedPaths(git).orEmpty().toSet() }
     val spelled by lazy { DirectorySpelling(read, LetterCase.IGNORED).of(facts.moduleDirs) }
-    val isIdeState = NotRead.ideStateFilter(ideStateStrict) { ChangeDetection.untrackedSince(git, rootDir, bases) }
+    val isIdeState = NotRead.ideStateFilter(ideStateStrict) { ChangeDetection.untrackedSince(git, rootDir, bases, projectFacts(project, buildMemo).buildOutput) }
     val (forcing, asked) = read.partition { path ->
-        val noChange = { isIdeState(path) || declaredUnread(path) || (buildState(path) && path in untracked) }
+        val noChange = { isIdeState(path) || declaredUnread(path) }
         // A path in no module by the build's own spelling counts too: elsewhere than on macOS and Windows the other name is another directory.
         val owner = {
             val written = ClasspathScope.ownerOf(path, facts.moduleDirs)?.second

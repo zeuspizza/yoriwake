@@ -38,7 +38,6 @@ import io.github.zeuspizza.yoriwake.gradle.report.write
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
-import org.apache.maven.plugin.AbstractMojo
 import org.apache.maven.plugins.annotations.LifecyclePhase
 import org.apache.maven.plugins.annotations.Mojo
 import org.apache.maven.plugins.annotations.Parameter
@@ -56,10 +55,11 @@ import java.util.WeakHashMap
  * will make of each Surefire and Failsafe execution of a module and what to change, as Gradle's
  * `yoriwakeDoctor` says it, without running a test unless `-Dyoriwake.replay` first runs the
  * replay. Writes `doctor.json` beside each execution's map and the replay section's `doctor.json`
- * under `.yoriwake`. `-Dyoriwake.execution=<id>` checks one execution id.
+ * under `.yoriwake`. `-Dyoriwake.execution=<id>` checks one execution id. It declares the plugin's
+ * settings to Maven for every goal.
  */
 @Mojo(name = "doctor", defaultPhase = LifecyclePhase.NONE, requiresDependencyResolution = ResolutionScope.TEST, threadSafe = true)
-class DoctorMojo : AbstractMojo() {
+class DoctorMojo : SettingsParameters() {
 
     @Parameter(defaultValue = "\${session}", readonly = true, required = true)
     private lateinit var session: MavenSession
@@ -373,7 +373,7 @@ class DoctorMojo : AbstractMojo() {
 
     /** The paths a selecting run of this checkout sees changed since [base]: what the build's tools write is none. */
     private fun changedPaths(root: File, git: ChangeDetection.Runner, base: String): List<String>? =
-        ChangeDetection.changedPaths(git, root, base) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) }
+        ChangeDetection.changedPaths(git, root, base, Recording.buildOutput(session, root)) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) }
 
     /** Why yoriwake does nothing in this build, when the extension is missing or switched off. */
     private fun notAttached(): Doctor.Finding? = when {

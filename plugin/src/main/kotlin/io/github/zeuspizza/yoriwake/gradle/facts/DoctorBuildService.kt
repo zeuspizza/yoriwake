@@ -33,6 +33,7 @@ import org.gradle.tooling.events.OperationCompletionListener
 import java.io.File
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
@@ -82,9 +83,15 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         Doctor.git(git, parameters.explicitBase.orNull?.let { ChangeDetection.Base(it, "-P${Settings.BASE}") })
     }
 
-    val changeSet: ChangeSet by lazy {
+    private val changeSets = ConcurrentHashMap<List<String>, ChangeSet>()
+
+    /**
+     * What changed since the base, without untracked files below [buildOutput], which each task hands
+     * over: this service's parameters are read where Gradle no longer tells the included builds.
+     */
+    fun changeSet(buildOutput: List<String>): ChangeSet = changeSets.computeIfAbsent(buildOutput) {
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
-        ChangeSet(base, base?.let { runCatching { ChangeDetection.changedPaths(git, parameters.rootDir.get().asFile, it) }.getOrNull() })
+        ChangeSet(base, base?.let { runCatching { ChangeDetection.changedPaths(git, parameters.rootDir.get().asFile, it, buildOutput) }.getOrNull() })
     }
 
     /**

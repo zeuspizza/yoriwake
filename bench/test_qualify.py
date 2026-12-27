@@ -664,6 +664,9 @@ def _maven_qualify(log_text, tests=None, failures=0):
                 os.makedirs(directory, exist_ok=True)
                 with open(os.path.join(directory, name), "w", encoding="utf-8") as handle:
                     handle.write(body)
+                # As after the seconds the build took: a file written at once can read as older than
+                # its start, since Linux dates files by a clock some milliseconds behind.
+                os.utime(os.path.join(directory, name), (time.time() + 1,) * 2)
         return 1, 3.0
 
     project = {"name": "m", "build": "maven", "module": "app", "url": "u", "commit": "a" * 40}

@@ -204,6 +204,11 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Optional
     abstract val excluded: ListProperty<String>
 
+    /** The directories whose untracked files are no change. */
+    @get:Input
+    @get:Optional
+    abstract val buildOutput: ListProperty<String>
+
     /** Whether the test task is plain JUnit 4 with `narrowPlainRunners` on, so whole classes may be left out. */
     @get:Input
     abstract val narrowsPlainJUnit4: Property<Boolean>
@@ -512,7 +517,7 @@ internal abstract class ExplainTask : DefaultTask() {
         // Settled as the run settles it: the map's age, git's change set, then its size.
         val settled = SelectionSetup.settle(
             RunPlan.Widening(unknown ?: age, drift, resolvedBase),
-            { ChangeDetection.changedPaths(git, rootDir, it) },
+            { ChangeDetection.changedPaths(git, rootDir, it, buildOutput.get()) },
             values[SettingsCatalog.largeChangeThreshold],
         ) { against, changed ->
             val ignore = ignoreDeclaration(changed) {
@@ -837,7 +842,7 @@ internal abstract class ExplainTask : DefaultTask() {
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
             val unmatched = UnmatchedDeclarations.explain(
                 taskPath, declared + scopedDeclared, mapDir, projectDir, { ChangeDetection.rawGit(rootDir, it) },
-                logger::warn, logger::lifecycle,
+                logger::warn, logger::lifecycle, buildOutput.get(),
             )
             writeExplanation(
                 mapDir, taskPath, base, scoped, established, decision, widening, capture, step.forcing, branch,
@@ -1125,12 +1130,14 @@ internal abstract class ExplainTask : DefaultTask() {
                 // What the test task compiles, so a changed source is read as the run will read
                 // it: stale class files would hide a changed constant and predict a narrower run.
                 task.dependsOn(facts.classpath, facts.testOutputs)
-                task.excluded.set(WorkingTree.excluded(project.rootDir, facts.buildDirs.values))
+                val projectFacts = projectFacts(project, BuildMemo.of(project))
+                task.excluded.set(projectFacts.excludedPaths)
+                task.buildOutput.set(projectFacts.buildOutput)
                 val advised = AdvisedOnce.of(project)
                 task.usesService(advised)
                 task.advised.set(advised)
                 task.sourceDirs = ForcingPaths.sourceDirs(
-                    project.rootDir, projectFacts(project, BuildMemo.of(project)).allSourceDirs,
+                    project.rootDir, projectFacts.allSourceDirs,
                 )
             }
             project.tasks.register(nameFor(testName), ExplainTask::class.java) { task ->

@@ -8,6 +8,8 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
+import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
@@ -120,6 +122,11 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Input
     @get:Optional
     abstract val secretFiles: ListProperty<String>
+
+    /** The directories whose untracked files are no change. */
+    @get:Input
+    @get:Optional
+    abstract val buildOutput: ListProperty<String>
 
     /** Under `environmentReadsStrict`, where the test task leaves what its JVMs' environment was. */
     @get:Internal
@@ -278,6 +285,7 @@ internal abstract class DecodeTask : DefaultTask() {
             else notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
             mergesDecisions = true,
+            buildOutput = buildOutput.getOrElse(emptyList()),
             taskFailed = ownFailed || isolatedFailed,
             unaccounted = {
                 val failed = listOfNotNull(
@@ -408,6 +416,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.optimistic.set(wired.optimistic)
                 task.fullRunPolicy.set(wired.fullRunPolicy)
                 task.ideStateStrict.set(wired.ideStateStrict)
+                task.buildOutput.set(project.provider { projectFacts(project, BuildMemo.of(project)).buildOutput })
                 task.secretNames.set(wired.secretNames)
                 wired.secretFiles?.let(task.secretFiles::set)
                 if (wired.environmentReads) {
