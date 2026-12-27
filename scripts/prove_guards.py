@@ -4195,6 +4195,17 @@ MUTATIONS = [
      '            if (!tested(gradleVersion)) return "this is not tested on Gradle $gradleVersion"\n',
      "",
      unit_suite, "a version not tested keeps a JVM per class file"),
+    # A test retry hands over every class file again, and names the tests to repeat in its framework alone.
+    ("a test retry of an isolated recording starts a test JVM for every class file", TWO_ROUNDS,
+     "        if (executed) return gradles.execute(retrying(spec), processor)",
+     "        if (executed) return gradles.execute(spec, processor)",
+     functional_suite, "an isolated capture repeats several failed classes in one test JVM, and selects by them as before"),
+    ("a test retry runs under the first round's framework, and so every test", TWO_ROUNDS,
+     "        if (executed) return gradles.execute(retrying(spec), processor)\n        executed = true\n",
+     '        if (executed) return gradles.execute(retrying(spec.copyWithTestFramework(System.getProperties()["first"] as '
+     'org.gradle.api.internal.tasks.testing.TestFramework)), processor)\n        executed = true\n'
+     '        System.getProperties()["first"] = spec.testFramework\n',
+     unit_suite, "a retry's call keeps its class files and its framework, in JVMs as the build set them, and a stop before it is forgotten"),
     # Under a budget the same two rounds run the picked classes, each in a JVM of its own, within the test task.
     ("the picked classes share the build's JVMs within the test task", TWO_ROUNDS,
      "alone = Jvms(1, atOnce)",
@@ -4271,11 +4282,15 @@ MUTATIONS = [
      "        if (isolated && keepsParallelism == null) {",
      maven_suite, "a selecting run keeps the build's forkCount under the forks setting"),
     ("a class that failed beside others in its JVM is said to have failed alone", OUTCOMES,
-     "executions.filter { it.bad }.all { it.journal.onlyClass == own }", "true",
-     unit_suite, "a failure is alone where every JVM it failed in ran no other class"),
+     "executions.first { it.bad }.journal.onlyClass == own", "true",
+     unit_suite, "a failure is alone where the first JVM it failed in ran no other class"),
+    # A retry repeats several failed classes in one JVM, and each of them lost the hint.
+    ("a class that failed alone, and again beside another in a retry, is not said to have", OUTCOMES,
+     "executions.first { it.bad }.journal.onlyClass == own", "executions.filter { it.bad }.all { it.journal.onlyClass == own }",
+     unit_suite, "a failure is alone where the first JVM it failed in ran no other class"),
     ("a test whose retry passed alone too is said to need others", OUTCOMES,
      "own != null && id !in settled &&", "own != null &&",
-     unit_suite, "a failure is alone where every JVM it failed in ran no other class"),
+     unit_suite, "a failure is alone where the first JVM it failed in ran no other class"),
     ("a class the budget left in a shared JVM is blamed on the budget", SHARED_JVM_ADVICE,
      "            .filter { picked == null || it in picked }\n", "",
      unit_suite, "a failure the setting has no part in is not told of it"),

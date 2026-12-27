@@ -344,21 +344,69 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals(2, jvms.toSet().size, "positions: $jvms")
     }
 
-    @Test
-    fun `an isolated capture with a retried test is recorded isolated and flaky`(@TempDir dir: File) {
-        sample(dir)
+    private fun jvmsStarted(output: String) = Regex("Starting process 'Gradle Test Executor").findAll(output).count()
+
+    private val isolated = arrayOf("--info", "--rerun", "-Pyoriwake.isolatedCapture")
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = [TEST_RETRY, DEVELOCITY])
+    fun `an isolated capture with a retried test is recorded isolated and flaky, in one test JVM more`(
+        retrying: String,
+        @TempDir dir: File,
+    ) {
+        sampleRetriedBy(retrying, dir)
+        val without = jvmsStarted(run(dir, *isolated).output)
         arm(dir, "flips")
 
-        val output = run(dir, "--info", "-Pyoriwake.isolatedCapture").output
+        val output = run(dir, *isolated).output
 
-        // The classes without a test share a JVM in the first round; the retry's own is Gradle's.
+        // The classes without a test share a JVM in the first round, and what is retried shares another.
         assertContains(output, "class files may hold a test")
+        assertEquals(without + 1, jvmsStarted(output), output)
         assertEquals(2, executions(dir, "FlipTest", "flips"), output)
         assertEquals(1, executions(dir, "FlipTest", "zSibling"), output)
         assertEquals(1, executions(dir, "AlphaTest", "passes"), output)
         assertTrue(File(mapDir(dir), CoverageDecoder.CAPTURE_COMMIT_FILE).isFile, output)
         assertEquals(setOf(AgentContract.MODE_ISOLATED), modes(dir))
         assertEquals(listOf(flaky, flaky), outcomes(dir, "FlipTest", "flips"))
+    }
+
+    @Test
+    fun `an isolated capture repeats several failed classes in one test JVM, and selects by them as before`(@TempDir dir: File) {
+        sample(dir, extra = arrayOf(passThenFailTest))
+        val without = jvmsStarted(run(dir, *isolated).output)
+        arm(dir, "flips")
+        arm(dir, "aFlips")
+
+        val output = run(dir, *isolated).output
+
+        assertEquals(without + 1, jvmsStarted(output), output)
+        assertEquals(listOf(2, 2), listOf(executions(dir, "FlipTest", "flips"), executions(dir, "PassThenFailTest", "aFlips")), output)
+        assertEquals(listOf(flaky, flaky), outcomes(dir, "FlipTest", "flips"))
+        assertEquals(listOf(flaky, flaky), outcomes(dir, "PassThenFailTest", "aFlips"))
+
+        changeZeta(dir)
+        val selected = run(dir, "-Pyoriwake.select").output
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], selected)
+        assertEquals(1, executions(dir, "ZetaTest", "passes"), selected)
+        assertEquals(1, executions(dir, "FlipTest", "flips"), selected)
+        assertEquals(0, executions(dir, "AlphaTest", "passes"), selected)
+    }
+
+    @Test
+    fun `an isolated capture names every class that failed alone, though a retry repeats them side by side`(@TempDir dir: File) {
+        sample(dir, extra = arrayOf(alwaysFailTest))
+        arm(dir, "flips", "every")
+        arm(dir, "always", "every")
+
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCapture").buildAndFail().output
+
+        assertEquals(listOf(2, 2), listOf(executions(dir, "FlipTest", "flips"), executions(dir, "AlwaysFailTest", "fails")), output)
+        assertEquals(listOf("FAILED", "FAILED"), outcomes(dir, "FlipTest", "flips"))
+        assertEquals(listOf("FAILED", "FAILED"), outcomes(dir, "AlwaysFailTest", "fails"))
+        assertContains(output, "2 test classes failed, each in a Java process (a test JVM) of its own")
+        assertContains(output, "dev.sample.AlwaysFailTest, dev.sample.FlipTest")
     }
 
     @Test

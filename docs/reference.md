@@ -2419,9 +2419,11 @@ selecting builds run your tests exactly as they did.
   - It uses a part of Gradle that is not public API, which is why it is limited to versions it was
     tested on.
   - Maven needs none of this: Surefire starts a JVM only for a class with a test.
-- **A test retry costs a whole round.** When a test fails and your build retries it, Gradle goes
-  over all test classes again: each gets a new JVM, although only the failed test runs in it. So
-  each retry makes an isolated recording about one round longer.
+- **A test retry runs in JVMs as your build sets them** (new in 0.14.0; before, it started one for every test
+  class again). With one fork, that is one JVM more for each round, whatever failed. Several failed classes can share it,
+  and the map is then `mixed`; one that passes only beside another is recorded `FLAKY` and runs on every change. The
+  retry still starts a JVM for every class file where the classes without a test do not share one: on a Gradle version not
+  listed above, on a task without the JUnit Platform, and where another plugin runs the tests.
 - **It is meant for a nightly or main-branch job** that records the map other builds restore, not
   for every build. Recording takes several times longer: every test class pays for a JVM start,
   instrumentation against a cold JIT, and any setup a shared JVM would have reused.
@@ -2553,8 +2555,7 @@ recording's test task is never from the build cache; a selecting run's still can
   other classes, one JVM each. Their results, reports and JaCoCo coverage are your task's, and a failure
   there is your task's failure. Of a picked class's nested classes, those the map recorded tests for get a
   JVM too. One map holds both kinds of JVM: `mixed`.
-  - **A test retry** repeats a picked class's failed test as the build set it, in a shared JVM. If it fails
-    there too, beside another class's test, the run does not say that it may only fail alone.
+  - **A test retry** repeats a picked class's failed test as the build set it, in a shared JVM.
 - **They share JVMs after all**, and the run says so, where TestNG runs suite files, which name the tests
   themselves, or where the build attaches a debugger only as the task starts.
 - **In some builds they run in a second task**, `<task>YoriwakeIsolated`, which the plugin registers beside
@@ -2582,7 +2583,8 @@ recording's test task is never from the build cache; a selecting run's still can
 - It does not catch order dependence, as above.
 
 `yoriwakeExplain<Task>` says how the map was recorded: `isolated`, `shared`, or `mixed` for a map
-that holds both, as a budgeted recording's does or a map from an earlier release can. For a map
+that holds both, as a budgeted recording's does, an isolated one whose test retry repeated several classes in
+one JVM, or a map from an earlier release can. For a map
 recorded within a budget it adds how many classes were recorded alone, and under which budget, and
 how many isolated JVMs of the recording before ran no test, if any did.
 

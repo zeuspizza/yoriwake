@@ -36,7 +36,10 @@ internal class Outcomes(
         val finished: Boolean,
         val throwable: String?,
         val passedOnRetry: Boolean,
-        /** Whether each test JVM it failed in ran the tests of its class and of no other, and no retry passed there, whatever the build makes of that. */
+        /**
+         * Whether the first test JVM it failed in ran the tests of its class and of no other, and no retry passed,
+         * whatever the build makes of that. A retry may repeat several failed classes in one JVM.
+         */
         val alone: Boolean = false,
     )
 
@@ -189,7 +192,7 @@ internal class Outcomes(
             val listed = bad.map { (id, executions) ->
                 val last = executions.last { it.bad }
                 Failure(id, last.test, finished = last.failed, throwable = last.throwable, passedOnRetry = id in marked,
-                    alone = IsolatedPick.classOf(id).let { own -> own != null && id !in settled && executions.filter { it.bad }.all { it.journal.onlyClass == own } })
+                    alone = IsolatedPick.classOf(id).let { own -> own != null && id !in settled && executions.first { it.bad }.journal.onlyClass == own })
             }
             val ran = journals.filter { it.plans > 0 }
             val plainFailures = if (ran.isEmpty() || ran.any { it.runner.isEmpty() }) null else plain.entries

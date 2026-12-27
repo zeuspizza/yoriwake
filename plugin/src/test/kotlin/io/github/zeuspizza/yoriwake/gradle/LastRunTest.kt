@@ -875,7 +875,7 @@ class LastRunTest {
     }
 
     @Test
-    fun `a failure is alone where every JVM it failed in ran no other class`() {
+    fun `a failure is alone where the first JVM it failed in ran no other class`() {
         val gamma = "[engine:junit-jupiter]/[class:dev.GammaTest]"
         val junit4 = "[engine:junit4]/[class:dev.OldTest]"
         journal("a", STARTED + 1_000, *ran("[engine:junit-jupiter]", type = "container"), *ran("$alphaTest/[method:a()]"), *failed("$alphaTest/[nested-class:In]/[method:b()]"))
@@ -885,18 +885,21 @@ class LastRunTest {
         journal("d", STARTED + 4_000, *failed("$junit4/[method:d]"), runner = "junit4")
         // A journal cut short may lack the other class.
         journal("e", STARTED + 5_000, *failed("[engine:junit-jupiter]/[class:dev.LostTest]/[method:e()]"), suffix = AgentContract.JOURNAL_LOST_SUFFIX)
-        // Alone in one JVM, and after another class in the next.
+        // Alone in one JVM, and beside another class in a retry's; and the other way round.
         val twice = "[engine:junit-jupiter]/[class:dev.TwiceTest]/[method:f()]"
         journal("f", STARTED + 6_000, *failed(twice))
         journal("g", STARTED + 7_000, *ran("$gamma/[method:c()]"), *failed(twice))
+        val shared = "[engine:junit-jupiter]/[class:dev.SharedTest]/[method:g()]"
+        journal("g1", STARTED + 7_100, *ran("$gamma/[method:c()]"), *failed(shared))
+        journal("g2", STARTED + 7_200, *failed(shared))
 
         val outcomes = LastRun.write(mapDir, LastRun.Run(":test", "record", "head", true, null, Outcomes.Policy(), null, null))
 
         assertEquals(
-            setOf("$alphaTest/[nested-class:In]/[method:b()]", gamma, "$junit4/[method:d]"),
+            setOf("$alphaTest/[nested-class:In]/[method:b()]", gamma, "$junit4/[method:d]", twice),
             outcomes.failures.filter { it.alone }.mapTo(HashSet()) { it.id },
         )
-        assertEquals(6, outcomes.failures.size)
+        assertEquals(7, outcomes.failures.size)
 
         // Passed alone as well, though the build fails over that and the list says no retry passed.
         journal("h", STARTED + 8_000, *ran(gamma, type = "container"), *failed("$gamma/[method:c()]"))
