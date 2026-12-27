@@ -20,8 +20,17 @@ internal class LateInputs(private val graph: TaskExecutionGraph, private val roo
 
     private val moduleDirs by lazy(moduleDirs)
 
-    /** One test [task]'s answer; null until the graph is ready with its doctor task in it. */
-    inner class Of(private val task: Task) {
+    /** One test [task]'s answer. Without [looks] only the tasks before it are found: what they read late says nothing there. */
+    inner class Of(private val task: Task, private val looks: Boolean = true) {
+        /**
+         * The tasks before the tests; null where they could not be found, or no doctor task asked. A doctor task
+         * reads them from here as it runs: to look a task up by then waits for ever on Gradle 9, for a lock the
+         * running build holds.
+         */
+        var tasks: Set<Task>? = null
+            private set
+
+        /** What came late; null until the graph is ready. */
         var found: DoctorGaps.LateInputs? = null
             private set
 
@@ -29,25 +38,27 @@ internal class LateInputs(private val graph: TaskExecutionGraph, private val roo
         private var before: Seen? = null
 
         /**
-         * Has every task before the tests configured while the graph fills, so that a graph listener one
-         * registers runs in this build too. The second look is not left for the doctor task to take: a task
-         * before the tests may have run by then, and its action added what it adds.
+         * Finds every task before the tests while the graph fills. Once it is ready Gradle 9 looks up no task
+         * by its path any more. That configures them, so a graph listener one registers runs in this build
+         * too. The second look is not left for the doctor task to take: a task before the tests may have run
+         * by then, and its action added what it adds.
          */
         fun configure() {
             if (asked) return
             asked = true
             // What fails here fails the look too, which says so.
-            runCatching { Look().before(task) }
+            tasks = runCatching { tasksBefore(task, dependencies) }.getOrNull()
+            if (!looks) return
             waiting += this
             graph.whenReady { lookAgain() }
         }
 
         fun first(look: Look) {
-            before = runCatching { look.seen(task) }.getOrNull()
+            before = runCatching { look.seen(checkNotNull(tasks)) }.getOrNull()
         }
 
         fun second(look: Look) {
-            found = runCatching { added(checkNotNull(before) { UNREAD }, look.seen(task)) }
+            found = runCatching { added(checkNotNull(before) { UNREAD }, look.seen(checkNotNull(tasks))) }
                 .getOrElse { DoctorGaps.LateInputs(unread = it.message ?: it.toString()) }
         }
 
@@ -55,9 +66,9 @@ internal class LateInputs(private val graph: TaskExecutionGraph, private val roo
             val actions = now.inputs.keys.flatMap { each -> beforeItsOwn(each).map { "${each.path}: ${ActionOrigin.of(it, rootDir)}" } }
             val late = now.inputs.mapValues { (each, inputs) -> then.inputs[each]?.let(inputs::minus) ?: inputs }.filterValues { !it.isEmpty() }
             if (actions.isEmpty() && late.isEmpty()) return DoctorGaps.LateInputs()
-            // A module a run reaches anyway needs no setting. An included build's project may have the path of one of this build's.
+            // A module a run reaches anyway needs no setting.
             val reached = modulesOf(then.inputs.values.fold(Inputs(), Inputs::plus)) + task.project.path +
-                now.inputs.keys.filter { it.project.rootProject == task.project.rootProject }.map { it.project.path }
+                now.inputs.keys.map { it.project.path }
             if ((moduleDirs.filterKeys(String::isNotEmpty).values - reached).isEmpty()) return DoctorGaps.LateInputs()
             return DoctorGaps.LateInputs(
                 actions.distinct().sorted(),
@@ -82,37 +93,33 @@ internal class LateInputs(private val graph: TaskExecutionGraph, private val roo
     /** What the tasks read at one moment, each asked once however many test tasks it comes before. */
     inner class Look {
         private val directories = ModuleDirectories(moduleDirs.keys.filter(String::isNotEmpty).mapTo(mutableSetOf()) { rootDir.resolve(it).normalize() })
-        private val dependencies = mutableMapOf<Task, Set<Task>>()
         private val inputs = mutableMapOf<Task, Inputs>()
 
-        /** Every task [test] depends on, directly or not. */
-        fun before(test: Task): Set<Task> {
-            val seen = linkedSetOf<Task>()
-            val pending = ArrayDeque(listOf(test))
-            while (pending.isNotEmpty()) {
-                val task = pending.removeFirst()
-                dependencies.getOrPut(task) { task.taskDependencies.getDependencies(task) }.forEach { if (seen.add(it)) pending += it }
-            }
-            return seen
-        }
-
-        fun seen(test: Task) = Seen(
-            before(test).associateWith { task ->
+        fun seen(tasks: Set<Task>) = Seen(
+            // Another build's may ask for a lock of that build.
+            tasks.filter { it.project.rootProject.rootDir == rootDir }.associateWith { task ->
                 inputs.getOrPut(task) { checkNotNull(earlyFiles(task.inputs.files, directories)) { UNREAD }.let { Inputs(it.files, it.projects) } }
             },
         )
     }
+
+    private val dependencies = mutableMapOf<Task, Set<Task>>()
 
     /** Those whose doctor task is in the graph: in any other build there is nothing to look for. */
     private val waiting = mutableListOf<Of>()
     private var second = 0
 
     init {
-        graph.whenReady { if (waiting.isNotEmpty()) Look().let { look -> waiting.forEach { it.first(look) } } }
+        graph.whenReady { if (waiting.isNotEmpty()) look { first(it) } }
     }
 
     private fun lookAgain() {
-        if (++second == waiting.size) Look().let { look -> waiting.forEach { it.second(look) } }
+        if (++second == waiting.size) look { second(it) }
+    }
+
+    /** Never throws: a listener that does fails the whole build, and one without an answer only costs the offer. */
+    private fun look(ask: Of.(Look) -> Unit) {
+        runCatching { Look() }.onSuccess { look -> waiting.toList().forEach { it.ask(look) } }
     }
 
     companion object {
@@ -140,4 +147,20 @@ internal class LateInputs(private val graph: TaskExecutionGraph, private val roo
             }
         }
     }
+}
+
+/**
+ * Every task [test] depends on, directly or not, each asked once for [dependencies]. Only while Gradle fills the
+ * task graph: later it may refuse to look a task up by its path, or wait for ever. A task of another build is
+ * one of them, but what stands behind it is that build's own.
+ */
+internal fun tasksBefore(test: Task, dependencies: MutableMap<Task, Set<Task>> = mutableMapOf()): Set<Task> {
+    val seen = linkedSetOf<Task>()
+    val pending = ArrayDeque(listOf(test))
+    while (pending.isNotEmpty()) {
+        val task = pending.removeFirst()
+        dependencies.getOrPut(task) { task.taskDependencies.getDependencies(task) }
+            .forEach { if (seen.add(it) && it.project.rootProject == test.project.rootProject) pending += it }
+    }
+    return seen
 }

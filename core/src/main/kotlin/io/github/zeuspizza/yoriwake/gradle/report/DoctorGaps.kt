@@ -365,6 +365,9 @@ internal object DoctorGaps {
     private fun outsideProcesses(facts: Doctor.TaskFacts): Outcome? {
         val found = facts.hostEvidence[SettingsCatalog.loadedClassesStrict.closes!!.token].orEmpty() +
             listOfNotNull("Testcontainers is on the test runtime classpath".takeIf { facts.scan?.testcontainers == true })
+        if (found.isEmpty() && facts.tasksBeforeUnread) {
+            return Unread("Whether a task before these tests starts a process of its own", "the tasks they depend on could not be listed")
+        }
         return if (found.isEmpty()) null else Evidence(
             "the tests may call a process outside the test JVMs, which can load a class of the build no test JVM loads",
             found,

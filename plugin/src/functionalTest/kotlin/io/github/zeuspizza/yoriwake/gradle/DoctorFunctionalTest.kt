@@ -452,13 +452,44 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         committed(dir)
 
         // Asked for first, the tests have the copy configured before any doctor task is.
-        for (tasks in listOf(arrayOf("yoriwakeDoctor"), arrayOf("test", "yoriwakeDoctor"))) {
-            runner(dir, *tasks).build()
+        for ((cache, arguments) in listOf(
+            "--configuration-cache" to arrayOf("yoriwakeDoctor"),
+            "--configuration-cache" to arrayOf("test", "yoriwakeDoctor"),
+            "--no-configuration-cache" to arrayOf("test", "yoriwakeDoctor", "--parallel"),
+        )) {
+            val run = runner(dir, *arguments)
+            run.withArguments(run.arguments.map { if (it == "--configuration-cache") cache else it }).build()
 
             val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
             // Patterns below the root may name a file of any module there.
             assertContains(root, "\":copied may read :b, :beta\"")
             assertContains(root, "\":copied may read :a, :beta\"")
+        }
+    }
+
+    /** Both the wait of a doctor that looks a task up as it runs and the test would else last for ever. */
+    private val bounded = "\nallprojects { tasks.configureEach { timeout.set(java.time.Duration.ofMinutes(2)) } }\n"
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10, unit = java.util.concurrent.TimeUnit.MINUTES, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `the doctor does not wait for a task of another project or build the tests depend on`(@TempDir dir: File) {
+        build(
+            dir, "settings.gradle.kts" to "includeBuild(\"kit\")\ninclude(\"app\", \"beta\")\n",
+            "kit/settings.gradle.kts" to "include(\"lib\")\n",
+            "kit/lib/build.gradle.kts" to "tasks.register<Exec>(\"serve\") { commandLine(\"true\") }\n",
+            "build.gradle.kts" to "plugins { base }$bounded",
+            "beta/build.gradle.kts" to "plugins { java }\ntasks.register<Exec>(\"serve\") { commandLine(\"true\") }\n",
+            "app/build.gradle.kts" to zonedBuild +
+                "\ntasks.test { dependsOn(\":beta:serve\", gradle.includedBuild(\"kit\").task(\":lib:serve\")) }\n",
+            "app/" + oneClass.first to oneClass.second, "app/" + oneTest.first to oneTest.second,
+        )
+        committed(dir)
+
+        for (cache in listOf("--no-configuration-cache", "--configuration-cache")) {
+            val run = runner(dir, ":app:yoriwakeDoctor")
+            val output = run.withArguments(run.arguments.map { if (it == "--configuration-cache") cache else it }).build().output
+
+            assertContains(output, ":app:test depends on :beta:serve, which starts a process of its own", message = cache)
         }
     }
 

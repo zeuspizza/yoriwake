@@ -425,11 +425,20 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `tasks before the tests that could not be listed are told as such, unless one process is known anyway`() {
+        val unread = facts(emptyList()).copy(tasksBeforeUnread = true)
+        assertTrue("starts a process of its own" in DoctorGaps.task(unread).notChecked.single().sentence)
+        val containers = unread.copy(scan = DoctorScan.Result(emptyList(), emptyList(), emptyList(), testcontainers = true))
+        assertEquals(SettingsCatalog.loadedClassesStrict.name, closes(containers).single().setting)
+    }
+
+    @Test
     fun `the test task's dependencies that start a process, direct or not, are its outside processes`() {
         val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(File(root, "p")).build()
         project.plugins.apply("java")
         val test = project.tasks.named("test", org.gradle.api.tasks.testing.Test::class.java).get()
-        assertEquals(emptyList(), io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test))
+        fun outside() = io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test, io.github.zeuspizza.yoriwake.gradle.facts.tasksBefore(test))
+        assertEquals(emptyList(), outside())
 
         val server = project.tasks.register("startServer", org.gradle.api.tasks.Exec::class.java)
         val app = project.tasks.register("app", org.gradle.api.tasks.JavaExec::class.java)
@@ -442,7 +451,7 @@ class DoctorGapsTest {
         assertEquals(
             listOf(":app", ":bootRun", ":composeUp", ":jibDockerBuild", ":startServer")
                 .map { ":test depends on $it, which starts a process of its own" },
-            io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test),
+            outside(),
         )
     }
 
