@@ -14,6 +14,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import org.gradle.api.tasks.testing.Test as TestTask
 
 /** What a task before the tests is given to read late: by an action before its own, or between two looks. */
@@ -134,6 +135,31 @@ class LateInputsTest {
         app.tasks.named("ready") { it.dependsOn("gone") }
 
         assertNotNull(found(app).unread)
+    }
+
+    @Test
+    fun `the tasks before the tests are found while the graph fills, and not looked up again`(@TempDir dir: File) = Graph().run {
+        val app = app(dir)
+        var lookups = 0
+        app.tasks.named("ready") { it.dependsOn(java.util.concurrent.Callable { lookups++; "copied" }) }
+        val late = lateInputs(app).Of(app.tasks.getByName("test"))
+        late.configure()
+        val then = lookups
+        ready()
+
+        assertEquals(setOf(":app:ready", ":app:copied"), late.tasks.orEmpty().map { it.path }.toSet().intersect(setOf(":app:ready", ":app:copied")))
+        assertTrue(then > 0)
+        assertEquals(then, lookups)
+    }
+
+    @Test
+    fun `where nothing late matters only the tasks are found`(@TempDir dir: File) = Graph().run {
+        val late = LateInputs(graph, dir) { error("asked") }.Of(app(dir).tasks.getByName("test"), looks = false)
+        late.configure()
+        ready()
+
+        assertNotNull(late.tasks)
+        assertNull(late.found)
     }
 
     @Test

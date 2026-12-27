@@ -3414,7 +3414,8 @@ element.
     `doFirst` and `doLast` actions: declare what such a task reads.
   - in a `taskGraph.whenReady`, unless that acts only where the task runs (`hasTask`): the doctor runs none.
 
-  A task that runs before the tests by order alone (`mustRunAfter`) is not looked at.
+  A task that runs before the tests by order alone (`mustRunAfter`), or one of an included build, is not
+  looked at.
 - `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`
   file, is no change, so a test that reads one (a shared code style, a run configuration) is
   skipped when only it changed ([When it refuses to select](#when-it-refuses-to-select)). Set, a
