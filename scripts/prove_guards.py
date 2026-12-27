@@ -395,6 +395,7 @@ AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.k
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
 TASK_LOOKUPS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TaskLookups.kt"
+SELECTING_COMMAND = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/SelectingCommand.kt"
 GIT_COMMAND = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/GitCommand.java"
 TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TrialWiring.kt"
 TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
@@ -2427,6 +2428,12 @@ MUTATIONS = [
     ("the trial of a build configured on demand passes without a record", TRIAL_WIRING,
      "        if (YoriwakePlugin.isConfiguredOnDemand(root)) {", "        if (false) {",
      functional_suite, "in a build configured on demand the trial fails with the reason"),
+    ("the command that selects is declined where the build is configured on demand", SELECTING_COMMAND,
+     '(if (onDemand) " $WHOLE_BUILD" else "")', '""',
+     functional_suite, "the command it names, and a query's, select in a build whose properties configure it on demand"),
+    ("the server's command is declined where the build is configured on demand", MCP_BUILD_QUERY,
+     '.endsWith(" " + WHOLE_BUILD)) ? " " + WHOLE_BUILD : "")', '.endsWith(" " + WHOLE_BUILD)) ? "" : "")',
+     mcp_unit_suite, "theCommandTurnsConfigureOnDemandOffWhereTheBuildSaysSo"),
     ("a build configured on demand has no done check", MCP_BUILD_QUERY,
      '"--offline", "-q", "--console=plain",\n                    WHOLE_BUILD);', '"--offline", "-q", "--console=plain");',
      functional_suite, "a build whose properties configure it on demand has a done check all the same"),

@@ -164,7 +164,7 @@ final class SelectTestsTool {
                     + String.join(", ", answers.unanswered));
         }
         // Nothing to run is said as such, never as a command that names no task.
-        String runCommand = toRun.isEmpty() ? null : build.runCommand(toRun, request.base);
+        String runCommand = toRun.isEmpty() ? null : build.runCommand(toRun, request.base, answers);
         Map<String, Object> structured = BuildQuery.map(
                 "tasks", tasks, "unanswered", answers.unanswered, "complete", complete, "runCommand", runCommand);
         String first;

@@ -1921,7 +1921,8 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   the map. It declines: every run is a full run, and the audit reports `configure-on-demand`. To record or
   select, leave the flag out, or run with `-Dorg.gradle.configureondemand=false` where the property is set. A
   run that drops the flag alone may reuse a configuration cache entry the declined one stored, which Gradle does
-  not tell apart: pass the `-D` there too.
+  not tell apart: pass the `-D` there too. Where Gradle's properties or options turn it on, the command a query
+  or the line after [a run of tests you named](#after-a-run-of-tests-you-named) gives you has it already.
 - **In-JVM parallelism** (JUnit Jupiter's parallel mode, TestNG `parallel` / `threadCount`).
   Interleaved tests in one JVM share one coverage agent and cannot be told apart. The task runs in
   full, nothing is captured, the map is left as it was, and the audit reports `in-jvm-parallelism`.
@@ -3825,7 +3826,8 @@ On Maven the command is `mvn verify -Dyoriwake.select`. Add the profiles and opt
   test classes that touched the fewest classes come first. A parameterized or overloaded test counts once.
 - It says "at least" because it counts too few: not a new test, a change to a resource, a build file or a submodule,
   code that ran before the first test or between two test classes, a test that shares a JVM with a changed class,
-  a class deleted with a file of another name, a file that changed while the map was recorded, or a test
+  a class deleted with a file of another name, a file that changed while the map was recorded, an edit made since
+  of a file marked `--assume-unchanged` or `--skip-worktree`, unless the map was recorded with one of it, or a test
   that may be gone: one whose class is not among the task's compiled ones, one an edited test class no longer has
   or has switched off, one of a class that ran here where the build's JUnit XML does not say by its method which
   tests it skipped, any of an edited Spock or Kotest spec, and Cucumber's. The selecting run decides what the change

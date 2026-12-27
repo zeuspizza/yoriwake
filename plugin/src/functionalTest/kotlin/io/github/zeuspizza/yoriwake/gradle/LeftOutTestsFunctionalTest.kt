@@ -61,6 +61,28 @@ class LeftOutTestsFunctionalTest : FunctionalTestSupport() {
         assertEquals(before, map(dir), "a run of named tests leaves the map alone")
     }
 
+    /** Both commands somebody is told to run, by this line and by a query. */
+    @Test
+    fun `the command it names, and a query's, select in a build whose properties configure it on demand`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        val whole = "-Dorg.gradle.configureondemand=false"
+        build(dir, "build.gradle.kts" to minimalBuild, "gradle.properties" to "org.gradle.configureondemand=true\n", oneClass, secondClass, oneTest, secondTest, routerTest)
+        committed(dir)
+        runner(dir, "test", whole).build()
+        alpha(dir, "n + n")
+
+        val told = runner(dir, *named, whole).build().output.lines().single { any in it }.substringAfter("for the change: ").substringBefore(". Other")
+        val answers = File(root, "query")
+        runner(dir, "yoriwakeQuery", "--output-dir=${answers.absolutePath}", whole).build()
+        val answer = answers.listFiles()!!.single { it.name.startsWith("test-") }.readText()
+
+        assertEquals("./gradlew :test -Pyoriwake.select $whole", told)
+        assertContains(answer, "\"runCommand\": \"$told\"")
+        val selecting = runner(dir, *told.split(' ').drop(1).toTypedArray(), "--rerun").build().output
+        assertFalse("declined" in selecting, selecting)
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.RouterTest"), ranTests(dir), selecting)
+    }
+
     @Test
     fun `it changes nothing, and the setting or a failure leaves it out`(@TempDir dir: File) {
         recorded(dir)
