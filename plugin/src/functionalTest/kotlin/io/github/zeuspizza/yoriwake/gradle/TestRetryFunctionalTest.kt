@@ -524,6 +524,48 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals(1, executions(dir, "AlphaTest", "passes"), output)
     }
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = [TEST_RETRY, DEVELOCITY])
+    fun `a TestNG test that runs only as another class's test depends on it runs again when it flips`(
+        retrying: String,
+        @TempDir dir: File,
+    ) {
+        sampleRetriedBy(retrying, dir)
+        File(dir, "src/test/java/dev/sample").listFiles()!!.filter { it.name != "Script.java" }.forEach(File::delete)
+        File(dir, "src/test/java/dev/sample/InitTest.java").writeText(
+            """
+            package dev.sample;
+            public class InitTest {
+                @org.testng.annotations.Test(groups = "init") public void init() throws Exception {
+                    new Alpha().twice(1);
+                    if (Script.failsNow("init")) throw new IllegalStateException("armed");
+                }
+            }
+            """.trimIndent(),
+        )
+        File(dir, "src/test/java/dev/sample/ReachedTest.java").writeText(
+            """
+            package dev.sample;
+            public class ReachedTest {
+                @org.testng.annotations.Test(dependsOnGroups = "init") public void reached() { new Zeta().square(1); }
+            }
+            """.trimIndent(),
+        )
+        File(dir, "build.gradle.kts").appendText(
+            "\ndependencies { testImplementation(\"org.testng:testng:7.10.2\"); testRuntimeOnly(\"org.junit.support:testng-engine:1.1.0\") }\n",
+        )
+        commit(dir, "testng")
+        run(dir)
+        changeZeta(dir)
+        arm(dir, "init")
+
+        // Green only if the retry ran it again: a retry plugin fails the build over a test it could not.
+        val output = run(dir, "-Pyoriwake.select").output
+
+        assertEquals("DEPENDED_ON", decisionReasons(dir).entries.single { "init()" in it.key }.value, output)
+        assertEquals("2", File(dir, "build/script/init.count").readText(), output)
+    }
+
     private companion object {
         const val TEST_RETRY = "test-retry"
         const val DEVELOCITY = "develocity"

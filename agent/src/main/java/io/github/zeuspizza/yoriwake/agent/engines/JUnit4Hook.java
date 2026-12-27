@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
+import java.util.List;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -68,16 +69,13 @@ public final class JUnit4Hook {
                     if (name == null) {
                         return null;
                     }
-                    String[] method = GradleHost.junit4Executor(name);
-                    boolean surefire = method == null;
-                    if (surefire) {
-                        method = MavenHost.junit4Executor(name);
-                    }
-                    if (method == null) {
+                    List<String[]> gradles = GradleHost.junit4Executor(name);
+                    String[] surefires = MavenHost.junit4Executor(name);
+                    if (gradles.isEmpty() && surefires == null) {
                         return null;
                     }
-                    byte[] rewritten = surefire ? rewriteSurefireExecutor(bytes, method[0], method[1])
-                            : rewriteExecutor(bytes, method[0], method[1]);
+                    byte[] rewritten = surefires != null ? rewriteSurefireExecutor(bytes, surefires[0], surefires[1])
+                            : rewriteExecutor(bytes, gradles);
                     JUnit4Selection.executorRewritten(rewritten != null
                             ? AgentContract.PLAIN_FILTER_HOOKED : AgentContract.PLAIN_FILTER_UNHOOKED);
                     return rewritten;
@@ -95,6 +93,17 @@ public final class JUnit4Hook {
      */
     static byte[] rewriteExecutor(byte[] bytes, String methodName, String methodDescriptor) {
         return rewriteExecutor(bytes, methodName, methodDescriptor, false);
+    }
+
+    /** As above, for the first of {@code methods}, each a name and its descriptor, that takes the rewrite. */
+    static byte[] rewriteExecutor(byte[] bytes, List<String[]> methods) {
+        for (String[] method : methods) {
+            byte[] rewritten = rewriteExecutor(bytes, method[0], method[1]);
+            if (rewritten != null) {
+                return rewritten;
+            }
+        }
+        return null;
     }
 
     /**

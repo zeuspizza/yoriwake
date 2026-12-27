@@ -33,3 +33,11 @@ ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings 
 ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings that holds a package json | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
 ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings below another module's | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
 OptimisticModeFunctionalTest.a disabled build leaves no configuration cache report at the root | */9.8.0/* | Gradle 9 reports every Gradle property a plugin asks for, so only Gradle 8 leaves no report
+GradleRetryFunctionalTest.a TestNG test that runs only as another class's test depends on it is repeated, and keeps the build red | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.the class of such a TestNG test is repeated when its set-up fails, and keeps the build red | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.a test that runs only for its class, whose runner yoriwake does not know, is repeated and keeps the build red | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.a test Gradle's retry passed says so in each framework, from a reused configuration too | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.the plugin's block is Gradle's own, and a pass on retry is marked with it as well | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.a pass on Gradle's retry that fails the build, or that a filter leaves in doubt, is not marked | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.a plain JUnit 4 class is left out whole, and a test kept only for its class is repeated | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.Develocity's retry beside Gradle's repeats a test once | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once

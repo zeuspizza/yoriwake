@@ -220,11 +220,11 @@ class TwoRoundsTest {
 
     @Test
     fun `a version not tested keeps a JVM per class file`() {
-        for (version in listOf("9.10.0", "9.1.0", "10.0", "9.9.0-rc-1", "8.14.4-20260101000000+0000", "8.140")) {
+        for (version in listOf("9.10.0", "9.10.0-milestone-3", "9.11.0", "10.0", "9.9.0-rc-1", "8.14.4-20260101000000+0000", "8.140")) {
             assertContains(assertNotNull(install(version), version), "Gradle $version")
         }
         assertNull(executer())
-        for (version in listOf("8.14", "8.14.5", "9.0.0", "9.9.4")) assertTrue(TwoRounds.tested(version), version)
+        for (version in listOf("8.14", "8.14.5", "9.0.0", "9.1.0", "9.2.1", "9.6.1", "9.9.4")) assertTrue(TwoRounds.tested(version), version)
     }
 
     @Test

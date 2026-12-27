@@ -174,7 +174,7 @@ public final class JUnit4Selection {
         ClassVerdicts judged = ClassVerdicts.of(run.inputs(), decision,
                 id -> pins.matches(names.get(id)) | pins.matches(names.get(id).replace('$', '.'))
                         | pins.matchesClass(classes.get(id), ClassAnnotations.JVM::of),
-                declared::get, ids, keepReason);
+                declared::get, run::failedEarlier, ids, keepReason);
         for (Map.Entry<String, Verdict> row : judged.verdicts().entrySet()) {
             if (heldBack.contains(row.getKey())) {
                 continue;
@@ -183,7 +183,7 @@ public final class JUnit4Selection {
                 run.countPinned();
             } else if (counted && row.getValue() != Verdict.DECLARES_CHANGED_PATH) {
                 // As on the Platform, a declared test is left out of the map's tally.
-                run.count(FilterRule.reasonOf(decision, row.getKey(), true));
+                run.count(FilterRule.reasonOf(decision, row.getKey(), true, row.getValue()));
             }
             run.record(row.getKey(), row.getValue());
         }

@@ -34,6 +34,15 @@ public final class OutcomeJournal {
     private static volatile OutcomeJournal current;
 
     private final File file;
+    private final File failures;
+    private FileOutputStream failuresOut;
+    /** What failed and is yet to come in {@link #failures}, as after a write the full disk refused. */
+    private final List<String> unwritten = new ArrayList<>();
+    /** Whether a failure is not even in {@link #unwritten}. */
+    private boolean missed;
+    /** Whether a write to {@link #failures} may have ended half way. */
+    private boolean torn;
+    private final String build;
     private final Map<String, Integer> numbers = new HashMap<>();
     private int last;
     // Unbuffered, and no channel: an interrupted test thread would close one.
@@ -50,6 +59,7 @@ public final class OutcomeJournal {
 
     OutcomeJournal(File file) {
         this.file = file;
+        this.failures = failuresBeside(file);
         try {
             Files.createDirectories(file.getParentFile().toPath());
             out = new FileOutputStream(file, true);
@@ -63,7 +73,16 @@ public final class OutcomeJournal {
             declared = entries == null ? "" : entries;
         }
         String build = host.property(AgentContract.BUILD_PROPERTY);
-        write(AgentContract.JOURNAL_JVM, String.valueOf(System.currentTimeMillis()), build == null ? "" : build);
+        this.build = build == null ? "" : build;
+        write(AgentContract.JOURNAL_JVM, String.valueOf(System.currentTimeMillis()), this.build);
+        openFailures();
+    }
+
+    private static File failuresBeside(File journal) {
+        String name = journal.getName();
+        int suffix = name.lastIndexOf(AgentContract.JOURNAL_SUFFIX);
+        String jvm = suffix < 0 ? name : name.substring(0, suffix);
+        return new File(journal.getParentFile(), jvm + AgentContract.FAILURES_SUFFIX);
     }
 
     /** Opens this JVM's journal, and has its shutdown close it. Called once, by the agent's premain. */
@@ -210,10 +229,40 @@ public final class OutcomeJournal {
         }
     }
 
+    /**
+     * Whether this test JVM cannot write its journal, as one before it then could not say what failed in it.
+     */
+    static boolean unwritable() {
+        OutcomeJournal journal = current;
+        return journal != null && journal.isLost();
+    }
+
+    /** Whether {@code name} is of a file this test JVM's journal wrote. */
+    static boolean isOwn(String name) {
+        OutcomeJournal journal = current;
+        if (journal == null) {
+            return false;
+        }
+        String own = journal.failures.getName();
+        return name.startsWith(own.substring(0, own.length() - AgentContract.FAILURES_SUFFIX.length()) + ".");
+    }
+
+    /** What fails in this test JVM may reach no listener of yoriwake's, so no later one may leave a test out. */
+    static void failuresUnheard() {
+        OutcomeJournal journal = current;
+        if (journal != null) {
+            journal.loseFailures("a failure of this test JVM may go unheard");
+        }
+    }
+
     /** {@code runner} may run tests here that never reach the journal. */
     public static void unseen(String runner) {
         OutcomeJournal journal = current;
         if (journal != null) {
+            if (AgentContract.RUNNER_JUNIT4.equals(runner)) {
+                // Its classes may be left out by what they are, unlike plain TestNG's.
+                journal.loseFailures("a failure of plain JUnit 4 may go unheard");
+            }
             journal.markUnseen(runner);
         }
     }
@@ -234,6 +283,7 @@ public final class OutcomeJournal {
     }
 
     synchronized void end(String id, String status, Throwable throwable) {
+        remember(id, status);
         Integer number = numbers.remove(id);
         if (number != null) {
             end(number, status, throwable);
@@ -326,6 +376,7 @@ public final class OutcomeJournal {
     }
 
     synchronized void plainNotPassed(String runner, String id, String status, Throwable throwable) {
+        remember(id, status);
         if (!runs(runner)) {
             return;
         }
@@ -340,6 +391,7 @@ public final class OutcomeJournal {
     }
 
     synchronized void plainEnd(String runner, String id, String status, Throwable throwable) {
+        remember(id, status);
         if (!runs(runner)) {
             return;
         }
@@ -371,6 +423,7 @@ public final class OutcomeJournal {
     }
 
     synchronized void plainContainerFailed(String runner, String id, Throwable throwable) {
+        remember(id, FAILED);
         if (runs(runner) && !nested(id)) {
             end(begin(id, false), FAILED, throwable);
         }
@@ -434,10 +487,112 @@ public final class OutcomeJournal {
             plainRunEnd(AgentContract.RUNNER_JUNIT4);
         }
         write(AgentContract.JOURNAL_EXIT, String.valueOf(System.currentTimeMillis()));
+        endFailures();
+    }
+
+    /**
+     * Lists {@code id} for the run's later test JVMs where it failed. Whoever reported it: one too many
+     * only runs a test. An attempt its own framework runs again is no failure.
+     */
+    private void remember(String id, String status) {
+        if (!FAILED.equals(status)) {
+            return;
+        }
+        try {
+            unwritten.add(id);
+        } catch (Throwable outOfMemory) {
+            missed = true;
+        }
+        writeFailures();
+    }
+
+    /** Whether the list was opened. Before any test, as one may install a security manager that refuses it. */
+    private boolean openFailures() {
+        if (failuresOut == null) {
+            try {
+                failuresOut = new FileOutputStream(failures, true);
+            } catch (Throwable e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean writeFailures() {
+        if (!openFailures()) {
+            return false;
+        }
+        try {
+            // Apart from what an earlier write may have left half done, which then reads as cut short.
+            StringBuilder lines = new StringBuilder(torn ? "\n" : "");
+            for (String id : unwritten) {
+                lines.append(Tsv.join(build, id)).append('\n');
+            }
+            failuresOut.write(lines.toString().getBytes(StandardCharsets.UTF_8));
+            unwritten.clear();
+            return true;
+        } catch (Throwable e) {
+            // Out of memory or a full disk: tried again, last as the JVM ends.
+            torn = true;
+            return false;
+        }
+    }
+
+    /** Leaves the list to later test JVMs, none where nothing failed, or the mark that it lacks a failure. */
+    private void endFailures() {
+        boolean written = unwritten.isEmpty() || writeFailures();
+        if (missed || !written) {
+            loseFailures("could not write " + failures);
+            return;
+        }
+        closeFailures();
+        try {
+            if (failures.length() == 0) {
+                failures.delete();
+            }
+        } catch (Throwable refused) {
+            // An empty list says the same.
+        }
+    }
+
+    private void closeFailures() {
+        FileOutputStream open = failuresOut;
+        failuresOut = null;
+        try {
+            if (open != null) {
+                open.close();
+            }
+        } catch (Throwable ignored) {
+            // Each write was made at once.
+        }
+    }
+
+    /** Leaves the mark under which no later test JVM of the run leaves a test out. */
+    synchronized void loseFailures(String why) {
+        // Windows renames no open file.
+        closeFailures();
+        File mark = new File(failures.getPath() + AgentContract.JOURNAL_LOST_SUFFIX);
+        try {
+            // A full disk still takes a new name.
+            if (mark.exists() || failures.renameTo(mark)) {
+                return;
+            }
+            new FileOutputStream(mark, true).close();
+        } catch (Throwable e) {
+            // The journal's own mark says the same, where it is not lost already.
+            if (out != null) {
+                lost(new IOException(why, e));
+            }
+        }
+    }
+
+    synchronized boolean isLost() {
+        return out == null;
     }
 
     /** Gives the file up, which Windows lets nobody delete while it is open. A test JVM's own stays open until the JVM ends. */
     synchronized void close() throws IOException {
+        closeFailures();
         FileOutputStream open = out;
         out = null;
         if (open != null) {

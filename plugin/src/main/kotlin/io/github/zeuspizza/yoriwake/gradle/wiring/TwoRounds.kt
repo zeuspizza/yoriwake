@@ -129,7 +129,7 @@ internal class TwoRounds(
     companion object {
 
         /** The Gradle versions, by major and minor, on which a recording in two rounds was compared with one in JVMs per class file. */
-        private val TESTED = setOf("8.14", "9.0", "9.3", "9.4", "9.5", "9.7", "9.8", "9.9")
+        private val TESTED = setOf("8.14", "9.0", "9.1", "9.2", "9.3", "9.4", "9.5", "9.6", "9.7", "9.8", "9.9")
 
         private const val GRADLES_EXECUTER = "org.gradle.api.internal.tasks.testing.detection.DefaultTestExecuter"
         private const val ABSTRACT_TASK = "org.gradle.api.internal.AbstractTask"

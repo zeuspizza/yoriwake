@@ -120,6 +120,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         // record hook is installed at construction: a run that discovers no tests never calls
         // apply(), and a refused run that discovered nothing must still record why.
         this.run = nested ? null : new SelectionRun();
+        if (run != null && (run.selectionRequested() || run.complementing()) && ListenerSwitch.here() != null) {
+            OutcomeJournal.failuresUnheard();
+        }
         this.nativeTestIds = nativeTestIds;
         if (run != null) {
             run.decisions().writeWith(nativeTestIds);
@@ -586,7 +589,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
         Selector.Decision current = run.decide();
         String id = descriptor.getUniqueId().toString();
-        Verdict verdict = FilterRule.verdictFor(run.inputs(), current, id, descriptor.isTest());
+        Verdict verdict = verdictOn(descriptor, current);
         // The decision itself can refuse: this test then belongs in no tally, as every later one.
         if (verdict == Verdict.DAEMON_REFUSED) {
             record(descriptor, verdict);
@@ -618,7 +621,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             record(descriptor, Verdict.DEPENDED_ON);
             return FilterResult.included("a TestNG test that runs depends on it");
         }
-        run.count(FilterRule.reasonOf(current, id, descriptor.isTest()));
+        run.count(FilterRule.reasonOf(current, id, descriptor.isTest(), verdict));
 
         if (current.isFullRun()) {
             run.reportFullRun(current);
@@ -693,12 +696,16 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
     /** Whether a complement run has {@code test} to run: its record does not list it, or it is no single test. */
     private boolean complementRuns(TestDescriptor test) {
+        String id = test.getUniqueId().toString();
         return test.getType() != TestDescriptor.Type.TEST
-                || !run.complementRecord().ran.containsKey(test.getUniqueId().toString());
+                || !run.complementRecord().ran.containsKey(id) || run.failedEarlier(id);
     }
 
+    /** The selector's, but for a test that failed in an earlier test JVM of this run: a retry runs that again. */
     private Verdict verdictOn(TestDescriptor test, Selector.Decision current) {
-        return FilterRule.verdictFor(run.inputs(), current, test.getUniqueId().toString(), test.isTest());
+        String id = test.getUniqueId().toString();
+        Verdict verdict = FilterRule.verdictFor(run.inputs(), current, id, test.isTest());
+        return !verdict.included() && run.failedEarlier(id) ? Verdict.NOT_KNOWN_TO_PASS : verdict;
     }
 
     /**
@@ -786,7 +793,8 @@ public class SelectionFilter implements PostDiscoveryFilter {
     /** Whether the selecting run left out a test vintage cannot tell from this one. */
     private boolean aTwinHasNotRun(TestDescriptor descriptor, Map<String, ?> ran) {
         for (TestDescriptor twin : vintageRunners.twins(descriptor)) {
-            if (!ran.containsKey(twin.getUniqueId().toString())) {
+            String id = twin.getUniqueId().toString();
+            if (!ran.containsKey(id) || run.failedEarlier(id)) {
                 return true;
             }
         }
@@ -835,7 +843,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             record(descriptor, Verdict.NOT_ALREADY_RAN);
             return FilterResult.included("its runner runs its class whole");
         }
-        if (descriptor.getType() == TestDescriptor.Type.TEST && read.ran.containsKey(id)) {
+        if (descriptor.getType() == TestDescriptor.Type.TEST && read.ran.containsKey(id) && !run.failedEarlier(id)) {
             if (aTwinHasNotRun(descriptor, read.ran)) {
                 run.countComplementRan();
                 record(descriptor, Verdict.NOT_ALREADY_RAN);
