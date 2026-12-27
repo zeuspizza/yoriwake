@@ -148,13 +148,12 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     /**
-     * Whether {@code descriptor} does not run: by this filter's answer, or by the build's own filters,
-     * whose exclusion JUnit applies without asking here again. Not one vintage may run all the same.
+     * Whether this filter left {@code descriptor} out. What another filter leaves out, the build's or a
+     * library's, is off the tree once each was asked: {@link RequestFilters#launcherDiscoveryFinished}.
      */
     private boolean isLeftOut(TestDescriptor descriptor) {
         FilterResult answer = judged.get(descriptor.getUniqueId().toString());
-        return answer != null && answer.excluded()
-                || RequestFilters.exclude(descriptor) && !vintageRunners.runsWhole(descriptor);
+        return answer != null && answer.excluded();
     }
 
     private FilterResult answerFor(TestDescriptor descriptor) {
