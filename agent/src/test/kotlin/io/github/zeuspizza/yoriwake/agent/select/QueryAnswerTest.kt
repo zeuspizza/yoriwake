@@ -239,6 +239,57 @@ class QueryAnswerTest {
         }
     }
 
+    /** The run's filter reads the declaring class from the test's source, and from its containers'. */
+    @Test
+    fun `a pin of the class that declares an inherited nested class reaches its test`() {
+        val save = "[engine:junit-jupiter]/[class:com.acme.PgTest]/[fq-nested-class:com.acme.Contract\$Save]"
+        val works = "$save/[method:works()]"
+        val deep = "$save/[nested-class:Deep]/[method:sinks()]"
+        val other = "$save/[fq-nested-class:com.acme.Shared\$Far]/[method:drifts()]"
+        fun pinned(pin: String) = pinned(pin, works, deep, other)
+
+        for (pin in listOf("com.acme.Contract", "com.acme.Contract\$Save", "com.acme.Contract.Save")) {
+            assertEquals(setOf(works, deep, other), pinned(pin), pin)
+        }
+        assertEquals(setOf(works), pinned("com.acme.Contract.Save.works"))
+        assertEquals(setOf(deep), pinned("com.acme.Contract\$Save\$Deep"))
+        assertEquals(setOf(other), pinned("com.acme.Shared"))
+        assertEquals(emptySet(), pinned("com.acme.Contra"))
+        // Before 5.14.5 the id says nothing of the declaring class, so the query cannot know of it.
+        assertEquals(emptySet(), pinned("com.acme.Contract", "[engine:junit-jupiter]/[class:com.acme.PgTest]/[nested-class:Save]/[method:works()]"))
+    }
+
+    /** The tests of [ids] the answer lists as pinned by [pin]. */
+    private fun pinned(pin: String, vararg ids: String): Set<String> = answer(
+        AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha", AgentContract.ALWAYS_RUN_PROPERTY to pin,
+        ids = listOf(alpha, beta, *ids), lines = records,
+    ).tests.filter { it.verdict == Verdict.ALWAYS_RUN }.map { it.id }.toSet()
+
+    @Test
+    fun `a pin by binary name reaches the tests of every class nested in it, and one of a method an inherited one`() {
+        val outer = "[engine:junit-jupiter]/[class:com.acme.OuterTest]"
+        val deep = "$outer/[nested-class:Inner]/[nested-class:Deep]/[method:sinks()]"
+        val save = "$outer/[nested-class:Inner]/[fq-nested-class:com.acme.Contract\$Save]/[method:com.other.Base%23works()]"
+
+        assertEquals(setOf(deep, save), pinned("com.acme.OuterTest\$Inner", deep, save))
+        assertEquals(setOf(save), pinned("com.acme.Contract.Save.works", deep, save))
+        assertEquals(setOf(save), pinned("com.acme.OuterTest\$Inner\$Save.works", deep, save))
+        // Kotlin lets a method's own name hold the sign.
+        val named = "$outer/[method:closes #12()]"
+        assertEquals(setOf(named), pinned("com.acme.OuterTest.closes #12", deep, save, named))
+    }
+
+    @Test
+    fun `a pin reaches the tests of a class template by the class that declares it, and not by the one around it`() {
+        val save = "[engine:junit-jupiter]/[class:com.acme.PgTest]/[fq-nested-class:com.acme.Contract\$Save]"
+        val deep = "$save/[nested-class-template:Deep]/[method:sinks()]"
+        val template = "[engine:junit-jupiter]/[class:com.acme.PgTest]/[fq-nested-class-template:com.acme.Contract\$All]/[method:works()]"
+
+        assertEquals(setOf(deep), pinned("com.acme.Contract.Save.Deep.sinks", deep, template))
+        assertEquals(emptySet(), pinned("com.acme.Contract.Save.sinks", deep, template))
+        assertEquals(setOf(template), pinned("com.acme.Contract.All", deep, template))
+    }
+
     @Test
     fun `a Spock iteration is lifted to its feature`() {
         val feature = "[engine:spock]/[spec:com.acme.MathSpec]/[feature:\$spock_feature_0_0]"

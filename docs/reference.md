@@ -1684,7 +1684,10 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`, or every
   test class carrying an annotation, `alwaysRun.add("@com.acme.OrderDependent")`
   ([Properties and tasks](commands.md#properties-and-tasks)). A pin only ever adds tests, and a
-  pattern that matches nothing is reported. A test that relies on the order of same-named members
+  pattern that matches nothing is reported. A pin of the class that declares a `@Nested` class holds for
+  that nested class's tests in every subclass that inherits it, not for the subclass's other tests; a
+  [query](../llms.txt) lists them as pinned only on JUnit 5.14.5 or 6.2 and later, whose test ids name
+  the declaring class. A test that relies on the order of same-named members
   (`getDeclaredConstructors()[0]`) is flaky by itself: reflection's order is not specified, and
   JaCoCo's added method can move it.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM

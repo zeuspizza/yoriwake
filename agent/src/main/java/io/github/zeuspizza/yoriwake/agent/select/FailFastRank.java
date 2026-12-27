@@ -92,9 +92,7 @@ public final class FailFastRank {
             } else if (("nested-class".equals(kind) || "nested-class-template".equals(kind)) && !path.isEmpty()) {
                 path.add(inherited ? segment[1] : path.get(path.size() - 1) + "$" + segment[1]);
             } else if ("method".equals(kind) || "test-template".equals(kind) || "test-factory".equals(kind)) {
-                // Jupiter puts the declaring class, and a #, before a method a class in another package inherits.
-                int parameters = segment[1].indexOf('(');
-                method = segment[1].substring(segment[1].lastIndexOf('#', parameters < 0 ? segment[1].length() : parameters) + 1);
+                method = QueryAnswer.undeclared(segment[1]);
                 break;
             }
         }

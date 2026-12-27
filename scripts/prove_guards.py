@@ -7759,6 +7759,11 @@ MUTATIONS = [
      "segment.lowercase() in words || patterns.any { it.matches(segment) } ||",
      "segment.lowercase() in words ||",
      unit_suite, "a file stays when a script reaches it by a partial name or lists the root"),
+    # A query names what the run's filter pins by the class that declares an inherited nested class.
+    ("a query misses a pin of the class that declares an inherited nested class", QUERY_ANSWER,
+     "            pinned |= alwaysRun.matches(declared) | alwaysRun.matches(declared.replace('$', '.'));\n",
+     "",
+     agent_suite, "a pin of the class that declares an inherited nested class reaches its test"),
     # failFastOrder never reorders a test JVM that records, never fails a run, and yields to the build.
     ("a test JVM that records is asked for its order", FAIL_FAST_ORDER,
      "        if (isSet(AgentContract.RECORDS_DIR_PROPERTY)) {\n",
