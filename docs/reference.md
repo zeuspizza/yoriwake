@@ -345,7 +345,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   interface, a mocked collaborator, an exception never thrown) is another: it runs the tests that
   ran from that JVM's first load or read of it on, in each JVM that loaded or read it. A first load
   or read between two tests also runs the tests of the class before it, whose teardown may have
-  made it. The full run stays when a JVM first did so after its last test (a shutdown hook), the map
+  made it. The full run stays when a JVM first did so after its last test (a shutdown hook). A JVM in
+  which no test ran (each one disabled) is passed over there: its tests run every time, and the other
+  JVMs decide, or every test runs when there is none. The full run also stays when the map
   holds JVMs of more than one capture (no run writes such a map: a narrowed run leaves the map as
   it was), or the run is optimistic. A third exception selects nothing for the class: a capture of
   the whole task lists the classes its test JVMs loaded, and a class the capture held that is absent from that list, that no capturing

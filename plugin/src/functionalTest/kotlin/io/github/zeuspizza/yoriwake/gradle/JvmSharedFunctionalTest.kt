@@ -1717,6 +1717,29 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an isolated map narrows an interface that the teardown of a class with only a disabled test loads`(@TempDir dir: File) {
+        val ran = selectedAfter(
+            dir, "src/main/java/dev/sample/Port.java", { it.replace("send(int n);", "send(int n); int sendTwice(int n);") },
+            main("Port", "public interface Port { int send(int n); }"),
+            first("T"),
+            test("T1PortTest", "@Test void isAnInterface() { assertTrue(Port.class.isInterface()); }"),
+            // Its teardown runs though its test does not, after the last test of its JVM.
+            test(
+                "T2DisabledTest",
+                """
+                @AfterAll static void stop() { assertTrue(Port.class.isInterface()); }
+                @Test @Disabled void off() { }
+                """.trimIndent(),
+                imports = "import org.junit.jupiter.api.AfterAll;\nimport org.junit.jupiter.api.Disabled;",
+            ),
+            capture = isolated,
+        )
+
+        // The disabled test is not known to pass, so its class runs, teardown and all.
+        assertEquals(names("T1PortTest", "T2DisabledTest"), ran)
+    }
+
+    @Test
     fun `a shared capture labels its JVM shared and a map with no label selects as a shared one`(
         @TempDir dir: File,
     ) {
