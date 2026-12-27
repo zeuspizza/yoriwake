@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.LateInputs
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
@@ -153,6 +154,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var otherModules: List<String> = emptyList()
 
+    /** What a task before the tests gets to read late; absent where no other module can be left out. */
+    @get:Internal("read from the tasks the test task depends on, which this task does not run")
+    abstract val lateInputs: Property<DoctorGaps.LateInputs>
+
     /** What the build's runtime classpath normalization ignores, one line each. */
     @get:Internal
     var normalizationIgnores: List<String> = emptyList()
@@ -292,6 +297,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 convertedText = { service.convertedText(resourceDirs(classpath.getOrDefault(emptyList()), rootDir, moduleDirs, moduleBuildDirs, resourceSets, resourceOutputs)) },
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
+                lateInputs = lateInputs.orNull,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
                 mapReads = { PathIgnore.recordedReads(mapDir) },
                 innerAliases = {
@@ -380,6 +386,13 @@ internal abstract class DoctorTask : DefaultTask() {
             crossProject: Boolean = true,
         ) {
             val service = DoctorBuildService.register(project, mapRoot, crossProject)
+            val buildMemo = io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo.of(project)
+            val ofBuild = {
+                LateInputs(project.gradle.taskGraph, project.rootDir) {
+                    io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(project, buildMemo).moduleDirs
+                }
+            }
+            val lateInputs = buildMemo?.value("${project.rootDir}:late-inputs", ofBuild) ?: ofBuild()
             val task = project.tasks.register(nameFor(testName), DoctorTask::class.java) { task ->
                 task.group = "verification"
                 task.description = "Reports whether yoriwake can help this test task and how to set it up, without running tests"
@@ -455,6 +468,12 @@ internal abstract class DoctorTask : DefaultTask() {
                         }.getOrNull()
                     })
                     task.otherModules = projectFacts.moduleDirs.filter { (dir, path) -> dir.isNotEmpty() && path != project.path }.keys.sorted()
+                    if (task.otherModules.isNotEmpty() && !settings[SettingsCatalog.otherModulesStrict]) {
+                        val late = lateInputs.Of(test)
+                        // Asked while Gradle fills the graph, and answered with no task: this one waits for none of them.
+                        task.shouldRunAfter(java.util.concurrent.Callable { late.configure(); emptyList<Any>() })
+                        task.lateInputs.set(project.provider { late.found ?: DoctorGaps.LateInputs(unread = "the task graph was not ready") })
+                    }
                     task.buildDirs = projectFacts.buildDirs.values.toList()
                     task.homes = dependencyHomes(project)
                     task.moduleDirs = projectFacts.moduleDirs

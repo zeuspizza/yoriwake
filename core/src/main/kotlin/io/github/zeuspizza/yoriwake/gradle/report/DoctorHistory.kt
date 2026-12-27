@@ -156,14 +156,16 @@ internal object DoctorHistory {
     ): History {
         val gap = entry.gap.orEmpty()
         val condition = DoctorGaps.CONDITIONS[gap]
-        val notPerCommit = if (condition == null || roots == null) {
-            DoctorGaps.NOT_PER_COMMIT[gap] ?: "the gap has no per-commit condition"
-        } else {
-            null
-        }
-        val cameUp = if (notPerCommit != null) null else window.commits.filter { commit ->
-            condition!!.matched(DoctorGaps.Evidence("", roots = roots!!), commit.paths).isNotEmpty()
+        val matched = if (condition == null || roots == null) null else window.commits.filter { commit ->
+            condition.matched(DoctorGaps.Evidence("", roots = roots), commit.paths).isNotEmpty()
         }.mapTo(LinkedHashSet()) { it.sha }
+        // Where only a part of the evidence names its place, none found there says nothing of the rest.
+        val cameUp = matched?.takeUnless { it.isEmpty() && DoctorGaps.UNTOLD_ROOT in roots.orEmpty() }
+        val notPerCommit = when {
+            cameUp != null -> null
+            matched != null -> "a commit's paths do not show what the build's own actions read as they run"
+            else -> DoctorGaps.NOT_PER_COMMIT[gap] ?: "the gap has no per-commit condition"
+        }
         val name = entry.setting.orEmpty()
         val closing = SettingsCatalog.ENTRIES.firstOrNull { it.name == name }?.replay == SettingsCatalog.Replay.CLOSING
         val command = if (host == Doctor.Host.MAVEN) DoctorReplay.MAVEN_COMMAND else DoctorReplay.COMMAND

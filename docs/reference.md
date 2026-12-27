@@ -3113,7 +3113,8 @@ The settings it suggests come in three blocks, never mixed:
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
-  class orderer; `otherModulesStrict` for another module's directory a compiled class names;
+  class orderer; `otherModulesStrict` for another module's directory a compiled class names, and on Gradle for a
+  task before the tests that gets what it reads late;
   `ideStateStrict` for a committed IDE file the map records a test reading; `lineEndingsStrict` for a
   tracked text resource this checkout holds with other line endings than git keeps;
   `javaAgentStrict` for a Java agent the test JVM starts with that is neither JaCoCo's nor reviewed;
@@ -3226,6 +3227,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `attributeReadsStrict`: a commit's paths do not show whether a test only asks after a changed file;
   - `jdkInternalsStrict`: a commit's paths do not show whether a test reaches a changed class
     through the JDK's internals.
+
+  `otherModulesStrict` offered for a `doFirst` alone is not checked either: which module that reads
+  shows only as it runs.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -3401,7 +3405,13 @@ element.
   neither load nor name it ([What is not supported](#what-is-not-supported)). So is a file a task
   before the tests reads only because its `doFirst` or a late `taskGraph.whenReady` adds it. Set, every other
   module's changed file counts as a change. The doctor offers it when a compiled class of the task
-  names another module's directory.
+  names another module's directory. On Gradle also where a task the test task depends on gets what it reads late:
+  - in a `doFirst`, whatever that does: the finding names it, and one that reads no other module needs no
+    setting. Not one of Gradle, Kotlin, Android, Spring Boot or Error Prone, and none of a task that has only
+    `doFirst` and `doLast` actions: declare what such a task reads.
+  - in a `taskGraph.whenReady`, unless that acts only where the task runs (`hasTask`): the doctor runs none.
+
+  A task that runs before the tests by order alone (`mustRunAfter`) is not looked at.
 - `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`
   file, is no change, so a test that reads one (a shared code style, a run configuration) is
   skipped when only it changed ([When it refuses to select](#when-it-refuses-to-select)). Set, a
