@@ -472,6 +472,23 @@ def case_staging_adds_jacoco_only_where_no_pom_declares_its_agent():
                 "<goal>prepare-agent</goal>" not in root or "<goal>report</goal>" not in root:
             failures += fail(f"the guest's JaCoCo declaration did not gain the agent beside its "
                              f"own goal: {staged}")
+    # `stage_jacoco = false`: neither a declaration of its own nor an execution in the guest's, and
+    # the uninstrumented arm has no staged agent to skip.
+    for root_pom in (ROOT_POM, reporting):
+        with tempfile.TemporaryDirectory() as tmp:
+            staged, _ = _staged(tmp, {"pom.xml": root_pom, "app/pom.xml": _pom("app"),
+                                      ".gitignore": "target/\n"}, {**PROJECT, "stage_jacoco": False})
+            root = _read(tmp, "pom.xml")
+            if any("jacoco" in item for item in staged) or "<goal>prepare-agent" in root \
+                    or maven_build.staged_jacoco(tmp) or "plugin added" not in staged:
+                failures += fail(f"a project that wants no JaCoCo staged: {staged}")
+    # Rows measured with the staged one are not resumed under a file that wants none.
+    added = {"staged_pom": ["default skipTests=false", "jacoco prepare-agent-integration added", "plugin added"]}
+    for stored, project, changed in ((added, {"stage_jacoco": False}, True), (added, {}, False),
+                                     ({"staged_pom": ["plugin added"]}, {"stage_jacoco": False}, False),
+                                     ({}, {"stage_jacoco": False}, False)):
+        if run.staged_jacoco_changed(stored, project) is not changed:
+            failures += fail(f"{stored} under {project} read as {'un' if changed else ''}changed")
     return failures
 
 

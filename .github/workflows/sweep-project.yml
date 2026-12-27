@@ -11,8 +11,9 @@ name: sweep-project
 # are done. Both are extra: neither can cost the project a shared row.
 #
 # With `budget` at `paired` the record job also records a third map with
-# `-Pyoriwake.isolatedCaptureBudget=2x`, over the shared one before the isolated recording discards
-# it, and each slice measures its rows against that map last. Extra in the same way.
+# `-Pyoriwake.isolatedCaptureBudget=2x`, its picked classes in as many JVMs at once as the project's
+# own test forks, over the shared one before the isolated recording discards it, and each slice
+# measures its rows against that map last. Extra in the same way.
 #
 # Each job writes how each arm it ran ended, and why where it measured nothing, to
 # `arms/<project>/<arm>[-<k>-of-<n>].json` in an `arms-*` artifact, also when the job fails: the

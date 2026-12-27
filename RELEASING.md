@@ -82,7 +82,9 @@ git diff --no-renames --name-only <gate commit> <candidate> -- \
 ```
 
 - **Product code changed:** step 1a, step 2 (every guard), step 3c and step 3b over the families the
-  diff touched, each at the candidate; a sweep with `tier=auto` and `base=<gate commit>` in step 4.
+  diff touched, each at the candidate; a sweep with `tier=auto` and `base=<gate commit>` in step 4,
+  and one with `tier=maven` when the Maven plugin changed beside other product code, or the release
+  would publish Maven figures measured before the change.
   The source paths are those `.github/ci.py` treats as product code, plus the build files: a
   dependency, shading or bundling change alters what ships. The wrapper's Gradle compiles and
   packages the jars, and `LICENSE` and `NOTICE` are copied into them.
@@ -138,7 +140,7 @@ is public, so its standard runners cost no minutes against a budget.
 | 1 | No local build: `verify.yml` on the push to `main` is green (its `unit and agent suites`, `functional on Gradle 8.14` and `functional on Gradle 9` jobs and `coverage gate` run everything `./gradlew build` runs, and `unit and agent suites` also runs `:maven:functionalTest`), and step 1a's suite jobs ran the same suites on the files of `-PreleaseVersion=0.0.0-rehearsal`, without functional coverage, so on the classes that ship: the coverage gate is `verify.yml`'s alone. A patch's branch has no push run, so `verify.yml` is dispatched from it at the gate commit, and again at a candidate that changed more than documentation. The release's own version is built by the tag run's `build and test`, which re-runs the checks that read the shipped files before anything publishes. A push that changes only documents no check reads skips `verify`, and one that changes only documents since the last green push run runs just the tests that read them: its summary then names that earlier run, whose link is recorded too, since its suites are the evidence. The rehearsal tests either in full. | maintainer reads | none |
 | 1b | `python3 scripts/check_reproducible.py <final candidate> <version>` passes: two fresh clones build the same Gradle plugin jar, its nested agent jar, and the Maven plugin's jar, sources jar and javadoc jar. No workflow runs it. | maintainer, locally | none |
 | 2 | Every guard (see [CONTRIBUTING.md](CONTRIBUTING.md#the-guards)) fires: `.github/workflows/guards.yml` dispatched from the release line at the gate commit is green, its head SHA recorded; dispatched again on the candidate when product code changed. A shard cut by its limit or a runner fault runs again alone, with the others kept: dispatch with `shards` and `reuse` ([CONTRIBUTING.md](CONTRIBUTING.md#the-guards)). | maintainer dispatches | none on this public repository; its wall time is the run's own |
-| 4 | A benchmark on real projects: `.github/workflows/sweep.yml` dispatched from the release line at the gate commit with `tier=full`, `only=all` and `budget=paired`, its head SHA recorded; whether each test that should have run did run is the same as at the previous release, or each difference is explained by a merged change. A candidate with product code changed dispatches it again with `tier=auto` and `base=<gate commit>`. | maintainer dispatches | none on this public repository; its wall time is the run's own |
+| 4 | A benchmark on real projects: `.github/workflows/sweep.yml` dispatched from the release line at the gate commit with `tier=full`, `only=all` and `budget=paired`, its head SHA recorded; whether each test that should have run did run is the same as at the previous release, or each difference is explained by a merged change. A candidate with product code changed dispatches it again with `tier=auto` and `base=<gate commit>`; where that run warns that the Maven plugin's sources moved too, a second dispatch with `tier=maven` measures the Maven projects. | maintainer dispatches | none on this public repository; its wall time is the run's own |
 | 5 | Every new flag, DSL property, token and file is documented in [docs/reference.md](docs/reference.md), [docs/commands.md](docs/commands.md) or [docs/contract.md](docs/contract.md). | maintainer | none |
 | 5b | The README's Gradle and Maven snippets and every version `docs/getting-started.md` and `llms.txt` name, and the reference's CI examples (`YORIWAKE_VERSION`, the action's tag) name `<version>`. A minor sets them in a pull request merged before the candidate is cut, so step 7's diff stays `CHANGELOG.md` and the deleted `changelog.d/` fragments; a patch leaves the release branch's as they are, and its pull request on `main` after the release sets them. | maintainer | none |
 | 6 | Each native library in [the reviewed list](docs/reference.md#native-libraries) is compared with its latest major release; a re-review issue is opened for each that moved. | maintainer | none |
@@ -189,9 +191,15 @@ recording it as a known limitation, as above.
 3. A red upload job leaves the other registry's version standing. Re-run the failed job alone,
    within GitHub's 30-day re-run limit; a re-run that finds its version already published stops
    green. A Portal re-run while the Portal still reviews the version uploads again and is refused:
-   wait for the review first. A refusal that repeats on a re-run leaves the other registry holding
-   the version for good, since neither takes a version back: the fix ships as the next patch, on
-   both. While the Portal reviews the new version, merge only documentation changes.
+   wait for the review first. A Central re-run while Central still validates or publishes the first
+   attempt's deployment waits for that one and uploads nothing; one whose deployment Central refused,
+   or that was dropped in the Portal, uploads again. A re-run after an upload
+   that ended without Central's answer stops, since a deployment may be under way: look at the Portal's
+   deployments and, once none of this version is there, delete the run's `central-deployment` artifact
+   and re-run. A refusal that repeats on a re-run leaves the
+   other registry holding the version for good, since neither takes a version back: the fix ships as
+   the next patch, on both. While the Portal reviews the new version, merge only documentation
+   changes.
 4. The last job, once both uploads are green, creates the GitHub release from the tag, with the
    `CHANGELOG.md` section as the notes and the Gradle plugin jar and the Maven plugin jar, each with
    its signature, the agent jar, the init script `yoriwake.init.gradle.kts`, the SBOM,

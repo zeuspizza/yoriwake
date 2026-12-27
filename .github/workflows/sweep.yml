@@ -20,7 +20,8 @@ name: sweep
 # sweep covers the projects `only` names: `demo` unless told otherwise, `all` for every project. A
 # dispatch that leaves `only` empty gets its default, `demo`; an empty `only`, which no trigger
 # passes today, sweeps every project. A change to the Maven plugin alone asks for a full sweep of
-# the Maven projects, whatever `only` names.
+# the Maven projects, whatever `only` names; `tier` `maven` asks for the same by hand, as when the
+# Maven plugin changed beside a selector the run measures on fewer projects.
 #
 # A full sweep that lacked some projects is completed by a dispatch that re-runs them, with
 # `completes` naming its run: the draft release then holds both runs' projects as one sweep. A
@@ -67,7 +68,7 @@ on:
       tier:
         description: auto decides from the change since base
         type: choice
-        options: [auto, replay, reduced, full, control, narrow]
+        options: [auto, replay, reduced, full, maven, control, narrow]
         default: auto
       base:
         description: the commit the last published figures describe (empty is the latest v* tag)
@@ -233,7 +234,8 @@ jobs:
             fi
             # Both sides, not tier.py's three-dot diff: a change on the earlier run's branch alone
             # moves the selector as much as one here.
-            mapfile -t changed < <(git diff --name-only "$sha" HEAD)
+            # `--no-renames`: a source moved out of a tree would be named only where it went.
+            mapfile -t changed < <(git diff --no-renames --name-only "$sha" HEAD)
             moved=$(python3 -c 'import sys, bench.tier as t; print(*t.decide(sys.argv[1:])["selector_paths"])' \
               "${changed[@]+"${changed[@]}"}")
             if [ -n "$moved" ]; then
@@ -248,6 +250,22 @@ jobs:
             if [ -n "$redrawn" ]; then
               echo "the mutation grammar moved since run $COMPLETES ($sha): $redrawn"; exit 1
             fi
+            # And the Maven plugin, where a Maven project is re-run: its rows carry the plugin's own
+            # digest, and the merge refuses two.
+            plugin=$(python3 -c 'import sys, bench.tier as t; print(*t.decide(sys.argv[1:])["maven_paths"])' \
+              "${changed[@]+"${changed[@]}"}")
+            if [ -n "$plugin" ]; then
+              read -ra redone <<< "$ONLY"
+              maven=$(python3 -c 'import os, sys; sys.path.insert(0, "bench"); import maven_build
+          files = {name: f"bench/projects/{name}.toml" for name in sys.argv[1:]}
+          print(*(name for name, path in files.items() if os.path.isfile(path) and maven_build.any_maven([path])))' \
+                "${redone[@]}")
+              if [ -n "$maven" ]; then
+                echo "the Maven plugin's sources moved since run $COMPLETES ($sha): $plugin; a completion with $maven" \
+                  "needs the plugin that run measured. Sweep the Maven projects anew with tier=maven"
+                exit 1
+              fi
+            fi
           fi
           build=()
           if [ "$TIER" = auto ]; then
@@ -258,17 +276,21 @@ jobs:
             TIER=$(jq -r .tier <<<"$decided")
             maven=$(jq -r '.maven_paths | join(" ")' <<<"$decided")
             if [ "$TIER" = maven ]; then
-              # The full arm, and a full sweep to every later job: only the projects differ.
-              TIER=full
-              build=(--build maven)
-              echo "only the Maven plugin's sources moved: a full sweep of the Maven projects ($maven)"
+              echo "only the Maven plugin's sources moved ($maven)"
             elif [ -n "$maven" ]; then
               # A full sweep of every project includes the Maven projects.
               if [ "$TIER" != full ] || { [ -n "$ONLY" ] && [ "$ONLY" != all ]; }; then
                 echo "::warning::the Maven plugin's sources moved too ($maven):" \
-                  "the Maven projects' figures are stale until a full sweep includes them"
+                  "the Maven projects' figures are stale until a full sweep includes them;" \
+                  "dispatch again with tier=maven for that sweep of them alone"
               fi
             fi
+          fi
+          if [ "$TIER" = maven ]; then
+            # The full arm, and a full sweep to every later job: only the projects differ.
+            TIER=full
+            build=(--build maven)
+            echo "a full sweep of the Maven projects"
           fi
           echo "tier=$TIER" >> "$GITHUB_OUTPUT"
           # The paired isolated arm rides a full sweep's rows; a run that measures none has none.
@@ -496,7 +518,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release is written with the step's own token; nothing here pushes with git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: narrow-*
@@ -511,6 +536,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bench/results/forcing-v1-narrow-line-only
+          # Files alone: a link in what a guest's job uploaded could name any file of this runner.
+          find downloaded ! -type f ! -type d -delete
           find downloaded -path '*forcing-v1-narrow-line-only/*.json' ! -name narrow.json \
             -exec cp {} bench/results/forcing-v1-narrow-line-only/ \;
           mapfile -t planned < <(jq -r '.[].project' <<< "$PLAN")
@@ -576,7 +603,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release is written with the step's own token; nothing here pushes with git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Only what the merge reads: each project's `deps-*` alone outgrows the runner's disk.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -604,6 +634,16 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t planned < <(jq -r '.[].project' <<< "$PLAN")
+          # The artifacts come from jobs that ran the guests' builds, and this job publishes what it
+          # copies out of them. A link planted in one could name any file of this runner, its
+          # environment with the token included, so none is left to follow: not in what was
+          # downloaded, nor in any archive once unpacked. A guest's checkout may hold links of its
+          # own, which nothing here reads. A pipe goes too: reading one would never end. What cannot be
+          # removed is a failure for the caller to answer, never a link left behind.
+          only_files() { [ ! -e "$1" ] || { chmod -R u+rwX "$1" && find "$1" ! -type f ! -type d -delete; }; }
+          only_files downloaded
+          # A results file that can be read: one that cannot costs its own project, not the merge.
+          whole() { [ -f "$1" ] && jq -e 'type == "object"' "$1" > /dev/null 2>&1; }
           if [ "$REPLAY_ONLY" = true ] && [ "${COMMITS:-8}" = 0 ]; then
             # Budgeted recordings alone: each project's `capture_picks` and how its arm ended, kept
             # in a draft past the artifacts' three days.
@@ -680,7 +720,11 @@ jobs:
               continue
             fi
             record=$(dirname "$list")
-            of=$(jq '.slices | length' "$record/accepted.json")
+            if ! of=$(jq -e '.slices | length' "$record/accepted.json"); then
+              echo "::warning::$name: its accepted list cannot be read"
+              declared+=("$name=its accepted list cannot be read")
+              continue
+            fi
             if [ "$of" -lt 1 ]; then
               echo "::warning::$name was cut into no slices"
               declared+=("$name=it was cut into no slices")
@@ -689,23 +733,38 @@ jobs:
             # Every shard or none: a project with a shard missing is declared, not merged short.
             lost=""
             for k in $(seq 1 "$of"); do
-              [ -f "downloaded/shard-$name-$k-of-$of/$name/shard-$k-of-$of.json" ] || lost="$lost $k"
+              whole "downloaded/shard-$name-$k-of-$of/$name/shard-$k-of-$of.json" || lost="$lost $k"
             done
             if [ -n "$lost" ]; then
               echo "::warning::$name: shard(s)$lost of $of failed"
               declared+=("$name=shard(s)$lost of $of failed")
               continue
             fi
-            mkdir -p "art/$name" "unpacked/$name"
-            tar -xzf "$record/state.tar.gz" -C "unpacked/$name"
+            mkdir -p "unpacked/$name"
+            if ! tar -xzf "$record/state.tar.gz" -C "unpacked/$name" || ! only_files "unpacked/$name"; then
+              echo "::warning::$name: its record's state did not unpack"
+              declared+=("$name=its record's state did not unpack")
+              { chmod -R u+rwX "unpacked/$name"; rm -rf "unpacked/$name"; } || true
+              continue
+            fi
+            if ! whole "unpacked/$name/results/$name.json"; then
+              echo "::warning::$name: its record holds no results file"
+              declared+=("$name=its record holds no results file")
+              continue
+            fi
+            mkdir -p "art/$name"
             cp "unpacked/$name/results/$name.json" "art/$name/recording.json"
             cp "$record/accepted.json" "art/$name/accepted.json"
-            cp unpacked/"$name"/logs/evidence/*.tar.gz evidence/ 2>/dev/null || true
+            # Its own alone: a file named for another project would replace that one's.
+            for arm in shared isolated budget; do
+              cp "unpacked/$name/logs/evidence/$name-$arm"*.tar.gz evidence/ 2>/dev/null || true
+            done
             # By number, not by pattern: one project's name can begin another's (kafka, kafka-core).
             for k in $(seq 1 "$of"); do
               shard="downloaded/shard-$name-$k-of-$of"
               cp "$shard/$name/shard-$k-of-$of.json" "art/$name/"
               for kept in "$shard"/evidence/*.tar.gz; do
+                [ -f "$kept" ] || { echo "::warning::$name: shard $k of $of holds no evidence"; continue; }
                 cp "$kept" "evidence/shard-$name-$k-of-$of-$(basename "$kept")"
               done
               # The slice's second and third passes, where they ran: absent is an arm that did not
@@ -756,6 +815,7 @@ jobs:
                 | tar -xf - -C previous
               rm -r previous-parts
             fi
+            only_files previous
             completes=(--completes previous)
           fi
           # The real-commit figure, before the rows: a fault in it costs that figure alone, and the
@@ -840,6 +900,11 @@ jobs:
           while IFS= read -r -d '' kept; do
             tar -xzf "$kept" -C optimistic-archive/bench/logs \
               || echo "::warning::$kept did not unpack; its rows read as unrecorded"
+            # What is left with a link in it goes whole: its rows read as unrecorded too.
+            only_files optimistic-archive || {
+              echo "::warning::$kept left links that could not be removed; the replays go without the records so far"
+              rm -rf optimistic-archive && mkdir -p optimistic-archive/bench/logs
+            }
           done < <(find evidence -name '*-shared.tar.gz' -print0)
           python3 bench/optimistic_replay.py --results "$(dirname "$(find merged -name sweep.json)")" \
             --archive optimistic-archive --agent plugin-under-test --out optimistic-replay.json \

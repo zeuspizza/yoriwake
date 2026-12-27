@@ -257,7 +257,8 @@ def cause_section(folder, projects):
 ARM_TITLES = {
     "isolated": ("Isolated capture", "a map recorded with a fresh test JVM per class"),
     "budget": ("Isolated-capture budget 2x",
-               "a map recorded within a 2x isolated-capture budget over the shared one"),
+               "a map recorded within a 2x isolated-capture budget over the shared one, its picked "
+               "classes in as many JVMs at once as the build's own test forks"),
 }
 
 

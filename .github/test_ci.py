@@ -5967,7 +5967,11 @@ UPLOAD_SETUP = ["actions/checkout", "actions/setup-java", "gradle/actions/setup-
                 "download the build's own plugins", "actions/download-artifact", "check the files against their checksums"]
 PUBLISHING_STEPS = {
     "publish": [*UPLOAD_SETUP, "is this version on the Portal already", "sign", "actions/upload-artifact", "publish"],
-    "publish-maven": [*UPLOAD_SETUP, "is this version on Central already", "sign", "actions/upload-artifact", "bundle", "upload"],
+    # And, before the release's files, the id of the deployment an earlier attempt uploaded.
+    "publish-maven": [*UPLOAD_SETUP[:-2], "actions/download-artifact", *UPLOAD_SETUP[-2:],
+                      "is this version on Central already", "is an earlier attempt's deployment under way",
+                      "sign", "actions/upload-artifact", "bundle", "mark the upload as started", "actions/upload-artifact",
+                      "upload", "actions/upload-artifact", "wait for Central"],
     "github-release": ["actions/checkout", *["actions/download-artifact"] * 3, "check the files against their checksums",
                        "create the release"]}
 PUBLISHING = {"publish": "", "publish-maven": "", "github-release": " \\ ! -name '*.asc'"}
@@ -6198,8 +6202,41 @@ def release_problems(text):
             found.append(f"`{name}` does not first check whether its version is already published")
         after = job[job.find("        id: published\n"):].split("\n      - ")[1:]
         for step in after:
-            if "        if: steps.published.outputs.published != 'true'\n" not in step + "\n":
+            if not re.search(r"^        if: steps\.published\.outputs\.published != 'true'( && [^|\n]*)?$", step, re.M):
                 found.append(f"`{name}` runs `{step.splitlines()[0]}` on a version already published")
+    # Central finds a deployment by its id alone: kept before the wait, looked up before anything is
+    # signed, so a re-run neither uploads the version twice nor replaces the signatures Central received.
+    looked = central.find("scripts/central_publish.py lookup central-deployment/id\n")
+    keeps = [step for step in re.split(r"\n(?=      - )", central)
+             if "actions/upload-artifact@" in step and "name: central-deployment\n" in step + "\n"]
+    marks = _named_step(central, "mark the upload as started")
+    # Before the upload that one starts, or an upload whose answer is lost reads as none; after it, its id.
+    order = [central.find(marks or "?"), central.find(keeps[0] if keeps else "?"), central.find("- name: upload\n"),
+             central.rfind(keeps[-1] if keeps else "?"),
+             central.find("scripts/central_publish.py wait central-deployment/id\n")]
+    if len(keeps) != 2 or -1 in order or order != sorted(order) or 'echo "upload started" > central-deployment/id' not in marks:
+        found.append("`publish-maven` does not keep that an upload starts before it, and its id before the wait")
+    elif any("overwrite: true" not in step for step in keeps) or "continue-on-error" in keeps[0] \
+            or "continue-on-error: true" not in keeps[1]:
+        found.append("`publish-maven` cannot replace a failed attempt's deployment id, uploads unmarked, or fails "
+                     "its wait over an id")
+    lookup = _named_step(central, "is an earlier attempt's deployment under way")
+    if "        id: deployment\n" not in lookup or not 0 < looked < central.find("- name: sign"):
+        found.append("`publish-maven` signs before it looks an earlier attempt's deployment up")
+    # Fetched by a pattern, which none satisfies: by name, and allowed to fail, an artifact service's
+    # fault would read as no deployment and upload the version again.
+    fetched = [step for step in re.split(r"\n(?=      - )", central)
+               if "actions/download-artifact@" in step and "central-deployment" in step]
+    if len(fetched) != 1 or "          pattern: central-deployment\n          merge-multiple: true\n" not in fetched[0] \
+            or "continue-on-error" in fetched[0]:
+        found.append("`publish-maven` takes a deployment id it could not fetch for none")
+    for step in [_named_step(central, name) for name in ("sign", "bundle", "upload")] + [
+            marks, _uploaded(central, "central-signatures"), *keeps]:
+        if " && steps.deployment.outputs.in-flight != 'true'\n" not in (step or "") + "\n":
+            found.append(f"`publish-maven` runs `{(step or 'a step it lacks').splitlines()[0]}` beside a deployment "
+                         "under way")
+    if "in-flight" in _named_step(central, "wait for Central"):
+        found.append("`publish-maven` does not wait for an earlier attempt's deployment")
     for artifact in ("portal-signatures", "central-signatures"):
         if f"name: {artifact}\n" not in jobs["github-release"]:
             found.append(f"`github-release` attaches the jars without `{artifact}`")
@@ -6327,6 +6364,39 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "the Portal does not check first": text.replace("        id: published\n", "", 1),
         "the Portal uploads a published version again": text.replace(
             "      - name: publish\n        if: steps.published.outputs.published != 'true'\n", "      - name: publish\n", 1),
+        "Central's upload starts unmarked": (lambda step: text.replace(step, "", 1))(
+            _named_step(release_jobs(text)["publish-maven"], "mark the upload as started")),
+        "Central's upload starts though its mark was not kept": _in_job(
+            text, "publish-maven", "        with:\n          name: central-deployment\n",
+            "        continue-on-error: true\n        with:\n          name: central-deployment\n"),
+        "Central's deployment id is kept after the wait": (lambda step: text.replace(step, "", 1).replace(
+            "      - name: mark the upload", step + "      - name: mark the upload", 1))(
+            _named_step(release_jobs(text)["publish-maven"], "wait for Central")),
+        "Central's deployment id is not kept": _in_job(text, "publish-maven", "name: central-deployment\n",
+                                                       "name: x\n", last=True),
+        "a re-run does not fetch Central's deployment id": _in_job(
+            text, "publish-maven", "pattern: central-deployment\n", "pattern: x\n"),
+        "a first attempt without a deployment id fails": _in_job(
+            text, "publish-maven", "          pattern: central-deployment\n          merge-multiple: true\n",
+            "          name: central-deployment\n"),
+        "a deployment id that cannot be fetched counts as none": _in_job(
+            text, "publish-maven", "        with:\n          pattern: central-deployment\n",
+            "        continue-on-error: true\n        with:\n          pattern: central-deployment\n"),
+        "a re-run signs before it looks its deployment up": (lambda step: text.replace(step, "", 1).replace(
+            "      - name: bundle\n", step + "      - name: bundle\n", 1))(
+            _named_step(release_jobs(text)["publish-maven"], "is an earlier attempt's deployment under way") + "\n"),
+        **{f"a re-run runs `{name}` beside a deployment under way": _in_job(
+            text, "publish-maven", f"      - name: {name}\n        if: steps.published.outputs.published != 'true' "
+            "&& steps.deployment.outputs.in-flight != 'true'\n",
+            f"      - name: {name}\n        if: steps.published.outputs.published != 'true'\n")
+           for name in ("sign", "bundle", "upload")},
+        "a re-run does not wait for a deployment under way": _in_job(
+            text, "publish-maven", "      - name: wait for Central\n        if: steps.published.outputs.published != 'true'\n",
+            "      - name: wait for Central\n        if: steps.published.outputs.published != 'true' "
+            "&& steps.deployment.outputs.in-flight != 'true'\n"),
+        "Central's upload runs whatever is published": _in_job(
+            text, "publish-maven", "      - name: upload\n        if: steps.published.outputs.published != 'true' && ",
+            "      - name: upload\n        if: "),
         "a rehearsal runs any commit": text.replace('[ "$CANDIDATE" = "$GITHUB_SHA" ] ||', "true ||", 1),
     }
     for what, mutant in mutants.items():
@@ -8120,7 +8190,8 @@ def _recorded(root, name, slices, shards):
         shard = os.path.join(root, "downloaded", f"shard-{name}-{k}-of-{slices}")
         os.makedirs(os.path.join(shard, name))
         os.makedirs(os.path.join(shard, "evidence"))
-        open(os.path.join(shard, name, f"shard-{k}-of-{slices}.json"), "w").close()
+        with open(os.path.join(shard, name, f"shard-{k}-of-{slices}.json"), "w", encoding="utf-8") as handle:
+            handle.write("{}")
         open(os.path.join(shard, "evidence", "e.tar.gz"), "w").close()
 
 
@@ -8154,6 +8225,126 @@ def case_a_failed_project_is_declared_missing_and_the_rest_still_merge():
         done = _sweep_merge(root, ("okio", "kafka"), arm="reduced")
         if done.returncode == 0 or os.path.exists(os.path.join(root, "gh-args")):
             problems += fail("a reduced arm short of a member was published")
+    return problems
+
+
+def case_a_link_planted_in_an_artifact_never_reaches_what_the_merge_publishes():
+    """The jobs that ran a guest's build hand the merge their files, and the merge publishes what it
+    copies: a link among them, plain or in an archive, once copied the file it named, the checkout's
+    credentials or the job's environment. Its project is declared missing, or its file left out, and
+    the others still merge."""
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        secret = os.path.join(root, "secret")
+        with open(secret, "w", encoding="utf-8") as handle:
+            handle.write("TOKEN-OF-THE-RUNNER")
+        for name in ("okio", "state", "listed", "sliced", "proof", "packed", "broken", "garbled", "halved"):
+            _recorded(root, name, 1, (1,))
+        down = os.path.join(root, "downloaded")
+
+        def plant(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.path.lexists(path):
+                os.remove(path)
+            os.symlink(secret, path)
+
+        def repack(archive, entry, target):
+            """The archive again with one entry a link."""
+            with tempfile.TemporaryDirectory() as tree:
+                subprocess.run(["tar", "-xzf", archive, "-C", tree], check=True)
+                plant(os.path.join(tree, entry))
+                subprocess.run(["tar", "-czf", target, "-C", tree, *sorted(os.listdir(tree))], check=True)
+
+        state = os.path.join(down, "record-state", "state", "state.tar.gz")
+        repack(state, "results/state.json", state)
+        plant(os.path.join(down, "record-listed", "listed", "accepted.json"))
+        plant(os.path.join(down, "record-packed", "packed", "state.tar.gz"))
+        with open(os.path.join(down, "record-broken", "broken", "state.tar.gz"), "wb") as handle:
+            handle.write(b"no archive")
+        for garbled in (("record-garbled", "garbled", "accepted.json"),
+                        ("shard-halved-1-of-1", "halved", "shard-1-of-1.json")):
+            with open(os.path.join(down, *garbled), "w", encoding="utf-8") as handle:
+                handle.write('{"slices": [')
+        plant(os.path.join(down, "shard-sliced-1-of-1", "sliced", "shard-1-of-1.json"))
+        plant(os.path.join(down, "shard-proof-1-of-1", "evidence", "e.tar.gz"))
+        # Files the merge copies where they are there: how an arm ended, the doctor's, a second pass's.
+        plant(os.path.join(down, "arms-okio", "okio", "shared.json"))
+        plant(os.path.join(down, "doctor-okio", "okio", "doctor.json"))
+        plant(os.path.join(down, "isolated-okio", "okio", "recording.json"))
+        plant(os.path.join(down, "isolated-shard-okio-1-of-1", "shard-1-of-1.json"))
+        # A folder reached through a link holds files that are none.
+        os.symlink(root, os.path.join(down, "budget-okio"))
+        # The shared recording's evidence, which the two replays read once unpacked.
+        shared = os.path.join(root, "state", "okio", "logs", "evidence", "okio-shared.tar.gz")
+        with tempfile.TemporaryDirectory() as tree:
+            # In a folder left closed to writing, where a link cannot simply be removed.
+            plant(os.path.join(tree, "okio", "closed", "decisions.tsv"))
+            os.chmod(os.path.join(tree, "okio", "closed"), 0o555)
+            subprocess.run(["tar", "-czf", shared, "-C", tree, "okio"], check=True)
+            os.chmod(os.path.join(tree, "okio", "closed"), 0o755)
+        # A pipe where an archive is copied from, and another project's name on one.
+        os.mkfifo(os.path.join(os.path.dirname(shared), "okio-budget.tar.gz"))
+        shutil.copy(shared, os.path.join(os.path.dirname(shared), "proof-shared.tar.gz"))
+        subprocess.run(["tar", "-czf", os.path.join(down, "record-okio", "okio", "state.tar.gz"), "-C",
+                        os.path.join(root, "state", "okio"), "results", "logs"], check=True)
+        # Stands in for the replays: what they would read of the unpacked evidence.
+        os.makedirs(os.path.join(root, "bench"), exist_ok=True)
+        with open(os.path.join(root, "bench", "link_replay.py"), "w", encoding="utf-8") as handle:
+            handle.write(f"import os\nopen({root!r} + '/replayed', 'w').write(' '.join(sorted("
+                         "n for _, _, names in os.walk('optimistic-archive') for n in names)))\n")
+        done = _sweep_merge(root, ("packed", "broken", "garbled", "halved", "okio", "state", "listed", "sliced", "proof"))
+        art = {os.path.relpath(os.path.join(at, name), root) for top in ("art", "evidence")
+               for at, _, names in os.walk(os.path.join(root, top)) for name in names}
+        leaked = []
+        for top in ("art", "evidence", "merged", "unpacked", "optimistic-archive"):
+            for at, _, names in os.walk(os.path.join(root, top)):
+                for name in names:
+                    path = os.path.join(at, name)
+                    with open(path, "rb") as handle:
+                        if os.path.islink(path) or b"TOKEN" in handle.read():
+                            leaked.append(os.path.relpath(path, root))
+        if leaked:
+            problems += fail(f"a planted link's file reached {leaked}")
+        asked = json.load(open(os.path.join(root, "merge-args"))) if os.path.exists(os.path.join(root, "merge-args")) else []
+        for declared in ("state=its record holds no results file", "listed=its record job failed",
+                         "sliced=shard(s) 1 of 1 failed", "packed=its record's state did not unpack",
+                         "broken=its record's state did not unpack",
+                         "garbled=its accepted list cannot be read", "halved=shard(s) 1 of 1 failed"):
+            if declared not in asked:
+                problems += fail(f"{declared!r} is not declared to the merge: {asked}, {done.stderr[-500:]}")
+        if "evidence/proof-shared.tar.gz" in art:
+            problems += fail("one project's evidence took another's name")
+        for kept in ("evidence/okio-shared.tar.gz", "art/okio/recording.json", "art/okio/shard-1-of-1.json", "art/proof/recording.json",
+                     "evidence/shard-okio-1-of-1-e.tar.gz"):
+            if kept not in art:
+                problems += fail(f"a link beside it cost the merge {kept}: {sorted(art)}")
+        if sorted(name for name in os.listdir(os.path.join(root, "art"))) != ["okio", "proof"]:
+            problems += fail(f"merged {os.listdir(os.path.join(root, 'art'))}")
+        replayed = os.path.join(root, "replayed")
+        if not os.path.exists(replayed) or "decisions.tsv" in open(replayed).read():
+            problems += fail("the replays were given a planted link, or did not run")
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    # An earlier run's files too, once both of its downloads are unpacked and before any is read.
+    merge = _sweep_step(text, "\n      - name: merge, and attach to a draft release")
+    if not merge.index("-C previous\n") < merge.index("only_files previous\n") < merge.index("completes=(--completes previous)"):
+        problems += fail("the merge reads an earlier run's files with their links in place")
+    # No job that can write keeps the checkout's credentials beside a guest's files.
+    for name in ("merge", "narrow-merge"):
+        job = _job_block(text, name)
+        checkout = job[job.index("actions/checkout@"):]
+        if "contents: write" not in job or "persist-credentials: false" not in checkout[:checkout.index("\n      - ")]:
+            problems += fail(f"sweep.yml's {name} job leaves its credentials in the checkout")
+    script = _sweep_step(text, "\n      - name: sum, and attach to a draft release")
+    with tempfile.TemporaryDirectory() as root:
+        folder = os.path.join(root, "downloaded", "narrow-okio", "results", "forcing-v1-narrow-line-only")
+        os.makedirs(folder)
+        open(os.path.join(folder, "mockito.json"), "w").close()
+        os.symlink(__file__, os.path.join(folder, "okio.json"))
+        _run_step(script[:script.index("mapfile -t planned")], cwd=root)
+        copied = os.listdir(os.path.join(root, "bench", "results", "forcing-v1-narrow-line-only"))
+        if copied != ["mockito.json"]:
+            problems += fail(f"the line-only merge copied {copied}")
     return problems
 
 
@@ -8651,6 +8842,7 @@ def case_a_completion_that_cannot_complete_is_refused_before_it_measures():
     measured; anything else would cost hours of runners for a merge that must refuse."""
     problems = 0
     selector = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/Rule.java"
+    mojo = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AuditMojo.kt"
     for what, tier, only, completes, changed, reachable, needle in (
             ("the reduced arm", "reduced", "demo", "5", (), True, "tier reduced"),
             ("an auto tier", "auto", "demo", "5", (), True, "tier auto"),
@@ -8663,7 +8855,9 @@ def case_a_completion_that_cannot_complete_is_refused_before_it_measures():
             ("a mutation grammar changed", "full", "demo", "5", ("README.md", "bench/mutations.py"), True,
              "bench/mutations.py"),
             ("a revert grammar changed", "full", "demo", "5", ("bench/revert.py",), True,
-             "bench/revert.py")):
+             "bench/revert.py"),
+            ("the Maven tier", "maven", "demo-maven", "5", (), True, "tier maven"),
+            ("the Maven plugin changed", "full", "demo demo-maven", "5", ("README.md", mojo), True, mojo)):
         code, output, asked, asked_gh = _sweep_completion_plan(tier, only, completes, changed,
                                                                reachable)
         if code == 0 or asked is not None or needle not in output:
@@ -8678,6 +8872,11 @@ def case_a_completion_that_cannot_complete_is_refused_before_it_measures():
     if code or asked is None or asked[asked.index("--only") + 1:asked.index("--print-commands")] != ["demo", "kafka"]:
         problems += fail(f"a completion on the earlier run's selector: exit {code}, planned {asked}, "
                          f"said {output!r}")
+    # Only a Maven project's rows carry the Maven plugin's digest, so Gradle projects still join.
+    code, output, asked, _ = _sweep_completion_plan("full", "demo kafka", "5", (mojo,))
+    if code or asked is None:
+        problems += fail(f"a completion of Gradle projects after a Maven plugin change: exit {code}, "
+                         f"planned {asked}, said {output!r}")
     return problems
 
 
@@ -8696,6 +8895,18 @@ def case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects():
                 or "::warning::" in output):
             problems += fail(f"the Maven plugin alone, only={only!r}: exit {code}, planned {asked}, "
                              f"handed on {wrote}, said {output!r}")
+    # Asked for by hand, whatever moved and with no word of what did.
+    for only in ("demo", "all", ""):
+        wrote = []
+        code, output, asked, _ = _sweep_completion_plan("maven", only, "", (detection,), outputs=wrote)
+        if (code or asked is None or "--only" in asked or "--arm full --build maven" not in " ".join(asked)
+                or wrote != ["tier=full\nisolated=paired\nbudget=off\nprojects=[]\nnarrow=[]\n"]
+                or "::warning::" in output or "moved" in output):
+            problems += fail(f"tier=maven, only={only!r}: exit {code}, planned {asked}, handed on {wrote}, "
+                             f"said {output!r}")
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        if not re.search(r"^        options: \[auto, .*\bmaven\b.*\]\n        default: auto$", handle.read(), re.M):
+            problems += fail("a dispatch cannot choose tier maven")
     selection = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/Selector.java"
     session = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/CaptureSession.java"
     # What moved, `only`, the tier it is, the arm planned (None: no sweep), whether it warns. A
@@ -8715,7 +8926,7 @@ def case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects():
                 or (arm and f"--arm {arm}" not in planned)
                 or wrote != [f"tier={tier}\nisolated={'paired' if tier == 'full' else 'off'}\n"
                              f"budget=off\nprojects=[]\nnarrow=[]\n"] or bool(warning) is not warned
-                or (warned and mojo not in warning[0])):
+                or (warned and not (mojo in warning[0] and "tier=maven" in warning[0]))):
             problems += fail(f"a selector change over {changed}, only={only!r}: exit {code}, "
                              f"planned {asked}, handed on {wrote}, said {output!r}")
     code, output, asked, _ = _sweep_completion_plan("auto", "demo", "", ("README.md",))
@@ -8756,13 +8967,15 @@ def _sweep_completion_merge(root, releases, missing_after):
     os.makedirs(os.path.join(state, "logs", "evidence"))
     with open(os.path.join(record, "accepted.json"), "w", encoding="utf-8") as handle:
         json.dump({"slices": [[]]}, handle)
-    open(os.path.join(state, "results", "demo.json"), "w").close()
+    with open(os.path.join(state, "results", "demo.json"), "w", encoding="utf-8") as handle:
+        handle.write("{}")
     subprocess.run(["tar", "-czf", os.path.join(record, "state.tar.gz"), "-C", state, "results",
                     "logs"], check=True)
     shard = os.path.join(root, "downloaded", "shard-demo-1-of-1")
     os.makedirs(os.path.join(shard, "demo"))
     os.makedirs(os.path.join(shard, "evidence"))
-    open(os.path.join(shard, "demo", "shard-1-of-1.json"), "w").close()
+    with open(os.path.join(shard, "demo", "shard-1-of-1.json"), "w", encoding="utf-8") as handle:
+        handle.write("{}")
     open(os.path.join(shard, "evidence", "e.tar.gz"), "w").close()
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": "demo"}]), "MISSING": "[]", "ARM": "full", "RUN": "7",
@@ -10093,6 +10306,7 @@ CASES = (
     case_real_commits_are_replayed_in_a_job_of_their_own_that_no_slice_waits_for,
     case_a_full_run_measures_each_row_against_an_isolated_map_too_and_loses_no_row_to_it,
     case_the_merge_downloads_what_it_merges_and_not_the_dependencies,
+    case_a_link_planted_in_an_artifact_never_reaches_what_the_merge_publishes,
     case_a_sweep_project_s_slices_and_replay_install_the_record_job_s_jdk_builds,
     case_the_merge_writes_the_page_and_uploads_the_results_whenever_it_merged,
     case_every_setup_gradle_step_writes_its_summary_only_when_it_can_explain_a_failure,
