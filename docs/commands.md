@@ -60,6 +60,8 @@ One console line per run, and `observation.json` beside the map:
 - **Answers:** runs only the tests the change reaches; anything it cannot prove safe to skip runs.
 - **Use it:** once observing shows no would-be miss.
 - **Gradle:** `./gradlew test -Pyoriwake.select`. **Maven:** `mvn verify -Dyoriwake.select`.
+- **On every save:** `./gradlew -t test -Pyoriwake.select`; on Maven, a file watcher
+  ([Continuous builds](reference.md#continuous-builds)).
 
 It prints what it decided; `decisions.tsv` beside the map holds one row per test with its verdict
 and rule. `yoriwakeExplainTest` (`mvn package -DskipTests yoriwake:explain`) says what would run
