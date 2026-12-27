@@ -192,6 +192,12 @@ final class DoneCheck {
         if (!asked.leftOut.isEmpty()) {
             judged.reasons.add("Maven left out modules (-pl or -rf): " + list(asked.leftOut));
         }
+        // Maven asks every module it builds, so one without an answer failed on the way, which `-fn` passes over.
+        List<String> unbuilt = host == BuildQuery.Host.MAVEN ? new ArrayList<>(asked.unanswered) : new ArrayList<>();
+        unbuilt.removeAll(asked.leftOut);
+        if (!unbuilt.isEmpty()) {
+            judged.reasons.add("Maven could not build modules: " + list(unbuilt));
+        }
         Set<String> expected = new HashSet<>();
         Set<String> accounted = new HashSet<>();
         for (BuildQuery.TestTask task : asked.testTasks) {
@@ -235,6 +241,8 @@ final class DoneCheck {
             besides.addAll(judged.unreached);
             besides.addAll(asked.unanswered);
             besides.addAll(asked.otherTestTasks);
+            besides.addAll(asked.includedBuilds);
+            besides.addAll(asked.profileModules);
             // With none of them the build holds no test at all.
             if (!besides.isEmpty()) {
                 judged.reasons.add("no test ran that yoriwake can speak for: tests may be in " + list(besides));
@@ -258,7 +266,8 @@ final class DoneCheck {
             } else if (why.equals("filtered")) {
                 judged.reasons.add(name + " ran only some of its tests, by " + answer.get("by"));
             } else if (why.equals("declined")) {
-                judgeDeclined(name, String.valueOf(answer.get("by")), failuresIgnored, judged);
+                // The build may ignore them on this run alone, as one that asks whether it is `--continue`.
+                judgeDeclined(name, String.valueOf(answer.get("by")), failuresIgnored || Boolean.TRUE.equals(answer.get("failuresIgnored")), judged);
             } else if (!why.equals("no-test-classes")) {
                 judged.reasons.add(name + " did not run (" + why + ")");
             }
@@ -340,8 +349,9 @@ final class DoneCheck {
         say(text, "Run without yoriwake, by the build's exit code alone", judged.declined);
         say(text, "Skipped by the build", judged.skipped);
         say(text, "Not part of `mvn verify`", judged.unreached);
+        say(text, "Not built, as their Maven profile is off", asked.profileModules);
         say(text, "Projects without yoriwake", asked.unanswered);
-        say(text, "Not run, as they are no JVM test tasks", asked.otherTestTasks);
+        say(text, "Not run, as yoriwake does not watch them", asked.otherTestTasks);
         say(text, "Tests of included builds not run", asked.includedBuilds);
         return new Result(true, true, text.toString(), List.of(), judged.tasks, List.of());
     }

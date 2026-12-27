@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
+import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import java.io.File
 import org.gradle.api.DefaultTask
@@ -137,14 +138,17 @@ internal abstract class QueryTask : DefaultTask() {
     internal companion object {
         const val NAME = "yoriwakeQuery"
 
-        private fun besideOf(project: Project): QueryReport.Beside {
+        private fun besideOf(project: Project, testNames: List<String>): QueryReport.Beside {
             val all = project.rootProject.allprojects
             fun paths(of: (Project) -> Collection<String>) = all.flatMap { each -> of(each).map(each::absoluteProjectPath) }
+            // Registered once every project was evaluated, after the wiring looked; not yoriwake's own.
+            val late = project.tasks.withType(Test::class.java).names.filter { it !in testNames && IsolatedCompanion.sourceOf(it) == it }
             return QueryReport.Beside(
                 buildOutput = projectFacts(project, BuildMemo.of(project)).buildOutput,
                 failuresIgnored = paths { each -> each.tasks.withType(Test::class.java).filter { it.ignoreFailures }.map { it.name } },
                 // By name alone: none of them is made for it.
-                otherTestTasks = paths { it.tasks.withType(AbstractTestTask::class.java).names - it.tasks.withType(Test::class.java).names },
+                otherTestTasks = paths { it.tasks.withType(AbstractTestTask::class.java).names - it.tasks.withType(Test::class.java).names } +
+                    late.map(project::absoluteProjectPath),
                 // Gradle builds `buildSrc` before the build, and names it among no included ones.
                 includedBuilds = project.gradle.includedBuilds.map { it.name } + listOf("buildSrc").filter { File(project.rootDir, it).isDirectory },
                 chosenElsewhere = paths { each ->
@@ -169,7 +173,7 @@ internal abstract class QueryTask : DefaultTask() {
                 task.projects = project.rootProject.allprojects
                     .filter { it.tasks.withType(Test::class.java).isNotEmpty() }
                     .map { it.path }.sorted()
-                task.beside = besideOf(project)
+                task.beside = besideOf(project, testNames)
                 task.testTasks = testNames.map { name -> Triple(name, project.tasks.named(name).get().path, wired(name)) }
                 task.dependsOn(project.provider {
                     val only = task.askedTestTask.orNull

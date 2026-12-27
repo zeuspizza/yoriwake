@@ -441,6 +441,7 @@ REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring
 AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
 QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
 QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
+QUERY_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/QueryTask.kt"
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
@@ -12052,6 +12053,30 @@ MUTATIONS = [
     ("the done check believes a declined task that a filter of the run narrowed", MCP_DONE_CHECK,
      '                judged.reasons.add(name + " ran only some of its tests, by " + answer.get("by"));\n', "",
      mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
+    ("the done check believes a declined task whose failures the build ignores on that run alone", MCP_DONE_CHECK,
+     ' || Boolean.TRUE.equals(answer.get("failuresIgnored"))', "",
+     mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
+    ("a declined Gradle task does not say that the build ignored its failures", TEST_TASK_WIRING,
+     "why, by, test.ignoreFailures)", "why, by)",
+     functional_suite, "each run leaves its own answers where it is told to, from a reused configuration too"),
+    ("a declined Maven execution does not say that the build ignored its failures", MAVEN_RECORDING,
+     "kind, ForkFailures.ignores(ignored))", "kind)",
+     maven_suite, "an execution yoriwake declines is a no under a filter of the run, and where nothing fails the build over it"),
+    ("the done check asks about the build without the --continue it runs it with", MCP_BUILD_QUERY,
+     'List.of(host == Host.MAVEN ? NO_BUILD_CACHE : "--continue")', "List.of(NO_BUILD_CACHE)",
+     mcp_unit_suite, "everyTaskOfTheSafeSelectionPassedIsAYes"),
+    ("the done check says a build holds no test whose tests are all in an included one", MCP_DONE_CHECK,
+     "            besides.addAll(asked.includedBuilds);\n", "",
+     mcp_unit_suite, "aBuildWithNoTestIsAYesOnlyWhereNoneCanBeAnywhere"),
+    ("the done check passes over a module Maven could not build", MCP_DONE_CHECK,
+     "        if (!unbuilt.isEmpty()) {", "        if (false) {",
+     mcp_unit_suite, "mavenRunsTheReactorWithoutItsBuildCache"),
+    ("nothing names a test task registered after yoriwake looked", QUERY_TASK,
+     "late.map(project::absoluteProjectPath)", "emptyList()",
+     functional_suite, "the query's project file says what no answer does"),
+    ("the done check does not name a module whose Maven profile is off", MCP_DONE_CHECK,
+     '        say(text, "Not built, as their Maven profile is off", asked.profileModules);\n', "",
+     mcp_unit_suite, "whatIsOutsideTheCheckIsNamedOrANo"),
     ("the done check takes one of two tasks of a name for the other", MCP_BUILD_QUERY,
      "        answers.tellApart();\n", "",
      mcp_unit_suite, "twoTasksOfOneNameAreJudgedEachByItsOwnAnswer"),

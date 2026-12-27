@@ -16,7 +16,7 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
 
     private fun write(project: File, path: String, text: String) = File(project, path).apply { parentFile.mkdirs() }.writeText(text)
 
-    private fun mvn(project: File, vararg arguments: String) = FunctionalMaven.run(maven, project, *arguments)
+    private fun mvn(version: String, project: File, vararg arguments: String) = FunctionalMaven.run(version, project, *arguments)
 
     private val parent = """
         <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -48,7 +48,7 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
     private fun lib(project: File, body: String) =
         write(project, "lib/src/main/java/acme/Lib.java", "package acme;\npublic class Lib { public int one() { return $body; } }\n")
 
-    private fun recorded(dir: File, app: String = failsafe): File = File(dir, "reactor").also { project ->
+    private fun recorded(dir: File, app: String = failsafe, version: String = maven): File = File(dir, "reactor").also { project ->
         write(project, "pom.xml", parent)
         write(project, "lib/pom.xml", module("lib", ""))
         write(project, "app/pom.xml", module("app", "<dependencies><dependency><groupId>acme</groupId><artifactId>lib</artifactId><version>1</version></dependency></dependencies><build><plugins>$app</plugins></build>"))
@@ -60,13 +60,13 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         write(project, "app/src/test/java/acme/AppTest.java", test("AppTest", "App"))
         write(project, "app/src/test/java/acme/AppIT.java", test("AppIT", "App"))
         write(project, ".gitignore", "target/\n")
-        FunctionalMaven.wrapper(maven, project)
+        FunctionalMaven.wrapper(version, project)
         git(project, "init", "-q")
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "a reactor")
-        mvn(project, "verify").succeeded()
-        mvn(project, "package", "-Dmaven.test.skip.exec=true", "yoriwake:query").succeeded()
-        mvn(project, "yoriwake:mcp-setup").succeeded()
+        mvn(version, project, "verify").succeeded()
+        mvn(version, project, "package", "-Dmaven.test.skip.exec=true", "yoriwake:query").succeeded()
+        mvn(version, project, "yoriwake:mcp-setup").succeeded()
     }
 
     private fun check(project: File): Pair<Int, String> {
@@ -126,25 +126,51 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         assertContains(some, "app failsafe:integration-test (default) ran only some of its tests, by -Dit.test=AppIT")
         File(project, ".mvn/maven.config").delete()
 
+        // Which only the selecting run switches on.
+        val pom = File(project, "app/pom.xml").readText()
+        val profile = "<profiles><profile><id>quick</id><activation><property><name>yoriwake.select</name></property></activation>" +
+            "<properties><maven.test.failure.ignore>true</maven.test.failure.ignore></properties></profile></profiles>"
+        write(project, "app/pom.xml", pom.replace("</project>", "$profile</project>"))
+        val (passedOver, ignored) = check(project)
+        assertEquals(1, passedOver, ignored)
+        assertContains(ignored, "app failsafe:integration-test (default) ran without yoriwake, and the build ignores its failures")
+        write(project, "app/pom.xml", pom)
+
         File(project, "app/pom.xml").edit { it.replace("<goal>verify</goal>", "") }
         val (unread, no) = check(project)
         assertEquals(1, unread, no)
         assertContains(no, "app failsafe:integration-test (default) ran without yoriwake, and the build ignores its failures")
     }
 
+    /** Maven 4 takes `-fn` over the check's own `--fail-at-end`, and the build is green. */
+    @Test
+    fun `a module that does not compile is a no though the build passes over it`(@TempDir dir: File) {
+        val project = recorded(dir, version = FunctionalMaven.PRE_RELEASE)
+        write(project, ".mvn/maven.config", "-fn\n")
+        write(project, "app/src/main/java/acme/App.java", "package acme;\nnothing\n")
+
+        val (exit, output) = check(project)
+
+        assertEquals(1, exit, output)
+        assertContains(output, "- Maven could not build modules: \"acme:app\"")
+    }
+
     /** Neither starts, and the build says so on every run. */
     @Test
-    fun `an execution bound to no phase and one the POM skips keep no check from passing`(@TempDir dir: File) {
+    fun `an execution bound to no phase, one the POM skips and a module of a profile that is off keep no check from passing`(@TempDir dir: File) {
         val project = recorded(
             dir,
             "<plugin><artifactId>maven-surefire-plugin</artifactId><executions><execution><id>default-test</id><phase>none</phase></execution></executions></plugin>" +
                 failsafe.replace("<executions>", "<configuration><skipITs>true</skipITs></configuration><executions>"),
         )
         lib(project, "2 - 1")
+        File(project, "pom.xml").edit { it.replace("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>") }
+        write(project, "slow/pom.xml", module("slow", ""))
 
         val (exit, output) = check(project)
 
         assertEquals(0, exit, output)
+        assertContains(output, "Not built, as their Maven profile is off: \"slow\".")
         assertContains(output, "Skipped by the build: \"app failsafe:integration-test (default)\".")
         assertContains(output, "Not part of `mvn verify`: \"app surefire:test (default-test)\".")
     }

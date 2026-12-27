@@ -116,11 +116,13 @@ final class BuildQuery {
         final TreeSet<String> buildOutput = new TreeSet<>();
         /** Test tasks whose failures do not fail the build, of projects without the plugin too. */
         final TreeSet<String> failuresIgnored = new TreeSet<>();
-        /** Test tasks that run no JVM tests, such as Kotlin Multiplatform's for JavaScript. */
+        /** Test tasks yoriwake has no part in: Kotlin Multiplatform's for JavaScript, say, or one registered too late. */
         final TreeSet<String> otherTestTasks = new TreeSet<>();
         final TreeSet<String> includedBuilds = new TreeSet<>();
         /** Modules of a Maven reactor this build is told to leave out. */
         final TreeSet<String> leftOut = new TreeSet<>();
+        /** Modules only a Maven profile that is off adds, by directory. */
+        final TreeSet<String> profileModules = new TreeSet<>();
         /** Test tasks Develocity runs or chooses the tests of, or may. */
         final TreeSet<String> chosenElsewhere = new TreeSet<>();
         /** Where each project of the build is. */
@@ -140,7 +142,7 @@ final class BuildQuery {
             }
             for (Map.Entry<String, TreeSet<String>> each : Map.of(
                     "buildOutput", buildOutput, "failuresIgnored", failuresIgnored, "otherTestTasks", otherTestTasks,
-                    "includedBuilds", includedBuilds, "leftOut", leftOut,
+                    "includedBuilds", includedBuilds, "leftOut", leftOut, "profileModules", profileModules,
                     "chosenElsewhere", chosenElsewhere, "directories", directories).entrySet()) {
                 if (project.get(each.getKey()) instanceof List) {
                     each.getValue().addAll((List<String>) project.get(each.getKey()));
@@ -269,9 +271,12 @@ final class BuildQuery {
         return run(request, List.of(), timeoutMillis);
     }
 
-    /** What the query says of the build a {@link #safeRun} runs, which switches Maven's build cache off. */
+    /**
+     * What the query says of the build a {@link #safeRun} runs, which switches Maven's build cache off. With
+     * Gradle's `--continue` as that run has it: a build script may ignore failing tests under it alone.
+     */
     Answers testTasks(long timeout) throws Failure {
-        return run(new Request(List.of(), List.of(), null, null, null), host == Host.MAVEN ? List.of(NO_BUILD_CACHE) : List.of(), timeout);
+        return run(new Request(List.of(), List.of(), null, null, null), List.of(host == Host.MAVEN ? NO_BUILD_CACHE : "--continue"), timeout);
     }
 
     /**

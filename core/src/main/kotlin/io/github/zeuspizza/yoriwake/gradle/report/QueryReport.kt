@@ -355,11 +355,13 @@ internal object QueryReport {
         val buildOutput: Collection<String> = emptyList(),
         /** The test tasks whose failures do not fail the build, of projects without the plugin too. */
         val failuresIgnored: Collection<String> = emptyList(),
-        /** The test tasks that start no JVM tests, which yoriwake has no part in. */
+        /** The test tasks yoriwake has no part in: those that start no JVM tests, and those registered too late for it. */
         val otherTestTasks: Collection<String> = emptyList(),
         val includedBuilds: Collection<String> = emptyList(),
         /** The modules of the reactor this build was told to leave out. */
         val leftOut: Collection<String> = emptyList(),
+        /** The modules only a Maven profile that is off adds to the reactor. */
+        val profileModules: Collection<String> = emptyList(),
         /** The test executions `mvn verify` does not come to. */
         val unreached: Collection<String> = emptyList(),
         /** The test tasks Develocity runs or chooses the tests of, or may. */
@@ -382,7 +384,7 @@ internal object QueryReport {
             answers.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " }" +
             listOf(
                 "buildOutput" to beside.buildOutput, "failuresIgnored" to beside.failuresIgnored, "otherTestTasks" to beside.otherTestTasks,
-                "includedBuilds" to beside.includedBuilds, "leftOut" to beside.leftOut, "unreached" to beside.unreached, "chosenElsewhere" to beside.chosenElsewhere,
+                "includedBuilds" to beside.includedBuilds, "leftOut" to beside.leftOut, "profileModules" to beside.profileModules, "unreached" to beside.unreached, "chosenElsewhere" to beside.chosenElsewhere,
                 "directories" to beside.directories.map { it.absolutePath },
             ).joinToString("") { (name, names) -> ",\n  \"$name\": ${Json.strings(names.sorted())}" } +
             ",\n  \"root\": ${Json.string(beside.root?.absolutePath)}\n}\n"

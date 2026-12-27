@@ -33,10 +33,10 @@ internal object RunAnswers {
     /** Copies [lastRun], the task's `last-run.json`, to [name]`.json` in [dir]. */
     fun ran(dir: File, name: String, lastRun: File) = write(dir, name, lastRun.readText())
 
-    /** [by] is the decline's token, or the filter or switch as it was given. */
-    fun notRun(dir: File, name: String, task: String, why: Why, by: String? = null) = write(
+    /** [by] is the decline's token, or the filter or switch as it was given; [failuresIgnored] whether a failing test leaves the build green. */
+    fun notRun(dir: File, name: String, task: String, why: Why, by: String? = null, failuresIgnored: Boolean = false) = write(
         dir, name,
-        "{ \"version\": 1, \"task\": ${Json.string(task)}, \"ran\": false, \"why\": ${Json.string(why.token)}, \"by\": ${Json.string(by)} }\n",
+        "{ \"version\": 1, \"task\": ${Json.string(task)}, \"ran\": false, \"why\": ${Json.string(why.token)}, \"by\": ${Json.string(by)}, \"failuresIgnored\": $failuresIgnored }\n",
     )
 
     private fun write(dir: File, name: String, json: String) {

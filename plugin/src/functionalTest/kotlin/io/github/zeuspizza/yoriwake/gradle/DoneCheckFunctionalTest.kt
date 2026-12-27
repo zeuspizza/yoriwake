@@ -103,6 +103,45 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         assertContains(bypass, "did not run everything the change needs: bypass (optimistic)")
     }
 
+    /** The query runs without what the run is given, and a build script may ask for just that. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "the check starts the build with its shell wrapper")
+    fun `a no where only this run's ignored failures leave the build green, and where every test is in an included build`(@TempDir dir: File) {
+        val ignoring = "\ntasks.test { ignoreFailures = gradle.startParameter.isContinueOnFailure }\n"
+        fun failing(name: String) = "package dev.sample;\nclass $name { @org.junit.jupiter.api.Test void one() { throw new AssertionError(); } }\n"
+        val repo = repository(
+            dir, oneClass, oneTest, "build.gradle.kts" to minimalBuild,
+            // Declined, as it applies no JaCoCo.
+            "bare/build.gradle.kts" to minimalBuild.replace("    jacoco\n", "") + ignoring,
+            "plain/build.gradle.kts" to plainBuild + ignoring,
+            "inc/settings.gradle.kts" to "rootProject.name = \"inc\"\n", "inc/build.gradle.kts" to plainBuild,
+            "inc/src/test/java/dev/sample/IncTest.java" to failing("IncTest"),
+        )
+        val settings = """
+            pluginManagement {
+                repositories { maven { url = uri("${File(localRepository).toURI()}") }; gradlePluginPortal(); mavenCentral() }
+                plugins { id("io.github.zeuspizza.yoriwake") version "$version" }
+            }
+            rootProject.name = "sample"
+        """.trimIndent()
+        File(repo, "settings.gradle.kts").writeText("$settings\ninclude(\"bare\", \"plain\")\n")
+        commit(repo, "the plugin by its id")
+        gradle(repo, "test", "yoriwakeMcpSetup")
+        for ((module, test) in listOf("bare" to "BareTest", "plain" to "PlainTest")) {
+            File(repo, "$module/src/test/java/dev/sample/$test.java").apply { parentFile.mkdirs() }.writeText(failing(test))
+        }
+
+        val (exit, no) = check(repo)
+        assertEquals(1, exit, no)
+        for (task in listOf(":bare:test", ":plain:test")) assertContains(no, "- $task ran without yoriwake, and the build ignores its failures")
+
+        File(repo, "settings.gradle.kts").writeText("$settings\nincludeBuild(\"inc\")\n")
+        assertTrue(File(repo, "src/test").deleteRecursively())
+        val (nothing, elsewhere) = check(repo)
+        assertEquals(1, nothing, elsewhere)
+        assertContains(elsewhere, "no test ran that yoriwake can speak for: tests may be in \"inc\"")
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun answers(out: File) = out.listFiles()!!.associate { it.name.substringBeforeLast('-') to Json.parse(it.readText()) as Map<String, Any?> }
 
@@ -114,7 +153,8 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
             oneClass, oneTest, secondClass, secondTest,
             "empty/build.gradle.kts" to minimalBuild,
             // Declined, as it applies no JaCoCo.
-            "bare/build.gradle.kts" to minimalBuild.replace("    jacoco\n", ""),
+            "bare/build.gradle.kts" to minimalBuild.replace("    jacoco\n", "") +
+                "\ntasks.test { val pass = providers.gradleProperty(\"pass\").isPresent; doFirst { (this as Test).ignoreFailures = pass } }\n",
             "bare/src/test/java/dev/sample/BareTest.java" to "package dev.sample;\nclass BareTest { @org.junit.jupiter.api.Test void one() {} }\n",
         )
         File(dir, "settings.gradle.kts").appendText("\ninclude(\"empty\", \"bare\")\n")
@@ -123,7 +163,7 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         val first = File(root, "first")
         runner(dir, "test", "-Pyoriwake.internal.runAnswers=${first.absolutePath}").build()
         assertEquals(setOf("test", "empty-test", "bare-test"), answers(first).keys)
-        assertEquals(listOf<Any?>(false, "declined", "no-jacoco-plugin"), listOf("ran", "why", "by").map(answers(first).getValue("bare-test")::get))
+        assertEquals(listOf<Any?>(false, "declined", "no-jacoco-plugin", false), listOf("ran", "why", "by", "failuresIgnored").map(answers(first).getValue("bare-test")::get))
         assertEquals(":test", answers(first).getValue("test")["task"])
         assertContains(answers(first).getValue("test"), "status")
         assertEquals(listOf<Any?>(false, "no-test-classes"), listOf("ran", "why").map(answers(first).getValue("empty-test")::get))
@@ -136,6 +176,10 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         runner(dir, ":bare:test", "--tests", "*BareTest", "-Pyoriwake.internal.runAnswers=${named.absolutePath}").build()
         assertEquals(listOf<Any?>("filtered", "--tests [*BareTest]"), listOf("why", "by").map(answers(named).getValue("bare-test")::get))
 
+        val ignored = File(root, "ignored")
+        runner(dir, ":bare:test", "-Ppass", "-Pyoriwake.internal.runAnswers=${ignored.absolutePath}").build()
+        assertEquals(listOf<Any?>("declined", true), listOf("why", "failuresIgnored").map(answers(ignored).getValue("bare-test")::get), "set as the task runs")
+
         val third = File(root, "third")
         runner(dir, "test", "-Poff", "-Pyoriwake.internal.runAnswers=${third.absolutePath}").build()
         assertEquals(listOf<Any?>(false, "skipped"), listOf("ran", "why").map(answers(third).getValue("test")::get))
@@ -145,7 +189,7 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
     fun `the query's project file says what no answer does`(@TempDir root: File) {
         val dir = File(root, "project").apply { mkdirs() }
         build(
-            dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest,
+            dir, "build.gradle.kts" to minimalBuild + "\ngradle.projectsEvaluated { tasks.register<Test>(\"late\") }\n", oneClass, oneTest,
             "plain/build.gradle.kts" to "plugins { java }\ntasks.test { ignoreFailures = true }\n",
             "buildSrc/build.gradle.kts" to "plugins { java }\n",
             "logic/settings.gradle.kts" to "rootProject.name = \"logic\"\n", "logic/build.gradle.kts" to "plugins { java }\n",
@@ -163,7 +207,7 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         assertEquals(listOf<Any>(), project["chosenElsewhere"])
         assertEquals(listOf(dir.canonicalFile, File(dir, "plain").canonicalFile), (project["directories"] as List<*>).map { File(it as String).canonicalFile })
         assertEquals(dir.canonicalFile, File(project["root"] as String).canonicalFile)
-        assertEquals(listOf<Any>(), project["otherTestTasks"])
+        assertEquals(listOf(":late"), project["otherTestTasks"])
         assertTrue((project["buildOutput"] as List<*>).containsAll(listOf("build", "plain/build")), project.toString())
         assertEquals(listOf(":", ":plain"), project["projects"])
     }

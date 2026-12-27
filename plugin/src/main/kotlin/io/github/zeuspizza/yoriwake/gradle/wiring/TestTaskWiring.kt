@@ -303,11 +303,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             test.doFirst(YORIWAKE_ACTION) {
                 // No decode follows to say it, and a task that is skipped does not come here. An answer that
                 // cannot be left fails the task: without it the task would count as skipped.
-                runAnswers.orNull?.let { dir ->
-                    val narrowed = readFilterVerdict(test, ownPatterns).takeIf { it.ofThisRun }?.detail ?: RunStatus.DRY_RUN.takeIf { runsDry(test) }
-                    val (why, by) = if (narrowed == null) RunAnswers.Why.DECLINED to scopeOutcome.kind.token else RunAnswers.Why.FILTERED to narrowed
-                    RunAnswers.notRun(File(dir), answerName, test.path, why, by)
-                }
+                leaveDeclined(test, runAnswers.orNull, answerName, ownPatterns, scopeOutcome.kind.token)
                 deleteLeftHandOff(mapDir)
                 // The tests run, and the last run's failures are not theirs.
                 runCatching { LastRun.fileIn(mapDir).delete() }
@@ -320,6 +316,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                         "instrumented, and the JDK's reflection classloaders are not."
                 )
             }
+            // Once more where the tests ran: an action of the build's that runs after the one above may ignore their failures.
+            test.doLast(YORIWAKE_ACTION) { leaveDeclined(test, runAnswers.orNull, answerName, ownPatterns, scopeOutcome.kind.token) }
             return
         }
 
@@ -1597,6 +1595,14 @@ internal fun readFilterVerdict(test: Test, fromBuildScript: TestPatterns): Filte
         onPlatform = test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions,
         unfilteredDetail = "(task includes=${test.includes} excludes=${test.excludes})",
     )
+}
+
+/** Leaves in [dir], when somebody asked, that yoriwake declined [test] as [kind] says, and what of this one run its exit code does not tell. */
+private fun leaveDeclined(test: Test, dir: String?, name: String, ownPatterns: TestPatterns, kind: String) {
+    dir ?: return
+    val narrowed = readFilterVerdict(test, ownPatterns).takeIf { it.ofThisRun }?.detail ?: RunStatus.DRY_RUN.takeIf { runsDry(test) }
+    val (why, by) = if (narrowed == null) RunAnswers.Why.DECLINED to kind else RunAnswers.Why.FILTERED to narrowed
+    RunAnswers.notRun(File(dir), name, test.path, why, by, test.ignoreFailures)
 }
 
 /** Whether [test] only pretends to run its tests: `--test-dry-run`, or the JUnit Platform's own switch. */

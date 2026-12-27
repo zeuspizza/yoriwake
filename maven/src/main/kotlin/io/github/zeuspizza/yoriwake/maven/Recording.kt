@@ -296,13 +296,17 @@ internal class Recording(
         val filter = RunFilter.of(
             session, project, execution.artifactId, namedTests(project, execution, configuration), lastFailed = runsLastFailed(project, execution, configuration),
         )
-        if (filter == null) answerNotRun(project, execution, RunAnswers.Why.DECLINED, kind) else answerNotRun(project, execution, RunAnswers.Why.FILTERED, filter)
+        // As this run has it: a profile may switch it on for a selecting run alone, which the query is not.
+        val ignored = configuration.getChild("testFailureIgnore")?.value?.trim()?.takeUnless { it.isEmpty() || it == "\${maven.test.failure.ignore}" }
+            ?.let { resolved(project, it) ?: it } ?: Declines.property(project, session, "maven.test.failure.ignore")
+        if (filter == null) answerNotRun(project, execution, RunAnswers.Why.DECLINED, kind, ForkFailures.ignores(ignored))
+        else answerNotRun(project, execution, RunAnswers.Why.FILTERED, filter)
     }
 
     /** One that cannot be left is missed by whoever asked, who then takes the execution for one that did not run. */
-    private fun answerNotRun(project: MavenProject, execution: MojoExecution, why: RunAnswers.Why, by: String? = null) {
+    private fun answerNotRun(project: MavenProject, execution: MojoExecution, why: RunAnswers.Why, by: String? = null, failuresIgnored: Boolean = false) {
         val name = nameOf(project, execution)
-        runCatching { RunAnswers.notRun(runAnswers ?: return, MapLocation.sanitize(keyOf(project, execution)), name, why, by) }
+        runCatching { RunAnswers.notRun(runAnswers ?: return, MapLocation.sanitize(keyOf(project, execution)), name, why, by, failuresIgnored) }
             .onFailure { log.warn("[yoriwake] $name could not leave its answer in $runAnswers ($it)") }
     }
 

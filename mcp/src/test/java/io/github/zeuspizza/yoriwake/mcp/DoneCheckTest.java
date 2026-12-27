@@ -143,6 +143,8 @@ class DoneCheckTest {
         assertEquals(List.of("--offline", "-q", "--console=plain", "--continue", "integrationTest", "--rerun", "test", "--rerun", "-Pyoriwake.select"),
                 command.subList(0, command.size() - 1));
         assertFalse(result.text().contains("Report the work"), result.text());
+        // The query meets the build as the run does: a build script may ignore failures under `--continue`.
+        assertTrue(Files.readAllLines(new File(root, "args-query").toPath()).contains("--continue"));
     }
 
     @Test
@@ -223,6 +225,10 @@ class DoneCheckTest {
         asked(",\"failuresIgnored\":[\":b:test\"]", ":a:test", ":b:test");
         didNotRun(":b:test", "declined", "no-jacoco-plugin");
         assertNo(":b:test ran without yoriwake, and the build ignores its failures");
+        // As it ran, though the query knew nothing of it.
+        asked("", ":a:test", ":b:test");
+        write("ran/" + file(":b:test"), "{\"task\":\":b:test\",\"ran\":false,\"why\":\"declined\",\"by\":\"no-jacoco-plugin\",\"failuresIgnored\":true}");
+        assertNo(":b:test ran without yoriwake, and the build ignores its failures");
         didNotRun(":b:test", "filtered", "-Dgroups=fast");
         assertNo(":b:test ran only some of its tests, by -Dgroups=fast");
         didNotRun(":b:test", "declined", "develocity-undetermined");
@@ -244,8 +250,9 @@ class DoneCheckTest {
         }
         asked(",\"unreached\":[\":late\"]", ":test", ":late");
         assertNo("tests may be in \":late\"");
+        // Theirs do not run, and here nothing else did.
         asked(",\"includedBuilds\":[\"logic\"]", ":test");
-        assertEquals("Done check passed: the build holds no test. Tests of included builds not run: \"logic\".", assertYes().statement);
+        assertNo("tests may be in \"logic\"");
         didNotRun(":test", "declined", "no-jacoco-plugin");
         assertTrue(assertYes().statement.startsWith("Done check passed: yoriwake selected in no test task. Run without yoriwake"));
     }
@@ -269,7 +276,10 @@ class DoneCheckTest {
         ran(":a:test", PASSED);
         asked(",\"projects\":[\":\",\":lib\"],\"otherTestTasks\":[\":a:jsTest\"],\"includedBuilds\":[\"logic\"],\"unreached\":[\":b:late\"]", ":a:test", ":b:late");
         assertTrue(assertYes().statement.endsWith(
-                "Not part of `mvn verify`: \":b:late\". Projects without yoriwake: \":lib\". Not run, as they are no JVM test tasks: \":a:jsTest\". Tests of included builds not run: \"logic\"."));
+                "Not part of `mvn verify`: \":b:late\". Projects without yoriwake: \":lib\". Not run, as yoriwake does not watch them: \":a:jsTest\". Tests of included builds not run: \"logic\"."));
+
+        asked(",\"profileModules\":[\"its\"]", ":a:test");
+        assertTrue(assertYes().statement.endsWith("Not built, as their Maven profile is off: \"its\"."));
 
         // The run names the task `test` in every project, and nothing is heard of it there.
         asked(",\"projects\":[\":\",\":lib\"],\"failuresIgnored\":[\":lib:test\"]", ":a:test");
@@ -394,6 +404,10 @@ class DoneCheckTest {
         asked.testTasks.add(new BuildQuery.TestTask("app test", "acme:app", "app.json", false, false, false));
         BuildQuery.Ended ended = new BuildQuery.Ended(0, List.of());
         assertTrue(DoneCheck.judge(BuildQuery.Host.MAVEN, asked, java.util.Set.of(), ended, java.util.Set.of(), Map.of()).reasons.get(0).contains("app test left no answer"));
+        // Under `-fn` a module that does not compile leaves the build green.
+        BuildQuery.Answers broken = new BuildQuery.Answers(List.of(), List.of("acme:app", "acme:out"));
+        broken.leftOut.add("acme:out");
+        assertTrue(DoneCheck.judge(BuildQuery.Host.MAVEN, broken, java.util.Set.of(), ended, java.util.Set.of(), Map.of()).reasons.contains("Maven could not build modules: \"acme:app\""));
         File answers = new File(temp, "answers");
         assertEquals(List.of("mvn", "-o", "-q", "-B", "--fail-at-end", "verify", "-Dyoriwake.select",
                 "-Dyoriwake.internal.runAnswers=" + answers.getAbsolutePath(), "-Dmaven.build.cache.enabled=false"), build.safeRun(List.of("x"), answers));

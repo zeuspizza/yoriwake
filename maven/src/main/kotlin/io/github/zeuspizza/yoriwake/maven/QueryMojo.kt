@@ -116,10 +116,18 @@ class QueryMojo : AbstractMojo() {
             buildOutput = Recording.buildOutput(session, root),
             failuresIgnored = executions.filter { passesOver(it, fork) }.map { it.name },
             leftOut = session.allProjects.map(::moduleName) - session.projects.map(::moduleName).toSet(),
+            profileModules = profileModules(root),
             directories = session.allProjects.map { it.basedir },
             root = root,
             unreached = executions.filterNot { it.inVerify }.map { it.name },
         )
+    }
+
+    /** By directory, as nothing read their POMs. */
+    private fun profileModules(root: File): List<String> {
+        val built = session.allProjects.flatMap { listOf(it.basedir, it.file) }.mapNotNull { it?.canonicalFile }.toSet()
+        return session.allProjects.flatMap { module -> module.originalModel.profiles.flatMap { it.modules }.map { File(module.basedir, it).canonicalFile } }
+            .filter { it !in built }.map { it.relativeToOrSelf(root.canonicalFile).invariantSeparatorsPath }.distinct()
     }
 
     /**

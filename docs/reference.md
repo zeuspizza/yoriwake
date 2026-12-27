@@ -5260,16 +5260,18 @@ place to start from than the working directory.
 - a test task yoriwake declines, which ran in full: the build's exit code alone speaks for it. Where the
   build ignores its failures (`ignoreFailures`, `testFailureIgnore`, `-fn`, or Failsafe without its
   `verify` goal), Develocity runs or picks its tests, or a filter narrows this one run, that is a no;
-- a test task the build itself skips, and a Maven execution `mvn verify` does not come to;
+- a test task the build itself skips, a Maven execution `mvn verify` does not come to, and a module only a
+  Maven profile that is off adds;
 - a project without yoriwake, of which only the test tasks named as one yoriwake watches ran;
-- tests of included builds and of `buildSrc`, and Kotlin Multiplatform's test tasks for JavaScript, Native and Wasm,
-  which did not run;
+- tests of included builds and of `buildSrc`, Kotlin Multiplatform's test tasks for JavaScript, Native and
+  Wasm, and a test task the build registers once every project is evaluated, which did not run;
 - selected tests that did not execute, tests an assumption ended, and tests a retry passed.
 
 It cannot see a test that was deleted, disabled or left out by the build's own files, tests started by
 anything but a Gradle test task, Surefire or Failsafe (Android's instrumented tests, a `JavaExec` task,
-another Maven plugin), a file edited and put back as it was during the run, one outside the git
-repository, nor what [recorded coverage does not show](#what-coverage-does-not-record).
+another Maven plugin), an execution of a Maven profile that is off, a build in the same
+repository that this one does not include, a file edited and put back as it was during the run, one
+outside the git repository, nor what [recorded coverage does not show](#what-coverage-does-not-record).
 Untracked files under the build directories are no change to it, nor is what git ignores. Where the tests
 write another file on each run, every check is a no until git ignores it.
 
