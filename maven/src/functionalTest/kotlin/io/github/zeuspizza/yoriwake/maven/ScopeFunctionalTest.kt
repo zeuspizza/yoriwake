@@ -62,6 +62,59 @@ class ScopeFunctionalTest {
     }
 
     @Test
+    fun `class loaders left out by a property are named with what to do, and by an element left out`(@TempDir dir: File) {
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        val both = "sun.reflect.DelegatingClassLoader:jdk.internal.reflect.DelegatingClassLoader"
+        fun told(vararg arguments: String) = FunctionalMaven.run(maven, project, "validate", "-pl", "lib", *arguments).succeeded().output
+            .lines().filter { "jacoco.exclClassLoaders" in it }
+
+        val line = told("-Djacoco.exclClassLoaders=com.acme.Loader:sun.reflect.DelegatingClassLoader").single()
+        assertContains(line, "[yoriwake] lib: jacoco.exclClassLoaders (com.acme.Loader) has no effect as a property")
+        assertContains(line, "set <exclClassLoaders> in the <configuration> of its execution prepare-agent")
+        assertEquals(both, agentOptions(project, "lib", "-Djacoco.exclClassLoaders=com.acme.Loader")["exclclassloader"])
+        assertEquals(emptyList(), told())
+        assertEquals(emptyList(), told("-Djacoco.exclClassLoaders=$both"))
+
+        File(project, "pom.xml").edit { it.replaceFirst("<properties>", "<properties>\n    <jacoco.exclClassLoaders>com.acme.Loader</jacoco.exclClassLoaders>") }
+        assertEquals(1, told().size)
+        File(project, "pom.xml").edit {
+            it.replace("<id>prepare-agent</id>", "<id>prepare-agent</id>\n            <configuration><exclClassLoaders>\${jacoco.exclClassLoaders}</exclClassLoaders></configuration>")
+        }
+        assertEquals(emptyList(), told())
+        assertEquals("com.acme.Loader:$both", agentOptions(project, "lib")["exclclassloader"])
+    }
+
+    @Test
+    fun `a declined Failsafe keeps the agent its host configured beside Surefire's in one execution`(@TempDir dir: File) {
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        File(project, "pom.xml").edit { it.replaceFirst("<goal>prepare-agent</goal>", "<goal>prepare-agent</goal><goal>prepare-agent-integration</goal>") }
+        fun agents(failsafe: String): Pair<String, String> {
+            val lib = File(project, "lib/pom.xml")
+            val before = lib.readText()
+            lib.edit {
+                it.replace(
+                    "<artifactId>lib</artifactId>",
+                    "<artifactId>lib</artifactId><build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.5.6</version>" +
+                        "<configuration>$failsafe</configuration><executions><execution><goals><goal>integration-test</goal></goals></execution></executions>" +
+                        "</plugin></plugins></build>",
+                )
+            }
+            val output = FunctionalMaven.run(maven, project, "pre-integration-test", "-pl", "lib", "-Dmaven.test.skip.exec").succeeded().output
+            lib.writeText(before)
+            assertEquals(failsafe.isNotEmpty(), "failsafe:integration-test (default) declined" in output, output)
+            val set = output.lines().filter { "argLine set to " in it }
+            assertEquals(2, set.size, output)
+            return set[0] to set[1]
+        }
+
+        val (surefire, declined) = agents("<forkCount>0</forkCount>")
+        assertContains(surefire, "includes=dev.demo.app.*")
+        assertFalse("includes=" in declined, declined)
+        val (_, recorded) = agents("")
+        assertContains(recorded, "includes=dev.demo.app.*")
+    }
+
+    @Test
     fun `an agent under its own property name is scoped too`(@TempDir dir: File) {
         val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
         File(project, "pom.xml").edit {

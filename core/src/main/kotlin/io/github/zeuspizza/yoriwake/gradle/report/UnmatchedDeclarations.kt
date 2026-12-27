@@ -4,11 +4,12 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
+import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import java.io.File
 
 /**
  * The `dependsOn` entries and `yoriwake-depends-on:` tags whose glob matches no file the repository
- * tracks or holds untracked and not ignored. Such a declaration protects nothing: a change to the
+ * tracks or holds untracked, not ignored and outside build output. Such a declaration protects nothing: a change to the
  * file it meant never reaches it, so the test it was written for is skipped. Report only: a
  * declaration for a file not yet added is legitimate, so nothing here fails a build.
  */
@@ -23,16 +24,29 @@ internal object UnmatchedDeclarations {
     /**
      * Those of [resolved] (root-relative globs) that match no file of the listing [git] answers from
      * the root, each with the submodule it lies below, null for none; empty when git could not
-     * answer, since a missing warning costs no more than today.
+     * answer, since a missing warning costs no more than today. An untracked file below
+     * [buildOutput], from [WorkingTree.buildOutput], is no change, so it matches nothing.
      */
-    fun unmatched(resolved: Collection<String>, git: (List<String>) -> String?): Map<String, String?> {
+    fun unmatched(
+        resolved: Collection<String>,
+        buildOutput: Collection<String> = emptyList(),
+        git: (List<String>) -> String?,
+    ): Map<String, String?> {
         val checked = resolved.filter { PathGlob.problem(it) == null }.toSet()
         if (checked.isEmpty()) return emptyMap()
         // Narrowed to each glob's literal directory, so the listing follows the declarations, not the repository.
         val pathspecs = checked.map(::literalDirectory).distinct().map { if (it.isEmpty()) "." else ":(literal)$it" }
-        val listed = git(listOf("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--") + pathspecs)
-            ?: return emptyMap()
-        val files = listed.split('\u0000').filter(String::isNotEmpty)
+        fun listed(kinds: List<String>, pathspecs: List<String>) =
+            git(listOf("ls-files", "-z") + kinds + "--" + pathspecs)?.split('\u0000')?.filter(String::isNotEmpty)
+        val tracked = listOf("--cached")
+        val untracked = listOf("--others", "--exclude-standard")
+        val files = if (buildOutput.isEmpty()) {
+            listed(tracked + untracked, pathspecs) ?: return emptyMap()
+        } else {
+            // Two questions, as in one the exclusion would leave out the tracked files there too.
+            (listed(tracked, pathspecs) ?: return emptyMap()) +
+                (listed(untracked, pathspecs + WorkingTree.leavingOut(buildOutput)) ?: return emptyMap())
+        }
         val unmatched = checked.filterTo(sortedSetOf()) { glob -> files.none { PathGlob.matches(glob, it) } }
         val submodules = submodulesAbove(unmatched, git)
         return unmatched.associateWith { glob -> submodules.firstOrNull { "${literalDirectory(glob)}/".startsWith("$it/") } }
@@ -115,8 +129,11 @@ internal object UnmatchedDeclarations {
             "NO test, so it protects nothing; check its spelling."
 
     /** Those of [declared] (`resolved to glob`) that match no file. */
-    fun entries(declared: List<Pair<String, String>>, git: (List<String>) -> String?): List<Entry> =
-        entriesOf(declared, unmatched(declared.map { it.first }, git))
+    fun entries(
+        declared: List<Pair<String, String>>,
+        buildOutput: Collection<String> = emptyList(),
+        git: (List<String>) -> String?,
+    ): List<Entry> = entriesOf(declared, unmatched(declared.map { it.first }, buildOutput, git))
 
     private fun entriesOf(declared: List<Pair<String, String>>, unmatched: Map<String, String?>): List<Entry> =
         declared.filter { it.first in unmatched }.map { Entry(it.second, unmatched[it.first]) }
@@ -137,9 +154,10 @@ internal object UnmatchedDeclarations {
         git: (List<String>) -> String?,
         warn: (String) -> Unit,
         info: (String) -> Unit,
+        buildOutput: Collection<String> = emptyList(),
     ): Explained {
         val tags = tags(mapDir, projectDir)
-        val unmatched = unmatched(declared.map { it.first } + tags.orEmpty().map { it.resolved }, git)
+        val unmatched = unmatched(declared.map { it.first } + tags.orEmpty().map { it.resolved }, buildOutput, git)
         val entries = entriesOf(declared, unmatched)
         val explained = Explained(entries.map { it.glob }, tags.orEmpty().filter { it.resolved in unmatched })
         entries.forEach { warn(entryLine(taskPath, it)) }

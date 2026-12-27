@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.bytecode
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.change.RealPlace
 import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
 import org.objectweb.asm.ClassReader
@@ -335,7 +336,8 @@ internal class TaskArtifacts(
      * assembled at runtime. Known limit: a test that walks the repository from its root names
      * nothing, and under [Naming.CLASS_SOURCE] neither does one that joins single names. [looseIn]
      * gives the module directory of a path outside that module's `src`; see [needles]. With [ignoringCase]
-     * the file's name, alone or with directories before it, counts in any letter case; one without a
+     * the file's name, alone or with directories before it, counts in any letter case, a class's `straße.md`
+     * for `STRASSE.md` too; one without a
      * dot, such as `VERSION`, only as a string constant or the end of one, since `getVersion` holds it.
      * So does a directory of two or more names that names the path, such as its module's `lib/build`,
      * before a `/` or as that end.
@@ -844,6 +846,7 @@ internal class TaskArtifacts(
             }
         }
         if (inAnyCase.isEmpty()) return
+        matchFolded(bytes, inAnyCase, found)
         val small = bytes.copyOf().also(::lowerCase)
         // Reads the class through; the paths of one module share what names its directories.
         val ends = mutableMapOf<String, Boolean>()
@@ -856,6 +859,62 @@ internal class TaskArtifacts(
             ) {
                 found += path
             }
+        }
+    }
+
+    /**
+     * As [matchPaths] in any letter case, for a class that writes a name with a letter other than ASCII a
+     * file system takes for ASCII ones, as APFS takes `straße.md` for `STRASSE.md`. A path that holds one
+     * itself is never searched for: it counts as named.
+     */
+    private fun matchFolded(bytes: ByteArray, inAnyCase: Map<String, AnyCase>, found: MutableSet<String>) {
+        if (!holdsFoldedLetter(bytes)) return
+        val texts = runCatching { foldedTexts(bytes) }.getOrElse {
+            found += inAnyCase.keys
+            return
+        }
+        inAnyCase.forEach { (path, needles) ->
+            if (path in found) return@forEach
+            fun ends(text: String, needle: String) =
+                text.endsWith(needle) && (text.length == needle.length || text[text.length - needle.length - 1] in "/\\")
+            val whole = '.' !in path.substringAfterLast('/')
+            fun named(needle: ByteArray, matches: (text: String, needle: String) -> Boolean): Boolean {
+                val folded = LetterCase.IGNORED.fold(String(needle, Charsets.ISO_8859_1))
+                return texts.any { matches(it, folded) }
+            }
+            if (needles.anywhere.any { named(it) { text, needle -> if (whole) ends(text, needle) else needle in text } } ||
+                needles.directories.any { named(it) { text, needle -> "$needle/" in text || ends(text, needle) } }
+            ) {
+                found += path
+            }
+        }
+    }
+
+    /** Whether [bytes] hold one of [FOLDED_LETTERS] as a class file writes it; two or three bytes of code can look like one. */
+    private fun holdsFoldedLetter(bytes: ByteArray): Boolean {
+        for (index in 0 until bytes.size - 1) {
+            val lead = bytes[index].toInt() and 0xFF
+            if (lead < 0xC2) continue
+            val second = bytes[index + 1].toInt() and 0xFF
+            val packed = when {
+                lead < 0xE0 -> (lead shl 8) or second
+                lead < 0xF0 && index + 2 < bytes.size -> (lead shl 16) or (second shl 8) or (bytes[index + 2].toInt() and 0xFF)
+                else -> continue
+            }
+            if (java.util.Arrays.binarySearch(FOLDED_LETTERS, packed) >= 0) return true
+        }
+        return false
+    }
+
+    /** The texts of the class's constant pool that hold a letter other than ASCII, as [LetterCase.fold] writes them. */
+    private fun foldedTexts(bytes: ByteArray): List<String> {
+        val reader = ClassReader(bytes)
+        return (1 until reader.itemCount).mapNotNull { index ->
+            val at = reader.getItem(index)
+            if (at == 0 || bytes[at - 1].toInt() != UTF8_ENTRY) return@mapNotNull null
+            String(bytes, at + 2, reader.readUnsignedShort(at), Charsets.UTF_8).takeIf { text -> text.any { it.code > 127 } }
+                // An archive's entry keeps its case there, as in the archive.
+                ?.let(LetterCase.IGNORED::fold)
         }
     }
 
@@ -1498,6 +1557,14 @@ internal class TaskArtifacts(
         /** The tags of a constant pool's `CONSTANT_Utf8` and `CONSTANT_String` entries. */
         const val UTF8_ENTRY = 1
         const val STRING_ENTRY = 8
+
+        /** The letters other than ASCII that [LetterCase.fold] writes in ASCII ones, such as `ß` and `ﬁ`: their UTF-8 bytes as one number, sorted. */
+        val FOLDED_LETTERS: IntArray by lazy {
+            (128..0xFFFF).asSequence().map(Int::toChar).filterNot(Char::isSurrogate).map(Char::toString)
+                .filter { letter -> LetterCase.IGNORED.fold(letter).all { it.code < 128 } }
+                .map { letter -> letter.toByteArray(Charsets.UTF_8).fold(0) { packed, byte -> (packed shl 8) or (byte.toInt() and 0xFF) } }
+                .toList().sorted().toIntArray()
+        }
 
         /** As [VERSIONED_ENTRY], for a package's directory: the default package's ends with the number. */
         val VERSIONED_PACKAGE = Regex("^META-INF/versions/([0-9]+)(/|$)")

@@ -86,6 +86,21 @@ internal object JacocoAdoption {
         goal.addChild(Xpp3Dom("includes").apply { derived.forEach { addChild(Xpp3Dom("include").apply { value = it }) } })
     }
 
+    /**
+     * What a build that names class loaders to leave out in `jacoco.exclClassLoaders` is told: [scope] sets the
+     * parameter, so the property reaches no agent of [goal]. Null where it names none, or only ones left out
+     * anyway, or where every execution has the element, which is kept.
+     */
+    fun ignoredLoaders(project: MavenProject, goal: String, session: MavenSession): String? {
+        val executions = executions(project, goal).filter { (it.configuration as? Xpp3Dom)?.getChild("exclClassLoaders") == null }
+        val loaders = Declines.property(project, session, "jacoco.exclClassLoaders").orEmpty().split(':').map(String::trim)
+            .filter { it.isNotEmpty() && it !in REFLECTION_ACCESSOR_CLASSLOADERS }
+        if (executions.isEmpty() || loaders.isEmpty()) return null
+        return "jacoco.exclClassLoaders (${loaders.joinToString(":")}) has no effect as a property, since yoriwake sets that parameter of " +
+            "jacoco-maven-plugin's $goal: JaCoCo records the classes of these loaders. To leave them out, set <exclClassLoaders> in the " +
+            "<configuration> of its execution ${executions.joinToString { it.id }}"
+    }
+
     private fun ownIncludes(declared: Xpp3Dom?): List<String>? =
         declared?.getChild("includes")?.children?.mapNotNull { it.value?.trim() }?.filter(String::isNotEmpty)?.takeIf { it.isNotEmpty() }
 

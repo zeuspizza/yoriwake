@@ -141,6 +141,32 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an untracked file of a module the task does not run with is not said to force it, and does not`(@TempDir dir: File) {
+        committed(
+            dir, "settings.gradle.kts" to "rootProject.name = \"two\"\ninclude(\"other\", \"compiled\")\n",
+            "build.gradle.kts" to minimalBuild + "\ndependencies { compileOnly(project(\":compiled\")) }\n", oneClass, oneTest,
+            "other/build.gradle.kts" to "plugins { java }\n", "compiled/build.gradle.kts" to "plugins { java }\n",
+        )
+        runner(dir, "test").build()
+        File(dir, "other/readings.txt").writeText("read by no one\n")
+
+        val doctor = runner(dir, "yoriwakeDoctorTest").build().output
+        assertContains(doctor, "other/readings.txt is untracked or ignored and in a module :test does not run with: no change for it, unless")
+        assertFalse("other/readings.txt is untracked or ignored and counts" in doctor, doctor)
+        File(dir, "build/test-results").deleteRecursively()
+        val selecting = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        assertEquals(emptySet(), ranTests(dir), selecting)
+
+        // Off the runtime classpath only, which a selecting run counts as one it runs with.
+        File(dir, "other/readings.txt").delete()
+        File(dir, "compiled/readings.txt").writeText("read by no one\n")
+        assertContains(runner(dir, "yoriwakeDoctorTest").build().output, "compiled/readings.txt is untracked or ignored and counts by content")
+        File(dir, "build/test-results").deleteRecursively()
+        val forced = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        assertEquals(setOf("dev.sample.AlphaTest"), ranTests(dir), forced)
+    }
+
+    @Test
     fun `a GitHub workflow that runs Gradle and caches no map is named, with the cache step recommended`(@TempDir dir: File) {
         committed(
             dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest,

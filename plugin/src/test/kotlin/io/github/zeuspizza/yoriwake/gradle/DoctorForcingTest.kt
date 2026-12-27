@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 /** Which untracked files the doctor says make a selecting run run everything, in a real repository. */
@@ -64,6 +65,22 @@ class DoctorForcingTest {
         mapDir: File = File(root, "none"),
         compiled: Boolean = true,
     ): List<String> {
+        val forced = said(changed, settings, pathIgnore, unread, mapDir, compiled).filter { it.severity == Doctor.Severity.WIDENS }.joinToString { it.sentence }
+        // A directory git tracks nothing in is named whole.
+        return changed.filter { it in forced || "${it.substringBeforeLast('/')}/**" in forced }
+    }
+
+    /** What the doctor says of the untracked [changed], for a task that runs with the modules [present]. */
+    private fun said(
+        changed: List<String>,
+        settings: Map<String, Any?> = emptyMap(),
+        pathIgnore: List<String> = emptyList(),
+        unread: String? = null,
+        mapDir: File = File(root, "none"),
+        compiled: Boolean = true,
+        host: Doctor.Host = Doctor.Host.GRADLE,
+        present: Set<String> = emptySet(),
+    ): List<Doctor.Finding> {
         val facts = Doctor.TaskFacts(
             taskPath = ":app:test", captureTask = "test", scopeRefusal = null, testJava = 21,
             framework = Audit.TaskFacts.PLATFORM, parallelism = null, settings = SettingSnapshot(settings),
@@ -71,10 +88,39 @@ class DoctorForcingTest {
             forcing = Doctor.forcing(root, mapDir, changed, emptyList(), head).first, trackedEdits = 0, forcingFailure = null,
             pathIgnore = PathIgnore.Declaration(pathIgnore, root, emptyList(), emptyList(), emptySet()), pathIgnoreUnread = unread,
             handed = emptySet(), namedInClasses = { emptySet() }, change = head to changed, testsCompiled = compiled,
+            host = host, moduleDirs = mapOf("app" to ":app", "lib" to ":lib", "other" to ":other"), presentModules = present,
         )
-        val said = Doctor.task(facts, mapDir).findings.filter { it.token == Doctor.Token.FORCING_PATH.token }.joinToString { it.sentence }
-        // A directory git tracks nothing in is named whole.
-        return changed.filter { it in said || "${it.substringBeforeLast('/')}/**" in said }
+        return Doctor.task(facts, mapDir).findings.filter { it.token == Doctor.Token.FORCING_PATH.token }
+    }
+
+    @Test
+    fun `an untracked file of a module the task does not run with is said to count only where the task reaches it`() {
+        write("other/build.gradle.kts")
+        write("lib/build.gradle.kts")
+        git("add", "other/build.gradle.kts", "lib/build.gradle.kts")
+        git("commit", "-q", "-m", "more")
+        val changed = listOf(log, "lib/notes.txt", "other/data.txt", "other/src/main/data.txt").onEach { write(it) }
+        val present = setOf(":app", ":lib")
+        fun of(host: Doctor.Host, severity: Doctor.Severity, settings: Map<String, Any?> = emptyMap(), with: Set<String> = present) =
+            said(changed, settings, host = host, present = with).filter { it.severity == severity }.joinToString { it.sentence }
+
+        val forced = of(Doctor.Host.GRADLE, Doctor.Severity.WIDENS)
+        assertEquals(listOf(true, true, false, false), listOf("run.log", "lib/notes.txt", "other/data.txt", "other/src/**").map { it in forced }, forced)
+        val elsewhere = of(Doctor.Host.GRADLE, Doctor.Severity.INFO)
+        assertContains(elsewhere, "are untracked or ignored and in modules :app:test does not run with: no change for it, unless")
+        assertContains(elsewhere, ":app:yoriwakeExplainTest says what a run does")
+        assertEquals(listOf(false, false, true, true), listOf("run.log", "lib/notes.txt", "other/data.txt", "other/src/**").map { it in elsewhere }, elsewhere)
+
+        // Maven keeps a file outside the module's src for every module.
+        assertContains(of(Doctor.Host.MAVEN, Doctor.Severity.WIDENS), "other/data.txt")
+        val onMaven = of(Doctor.Host.MAVEN, Doctor.Severity.INFO)
+        assertContains(onMaven, "other/src/** is untracked or ignored and in a module :app:test does not run with")
+        assertContains(onMaven, "mvn package -DskipTests yoriwake:explain says")
+
+        for (all in listOf(
+            of(Doctor.Host.GRADLE, Doctor.Severity.WIDENS, mapOf(SettingsCatalog.otherModulesStrict.name to true)),
+            of(Doctor.Host.GRADLE, Doctor.Severity.WIDENS, with = emptySet()),
+        )) assertContains(all, "other/data.txt")
     }
 
     @Test

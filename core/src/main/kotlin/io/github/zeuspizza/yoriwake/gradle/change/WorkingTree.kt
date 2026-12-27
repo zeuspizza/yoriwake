@@ -85,11 +85,32 @@ internal object WorkingTree {
      * and never read by tests by path.
      */
     fun excluded(rootDir: File, buildDirs: Collection<String>): List<String> =
-        buildDirs.mapNotNull { dir ->
-            File(dir).relativeToOrNull(rootDir)?.invariantSeparatorsPath?.trim('/')
-                // Empty would exclude the whole tree; `..` is outside what the listing sees.
-                ?.takeIf { it.isNotEmpty() && it != ".." && !it.startsWith("../") }
-        }.distinct().sorted()
+        // Empty would exclude the whole tree.
+        buildDirs.mapNotNull { relative(rootDir, it) }.filter(String::isNotEmpty).distinct().sorted()
+
+    /** [dir] relative to [rootDir], "" for the root itself, null for one outside what a listing of the root sees. */
+    private fun relative(rootDir: File, dir: String): String? =
+        File(dir).relativeToOrNull(rootDir)?.invariantSeparatorsPath?.trim('/')?.takeIf { it != ".." && !it.startsWith("../") }
+
+    /**
+     * Those of [excluded]'s directories whose untracked files are no change, ignored by git or not:
+     * all but one that is or holds the directory of a module in [moduleDirs], that module's `src` or
+     * one of [sourceDirs], where a new file may be a source.
+     */
+    fun buildOutput(
+        rootDir: File,
+        buildDirs: Collection<String>,
+        moduleDirs: Collection<String>,
+        sourceDirs: Collection<String> = emptyList(),
+    ): List<String> {
+        val holdSources = (moduleDirs.map { "$it/src" } + sourceDirs).mapNotNull { relative(rootDir, it) }.flatMapTo(HashSet()) { dir ->
+            generateSequence(dir) { it.substringBeforeLast('/', "").ifEmpty { null } }
+        }
+        return excluded(rootDir, buildDirs).filterNot(holdSources::contains)
+    }
+
+    /** The pathspecs that leave [dirs], relative to where git runs, out of a listing. */
+    fun leavingOut(dirs: Collection<String>): List<String> = dirs.map { ":(exclude,literal)$it" }
 
     private fun isExcluded(
         path: String,
@@ -180,7 +201,7 @@ internal object WorkingTree {
         // wrote `.kotlin` would cost the next one its stored entry. The filter below is what decides.
         val untracked = git(
             listOf("ls-files", "-z", "--others", "--", ".", ":(exclude,glob)**/.gradle/**", ":(exclude,glob)**/.kotlin/**") +
-                excluded.map { ":(exclude,literal)$it" }
+                leavingOut(excluded)
         ) ?: return null
         return GitListing(tracked, untracked)
     }

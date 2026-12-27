@@ -184,12 +184,16 @@ internal fun TestTaskWiring.configureSelection(
         return
     }
     val observing = runPlan.observing
+    // Every question about untracked files asks git with these, or the configuration cache keeps an
+    // answer that each file a build writes there moves.
+    val buildOutput by lazy { projectFacts(project, buildMemo).buildOutput }
     if (!observing && declarations.isNotEmpty()) {
         // At execution, before any refusal returns: a run that runs everything is no reason to keep quiet.
         val gitRoot = project.rootDir
         val entries = declarations.map { it.resolved to it.glob }
+        val writtenByBuild = buildOutput
         test.doFirst(YORIWAKE_ACTION) {
-            UnmatchedDeclarations.entries(entries) { ChangeDetection.rawGit(gitRoot, it) }
+            UnmatchedDeclarations.entries(entries, writtenByBuild) { ChangeDetection.rawGit(gitRoot, it) }
                 .forEach { test.logger.warn(UnmatchedDeclarations.entryLine(test.path, it)) }
         }
     }
@@ -200,7 +204,7 @@ internal fun TestTaskWiring.configureSelection(
     val sourceDirs by lazy { projectFacts(project, buildMemo).sourceDirPaths }
     val settled = SelectionSetup.settle(
         runPlan.widening!!,
-        { ChangeDetection.changedPaths(project.providers, project.rootDir, it, buildMemo) },
+        { ChangeDetection.changedPaths(project.providers, project.rootDir, it, buildMemo, buildOutput) },
         largeChange,
     ) { base, changed ->
         LargeChange.counted(
@@ -361,8 +365,8 @@ internal fun TestTaskWiring.configureSelection(
                     )
                 } else {
                     DependencyRule.effectOf(
-                        untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir) ?: untrustedDependency(written),
-                        TestInputs.check(mapDir, testInputsView(test, rootDir, written), environment),
+                        untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir, environment.doFirstEnvironment) ?: untrustedDependency(written),
+                        TestInputs.check(mapDir, testInputsView(test, rootDir, written, environment.doFirstEnvironment), environment),
                     )
                 }
             },
@@ -848,6 +852,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     val rootDir = project.rootDir
     val facts = projectFacts(project, buildMemo)
     val excluded = facts.excludedPaths
+    val buildOutput = facts.buildOutput
     val sourceDirs = facts.sourceDirPaths
     // The same git call as the change set's own, answered from the build's memo.
     val configuredTracked = listOfNotNull(against, stamp)
@@ -874,7 +879,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
             val tracked = listOfNotNull(against, stamp)
                 .map { ChangeDetection.trackedPaths(git, rootDir, it) ?: return@runCatching null }
                 .flatten()
-            val untracked = ChangeDetection.untrackedPaths(git) ?: return@runCatching null
+            val untracked = ChangeDetection.untrackedPaths(git, buildOutput) ?: return@runCatching null
             val drift = WorkingTree.drift(rootDir, mapDir, excluded) as? WorkingTree.Drift.Moved
                 ?: return@runCatching null
             val trackedThen = configuredTracked ?: return@runCatching null

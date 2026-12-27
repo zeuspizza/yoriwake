@@ -10,7 +10,9 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestVariables
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.execution.TaskExecutionGraph
+import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.testing.Test
 import java.io.File
 
@@ -274,7 +276,8 @@ private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<S
 }
 
 /**
- * The modules owning a task [test] depends on, directly or not, those holding a file such a
+ * The modules owning a task [test] depends on, directly or not, or one that runs before such a task by their
+ * order alone ([DependencyClosures.orderedBefore]), those holding a file such a
  * task reads (a copy from a sibling's `src`), and those whose jar a transform rewrites for an input of
  * [test] or of such a task, as the task graph has them once it is ready: before
  * the configuration cache stores its entry, and never from a task action. A task not in the graph,
@@ -306,7 +309,8 @@ internal fun dependencyClosure(
                     transformed += inputs.projects
                 }
                 (if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)) +
-                    if (task == test) behind else emptySet()
+                    if (task == test) behind + writersFor(test, facts.closures.orderedBefore(test, graph), graph, facts.moduleDirectories)
+                    else facts.closures.orderedBefore(task, graph)
             } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
         }.getOrNull()
     }
@@ -315,6 +319,26 @@ internal fun dependencyClosure(
         memo?.writeCountsAgain()
     }
     return closure
+}
+
+/**
+ * Those of [ordered], and of the tasks they depend on, with an output where [test] has an input. Tests are often
+ * ordered after another module's without reading anything of them, unlike a task before the tests. What cannot
+ * be listed counts.
+ */
+private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph, modules: ModuleDirectories): Set<Task> {
+    if (ordered.isEmpty()) return emptySet()
+    // A tree is told by a path in it, so that it counts before anything is there.
+    val inputs = earlyFiles(test.inputs.files, modules)?.files.orEmpty()
+        .map { if (it.name == ANY) it.parentFile else it }.mapNotNull { pathOf(it)?.let(::anyCase) }
+    if (inputs.isEmpty()) return ordered
+    val before = ordered.toMutableSet()
+    val pending = ArrayDeque(ordered)
+    while (pending.isNotEmpty()) graph.getDependencies(pending.removeFirst()).forEach { if (before.add(it)) pending += it }
+    return before.filterTo(mutableSetOf()) { task ->
+        val outputs = earlyFiles(task.outputs.files) ?: return@filterTo true
+        outputs.files.mapNotNull { pathOf(it)?.let(::anyCase) }.any { made -> inputs.any { made.startsWith(it) || it.startsWith(made) } }
+    }
 }
 
 /**
@@ -329,6 +353,26 @@ internal class DependencyClosures(private val modules: ModuleDirectories) {
 
     private val asked = mutableListOf<One>()
     private var waiting = 0
+
+    /** Each finalizer in the graph to the tasks it finalizes. */
+    private var finalized: Map<Task, Set<Task>>? = null
+
+    /**
+     * The tasks of [graph] that run before [task] though it depends on none of them, but for those that only
+     * delete. Gradle lets a task read what another made with only `mustRunAfter` or `finalizedBy` between them,
+     * and with `shouldRunAfter` where no output is declared; none of it is there yet when the graph is ready.
+     */
+    fun orderedBefore(task: Task, graph: TaskExecutionGraph): Set<Task> {
+        if (!graph.hasTask(task)) return emptySet()
+        val finalizers = synchronized(this) {
+            finalized ?: mutableMapOf<Task, MutableSet<Task>>().also { found ->
+                graph.allTasks.forEach { each -> each.finalizedBy.getDependencies(each).forEach { found.getOrPut(it, ::mutableSetOf) += each } }
+                finalized = found
+            }
+        }
+        return (task.mustRunAfter.getDependencies(task) + task.shouldRunAfter.getDependencies(task) + finalizers[task].orEmpty())
+            .filterTo(mutableSetOf()) { it !is Delete && graph.hasTask(it) }
+    }
 
     /** [tell] gives null where it cannot be told, and is asked again for what may have moved. Returns the listener for [graph]. */
     fun add(graph: TaskExecutionGraph, set: (Set<String>?) -> Unit, tell: (TaskExecutionGraph) -> Set<String>?): (TaskExecutionGraph) -> Unit {

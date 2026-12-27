@@ -721,6 +721,16 @@ class DoctorGapsTest {
         assertTrue(closes(null).isEmpty())
         val set = facts(emptyList()).copy(settings = SettingSnapshot(mapOf(SettingsCatalog.doFirstEnvironmentStrict.name to true)))
         assertTrue(closes("Execute doFirst {} action", set).isEmpty())
+
+        val listeners = mapOf(SettingsCatalog.doFirstEnvironmentStrict.closes!!.token to listOf("listener beforeSuite {}"))
+        val listening = facts(emptyList()).copy(hostEvidence = listeners)
+        val forAListener = closes(null, listening).single()
+        assertEquals(offered.line, forAListener.line)
+        assertEquals("listener beforeSuite {}", forAListener.details.last())
+        assertTrue(forAListener.remedy.orEmpty().startsWith("a commit that changes a build file then runs every test"), "${forAListener.remedy}")
+        assertEquals("listener beforeSuite {}", closes("Execute doFirst {} action", listening).single().details.last())
+        assertTrue(closes("Execute doLast {} action", listening).single().details.last() == "listener beforeSuite {}")
+        assertTrue(closes(null, set.copy(hostEvidence = listeners)).isEmpty())
     }
 
     @Test

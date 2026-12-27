@@ -4,9 +4,11 @@
   {"run": 43377912747, "commit": "99ad9fc2", "modes": ["fast"]}
  ],
  "estimated": [
+  "functional/FailFastOrderFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
-  "functional/FailFastOrderFunctionalTest"
+  "functional/UnignoredBuildOutputFunctionalTest",
+  "maven/UnignoredBuildOutputFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -142,6 +144,7 @@
   "functional/TestTaskKeyFunctionalTest": {"baseline": 33, "guard": 29},
   "functional/TestWrittenFilesFunctionalTest": {"baseline": 44, "guard": 48},
   "functional/TrialFunctionalTest": {"baseline": 39, "guard": 38},
+  "functional/UnignoredBuildOutputFunctionalTest": {"baseline": 150, "guard": 50},
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 58, "guard": 55},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 38, "guard": 37},
   "maven/AbsenceAttemptsFunctionalTest": {"baseline": 64, "guard": 54},
@@ -173,6 +176,7 @@
   "maven/ScopeFunctionalTest": {"baseline": 38, "guard": 36},
   "maven/SelectionFunctionalTest": {"baseline": 68, "guard": 66},
   "maven/SequentialRecordingFunctionalTest": {"baseline": 43, "guard": 27},
-  "maven/SiblingSelectionFunctionalTest": {"baseline": 44, "guard": 56}
+  "maven/SiblingSelectionFunctionalTest": {"baseline": 44, "guard": 56},
+  "maven/UnignoredBuildOutputFunctionalTest": {"baseline": 110, "guard": 60}
  }
 }

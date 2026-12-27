@@ -129,6 +129,30 @@ class LetterCaseOfReadsTest {
     }
 
     @Test
+    fun `a changed file a test class names with letters a file system takes for ASCII ones stays, where case is ignored`() {
+        map()
+        fun kept(path: String, text: String, letterCase: LetterCase = LetterCase.IGNORED, entries: List<String> = listOf("docs/**", "VERSIONSS")) =
+            scopedChange(
+                listOf(path), view(classHolding(text)), mapDir = map, letterCase = letterCase,
+                ignore = PathIgnore.Declaration(entries, root, emptyList(), emptyList(), emptySet()),
+            ).ignore.notIgnored.map { it.protection }
+        val named = listOf(PathIgnore.Protection.NAMED_IN_CLASSES)
+
+        for ((path, text) in listOf(
+            "docs/STRASSE.md" to "docs/stra\u00dfe.md", "docs/strasse.md" to "stra\u1e9ee.md", "docs/Office.md" to "../docs/o\ufb03ce.md",
+            "docs/kelvin.md" to "\u212aelvin.md", "docs/strasse.md" to "docs/\u00fc/stra\u00dfe.md", "VERSIONSS" to "conf/version\u00df",
+        )) {
+            assertEquals(named, kept(path, text), "$path as $text")
+            assertEquals(emptyList(), kept(path, text, LetterCase.TOLD_APART), "$path as $text, where case is told apart")
+        }
+        for ((path, text) in listOf("docs/STRASSE.md" to "docs/stra\u00dfen.md", "docs/strasse.md" to "docs/str\u00e4sse.md", "VERSIONSS" to "getVersion\u00df")) {
+            assertEquals(emptyList(), kept(path, text), "$path as $text")
+        }
+        // A path that holds such a letter itself is taken for named whatever the classes say.
+        assertEquals(named, kept("docs/stra\u00dfe.md", "docs/STRASSE.md"))
+    }
+
+    @Test
     fun `a file without a dot in its name is named by a whole constant or the end of a path, not by a name that holds it`() {
         map()
         val entry = PathIgnore.Declaration(listOf("VERSION"), root, emptyList(), emptyList(), emptySet())
@@ -207,8 +231,8 @@ class LetterCaseOfReadsTest {
             return scopedChange(listOf(path), facts, letterCase = LetterCase.IGNORED).dropped
         }
         val source = "lib/src/main/java/dev/Rates.java"
-        for (literal in listOf("../Lib/build/libs/lib.jar", "../Lib/target/classes", "../Lib/build")) assertEquals(0, dropped(literal, source), literal)
-        for (literal in listOf("dev/Lib/Building", "Library/build")) assertEquals(1, dropped(literal, source), literal)
+        for (literal in listOf("../Lib/build/libs/lib.jar", "../Lib/target/classes", "../Lib/build", "../\u017frc/../L\u0131b/build")) assertEquals(0, dropped(literal, source), literal)
+        for (literal in listOf("dev/Lib/Building", "Library/build", "dev/L\u0131b/Building")) assertEquals(1, dropped(literal, source), literal)
     }
 
     @Test

@@ -18,7 +18,7 @@ at the tagged commit:
 `decide` asks GitHub which runs of release.yml attested each listed file. A run qualifies when it
 attested every one of them, ran the workflow at the commit it built, on `main` or a `release/*`
 branch, and that commit is the tagged one or an ancestor of it whose difference from it is only
-documentation: top-level Markdown, `docs/` and changelog fragments. The rehearsal attests only after
+documentation, by `ci.is_documentation`. The rehearsal attests only after
 every suite passed on the files, and they are byte-identical, so its tests ran on this code. It
 writes `decision=rehearsed` with the run, its commit and whether a doc the tests read changed; any
 other answer, a failed lookup included, is `decision=full`, and it always exits 0.
@@ -37,7 +37,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ci import CHECKED_DOCS  # noqa: E402
+from ci import CHECKED_DOCS, CI_DOCS, is_documentation  # noqa: E402
 
 WORKFLOW = ".github/workflows/release.yml"
 # A digest attested this often may have more attestations than one answer returns; the lookup then
@@ -155,18 +155,6 @@ def same(args):
         return 1
     print(f"OK: the {count} files the {args.suite} suite reads are the listed ones, byte for byte")
     return 0
-
-
-def is_documentation(path):
-    """Top-level Markdown, anything under `docs/`, or a changelog fragment: nothing a build of the
-    shipped files reads. A Markdown file anywhere else may be a resource or a test's input."""
-    if not path or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path):
-        return False
-    if "/" not in path:
-        return path.endswith(".md")
-    if path.startswith("docs/"):
-        return True
-    return path.startswith("changelog.d/") and path.count("/") == 1 and path.endswith(".md")
 
 
 def git(*args):
@@ -288,7 +276,7 @@ def decide(args):
         print(decision)
         return 0
     run, commit, paths = found
-    checked = any(p in CHECKED_DOCS for p in paths)
+    checked = any(p in CHECKED_DOCS | CI_DOCS for p in paths)
     digests = {}
     for name in files:
         with open(os.path.join(args.dir, name), "rb") as handle:

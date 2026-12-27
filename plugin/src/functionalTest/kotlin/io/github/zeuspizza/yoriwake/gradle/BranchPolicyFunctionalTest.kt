@@ -104,6 +104,38 @@ class BranchPolicyFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a merge queue's second entry selects the tests of both entries whatever base it is given`(@TempDir dir: File) {
+        captured(dir, extra = unrelated)
+        val recordedAt = head(dir)
+        queuedSecondEntry(dir)
+        assertEquals(head(dir), gitAnswer(dir, "merge-base", "HEAD", "@{upstream}"), "the default base is not HEAD itself")
+
+        val unnamed = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertEquals(bothTests, ranTests(dir), unnamed)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], unnamed)
+        assertContains(unnamed, "widened to cover a map captured at ${recordedAt.take(12)}")
+
+        assertEquals(recordedAt, stamp(dir), "the first run dated the map, so the second would prove nothing")
+        File(dir, "build/test-results").deleteRecursively()
+        val target = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=origin/main").build().output
+
+        assertEquals(bothTests, ranTests(dir), target)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], target)
+    }
+
+    @Test
+    fun `a merge queue's branches are listed with a star`(@TempDir dir: File) {
+        captured(dir, branches = "\"gh-readonly-queue/*\"", extra = unrelated)
+        queuedSecondEntry(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=origin/main").build().output
+
+        assertEquals(bothTests + "dev.sample.A0UnrelatedTest", ranTests(dir), output)
+        assertEquals("full-run-branch", decisionNotes(dir)["refusal-kind"], output)
+    }
+
+    @Test
     fun `a branch git cannot read runs everything as undetermined, not as git unavailable`(@TempDir dir: File) {
         captured(dir)
         changeBeta(dir)
@@ -209,15 +241,46 @@ class BranchPolicyFunctionalTest : FunctionalTestSupport() {
         minimalBuild + System.lineSeparator() + "yoriwake { fullRunBranches.add($branches) }"
 
     /** A committed two-class sample on `main`, listing [branches], whose map was captured at HEAD. */
-    private fun captured(dir: File, branches: String = "\"main\"") {
+    private fun captured(dir: File, branches: String = "\"main\"", extra: List<Pair<String, String>> = emptyList()) {
         build(
             dir, "build.gradle.kts" to buildWith(branches),
-            oneClass, oneTest, secondClass, secondTest, classOrderByName,
+            oneClass, oneTest, secondClass, secondTest, classOrderByName, *extra.toTypedArray(),
         )
         ignoreBuildOutputs(dir)
         git(dir, "init", "-q", "-b", "main")
         commit(dir, "base")
         runner(dir, "test").build()
+    }
+
+    /** Runs first by name, so neither Alpha nor Beta is loaded while it records. */
+    private val unrelated = listOf(
+        "src/main/java/dev/sample/Other.java" to
+            "package dev.sample;\npublic class Other { public int one() { return 1; } }\n",
+        "src/test/java/dev/sample/A0UnrelatedTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A0UnrelatedTest { @Test void runsFirst() { assertEquals(1, new Other().one()); } }
+        """.trimIndent(),
+    )
+
+    /**
+     * The checkout of a GitHub merge queue's second entry: its branch stacks a change to Beta on the
+     * first entry's change to Alpha, on the main the map was captured on, and tracks its own remote ref.
+     */
+    private fun queuedSecondEntry(dir: File) {
+        git(dir, "remote", "add", "origin", "../nowhere")
+        git(dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(dir, "checkout", "-q", "--detach")
+        val alpha = File(dir, oneClass.first)
+        alpha.writeText(alpha.readText().replace("n * 2", "n + n"))
+        commit(dir, "first entry: change alpha")
+        val queued = "gh-readonly-queue/main/pr-2-${head(dir)}"
+        changeBeta(dir)
+        commit(dir, "second entry: change beta")
+        git(dir, "update-ref", "refs/remotes/origin/$queued", "HEAD")
+        git(dir, "checkout", "-q", "-B", queued, "--track", "refs/remotes/origin/$queued")
+        git(dir, "branch", "-D", "main")
     }
 
     private fun select(dir: File, vararg flags: String, environment: Map<String, String>? = null) =
@@ -229,8 +292,10 @@ class BranchPolicyFunctionalTest : FunctionalTestSupport() {
 
     private fun stamp(dir: File) = File(mapDir(dir), CoverageDecoder.CAPTURE_COMMIT_FILE).readText().trim()
 
-    private fun head(dir: File): String =
-        ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start().inputStream.bufferedReader().readText().trim()
+    private fun head(dir: File): String = gitAnswer(dir, "rev-parse", "HEAD")
+
+    private fun gitAnswer(dir: File, vararg args: String): String =
+        ProcessBuilder("git", *args).directory(dir).start().inputStream.bufferedReader().readText().trim()
 
     /** A `git` first on PATH that cannot name the checked-out branch, and runs anything else as git. */
     private fun failingBranch(dir: File): Map<String, String> =

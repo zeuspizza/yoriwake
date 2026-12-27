@@ -20,7 +20,8 @@ internal fun ChangeDetection.changedPaths(
     projectDir: File,
     against: String,
     memo: BuildMemo? = null,
-): List<String>? = changedPaths(cachedRunner(providers, projectDir, memo), projectDir, against)
+    buildOutput: Collection<String> = emptyList(),
+): List<String>? = changedPaths(cachedRunner(providers, projectDir, memo), projectDir, against, buildOutput)
 
 internal fun ChangeDetection.trackedPaths(
     providers: ProviderFactory,

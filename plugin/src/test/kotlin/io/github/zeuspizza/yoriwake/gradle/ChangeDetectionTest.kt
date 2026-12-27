@@ -318,6 +318,33 @@ class ChangeDetectionTest {
     }
 
     @Test
+    fun `an untracked file below a build directory is no change, one tracked now or at the base is`(@TempDir repo: File) {
+        fun git(vararg args: String) = check(
+            ProcessBuilder(listOf("git", "-c", "user.email=t@e.com", "-c", "user.name=t") + args)
+                .directory(repo).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0,
+        )
+        fun write(path: String, text: String) = File(repo, path).apply { parentFile.mkdirs() }.writeText(text)
+        git("init")
+        write("lib/target/edited.txt", "a")
+        write("lib/target/dropped.txt", "a")
+        git("add", ".")
+        git("commit", "-m", "base")
+        write("lib/target/edited.txt", "b")
+        git("rm", "--cached", "lib/target/dropped.txt")
+        write("lib/target/classes/dev/Größe.class", "x")
+        write("lib/target/maven-archiver/pom.properties", "x")
+        write("lib/targets/kept.txt", "x")
+        write("lib/src/test/resources/lib/target/kept.txt", "x")
+        val runner = ChangeDetection.directRunner(repo)
+
+        assertEquals(
+            listOf("lib/src/test/resources/lib/target/kept.txt", "lib/target/dropped.txt", "lib/target/edited.txt", "lib/targets/kept.txt"),
+            ChangeDetection.changedPaths(runner, repo, "HEAD", listOf("lib/target"))?.sorted(),
+        )
+        assertEquals(true, ChangeDetection.changedPaths(runner, repo, "HEAD")?.contains("lib/target/maven-archiver/pom.properties"))
+    }
+
+    @Test
     fun `a file git has never seen is part of the change set`() {
         // `git diff` cannot see an untracked file, and an empty change set would run almost nothing.
         val repo = java.nio.file.Files.createTempDirectory("yoriwake-untracked").toFile()
