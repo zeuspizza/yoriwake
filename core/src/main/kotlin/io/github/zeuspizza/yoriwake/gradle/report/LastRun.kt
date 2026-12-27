@@ -67,8 +67,8 @@ internal object LastRun {
     const val OBSERVE = "observe"
     const val COMPLEMENT = "complement"
 
-    /** What [write] read of the run, and what it says of it. */
-    class Written(val outcomes: Outcomes, val status: RunStatus)
+    /** What [write] read of the run, and what it says of it; [whole] when no failure can be missing. */
+    class Written(val outcomes: Outcomes, val status: RunStatus, val whole: Boolean)
 
     /** What a failing test has to do with the change; the first that holds. */
     enum class Link(val token: String) {
@@ -122,7 +122,7 @@ internal object LastRun {
         val incomplete = outcomes.incomplete + unseen(mapDir, run, outcomes, since)
         val status = statusOf(mapDir, run, outcomes, record, incomplete)
         writeAtomically(file) { json(mapDir, run, outcomes, record, incomplete, status, it) }
-        return Written(outcomes, status)
+        return Written(outcomes, status, incomplete.isEmpty())
     }
 
     private fun statusOf(mapDir: File, run: Run, outcomes: Outcomes, record: Record, incomplete: List<Outcomes.Incomplete>): RunStatus {
@@ -238,7 +238,7 @@ internal object LastRun {
     /** The runners off the Platform that a test JVM listens to. */
     private val HEARD = setOf(Audit.TaskFacts.JUNIT4, Audit.TaskFacts.TESTNG)
 
-    private val CLASS_NAME = Regex("""[\p{L}_$][\p{L}\p{N}_$]*(\.[\p{L}_$][\p{L}\p{N}_$]*)*""")
+    val CLASS_NAME = Regex("""[\p{L}_$][\p{L}\p{N}_$]*(\.[\p{L}_$][\p{L}\p{N}_$]*)*""")
 
     /** The run's own change set, or null when it computed none, or one for another map than [mapDir] holds. */
     private class Change(
@@ -497,25 +497,14 @@ internal object LastRun {
             return emptyList()
         }
 
-        private fun templateAbove(id: String): String? {
-            var at = id
-            while (true) {
-                val slash = at.lastIndexOf("/[").takeIf { it > 0 } ?: return null
-                at = at.substring(0, slash)
-                val type = at.substring(at.lastIndexOf("/[") + 2).substringBefore(':')
-                // A Spock feature holds its iterations; Cucumber's of that name holds scenarios of their own.
-                if (type in TEMPLATES || type == "feature" && "[spec:" in at) return at
-            }
-        }
-
         private fun inOtherInvocations(id: String): List<String> {
             if (CLASS_INVOCATION !in id) return emptyList()
-            return byTemplate[INVOCATION.replace(id, "")].orEmpty().sorted()
+            return byTemplate[withoutInvocations(id)].orEmpty().sorted()
         }
 
         /** The ids inside a class template's invocations, by what they are without the invocation. */
         private val byTemplate: Map<String, List<String>> by lazy {
-            (outcomes.keys + parents).filter { CLASS_INVOCATION in it }.groupBy { INVOCATION.replace(it, "") }
+            (outcomes.keys + parents).filter { CLASS_INVOCATION in it }.groupBy(::withoutInvocations)
         }
 
         /**
@@ -534,10 +523,25 @@ internal object LastRun {
         private companion object {
             val BEST = listOf(AgentContract.OUTCOME_SUCCESSFUL, AgentContract.OUTCOME_FLAKY, Outcomes.FAILED)
 
-            val TEMPLATES = setOf("test-template", "test-factory")
-
             const val CLASS_INVOCATION = "[class-template-invocation:"
-            val INVOCATION = Regex("""\[class-template-invocation:#\d+]""")
         }
     }
+
+    private val TEMPLATES = setOf("test-template", "test-factory")
+    private val INVOCATION = Regex("""\[class-template-invocation:#\d+]""")
+
+    /** The parameterized, repeated or dynamic test [id] is an invocation of; null for any other. */
+    fun templateAbove(id: String): String? {
+        var at = id
+        while (true) {
+            val slash = at.lastIndexOf("/[").takeIf { it > 0 } ?: return null
+            at = at.substring(0, slash)
+            val type = at.substring(at.lastIndexOf("/[") + 2).substringBefore(':')
+            // A Spock feature holds its iterations; Cucumber's of that name holds scenarios of their own.
+            if (type in TEMPLATES || type == "feature" && "[spec:" in at) return at
+        }
+    }
+
+    /** [id] whatever invocation of a class template it is in. */
+    fun withoutInvocations(id: String): String = INVOCATION.replace(id, "")
 }

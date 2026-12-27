@@ -447,7 +447,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 
 Tests named on the command line with `--tests`, or added to the task's filter after the build
 script ran, all run: a selecting run declines selection for that task (`tests-named`), runs every
-test the filter matches whatever the map says, and leaves the map as it was. The decline takes the
+test the filter matches whatever the map says, and leaves the map as it was. The build then says
+[whether others ran the changed classes](#after-a-run-of-tests-you-named). The decline takes the
 place of any other refusal on the task except a Develocity decline, which also runs every test the
 filter matches, and `explain.json` reports it when `yoriwakeExplain<Task>` runs in the same build. A
 task whose `--tests` patterns cannot be read declines too (`decline-undetermined`) and runs
@@ -3776,6 +3777,35 @@ What it does not show:
   `narrowPlainRunners`: its outcome is `not-decided`, and its tests are counted in
   `testsWithoutVerdict`.
 
+## After a run of tests you named
+
+A run of tests named on the command line (`--tests`, or `-Dtest` and `-Dit.test` on Maven) that passed
+may leave out others the change reaches. Where the map shows that it did, the build says so:
+
+```text
+[yoriwake] :test: beside the tests that ran here, at least 41 recorded tests ran classes that changed since the map was recorded, in RouterTest, HandlerChainTest, AppTest and 9 more classes. To let yoriwake choose the tests for the change: ./gradlew :test -Pyoriwake.select. Other test tasks are not counted.
+```
+
+On Maven the command is `mvn verify -Dyoriwake.select`. Add the profiles and options your build needs, on either.
+
+- The changed classes are those whose source differs from what the map was recorded on, committed or not. The
+  test classes that touched the fewest classes come first. A parameterized or overloaded test counts once.
+- It says "at least" because it counts too few: not a new test, a change to a resource, a build file or a submodule,
+  code that ran before the first test or between two test classes, a test that shares a JVM with a changed class,
+  a class deleted with a file of another name, a file that changed while the map was recorded, or a test
+  that may be gone: one whose class is not among the task's compiled ones, one an edited test class no longer has
+  or has switched off, one of a class that ran here where the build's JUnit XML does not say by its method which
+  tests it skipped, any of an edited Spock or Kotest spec, and Cucumber's. The selecting run decides what the change
+  needs, and may run more tests or fewer: a change to a comment counts here.
+- **No line does not mean that nothing else is needed.** There is none without a map that says which commit it was
+  recorded at, when git cannot compare with it, when no test ran or one failed, when what ran is not known
+  whole, as under Develocity or beside another build of the task, or when the comparison takes more than about
+  three seconds beside git's own time.
+- It changes nothing: not what runs, not the map, not how the build ends. A filter an IDE's test launcher adds gets
+  no line, and neither does Maven's `<test>` from a profile or a property.
+- `namedTestsHint = false` in the extension (or `-Pyoriwake.namedTestsHint=false` for one invocation; on Maven
+  `<namedTestsHint>` or `-Dyoriwake.namedTestsHint=false`) turns it off.
+
 ## After a run with failing tests
 
 After every run that executed, recording or selecting, `last-run.json` in the map directory's `raw/` says
@@ -4869,7 +4899,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `isolatedCapture` only), `-Dyoriwake.isolatedCaptureBudget` (accepted; records shared),
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
-  `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`,
+  `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`, `-Dyoriwake.namedTestsHint`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -4885,7 +4915,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So is `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
+  six. So are `<namedTestsHint>`, which its `-D` overrides, and `<failFastOrder>`, whose `false` the
+  `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,

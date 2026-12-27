@@ -10,6 +10,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeSources
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Json
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.RunStatus
 import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
@@ -117,6 +118,33 @@ class LastRunTest {
     private fun Map<String, Any?>.counts() = (get("counts") as Map<String, Double>).mapValues { it.value.toInt() }
 
     private fun file(name: String, file: String?) = mapOf("name" to name, "file" to file)
+
+    @Test
+    fun `only a whole run of named tests that passed is compared with the map`() {
+        fun compared(filter: String? = "--tests [*AlphaTest]", taskFailed: Boolean = false, beside: Boolean = false, retries: Boolean = false): Boolean {
+            val run = LastRun.Run(":test", "record", "head", taskFailed, null, Outcomes.Policy(retries = retries), File(mapDir, "xml"), null, filter = filter)
+            return LeftOutTests.mayTell(LastRun.write(mapDir, run), beside)
+        }
+        val test = "$alphaTest/[method:doubles()]"
+        journal("1-1", 1000)
+        assertFalse(compared(), "a whole journal of no test")
+        journal("1-1", 1000, *ran(test))
+        assertEquals(listOf(true, true, true), listOf("--tests [*AlphaTest]", "-Dtest=AlphaTest", "-Dit.test=AlphaIT").map { compared(it) })
+        assertEquals(
+            listOf(false, false, false, false),
+            listOf(null, RunStatus.DRY_RUN, "filter.includePatterns=[*AlphaTest] added after the build script ran", "<test>A</test>, which a profile or a property sets").map { compared(it) },
+        )
+        assertFalse(compared(taskFailed = true))
+        assertFalse(compared(beside = true))
+        journal("1-2", 1000, *ran(test), exit = null, planEnd = false)
+        assertFalse(compared(), "a test JVM that did not finish")
+        journal("1-2", 1000, *failed(betaTest + "/[method:b()]"))
+        assertFalse(compared(), "a failure the build ignores")
+        journal("1-3", 2000, *ran(betaTest + "/[method:b()]"))
+        val retried = LastRun.write(mapDir, LastRun.Run(":test", "record", "head", false, null, Outcomes.Policy(retries = true), File(mapDir, "xml"), null))
+        assertEquals(listOf(true, true), listOf(retried.whole, retried.outcomes.failures.single().passedOnRetry))
+        assertFalse(compared(retries = true), "a failure a retry passed")
+    }
 
     @Test
     fun `a failing test is linked by the changed class it ran, whose file is named`() {

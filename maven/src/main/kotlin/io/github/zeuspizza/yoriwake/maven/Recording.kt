@@ -730,6 +730,7 @@ internal class Recording(
             filter = { run.filter },
             answers = runAnswers?.let { it to run.mapDir.name },
             narrowsPlainRunners = settingsOf(project)[SettingsCatalog.narrowPlainRunners],
+            selectCommand = "mvn verify -D${SettingNames.SELECT}".takeIf { settingsOf(project)[SettingsCatalog.namedTestsHint] },
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
             firstToAdvise = { AdvisedOnce.first(session) },
