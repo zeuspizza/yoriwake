@@ -702,11 +702,18 @@ public final class AgentContract {
     public static final String JOURNAL_LOST_SUFFIX = ".lost";
 
     /**
-     * Ends the name of the file beside a journal that lists what failed in that test JVM, one
-     * {@code <build> \t <id>} a line, as it happens; a test JVM in which nothing failed leaves none, or an empty one. A later test JVM
-     * of the run leaves out nothing it lists: a retry is handed a failed test without the others that made
-     * it run. Where {@link #JOURNAL_LOST_SUFFIX} follows, a failure may be missing from the list, and a
-     * later test JVM leaves out no test at all.
+     * {@code failures-<build>} beside the map, {@code build} as {@link #BUILD_PROPERTY} names it: what failed
+     * in the test JVMs of that build's run. Not in {@link #RAW_DIR}, which another build of the same test
+     * task clears as it starts.
+     */
+    public static final String FAILURES_DIR = "failures";
+
+    /**
+     * Ends the name of the file in {@link #FAILURES_DIR} that lists what failed in one test JVM, one
+     * {@code <build> \t <id>} a line, as it happens; a test JVM in which nothing failed leaves none, or an
+     * empty one. A later test JVM of the run leaves out nothing it lists: a retry is handed a failed test
+     * without the others that made it run. Where {@link #JOURNAL_LOST_SUFFIX} follows, a failure may be
+     * missing from the list, and a later test JVM leaves out no test at all.
      */
     public static final String FAILURES_SUFFIX = ".failures";
 

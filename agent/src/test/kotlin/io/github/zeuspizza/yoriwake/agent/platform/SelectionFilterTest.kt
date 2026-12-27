@@ -2702,7 +2702,7 @@ class SelectionFilterTest {
     }
 
     /** What an earlier test JVM of the run into [dir] leaves of its [failed] tests, an id each. */
-    private fun failedEarlier(dir: File, vararg failed: String) = File(dir, "raw/outcomes/1-2.failures").run {
+    private fun failedEarlier(dir: File, vararg failed: String) = File(dir, "failures-/1-2.failures").run {
         parentFile.mkdirs()
         writeText(failed.joinToString("") { "\t$it\n" })
     }

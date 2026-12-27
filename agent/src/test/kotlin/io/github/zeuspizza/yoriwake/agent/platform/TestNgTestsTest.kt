@@ -376,7 +376,7 @@ class TestNgTestsTest {
     private fun retried(dir: File, failed: String, vararg handed: String): Set<String> {
         val root = engine(*all)
         val filter = selecting(dir, root, "Order.byOtherClass")
-        File(dir, "raw/outcomes/1-2.failures").run {
+        File(dir, "failures-/1-2.failures").run {
             parentFile.mkdirs()
             writeText("\t$failed\n")
         }
