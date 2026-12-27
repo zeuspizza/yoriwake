@@ -339,7 +339,8 @@ Every case: [what is not supported](docs/reference.md#what-is-not-supported).
 
 On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-action): it caches
 the map, fetches the history selection needs, records on the default branch and selects on pull
-requests, on Gradle or Maven. Outside GitHub Actions, delete each map's `raw/` and
+requests, on Gradle or Maven. On GitLab CI, Jenkins, Azure Pipelines and CircleCI, use
+[their recipes](docs/ci.md). Elsewhere, delete each map's `raw/` and
 `selection.tsv`, then cache `.gradle/yoriwake` (on Maven, `.yoriwake/`), and fetch enough history to
 reach the diff base: [the CI recipe](docs/reference.md#without-the-action). Measured entries for one test task were 0.07 to 2.76 MB:
 [how much cache it takes](docs/reference.md#how-much-cache-it-takes).
@@ -350,6 +351,7 @@ reach the diff base: [the CI recipe](docs/reference.md#without-the-action). Meas
   run skipped
 - [Reference](docs/reference.md): how it works, every property and task, what is not supported,
   upgrading, prior art
+- [CI recipes](docs/ci.md): GitLab CI, Jenkins, Azure Pipelines and CircleCI, and what of them was tried
 - [Contract](docs/contract.md): the properties and files the plugin and the agent share
 - [Benchmarks](docs/benchmarks.md): the projects, the method, and every published figure
 - [Contributing](CONTRIBUTING.md): building, testing, what a change to selection must prove
