@@ -441,15 +441,15 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         // Paths with `src/` in them, so that on their own they would force a full run.
         build(
             dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, secondClass, secondTest,
-            classOrderByName, "buildSrc/build.gradle.kts" to "",
+            // The second is a build nothing here includes, told only by its build script.
+            classOrderByName, "buildSrc/build.gradle.kts" to "", "testkit/sample/build.gradle.kts" to "",
         )
         committed(dir)
         runner(dir, "test").build()
-        val work = File(dir, "buildSrc/build/tmp/test/work")
-        repeat(20) { i ->
-            File(work, "project$i/src/main/java/Generated$i.java").also { it.parentFile.mkdirs() }
-                .writeText("class Generated$i {}")
-            File(work, "project$i/settings.gradle").writeText("")
+        for (build in listOf("buildSrc", "testkit/sample")) repeat(20) { i ->
+            val project = File(dir, "$build/build/tmp/test/work/project$i")
+            File(project, "src/main/java/Generated$i.java").also { it.parentFile.mkdirs() }.writeText("class Generated$i {}")
+            File(project, "settings.gradle").writeText("")
         }
         File(dir, "build/test-results").deleteRecursively()
         changeBeta(dir)
