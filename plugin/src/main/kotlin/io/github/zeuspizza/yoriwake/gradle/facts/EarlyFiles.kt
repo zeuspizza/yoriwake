@@ -159,10 +159,6 @@ private fun PatternSet.isGradles(): Boolean = javaClass.classLoader == PatternSe
 
 private fun PatternSet.hasCondition(): Boolean = includeSpecs.isNotEmpty() || excludeSpecs.isNotEmpty()
 
-/** The names it includes, where each is one file's of the directory itself, as `LICENSE` is and `*.md` is not; else null. */
-private fun PatternSet.topNames(): Set<String>? =
-    includes.takeIf { names -> names.isNotEmpty() && includeSpecs.isEmpty() && names.none { name -> name.isBlank() || name.any { it in "/\\*?" } } }
-
 /**
  * With [lists] false, only tells whether a collection holds something back: it lists no file. With
  * [asks] false, a provider that comes of no transform is not asked for its value. With [rootsOnly], a tree
@@ -330,7 +326,10 @@ private class EarlyWalk(
      * Each it names must be there in every root and be no link: one the build makes yet may lead into a module.
      */
     private fun takesFilesOfItsRoots(tree: FilteredFileTree): Boolean {
-        val names = tree.patterns.topNames()?.mapTo(mutableSetOf(), ::anyCase) ?: return false
+        val patterns = tree.patterns
+        if (patterns.includes.isEmpty() || patterns.includeSpecs.isNotEmpty()) return false
+        // A name with a path or a `*` in it is that of no file.
+        val names = patterns.includes.mapTo(mutableSetOf(), ::anyCase)
         var roots = 0
         var all = true
         tree.visitStructure(object : FileCollectionStructureVisitor {
