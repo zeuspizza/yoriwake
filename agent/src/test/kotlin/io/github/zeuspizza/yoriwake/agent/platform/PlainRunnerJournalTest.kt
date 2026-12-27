@@ -42,8 +42,8 @@ class PlainRunnerJournalTest {
 
     private var journals = 0
 
-    /** The last journal's file, a name of its own each. */
-    private val file get() = File(dir, "$journals-2.journal")
+    /** The last journal's file, a name of its own each, where a map keeps it: the list of failures goes beside `raw/`. */
+    private val file get() = File(dir, "raw/outcomes/$journals-2.journal")
 
     @AfterEach
     fun clear() {

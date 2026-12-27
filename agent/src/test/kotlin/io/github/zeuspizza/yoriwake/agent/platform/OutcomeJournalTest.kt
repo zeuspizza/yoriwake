@@ -213,7 +213,7 @@ class OutcomeJournalTest {
 class JournaledPlanTest {
 
     private val dir = java.nio.file.Files.createTempDirectory("yoriwake-journal").toFile()
-    private val file = File(dir, "own.journal")
+    private val file = File(dir, "raw/outcomes/own.journal")
     private var before: OutcomeJournal? = null
     private var own: OutcomeJournal? = null
 
