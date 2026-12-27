@@ -45,7 +45,7 @@ class McpLookupFunctionalTest : FunctionalTestSupport() {
                 import org.junit.jupiter.api.Test;
                 import static org.junit.jupiter.api.Assertions.assertEquals;
                 class DeltaTest {
-                    @Test void declaresOne() { assertEquals("one", Delta.class.getDeclaredMethods()[0].getName()); }
+                    @Test void declaresOne() throws Exception { assertEquals(int.class, Delta.class.getMethod("one").getReturnType()); }
                 }
             """.trimIndent(),
         )
