@@ -51,6 +51,14 @@ internal object JvmArgFiles {
     private fun fileOf(path: String, workingDir: File?) =
         File(path).let { if (it.isAbsolute || workingDir == null) it else File(workingDir, path) }
 
+    /** The path of the file [option] stands for where [expand] could not read it, or null for any other option. */
+    fun unread(option: String): String? {
+        val named = option.substringBeforeLast('=', "")
+        val path = listOf("-D@", "-D$VM_OPTIONS_FILE").firstOrNull(named::startsWith)?.let(named::removePrefix) ?: return null
+        // A property of the build's own can be named so too.
+        return path.takeIf { runCatching { UUID.fromString(option.substringAfterLast('=')) }.isSuccess }
+    }
+
     private const val VM_OPTIONS_FILE = "-XX:VMOptionsFile="
 
     /**

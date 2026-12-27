@@ -13,13 +13,19 @@ import java.util.zip.ZipFile
  */
 internal object JavaAgents {
 
-    /** An agent's jar, by its file name, and the environment variable that attaches it; null for an argument. */
-    data class Found(val jar: String, val variable: String?) {
+    /**
+     * An agent's jar, by its file name, and the environment variable that attaches it; null for an argument.
+     * Where [unread], [jar] is instead the path of an argument file nobody could read, which may name an agent.
+     */
+    data class Found(val jar: String, val variable: String?, val unread: Boolean = false) {
         override fun toString() = if (variable == null) jar else "$jar (from $variable)"
     }
 
-    /** What [read] found: the agents that count, and the jar names of the reviewed ones that do not. */
-    class Attached(val foreign: List<Found>, val reviewed: List<String>)
+    /** What [read] found: the agents that count, with the files that may name one, and the jar names of the reviewed ones that do not. */
+    class Attached(val foreign: List<Found>, val reviewed: List<String>) {
+        /** The agents that count, without the files that only may name one. */
+        val agents: List<Found> get() = foreign.filterNot(Found::unread)
+    }
 
     /**
      * A released agent whose start, in every version listed, leaves the JDK methods yoriwake hooks as
@@ -66,7 +72,7 @@ internal object JavaAgents {
 
     /**
      * The agents besides yoriwake's and JaCoCo's among [options], what the test JVM starts with
-     * ([StartOptions]). [classpath] is that JVM's, listed only where a reviewed agent is attached.
+     * ([StartOptions]), and the argument files among them that could not be read. [classpath] is that JVM's, listed only where a reviewed agent is attached.
      */
     fun read(options: List<StartOptions.Option>, classpath: () -> Collection<File>): Attached {
         // The agent's own options follow the first `=`.
@@ -74,7 +80,8 @@ internal object JavaAgents {
             .map { File(it.text.removePrefix(OPTION).substringBefore('=')) to it.variable }
             .filterNot { (jar, _) -> trusted(jar) }.partition { (jar, _) -> reviewed(jar, options, classpath) }
         return Attached(
-            foreign.map { (jar, variable) -> Found(jar.name.ifEmpty { UNNAMED }, variable) }.distinct(),
+            foreign.map { (jar, variable) -> Found(jar.name.ifEmpty { UNNAMED }, variable) }.distinct() +
+                options.mapNotNull { option -> JvmArgFiles.unread(option.text)?.let { Found(it, option.variable, unread = true) } }.distinct(),
             reviewed.map { (jar, _) -> jar.name }.distinct().sorted(),
         )
     }

@@ -170,6 +170,33 @@ class JavaAgentsTest {
     }
 
     @Test
+    fun `an argument file that cannot be read counts as an agent, as it may name one, and a readable one without an agent does not`() {
+        File(dir, "there.args").writeText("-Dx=1\n")
+        fun read(vararg arguments: String, environment: Map<String, String?> = emptyMap()) =
+            JavaAgents.read(StartOptions.of(arguments.toList(), environment, dir)) { emptyList() }
+        val strict = StrictStart(javaAgent = true)
+
+        assertNull(strict.refusal(read("@there.args", "-XX:VMOptionsFile=there.args", "-D@mine=1", "-Dy=2").foreign))
+        for (argument in listOf("@run1/jvm.args", "-XX:VMOptionsFile=run1/jvm.args")) {
+            val found = read(argument)
+            val (kind, reason) = assertNotNull(strict.refusal(found.foreign), argument)
+            assertEquals(RefusalKind.JAVA_AGENT, kind)
+            assertContains(reason, "an argument file that could not be read: run1/jvm.args;")
+            assertNull(StrictStart().refusal(found.foreign))
+            assertEquals(
+                mapOf("strict.javaAgentStrict" to "an argument file it could not read (jvm.args)"), strict.components(found.foreign), argument,
+            )
+            assertEquals(emptyList(), found.agents, "no agent is known there")
+        }
+        val fromVariable = read("-javaagent:/x/apm.jar", environment = mapOf("JDK_JAVA_OPTIONS" to "@a=b.args @c.args"))
+        assertEquals(listOf("apm.jar", "a=b.args (from JDK_JAVA_OPTIONS)", "c.args (from JDK_JAVA_OPTIONS)"), fromVariable.foreign.map { it.toString() })
+        assertContains(assertNotNull(strict.refusal(fromVariable.foreign)).second, "starts with the Java agent apm.jar, whose")
+        assertContains(
+            assertNotNull(strict.refusal(fromVariable.foreign.filter { it.unread })).second, "argument files that could not be read: a=b.args (from",
+        )
+    }
+
+    @Test
     fun `only the setting makes an agent refuse, and the refusal names it and where it comes from`() {
         val agents = JavaAgents.read(
             StartOptions.of(listOf("-javaagent:/x/apm.jar"), mapOf("JAVA_TOOL_OPTIONS" to "-javaagent:/y/other.jar"), dir),

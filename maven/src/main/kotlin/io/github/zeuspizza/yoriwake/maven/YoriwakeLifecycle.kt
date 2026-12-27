@@ -80,7 +80,7 @@ internal class YoriwakeLifecycle @Inject constructor(
                 val agentGoal = found.ownAgentGoal.takeIf { JacocoAdoption.executions(project, it).isNotEmpty() }
                     ?: JacocoAdoption.PREPARE_AGENT
                 Run(
-                    found.name, found.key, agentGoal,
+                    found.name, found.key, agentGoal, found.inOwnPhase,
                     DevelocityDetection.decline(project, found.execution, session)
                         ?: Declines.of(project, found.plugin, found.execution, session) ?: cached
                         ?: JacocoAdoption.decline(project, agentGoal, session),
@@ -92,7 +92,10 @@ internal class YoriwakeLifecycle @Inject constructor(
                 val blocking = sharing.firstOrNull { it.decline != null && it.decline.kind != ScopeOutcome.NotApplied.Kind.SUREFIRE_IN_PROCESS }
                 val scoped = if (blocking == null && sharing.any { it.decline == null }) {
                     JacocoAdoption.outcome(project, agentGoal, facts.scope).also {
-                        if (it !is ScopeOutcome.NotApplied) agentScope.add(project, agentGoal, facts.scope)
+                        if (it !is ScopeOutcome.NotApplied) {
+                            agentScope.add(project, agentGoal, facts.scope, inOrder = sharing.all { run -> run.decline != null || run.inOwnPhase })
+                            JacocoAdoption.ignoredLoaders(project, agentGoal, session)?.let { line -> log.warn("[yoriwake] ${project.artifactId}: $line") }
+                        }
                     }
                 } else {
                     null
@@ -167,8 +170,8 @@ internal class YoriwakeLifecycle @Inject constructor(
         }
     }
 
-    /** A test execution, the JaCoCo goal whose agent reaches its JVMs, and why it is declined, if it is. */
-    private class Run(val name: String, val key: String, val agentGoal: String, val decline: ScopeOutcome.NotApplied?)
+    /** A test execution, the JaCoCo goal whose agent reaches its JVMs, [TestExecutions.Found.inOwnPhase], and why it is declined, if it is. */
+    private class Run(val name: String, val key: String, val agentGoal: String, val inOwnPhase: Boolean, val decline: ScopeOutcome.NotApplied?)
 
     /**
      * Names each licence plugin of the module `.yoriwake/` lives in that would check the files

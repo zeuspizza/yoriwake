@@ -762,7 +762,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
             // None recorded: until the next capture records one, a build file's edit forces, or with
             // narrowDependencies is judged by its text.
-            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules, protection, lineEndingsStrict) }
+            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull, rules.doFirstEnvironment), rules, protection, lineEndingsStrict) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no test inputs recorded ($it)") }
             runCatching { ValueDigests.writeNoted(mapDir, protection) }
         }
@@ -1816,13 +1816,15 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
 
 /**
  * [untrustedAction] with what added it, when Gradle gives every such action the same name ([ActionOrigin]);
- * else the task's own run, where its type brings code of its own ([OwnTestType]).
+ * else the task's own run, where its type brings code of its own ([OwnTestType]); else, with [listeners]
+ * under `doFirstEnvironmentStrict`, the listeners of the task ([TestListeners]).
  */
-internal fun untrustedActionNamed(test: Test, jacocoOn: Boolean, rootDir: File): String? =
+internal fun untrustedActionNamed(test: Test, jacocoOn: Boolean, rootDir: File, listeners: Boolean): String? =
     untrustedAction(test, jacocoOn)?.let { name ->
         // Whatever goes wrong here costs the name and never the refusal.
         runCatching { ActionOrigin.named(test, name, rootDir, ::isTrustedPluginAction) }.getOrDefault(name)
     } ?: OwnTestType.action(test)
+        ?: if (listeners) TestListeners.of(test) else null
 
 /**
  * Whether [test]'s own options, with [jvmArguments], hand its JVM a module path, or an action no
@@ -2074,15 +2076,16 @@ internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
 
 /**
  * What [test] runs its tests with apart from its classpath and test classes, as it is about to start
- * them; see [TestInputs]. [dependencyOutputs] are [dependencyOutputs]' files, null when unknown.
+ * them; see [TestInputs]. [dependencyOutputs] are [dependencyOutputs]' files, null when unknown;
+ * [listeners] is on under `doFirstEnvironmentStrict`, which counts the task's own.
  *
  * Left out, as yoriwake's own: inputs and system properties named `yoriwake.*`, the JaCoCo and
  * yoriwake agent arguments, and the relaxed empty-run checks of a selecting run. The fork settings
  * are read before an isolated capture's own action raises them.
  */
-internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<File>?): TestInputs.View =
+internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<File>?, listeners: Boolean): TestInputs.View =
     testInputsView(
-        testInputsSettings(test, rootDir).withVariables(test.environment), rootDir, dependencyOutputs, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files,
+        testInputsSettings(test, rootDir, listeners).withVariables(test.environment), rootDir, dependencyOutputs, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files,
     )
 
 /**
@@ -2091,7 +2094,7 @@ internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<Fi
  * that is configuring passes a read through [JdkInstallSource].
  */
 internal fun testInputsSettings(
-    test: Test, rootDir: File, allJvmArgs: List<String> = test.allJvmArgs, jdk: (File) -> String? = JdkInstall::digestOf,
+    test: Test, rootDir: File, listeners: Boolean, allJvmArgs: List<String> = test.allJvmArgs, jdk: (File) -> String? = JdkInstall::digestOf,
 ): TestInputs.View {
     val root = rootDir.absoluteFile.normalize()
     val components = sortedMapOf<String, String>()
@@ -2110,6 +2113,8 @@ internal fun testInputsSettings(
     }
     // Absent for any other type, so an edit that takes the task's own type away differs.
     OwnTestType.action(test)?.let { components["setting:type"] = it }
+    // So does one that takes the task's listeners away, whose files the tests then miss.
+    if (listeners) TestListeners.of(test)?.let { components["setting:listeners"] = it }
     components["setting:workingDir"] = test.workingDir.absoluteFile.normalize().let { if (it.startsWith(root)) it.relativeTo(root).invariantSeparatorsPath else it.path }
     components["setting:failFast"] = test.failFast.toString()
     components["setting:includes"] = test.includes.sorted().toString()
