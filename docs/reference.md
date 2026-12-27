@@ -116,8 +116,14 @@ guess.
   text where a blank, a bracket, a quote or one of `= , ; : | & ? # +` stands before it (not in `-I/repo/lib`,
   and in a list a relative path only with a slash), or when a symbolic link on the way of such a path
   leads into it, or when the test task depends on a task
-  of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
+  of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it, or that runs after a task of it
+  in the same build by their order alone (`mustRunAfter`, `shouldRunAfter`, `finalizedBy`), or when the
+  test task itself runs after one so and declares its output as an input; a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
+
+  A copy or an archive from a directory above modules reads each of them, unless every name it includes is
+  that of a file of the directory itself, without `*` or `?`, there already and no link:
+  `from(rootDir) { include("LICENSE") }` reads none.
 
   A changed file has a second name where git tracks a symbolic link that leads to it or to a directory
   above it (`app/src/test/data`, a link to `../../../beta/src/fixtures`): it counts as changed there too,
@@ -3312,7 +3318,8 @@ element.
   that a test of another module reaches without naming its path (by joined names, a tree walk, the
   repository root, a convention plugin, `subprojects.map {}`, or a build script or settings helper
   that hands on a value it read from the file) is no change for that test's task when the task can
-  neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
+  neither load nor name it ([What is not supported](#what-is-not-supported)). So is a file a task
+  before the tests reads only because its `doFirst` or a late `taskGraph.whenReady` adds it. Set, every other
   module's changed file counts as a change. The doctor offers it when a compiled class of the task
   names another module's directory.
 - `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`

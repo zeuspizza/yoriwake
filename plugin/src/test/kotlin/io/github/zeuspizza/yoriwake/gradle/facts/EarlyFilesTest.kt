@@ -1,12 +1,16 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
 import org.gradle.api.file.FileCollection
+import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.util.PatternSet
 import org.gradle.testfixtures.ProjectBuilder
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.lang.reflect.Proxy
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -48,6 +52,65 @@ class EarlyFilesTest {
         assertEquals(setOf("a", "a/b"), held(project.fileTree("a")))
         assertEquals(setOf("a", "a/b"), held(project.fileTree(".") { it.include("**/*.txt") }))
         assertEquals(modules.keys, held(project.fileTree(".") { it.include("**/*.txt"); it.exclude { each -> each.size == 0L } }))
+    }
+
+    @Test
+    fun `a copy of files in the root alone counts for no module, one that may name a file of a module for each`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        listOf("LICENSE", "a/one.txt", "a/LICENSE", "b/docs/two.md").forEach { file(dir, it) }
+        val modules = listOf("a", "b", "gone").associateWith { it }
+        fun build() = ModuleDirectories(modules.keys.map(project::file).toSet())
+        fun ModuleDirectories.held(collection: FileCollection) = modulesHolding(assertNotNull(earlyFiles(collection, this)).files, project.projectDir, modules)
+        fun held(collection: FileCollection) = build().held(collection)
+        fun copied(vararg names: String, from: Any = ".") = project.files(from).asFileTree.matching { it.include(*names) }
+
+        assertEquals(emptySet(), held(copied("LICENSE")))
+        assertEquals(emptySet(), held(copied("LICENSE").matching { it.include("a/*") }))
+        assertEquals(emptySet(), held(project.files(".").asFileTree.matching { it.include("LICENSE"); it.exclude { each -> each.size == 0L } }))
+        // What a task makes yet may be a link into a module.
+        assertEquals(setOf("a", "b"), held(copied("LICENSE", "NOTICE")))
+        assertEquals(setOf("a", "b"), held(copied("LICENSE", from = listOf(".", "b/docs"))))
+        // Nor is it known which modules get a file of the name before the copy runs.
+        listOf("LIC*", "LICENS?", "**/LICENSE", "a/", "a/LICENSE", "a\\LICENSE").forEach { assertEquals(setOf("a", "b"), held(copied(it)), it) }
+        assertEquals(setOf("a", "b"), held(project.files(".").asFileTree.matching { it.exclude("a") }))
+        assertEquals(modules.keys, held(project.files(".").asFileTree.matching { it.include("LICENSE"); it.include { each -> each.name == "one.txt" } }))
+        // In a module already, whatever the names are.
+        assertEquals(setOf("a"), held(copied("LICENSE", from = "a")))
+        assertEquals(setOf("gone"), held(copied("LICENSE", from = "gone")))
+        // Each file is a tree of its own here, so `LICENSE` may be one of a module.
+        assertEquals(setOf("a", "b"), held(project.files(".").asFileTree.filter { true }.asFileTree.matching { it.include("LICENSE") }))
+
+        val one = build()
+        assertEquals(emptySet(), one.held(copied("LICENSE")))
+        assertEquals(setOf("a", "b"), one.held(project.files(".").asFileTree))
+    }
+
+    @Test
+    fun `a copy of a link in the root counts for the modules below it`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        listOf("a/one.txt", "b/LICENSE").forEach { file(dir, it) }
+        assumeTrue(runCatching { Files.createSymbolicLink(dir.toPath().resolve("LICENSE"), Path.of("b/LICENSE")) }.isSuccess, "no links here")
+        val modules = listOf("a", "b").associateWith { it }
+        val copied = project.files(".").asFileTree.matching { it.include("LICENSE") }
+
+        val early = assertNotNull(earlyFiles(copied, ModuleDirectories(modules.keys.map(project::file).toSet())))
+
+        assertEquals(modules.keys, modulesHolding(early.files, project.projectDir, modules))
+    }
+
+    @Test
+    fun `a copy whose names the build changes after it was told is told again`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        listOf("LICENSE", "a/one.txt").forEach { file(dir, it) }
+        val modules = ModuleDirectories(setOf(project.file("a")))
+        val copy = project.tasks.register("copied", Copy::class.java) { it.from("."); it.include("LICENSE") }.get()
+        assertNotNull(earlyFiles(copy.inputs.files, modules))
+        assertFalse(modules.moved())
+        assertNotNull(earlyFiles(copy.inputs.files, modules))
+
+        copy.include("a/**")
+
+        assertTrue(modules.moved())
     }
 
     @Test

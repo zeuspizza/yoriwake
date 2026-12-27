@@ -553,6 +553,144 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertForcedAndFailed(output, dir, "FixtureTest > maxIsThree()")
     }
 
+    /** Nothing is there when the task graph is ready, and Gradle asks for no more than an order between the two. */
+    @Test
+    fun `a sibling's file that a task of the same build makes before a copy takes it runs the tests that read the copy`(@TempDir root: File) {
+        val froms = mapOf(
+            "a tree" to "from(fileTree(\"..\") { include(\"*/build/gen/**\") })",
+            "a copy's names" to "from(\"..\") { include(\"*/build/gen/**\") }",
+        )
+        val orders = mapOf(
+            "must run after" to ("mustRunAfter(\":beta:gen\")" to "outputs.file(made)"),
+            "finalizes" to ("" to "outputs.file(made); finalizedBy(\":app:copied\")"),
+            // Gradle refuses this order for an output it knows of.
+            "should run after" to ("shouldRunAfter(\":beta:gen\")" to ""),
+        )
+        val leftOut = froms.flatMap { (form, from) -> orders.map { (order, lines) -> Triple("$form, $order", from, lines) } }.filter { (shape, from, lines) ->
+            val dir = File(root, shape).apply { mkdirs() }
+            val source = "beta/src/main/java/dev/beta/Beta.java"
+            fun beta(body: String) = "package dev.beta;\npublic class Beta { int one() { $body } }\n"
+            build(
+                dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\")\n", "build.gradle.kts" to "",
+                "beta/build.gradle.kts" to minimalBuild + """
+
+                    tasks.register("gen") {
+                        val source = file("src/main/java/dev/beta/Beta.java")
+                        val made = layout.buildDirectory.file("gen/note.txt").get().asFile
+                        inputs.file(source)
+                        doLast { made.parentFile.mkdirs(); made.writeText(source.readText()) }
+                        ${lines.second}
+                    }
+                """.trimIndent(),
+                source to beta("return 1;"),
+                "app/build.gradle.kts" to minimalBuild + """
+
+                    val copied by tasks.registering(Copy::class) {
+                        $from
+                        into(layout.buildDirectory.dir("copied"))
+                        eachFile { path = name }
+                        ${lines.first}
+                    }
+                    tasks.test { dependsOn(copied) }
+                """.trimIndent(),
+                "app/${oneClass.first}" to oneClass.second,
+                "app/src/test/java/dev/sample/NoteTest.java" to """
+                    package dev.sample;
+                    import java.nio.file.Files;
+                    import java.nio.file.Paths;
+                    class NoteTest { @org.junit.jupiter.api.Test void passes() throws Exception {
+                        new Alpha().twice(1);
+                        org.junit.jupiter.api.Assertions.assertFalse(Files.readString(Paths.get("build/copied/note.txt")).contains("broken"));
+                    } }
+                """.trimIndent(),
+            )
+            committed(dir)
+            fun run(vararg more: String): String {
+                listOf("app", "beta").forEach { File(dir, "$it/build").deleteRecursively() }
+                return runner(dir, ":beta:gen", ":app:test", *more).run().output
+            }
+            assertContains(run(), "BUILD SUCCESSFUL")
+            File(dir, source).writeText(beta("int broken = 1; return broken;"))
+
+            "NoteTest > passes() FAILED" !in run("-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+        }
+        assertEquals(emptyList(), leftOut.map { it.first })
+    }
+
+    /** The input lies in `beta`, but what `gen` makes there comes of `core`, which nothing else brings. */
+    @Test
+    fun `a file the test task only runs after another module's task to read keeps what that task reads`(@TempDir dir: File) {
+        val source = "core/src/main/java/dev/core/Core.java"
+        fun core(body: String) = "package dev.core;\npublic class Core { int one() { $body } }\n"
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"beta\", \"core\")\n", "build.gradle.kts" to "",
+            "core/build.gradle.kts" to minimalBuild,
+            source to core("return 1;"),
+            "beta/build.gradle.kts" to minimalBuild + """
+
+                tasks.register("gen") {
+                    val source = file("../core/src/main/java/dev/core/Core.java")
+                    val made = layout.buildDirectory.file("gen/note.txt").get().asFile
+                    inputs.file(source)
+                    outputs.file(made)
+                    doLast { made.parentFile.mkdirs(); made.writeText(source.readText()) }
+                }
+                tasks.register("all") { dependsOn("gen") }
+            """.trimIndent(),
+            "app/build.gradle.kts" to minimalBuild + "\ntasks.test { mustRunAfter(\":beta:all\"); inputs.files(fileTree(\"../beta/build/gen\")) }\n",
+            "app/${oneClass.first}" to oneClass.second,
+            "app/src/test/java/dev/sample/NoteTest.java" to """
+                package dev.sample;
+                import java.nio.file.Files;
+                import java.nio.file.Paths;
+                class NoteTest { @org.junit.jupiter.api.Test void passes() throws Exception {
+                    new Alpha().twice(1);
+                    org.junit.jupiter.api.Assertions.assertFalse(Files.readString(Paths.get("../beta/build/gen/note.txt")).contains("broken"));
+                } }
+            """.trimIndent(),
+        )
+        committed(dir)
+        fun run(vararg more: String): String {
+            listOf("app", "beta").forEach { File(dir, "$it/build").deleteRecursively() }
+            return runner(dir, ":beta:all", ":app:test", *more).run().output
+        }
+        assertContains(run(), "BUILD SUCCESSFUL")
+        File(dir, source).writeText(core("int broken = 1; return broken;"))
+
+        assertContains(run("-Pyoriwake.select", "-Pyoriwake.base=HEAD"), "NoteTest > passes() FAILED")
+    }
+
+    @Test
+    fun `a jar that takes the license from the repository's root reaches no sibling by it`(@TempDir dir: File) {
+        fun source(module: String, body: String) = "package dev.$module;\npublic class Kit { public static int one() { $body } }\n"
+        val (core, other) = listOf("core", "other").map { "$it/src/main/java/dev/$it/Kit.java" }
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"app\", \"core\", \"other\")\n", "build.gradle.kts" to "",
+            "LICENSE.txt" to "free\n",
+            "app/build.gradle.kts" to minimalBuild + "\ndependencies { implementation(project(\":core\")) }\n",
+            "core/build.gradle.kts" to minimalBuild + "\ntasks.jar { from(\"../\") { include(\"LICENSE.txt\") } }\n",
+            "other/build.gradle.kts" to minimalBuild,
+            core to source("core", "return 1;"),
+            other to source("other", "return 1;"),
+            "app/src/test/java/dev/sample/KitTest.java" to """
+                package dev.sample;
+                class KitTest { @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, dev.core.Kit.one()); } }
+            """.trimIndent(),
+        )
+        committed(dir)
+        runner(dir, ":app:test").build()
+        val select = arrayOf(":app:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
+        fun ranOver(edited: String, module: String): Set<String> {
+            File(dir, edited).writeText(source(module, "return 2 - 1;"))
+            File(dir, "app/build/test-results").deleteRecursively()
+            assertContains(runner(dir, *select).build().output, "selecting against")
+            return ranTests(File(dir, "app"))
+        }
+
+        assertEquals(emptySet(), ranOver(other, "other"))
+        assertEquals(setOf("dev.sample.KitTest"), ranOver(core, "core"))
+    }
+
     /**
      * A resource of the tested project lists the sibling's file, and the test reads the file from
      * that list: no class holds the path, the test is handed no path into the sibling, and no task it
