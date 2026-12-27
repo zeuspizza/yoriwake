@@ -13,8 +13,8 @@ them: the functional suite runs a test JVM on each. `-Pyoriwake.functional.testJ
 others for a local run. `-Pyoriwake.functional.forks=<n>` runs each functional suite in `<n>` test
 JVMs at once, each with a TestKit home of its own; without it a suite runs in one. CI runs each
 functional suite in shards by test class;
-`-Pyoriwake.functional.shard=2/6 -Pyoriwake.functional.shardTable=linux` runs the same classes
-as a CI job's shard 2 of 6, to reproduce one; without the table property every class hashes.
+`-Pyoriwake.functional.shard=2/8 -Pyoriwake.functional.shardTable=linux` runs the same classes
+as a CI job's shard 2 of 8, to reproduce one; without the table property every class hashes.
 A new functional test class needs an entry in the shard table, `.github/functional-shards.json`, in
 each suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to add.
 A release's rehearsal runs the same shards (`release.yml`): a change to their number, tasks or table

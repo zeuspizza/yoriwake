@@ -336,7 +336,7 @@ jobs:
           retention-days: 7
 
   suite-gradle:
-    name: functional on Gradle 8.14 (shard ${{ matrix.shard }}/6)
+    name: functional on Gradle 8.14 (shard ${{ matrix.shard }}/8)
     needs: verify
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -346,10 +346,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       VERSION: ${{ needs.verify.outputs.version }}
-      SHARD: ${{ matrix.shard }}/6
+      SHARD: ${{ matrix.shard }}/8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -393,7 +393,7 @@ jobs:
           retention-days: 7
 
   suite-gradle-nine:
-    name: functional on Gradle 9 (shard ${{ matrix.shard }}/6)
+    name: functional on Gradle 9 (shard ${{ matrix.shard }}/8)
     needs: verify
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -403,10 +403,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       VERSION: ${{ needs.verify.outputs.version }}
-      SHARD: ${{ matrix.shard }}/6
+      SHARD: ${{ matrix.shard }}/8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

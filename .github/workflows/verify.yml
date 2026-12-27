@@ -365,17 +365,17 @@ jobs:
         run: python3 .github/functional_shards.py check shards --count 6 --module maven
 
   functional-shard:
-    name: functional on Gradle 8.14 (shard ${{ matrix.shard }}/6)
+    name: functional on Gradle 8.14 (shard ${{ matrix.shard }}/8)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.gradle != 'false' }}
     runs-on: ubuntu-24.04
-    # About 1.5 times the slowest shard measured on CI (p95 20-22 min): a hung shard fails here,
+    # About twice the slowest shard measured on CI at six shards (p95 20-22 min): a hung shard fails here,
     # not at six hours.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -405,7 +405,7 @@ jobs:
         run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository :plugin:mergeSbom --build-cache --console=plain
       - name: run the suite's shard
         shell: bash
-        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTest -x functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/6 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
+        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTest -x functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/8 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
       # What each TestKit home downloaded, on every run: the log says how many files, and the
       # gradle-seed job seeds what they name. A flake leaves nothing to diagnose once the runner
       # is gone: the listing tells a dependency that never arrived from one that could not be
@@ -418,7 +418,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && github.event_name == 'push'
         with:
-          name: test-kit-listing-functionalTest-${{ matrix.shard }}-of-6
+          name: test-kit-listing-functionalTest-${{ matrix.shard }}-of-8
           path: plugin/build/test-kit-homes.txt
           if-no-files-found: ignore
           retention-days: 1
@@ -426,7 +426,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: test-kit-homes-linux-functionalTest-${{ matrix.shard }}-of-6
+          name: test-kit-homes-linux-functionalTest-${{ matrix.shard }}-of-8
           path: |
             plugin/build/test-kit-homes.txt
             plugin/build/test-kit-diagnostics/
@@ -440,7 +440,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: functional-linux-functionalTest-${{ matrix.shard }}-of-6
+          name: functional-linux-functionalTest-${{ matrix.shard }}-of-8
           path: plugin/build/test-results/functionalTest/*.xml
           if-no-files-found: error
           retention-days: 1
@@ -449,7 +449,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: coverage-linux-functionalTest-${{ matrix.shard }}-of-6
+          name: coverage-linux-functionalTest-${{ matrix.shard }}-of-8
           path: plugin/build/jacoco/
           if-no-files-found: error
           retention-days: 1
@@ -479,20 +479,20 @@ jobs:
           pattern: functional-linux-functionalTest-*
           path: shards
       - name: every test class ran in exactly one shard
-        run: python3 .github/functional_shards.py check shards --count 6
+        run: python3 .github/functional_shards.py check shards --count 8
 
   functional-gradle9-shard:
-    name: functional on Gradle 9 (shard ${{ matrix.shard }}/6)
+    name: functional on Gradle 9 (shard ${{ matrix.shard }}/8)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.gradle != 'false' }}
     runs-on: ubuntu-24.04
-    # About 1.5 times the slowest shard measured on CI (p95 20-22 min): a hung shard fails here,
+    # About twice the slowest shard measured on CI at six shards (p95 20-22 min): a hung shard fails here,
     # not at six hours.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -522,7 +522,7 @@ jobs:
         run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository :plugin:mergeSbom --build-cache --console=plain
       - name: run the suite's shard
         shell: bash
-        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/6 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
+        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/8 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
       # What each TestKit home downloaded, on every run: the log says how many files, and the
       # gradle-seed job seeds what they name. A flake leaves nothing to diagnose once the runner
       # is gone: the listing tells a dependency that never arrived from one that could not be
@@ -535,7 +535,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && github.event_name == 'push'
         with:
-          name: test-kit-listing-functionalTestGradle9-${{ matrix.shard }}-of-6
+          name: test-kit-listing-functionalTestGradle9-${{ matrix.shard }}-of-8
           path: plugin/build/test-kit-homes.txt
           if-no-files-found: ignore
           retention-days: 1
@@ -543,7 +543,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: test-kit-homes-linux-functionalTestGradle9-${{ matrix.shard }}-of-6
+          name: test-kit-homes-linux-functionalTestGradle9-${{ matrix.shard }}-of-8
           path: |
             plugin/build/test-kit-homes.txt
             plugin/build/test-kit-diagnostics/
@@ -557,7 +557,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: functional-linux-functionalTestGradle9-${{ matrix.shard }}-of-6
+          name: functional-linux-functionalTestGradle9-${{ matrix.shard }}-of-8
           path: plugin/build/test-results/functionalTestGradle9/*.xml
           if-no-files-found: error
           retention-days: 1
@@ -566,7 +566,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: coverage-linux-functionalTestGradle9-${{ matrix.shard }}-of-6
+          name: coverage-linux-functionalTestGradle9-${{ matrix.shard }}-of-8
           path: plugin/build/jacoco/
           if-no-files-found: error
           retention-days: 1
@@ -596,11 +596,11 @@ jobs:
           pattern: functional-linux-functionalTestGradle9-*
           path: shards
       - name: every test class ran in exactly one shard
-        run: python3 .github/functional_shards.py check shards --count 6
+        run: python3 .github/functional_shards.py check shards --count 8
 
   # One seed of what the fixture builds download, for the functional shards and the guard jobs.
   # Built by Gradle, so its indexes hold every shard's modules: one guard job runs classes of all
-  # twelve shards, and Gradle reads one read-only cache. Saved from main only, when it grew; a push
+  # sixteen shards, and Gradle reads one read-only cache. Saved from main only, when it grew; a push
   # that reused its pull request's shards has no listing and leaves the seed as it is. A seed
   # only grows: to drop one that holds a bad file, bump v1 here, in the shards and in guards.yml.
   gradle-seed:
