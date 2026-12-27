@@ -56,6 +56,16 @@ internal class ProjectFacts(
 
     /** [allSourceDirs], and [buildDirs] with [buildOutput], by their paths from the root: told once per build, as every test task asks for them. */
     val sourceDirPaths: List<String> by lazy { ForcingPaths.sourceDirs(rootDir, allSourceDirs) }
+
+    /**
+     * Those of [sourceDirPaths] a source is compiled from that are no `src/<set>/<language>`, which a path tells
+     * by itself: none in most builds, and every test task stores them. Not a resource directory, nor what a build generates.
+     */
+    val ownSourceRoots: List<String> by lazy {
+        val resources = sourceSets.values.flatten().flatMapTo(HashSet()) { it.resourceDirs }
+        val built = buildOutput.map { "$it/" }
+        sourceDirPaths.filter { path -> path !in resources && !CONVENTIONAL_ROOT.containsMatchIn(path) && built.none(path::startsWith) }
+    }
     val excludedPaths: List<String> by lazy { (WorkingTree.excluded(rootDir, buildDirs.values) + buildOutput).distinct() }
 
     /**
@@ -73,6 +83,10 @@ internal class ProjectFacts(
         WorkingTree.buildOutput(
             rootDir, buildDirs.values + at(logic.flatMap { listOf("$it/build", "$it/.gradle") } + ".gradle"), at(modules), at(sources),
         )
+    }
+
+    private companion object {
+        val CONVENTIONAL_ROOT = Regex("""(^|/)src/[^/]+/(java|kotlin|groovy|scala)$""")
     }
 
     /** Module directory to its source sets' names, for the projects of [sourceSets]. */

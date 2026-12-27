@@ -565,6 +565,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 optimistic = selecting && settings.mode == Strictness.OPTIMISTIC,
                 fullRunPolicy = values[SettingsCatalog.fullRunBranches].isNotEmpty() || schedule.set,
                 ideStateStrict = values[SettingsCatalog.ideStateStrict],
+                namedTestsHint = values[SettingsCatalog.namedTestsHint],
                 secretNames = environment.secretNames,
                 secretFiles = secretFiles(project),
                 environmentReads = environment.environmentReads,

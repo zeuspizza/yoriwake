@@ -25,6 +25,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
@@ -139,6 +140,13 @@ internal class DecodeRun(
     private val narrowsPlainRunners: Boolean = false,
     /** Where whoever started this run reads what it answers, and the name there; null when nobody asked. See [RunAnswers]. */
     private val answers: Pair<File, String>? = null,
+    /**
+     * What a person runs to have yoriwake choose this task's tests, which [LeftOutTests] names after a run of
+     * tests named by hand; null when `namedTestsHint` is off.
+     */
+    private val selectCommand: String? = null,
+    /** The source directories the build declares, relative to [rootDir], where [facts] do not hold them. */
+    private val sourceRoots: List<String> = emptyList(),
     /** What the build does with a failure. */
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
     /** The build tool, whose settings [SharedJvmAdvice] names. */
@@ -349,6 +357,7 @@ internal class DecodeRun(
         // A run that recorded says nothing: whoever filters it knows. One asked for less than the suite may read as a pass.
         lastRun?.status?.takeIf { (asksSelection || complementing) && !it.kind.verifies }
             ?.let { logger.lifecycle("[yoriwake] $taskPath: ${it.statement}") }
+        if (lastRun != null && LeftOutTests.mayTell(lastRun, beside = other != null)) reportLeftOut(lastRun)
         // Not a run that captured nothing on purpose: it kept the build's test JVMs. A complement run with nothing to leave out records.
         val capturedNothing = parallelRefused.isFile || develocityDeclined.isFile ||
             declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir)).isFile ||
@@ -841,6 +850,18 @@ internal class DecodeRun(
             runCatching { LastRun.fileIn(mapDir).delete() }
             logger.warn("[yoriwake] $taskPath could not write ${AgentContract.LAST_RUN_FILE} ($it)")
         }.getOrNull()
+
+    /** After a run of tests somebody named: that others ran the changed classes too. Only a report, like the last run's. */
+    private fun reportLeftOut(run: LastRun.Written) {
+        val command = selectCommand ?: return
+        val from = System.nanoTime()
+        runCatching {
+            val here = LeftOutTests.Here(run.outcomes.tests, JUnitXmlFailures.skipped(junitXml, ranMarker(CoverageDecoder.recordsDir(mapDir)).lastModified()))
+            LeftOutTests.find(mapDir, LeftOutTests.Tree(rootDir, facts.compileRoots() + sourceRoots, buildOutput, facts::testOutputFiles), here)
+                ?.let { logger.lifecycle(LeftOutTests.line(taskPath, it, command)) }
+        }.onFailure { logger.info("[yoriwake] $taskPath: could not compare the tests that ran with the map ($it)") }
+        logger.info("[yoriwake] $taskPath: compared the tests that ran with the map in ${(System.nanoTime() - from) / 1_000_000} ms")
+    }
 
     /** Says which classes failed in a JVM this recording gave them alone, [picked] by the budget or each under `isolatedCapture`. */
     private fun reportFailedAlone(outcomes: Outcomes, picked: Set<String>) {

@@ -348,6 +348,7 @@ FORK_FAILURES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ForkFa
 OUTCOMES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Outcomes.kt"
 RUN_FILTER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunFilter.kt"
 RUN_STATUS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RunStatus.kt"
+LEFT_OUT_TESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LeftOutTests.kt"
 LAST_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LastRun.kt"
 SHARED_JVM_ADVICE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/SharedJvmAdvice.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
@@ -825,6 +826,8 @@ def unit_suite():
          "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
          # What a run's failures are said to have to do with the change, and when the list may miss one.
          "--tests", "*LastRunTest*", "--tests", "*RunStatusTest*", "--tests", "*.FilterVerdictTest*",
+         # Which other tests a run of named ones is said to have left out, and when nothing is said.
+         "--tests", "*LeftOutTestsTest*",
          # When a run speaks of a class that failed in a JVM of its own.
          "--tests", "*SharedJvmAdviceTest*",
          # Which source files looseSourcesUnread leaves out, by which facts of the build.
@@ -1659,6 +1662,30 @@ MUTATIONS = [
     ("a task whose ignored failures leave it green has passed", RUN_STATUS,
      " && run.failures == 0 &&", " &&",
      unit_suite, "a task that failed, or may have, did not pass, and no sentence holds a test's text"),
+    ("a run of named tests that did not pass is compared with the map all the same", LEFT_OUT_TESTS,
+     " && run.outcomes.failures.isEmpty()", "",
+     unit_suite, "only a whole run of named tests that passed is compared with the map"),
+    ("a run whose journal may lack tests is compared with the map all the same", LEFT_OUT_TESTS,
+     "run.status.namesTests && run.whole &&", "run.status.namesTests &&",
+     unit_suite, "only a whole run of named tests that passed is compared with the map"),
+    ("a run of named tests beside another build is compared with the map all the same", LEFT_OUT_TESTS,
+     " && !beside &&", " &&",
+     unit_suite, "only a whole run of named tests that passed is compared with the map"),
+    ("the count of tests left out is given as all there are", LEFT_OUT_TESTS,
+     "that ran here, at least ${found.count}", "that ran here, ${found.count}",
+     unit_suite, "the closest class comes first, one that did not pass last, and three are named"),
+    ("a map whose records were dropped still says which tests were left out", LEFT_OUT_TESTS,
+     " || droppedInclude(mapDir) != null", "",
+     unit_suite, "where the map or git cannot say, nothing is said"),
+    ("a test that is gone since the map is said to be left out", LEFT_OUT_TESTS,
+     " && still.holds(it) }", " }",
+     unit_suite, "a test renamed or deleted since the map is not left out, and one its edited class still has is"),
+    ("a test the run skipped is said to be left out", LEFT_OUT_TESTS,
+     "if (still.has(key.type, key.name)) seen += key else unsure += key.type", "if (still.has(key.type, key.name)) continue",
+     unit_suite, "a test the run skipped is not left out, and nested ones of one name are told apart"),
+    ("an edit the map was recorded with counts as one made since", LEFT_OUT_TESTS,
+     "(paths.filter { it !in then } + moved)", "(paths + moved)",
+     unit_suite, "a commit since the map counts, and an edit counts by what it was when the map was recorded"),
     ("tests named for one run count as the build's own filter", TEST_TASK_WIRING,
      '"--tests $commandLine", ofThisRun = true)', '"--tests $commandLine")',
      unit_suite, "a filter of this run alone is known as one"),

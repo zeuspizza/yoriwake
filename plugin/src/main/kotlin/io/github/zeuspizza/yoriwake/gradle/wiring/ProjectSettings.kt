@@ -74,6 +74,9 @@ internal object ProjectSettings {
             val build = s.extension { it.failFastOrder.orNull }
             if (build == false) false else s.settings.failFastOrder ?: build ?: false
         },
+        SettingsCatalog.namedTestsHint to { s: Source ->
+            s.settings.namedTestsHint ?: s.extension { it.namedTestsHint.getOrElse(true) } ?: true
+        },
         SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
         SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
         SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },

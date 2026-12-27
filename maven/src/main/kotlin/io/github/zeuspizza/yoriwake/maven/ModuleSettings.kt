@@ -41,6 +41,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.testWrittenPathsUnread to { m: ModuleSettings -> Settings.testWrittenPathsUnreadOf(m.project, m.session) },
             SettingsCatalog.looseSourcesUnread to { m: ModuleSettings -> Settings.looseSourcesUnreadOf(m.project, m.session) },
             SettingsCatalog.failFastOrder to { m: ModuleSettings -> Settings.failFastOrderOf(m.project, m.session) },
+            SettingsCatalog.namedTestsHint to { m: ModuleSettings -> Settings.namedTestsHintOf(m.project, m.session) },
             SettingsCatalog.pathIgnore to { m: ModuleSettings -> m.ignore.entries },
             SettingsCatalog.pathIgnoreDefaults to { m: ModuleSettings -> m.ignore.defaults },
             SettingsCatalog.pathIgnoreNodeStrict to { m: ModuleSettings -> m.ignore.nodeStrict },

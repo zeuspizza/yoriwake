@@ -668,6 +668,13 @@ public abstract class YoriwakeExtension {
     public abstract val failFastOrder: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * After a run whose tests were named with `--tests`, says that other recorded tests ran the changed classes
+     * too, and how to have yoriwake choose. `namedTestsHint = false`, or `-Pyoriwake.namedTestsHint=false`
+     * for one invocation, turns the line off. It changes nothing else. On by default.
+     */
+    public abstract val namedTestsHint: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Trusts no list of the classes the test JVMs loaded, and makes a recording keep none:
      * `loadedClassesStrict = true`, or `-Pyoriwake.loadedClassesStrict` for one invocation. Without
      * the list, a change to a class no test executes runs every test instead of none, which a class
@@ -846,6 +853,8 @@ public abstract class YoriwakeExtension {
         @Suppress("LeakingThis")
         testWrittenPathsUnread.convention(false)
         looseSourcesUnread.convention(false)
+        @Suppress("LeakingThis")
+        namedTestsHint.convention(true)
         @Suppress("LeakingThis")
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")

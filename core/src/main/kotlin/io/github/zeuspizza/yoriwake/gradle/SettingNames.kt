@@ -44,5 +44,6 @@ internal object SettingNames {
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
     const val LOOSE_SOURCES_UNREAD = "yoriwake.looseSourcesUnread"
+    const val NAMED_TESTS_HINT = "yoriwake.namedTestsHint"
     const val FAIL_FAST_ORDER = "yoriwake.failFastOrder"
 }
