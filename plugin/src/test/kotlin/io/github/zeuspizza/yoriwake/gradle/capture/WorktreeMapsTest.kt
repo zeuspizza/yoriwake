@@ -259,6 +259,29 @@ class WorktreeMapsTest {
     }
 
     @Test
+    fun `the secret a map's place is kept under lies in the clone's git directory and in no map`() {
+        val source = recorded(main)
+        val here = worktree("y")
+        val file = File(main, ".git/${CloneSecret.FILE}")
+        val secret = file.readText().trim()
+        assertEquals(64, secret.length)
+        assertEquals("", git(main, "status", "--porcelain"))
+        assertEquals(File(main, ".git").canonicalFile, MapLocation.commonGitDirectory(File(here, "src")))
+        assertTrue(CloneSecret.read(main).contentEquals(CloneSecret.read(here)))
+        assertTrue(source.walk().filter(File::isFile).none { secret in it.readText() })
+        if (File.separatorChar == '/') {
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+        }
+        // Another recording keeps it; without it, or with another clone's, nobody can say that the place is the same.
+        recorded(main)
+        assertEquals(secret, file.readText().trim())
+        assertTrue(file.delete())
+        refused(Result.ENVIRONMENT_UNKNOWN, "no secret of yoriwake's", Host(here))
+        file.writeText("0".repeat(64))
+        refused(Result.ENVIRONMENT_DIFFERS, "time zone", Host(here))
+    }
+
+    @Test
     fun `a map whose tests read git's own directory or a tool's file that is not here is not copied`() {
         val host = Host(worktree("y"))
         recorded(main, reads = listOf(".git/HEAD"))

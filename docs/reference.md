@@ -819,8 +819,9 @@ What it does not compare:
   set; and files on the classpath or in the JDK;
 - a variable read only by a child process the tests start;
 - the machine's own time zone and locale when `TZ`, `LANG` and `LC_ALL` are unset: two machines in
-  different zones compare equal. A map notes them, as digests, for
-  [a copy into another worktree](#several-worktrees-of-one-clone) alone. Set `TZ`, or `-Duser.timezone` on the task, to pin and compare it,
+  different zones compare equal. A map notes them for
+  [a copy into another worktree](#several-worktrees-of-one-clone) alone, in a form
+  [nobody else can compare](#secrets-in-a-map). Set `TZ`, or `-Duser.timezone` on the task, to pin and compare it,
   or [`zoneAndLocaleStrict`](#closing-the-known-gaps) to compare the machines'.
 
 A property whose value changes on every build, such as a build number, makes every selecting run
@@ -930,6 +931,16 @@ A file recorded under a key counts as changed where it cannot be compared, and s
 git tracks that had an uncommitted edit when the map was recorded without a key. If your builds give a
 secret-named value to everyone, such as a test database's password in the build script, a key makes
 every build without it run everything: leave the key out, and the value is compared as any other.
+
+A map also says in which time zone and locale, on which OS version, as which user (`user.name`) and with
+which home directory (`user.home`) it was recorded, for
+[a copy into another worktree](#several-worktrees-of-one-clone). None of these can be guessed from it:
+each is an HMAC-SHA256 under 32 random bytes that the clone's first recording writes to
+`yoriwake-clone-secret` in the clone's git directory, readable by that user alone where the file system
+allows it, and that no map holds. Do not publish that file with a map. Where it cannot be written or
+read, the map says nothing of the place and is copied nowhere. A name `secretNames` lists
+(`user.name`; `user.timezone` and `user.language` for the zone and the locale) is kept under
+`YORIWAKE_FINGERPRINT_KEY` besides, or withheld without one, and then the map is not copied.
 
 What a map and `selection.tsv` hold a digest of:
 
@@ -4656,7 +4667,7 @@ nothing is installed, the line says why, and the next run records as it would ha
 | `fetch-no-worktree-map` | No other worktree has a map of this task, of this map version and of the same user. |
 | `fetch-worktree-writing` | A build runs those tests in the other worktree, or was stopped before its map was whole. |
 | `fetch-environment-differs` | The [environment](#the-environment-fingerprint) differs, or the machine's time zone, locale, `os.version`, `user.name` or `user.home`: a container over the same clone is another place. |
-| `fetch-environment-unknown` | The map does not say where it was recorded, as one from before this release: record again there. |
+| `fetch-environment-unknown` | The map does not say where it was recorded, as one from before this release (record again there), or [withholds it](#secrets-in-a-map). |
 | `fetch-checkout-differs` | git hides a difference, or a test may ask for one: see below. |
 | `fetch-tests-in-build` | The same build runs the tests. It was configured without the map, so they all run and record. |
 | `fetch-in-ci` | `CI`, or another variable a CI system sets, is set: there another worktree can be a pull request's. |
