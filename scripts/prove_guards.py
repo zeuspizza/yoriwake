@@ -9298,6 +9298,17 @@ MUTATIONS = [
     ("an unlisted path narrows verify's jobs", ".github/ci.py",
      '        else:\n            return {"unit": True, "maven": True, "gradle": True}',
      "        else:\n            continue", ci_suite, "should be (True, True, True)"),
+    # What counts as a document, whose change skips every suite; and the commit a push of documents is
+    # compared with, which must be one a green run proved.
+    ("any file under docs/ counts as a document", ".github/ci.py",
+     '        return path.endswith((".md",) + DOCUMENT_IMAGES)\n', "        return True\n", ci_suite,
+     "documents_only(['docs/tool.py']) should be False"),
+    ("a push takes code nothing proved for documents alone", ".github/ci.py",
+     "    if paths is None or not documents_only(paths):\n", "    if paths is None:\n", ci_suite,
+     "the parent's code was cancelled:"),
+    ("a push stands on a run beside it", ".github/ci.py",
+     '    proved = next((run for run in green if ancestor(run["head_sha"], sha)), None)', "    proved = next(iter(green), None)",
+     ci_suite, "the proved commit is not an ancestor:"),
     # A push to main skips a job group only for the tree its pull request's run tested.
     ("a push to main reuses a run that tested another tree", ".github/ci.py",
      "    if tested_tree(log) != tree:", "    if tested_tree(log) is None:", ci_suite,
@@ -12622,7 +12633,7 @@ SUITE_TESTS = {
     "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
-    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "llms.txt"),
+    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "docs/getting-started.md", "llms.txt"),
     # The agent `test` task puts the boot fixture on the boot class path, so it proves agent guards.
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),
@@ -12706,9 +12717,10 @@ def _under(path, prefixes):
 
 
 def changed_files(base):
-    """Every path that differs from `base` in this tree, untracked files included."""
+    """Every path that differs from `base` in this tree, untracked files included, and both names of
+    a renamed one: its guards and tests are known by the old name."""
     names = set()
-    for command in (["git", "-C", yoriwake_checkout.root(), "diff", "--name-only", base],
+    for command in (["git", "-C", yoriwake_checkout.root(), "diff", "--name-only", "--no-renames", base],
                     ["git", "-C", yoriwake_checkout.root(), "ls-files", "--others",
                      "--exclude-standard"]):
         done = subprocess.run(command, capture_output=True, text=True, check=True)

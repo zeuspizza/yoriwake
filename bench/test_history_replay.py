@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -1029,8 +1030,12 @@ def case_the_query_ask_reads_each_maps_fresh_answer_or_says_why():
             with open(log_path, "w") as handle:
                 handle.write(GRADLE_REFUSAL if code else "")
             if written:
-                with open(os.path.join(maps[0], "query.json"), "w") as handle:
+                path = os.path.join(maps[0], "query.json")
+                with open(path, "w") as handle:
                     json.dump(answer([A]), handle)
+                # As after the second the ask took: a file written at once can read as older than the
+                # ask, since Linux dates files by a clock some milliseconds behind.
+                os.utime(path, (time.time() + 1,) * 2)
             return code, 1.0
         builds.run = type("Run", (), {"INIT_SCRIPT_ARGS": [], "TIMING_ARM_FLAGS": [],
                                       "gradle": staticmethod(gradle)})

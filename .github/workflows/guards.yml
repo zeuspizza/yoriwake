@@ -3,8 +3,8 @@ name: guards
 # Breaks each safety rule in turn and checks that a test catches it (scripts/prove_guards.py).
 # Every pull request runs fast mode and the guards its change can affect, in any suite. One that
 # leaves the guard machinery alone (an edit to the guards' catalog or their costs alone is data) and either changes the shipped sources or reaches no suite
-# verify.yml runs (.github/ci.py narrows-guards) runs only the guards its change can affect, on as
-# few shards as their projected cost needs, and the benchmark's tests; one that changes the shipped
+# verify.yml runs, or changes documents alone (.github/ci.py narrows-guards), runs only the guards its change can affect, on as
+# few shards as their projected cost needs, and, unless it changes documents alone, the benchmark's tests; one that changes the shipped
 # sources and the machinery runs every guard. Every guard also runs each day on main, when main
 # moved since the last green run of every guard, so a guard a change broke without selecting it is
 # found among a day's merges; and on dispatch in each release check. A guard that does not fire
@@ -74,6 +74,7 @@ jobs:
       since: ${{ steps.last-green.outputs.since }}
       # The pull request's guard shards: every one of 20 with fast mode, unless narrowed.
       narrow: ${{ steps.narrow.outputs.narrow }}
+      documents: ${{ steps.narrow.outputs.documents }}
       fast_shards: ${{ steps.narrow.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]' }}
       fast_count: ${{ steps.narrow.outputs.count || '20' }}
       shards: ${{ steps.reuse.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]' }}
@@ -104,9 +105,7 @@ jobs:
             exit 0
           fi
           echo "since=$since" >> "$GITHUB_OUTPUT"
-          # README.md is docs to needs-checks, but the ci suite's guards read it.
-          if [ "$since" = "$SHA" ] || { [ "$(python3 .github/ci.py needs-checks "$since" "$SHA")" = false ] \
-              && git diff --quiet "$since" "$SHA" -- README.md; }; then
+          if [ "$since" = "$SHA" ] || [ "$(python3 .github/ci.py needs-checks "$since" "$SHA")" = false ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "nothing a guard reads changed since the last green run of every guard, at $since" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -160,6 +159,8 @@ jobs:
               echo "narrow=true"
               echo "shards=$shards"
               echo "count=$count"
+              # Whether it changes documents alone, which no test of the benchmark reads.
+              echo "documents=$(python3 "$RUNNER_TEMP/base_ci.py" documents-only "$BASE" "$HEAD" || echo false)"
             } >> "$GITHUB_OUTPUT"
             echo "narrowed to the change's own guards on $count shard(s): $shards" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -365,9 +366,10 @@ jobs:
       # module can break the tests of another that imports it. Before anything is written into the
       # checkout: some of them refuse a tree with untracked files. The replay's tests need the agent
       # jar their own suite builds, which the change's guards run when it touches the replay.
-      # Some compile and run Java, as on the shards: the JDK the shards set up.
+      # Some compile and run Java, as on the shards: the JDK the shards set up. None reads a document,
+      # so a change to documents alone runs none.
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        if: always() && needs.changes.outputs.narrow == 'true'
+        if: always() && needs.changes.outputs.narrow == 'true' && needs.changes.outputs.documents != 'true'
         with:
           distribution: temurin
           java-version: '21'
@@ -377,7 +379,7 @@ jobs:
         continue-on-error: true
         run: python3 .github/ci.py central-mirror
       - name: the benchmark's tests pass
-        if: always() && needs.changes.outputs.narrow == 'true'
+        if: always() && needs.changes.outputs.narrow == 'true' && needs.changes.outputs.documents != 'true'
         run: |
           set -u
           status=0

@@ -13,8 +13,8 @@ them: the functional suite runs a test JVM on each. `-Pyoriwake.functional.testJ
 others for a local run. `-Pyoriwake.functional.forks=<n>` runs each functional suite in `<n>` test
 JVMs at once, each with a TestKit home of its own; without it a suite runs in one. CI runs each
 functional suite in shards by test class;
-`-Pyoriwake.functional.shard=2/6 -Pyoriwake.functional.shardTable=linux` runs the same classes
-as a CI job's shard 2 of 6, to reproduce one; without the table property every class hashes.
+`-Pyoriwake.functional.shard=2/8 -Pyoriwake.functional.shardTable=linux` runs the same classes
+as a CI job's shard 2 of 8, to reproduce one; without the table property every class hashes.
 A new functional test class needs an entry in the shard table, `.github/functional-shards.json`, in
 each suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to add.
 A release's rehearsal runs the same shards (`release.yml`): a change to their number, tasks or table
@@ -57,9 +57,14 @@ fork, run it as `python3 bench/scan_private.py --fork --push`.
 build includes the coverage gates; a change that lowers coverage below them fails it. CI runs the
 part of it a change's paths can reach (`.github/ci.py scope`): a change only to `maven/` skips the
 Gradle plugin's functional suites, one only to `plugin/` the Maven suite, each with that module's
-shard table entries, and one that no suite reads runs neither. A push to `main` runs only what its
+shard table entries, and one that no suite reads runs neither. A change to documents alone
+(top-level Markdown, `llms.txt`, changelog fragments, Markdown and images under `docs/`) runs only
+the tests and guards that read the ones it changes; `python3 .github/ci.py doc-tests` runs those
+tests. A test that starts to read a document joins the lists in `.github/ci.py`, and
+`python3 .github/test_ci.py` fails until it does. A push to `main` runs only what its
 pull request's run did not prove, when that
-run tested the same tree (`.github/ci.py reuse-on-push`), and all of it otherwise.
+run tested the same tree, or only the tests that read documents, when nothing else changed since the
+last push run that passed (`.github/ci.py reuse-on-push`), and all of it otherwise.
 
 ### Updating a dependency
 
