@@ -32,13 +32,25 @@ internal object MapLocation {
     }
 
     /** Whether [rootDir] lies in a git worktree beside the clone's main one: its `.git` is a file that names a directory of the clone's. */
-    fun isLinkedWorktree(rootDir: File): Boolean = runCatching {
-        val git = generateSequence(rootDir.absoluteFile, File::getParentFile).map { File(it, ".git") }.firstOrNull(File::exists)
-        if (git == null || !git.isFile) return false
+    fun isLinkedWorktree(rootDir: File): Boolean = gitDirectory(rootDir)?.let { File(it, COMMON).isFile } ?: false
+
+    /** The git directory every worktree of [rootDir]'s clone shares, or null when it lies in none. */
+    fun commonGitDirectory(rootDir: File): File? = runCatching {
+        val own = gitDirectory(rootDir) ?: return null
+        val common = File(own, COMMON).takeIf(File::isFile)?.readText()?.trim()?.let(::File) ?: return own
+        (if (common.isAbsolute) common else File(own, common.path)).canonicalFile.takeIf(File::isDirectory)
+    }.getOrNull()
+
+    /** The git directory of [rootDir]'s own worktree, read from the files: asking git would cost every recording a process. */
+    private fun gitDirectory(rootDir: File): File? = runCatching {
+        val git = generateSequence(rootDir.absoluteFile, File::getParentFile).map { File(it, ".git") }.firstOrNull(File::exists) ?: return null
+        if (git.isDirectory) return git
         val named = File(git.readText().trim().removePrefix("gitdir:").trim())
-        // A submodule's own directory, which `.git` names as well, shares nothing and has no such file.
-        File(if (named.isAbsolute) named else File(git.parentFile, named.path), "commondir").isFile
-    }.getOrDefault(false)
+        (if (named.isAbsolute) named else File(git.parentFile, named.path)).takeIf(File::isDirectory)
+    }.getOrNull()
+
+    /** Names the shared directory in a linked worktree's own. A submodule's, which `.git` names as well, has none. */
+    private const val COMMON = "commondir"
 
     private fun canonical(file: File): File = runCatching { file.canonicalFile }.getOrDefault(file.absoluteFile)
 

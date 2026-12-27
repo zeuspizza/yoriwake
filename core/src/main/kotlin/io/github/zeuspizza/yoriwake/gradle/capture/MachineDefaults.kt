@@ -16,6 +16,8 @@ internal class MachineDefaults(
     val locale: ((String) -> Boolean) -> String = ::machineLocale,
     /** The system properties a JVM takes from the machine and its user, by name. */
     val facts: () -> Map<String, String> = ::machineFacts,
+    /** What the place a map is recorded in is digested under, for the build at a root; made when asked to. */
+    val cloneSecret: (rootDir: File, make: Boolean) -> ByteArray? = { root, make -> if (make) CloneSecret.readOrCreate(root) else CloneSecret.read(root) },
 ) {
 
     /** What decides the locale of a test JVM, where no option it takes from a variable or a file does. */

@@ -1144,8 +1144,10 @@ class EnvironmentFingerprintTest {
         assertFalse(components("a")["sys:opts"] == components("b")["sys:opts"])
     }
 
-    private fun place(zone: String = "Europe/Vienna", locale: String = "de-AT", os: String = "6.8.0-1015-azure", user: String = "ci", home: String = "/home/ci") =
-        MachineDefaults({ zone }, { locale }, { mapOf("os.version" to os, "user.name" to user, "user.home" to home) })
+    private fun place(
+        zone: String = "Europe/Vienna", locale: String = "de-AT", os: String = "6.8.0-1015-azure", user: String = "ci", home: String = "/home/ci",
+        secret: ByteArray? = ByteArray(32) { 7 },
+    ) = MachineDefaults({ zone }, { locale }, { mapOf("os.version" to os, "user.name" to user, "user.home" to home) }, { _, _ -> secret })
 
     /** The rules of the build on that machine, which take its own home and OS version out of the values they compare. */
     private fun rulesOn(machine: MachineDefaults) = machine.facts().let {
@@ -1174,6 +1176,69 @@ class EnvironmentFingerprintTest {
             assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, view(), rulesOn(elsewhere), null, elsewhere).verdict, what)
         }
         assertFalse(listOf("Europe/Vienna", "6.8.0", "/home/ci").any { it in mapFiles() }, mapFiles())
+    }
+
+    /** What the map in [mapDir] keeps of its place, by component. */
+    private fun placeForms() = EnvironmentFingerprint.recorded(mapDir).single().filterKeys { it.startsWith("place.") }
+
+    @Test
+    fun `whoever reads the map cannot confirm a guess of where it was recorded`() {
+        recordedIn(place())
+        val salt = EnvironmentFingerprint.saltOf(mapDir)
+        val held = placeForms()
+        val guesses = mapOf(
+            "place.zone" to "Europe/Vienna", "place.locale" to "de-AT", "place.os.version" to "6.8.0-1015-azure",
+            "place.user.name" to "ci", "place.user.home" to "/home/ci",
+        )
+        assertEquals(guesses.keys, held.keys)
+        for ((name, guess) in guesses) {
+            assertFalse(EnvironmentFingerprint.digest(salt, name, guess) in held.getValue(name), name)
+            assertFalse(ValueDigests.hmac(salt, name, guess) in held.getValue(name), name)
+        }
+        // The same place and salt under another clone's secret: nothing the map holds decides the form.
+        recordedIn(place(secret = ByteArray(32) { 8 }))
+        val other = placeForms()
+        assertTrue(held.none { (name, form) -> other[name] == form }, "$held $other")
+        assertIs<Verdict.Changed>(placeOn(place()))
+    }
+
+    @Test
+    fun `without the clone's secret nothing of the place is kept, and nothing is taken for known`() {
+        recordedIn(place(secret = null))
+        assertEquals(emptyMap(), placeForms())
+        assertContains(assertIs<Verdict.Unrecorded>(placeOn(place())).reason, "does not say in which time zone")
+        recordedIn(place())
+        assertContains(assertIs<Verdict.Unrecorded>(placeOn(place(secret = null))).reason, "no secret of yoriwake's")
+    }
+
+    @Test
+    fun `a listed fact of the place is withheld, or compared under the key alone`() {
+        fun rules(vararg secret: String) = EnvironmentFingerprint.Rules(
+            emptyList(), emptyList(), "/work/checkout", "/gradle", "/home/ci", "6.8.0-1015-azure", secretNames = secret.toList(),
+        )
+        fun record(rules: EnvironmentFingerprint.Rules, key: String?) {
+            File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("run/worker-1", "1", "[engine:junit-jupiter]/[class:A]") + "\n")
+            EnvironmentFingerprint.writePending(mapDir, view(), rules, rules.protection(key), place())
+            EnvironmentFingerprint.write(mapDir, emptyList(), listOf("run/worker-1"), EnvironmentFingerprint.readPending(mapDir))
+        }
+        fun check(rules: EnvironmentFingerprint.Rules, key: String?, machine: MachineDefaults = place()) =
+            EnvironmentFingerprint.checkPlace(mapDir, view(), rules, machine, key)
+        val listed = rules("user.name")
+
+        record(listed, null)
+        assertEquals("set", placeForms()["place.user.name"])
+        assertContains(assertIs<Verdict.Unrecorded>(check(listed, null)).reason, "secretNames lists user.name")
+        // Another fact that differs is still told.
+        assertIs<Verdict.Changed>(check(listed, null, place(zone = "Etc/UTC")))
+        record(rules("user.*"), null)
+        assertEquals(setOf("place.zone", "place.locale", "place.user.name", "place.user.home"), placeForms().filterValues { it == "set" }.keys)
+
+        val key = "0123456789abcdef0123456789abcdef"
+        record(listed, key)
+        assertTrue(placeForms().getValue("place.user.name").startsWith("hmac:"))
+        assertEquals(Verdict.Matches, check(listed, key))
+        assertIs<Verdict.Changed>(check(listed, key, place(user = "dev")))
+        assertContains(assertIs<Verdict.Unrecorded>(check(listed, null)).reason, "YORIWAKE_FINGERPRINT_KEY")
     }
 
     @Test
