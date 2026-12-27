@@ -413,6 +413,7 @@ run: "everything" means the whole suite; read reason first.
 - [Overview](https://zeuspizza.github.io/yoriwake/): what yoriwake does and its results
 - [Commands](https://zeuspizza.github.io/yoriwake/docs/commands.html): each command with its Gradle and Maven form and what it prints
 - [Reference](https://zeuspizza.github.io/yoriwake/docs/reference.html): every rule, the supported matrix, CI setup and when it refuses to select
+- [CI recipes](https://zeuspizza.github.io/yoriwake/docs/ci.html): GitLab CI, Jenkins, Azure Pipelines and CircleCI, and what of them was tried
 - [Benchmarks](https://zeuspizza.github.io/yoriwake/docs/benchmarks.html): recall and narrowing measured on open-source projects, with the method and caveats
 - [History](https://zeuspizza.github.io/yoriwake/docs/history.html): figures of earlier releases
 

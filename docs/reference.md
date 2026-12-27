@@ -2226,6 +2226,8 @@ each case prints.
 
 ### Without the action
 
+On GitLab CI, Jenkins, Azure Pipelines and CircleCI, use [their recipes](ci.md).
+
 On another CI system, or in a workflow written by hand: cache `.gradle/yoriwake`, restore the
 newest one available, and let a miss run everything.
 
@@ -2760,8 +2762,9 @@ results: [`.github/assert_selection.py`](../.github/assert_selection.py) breaks 
 `-Pyoriwake.select`, and checks that the broken tests ran and failed, that unreachable tests did
 not run, and that the result is not empty. Adapt its `RESULTS` path and its expected tests.
 
-Other CI systems work the same way if they can restore the newest directory from an earlier build,
-fetch enough history to resolve the base, and continue when the restore misses.
+Other CI systems work the same way if they can hand over the default branch's map with proof of where
+it comes from, fetch enough history to resolve the base, and continue when there is none. For GitLab CI,
+Jenkins, Azure Pipelines and CircleCI, see [their recipes](ci.md).
 
 ### Who can write the map you restore
 
@@ -2792,8 +2795,9 @@ writes the list: a push to the default branch or a schedule that saves the map u
 as an artifact, and a pull request or merge queue run lists the digests of the artifact whose run GitHub records as
 such a run of this repository, at a commit the default branch contains. When none qualifies, the
 run passes no selection flag and records every test.
-Nothing supplies a list yet on GitLab, CircleCI, Jenkins or Azure Pipelines, or in a hand-written
-GitHub workflow: selection there runs without one. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
+On GitLab CI, Jenkins, Azure Pipelines and CircleCI, [the recipes](ci.md) take the list and the map
+from a run of the default branch. Nothing supplies a list in a hand-written GitHub workflow, or in a
+configuration that restores the map from a cache: selection there runs without one. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
 names each CI file that restores the map on pull requests without one.
 
 What the check cannot cover:
