@@ -25,7 +25,16 @@ class ActionOriginTest {
         return project.tasks.getByName("test") as TestTask
     }
 
-    private fun named(test: TestTask, jacocoOn: Boolean = false) = untrustedActionNamed(test, jacocoOn, test.project.rootDir)
+    private fun named(test: TestTask, jacocoOn: Boolean = false, listeners: Boolean = false) =
+        untrustedActionNamed(test, jacocoOn, test.project.rootDir, listeners)
+
+    @Test
+    fun `a listener counts only where asked for, and behind an action`(@TempDir dir: File) {
+        val test = testTask(dir).apply { beforeSuite(object : groovy.lang.Closure<Any?>(this) {}) }
+        assertNull(named(test))
+        assertEquals("listener beforeSuite {}", named(test, listeners = true))
+        assertEquals("Execute doFirst {} action, from class $here\$Written", named(test.apply { doFirst(Written()) }, listeners = true))
+    }
 
     @Test
     fun `an unnamed action is given with the class that holds its code`(@TempDir dir: File) {

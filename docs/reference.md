@@ -116,8 +116,14 @@ guess.
   text where a blank, a bracket, a quote or one of `= , ; : | & ? # +` stands before it (not in `-I/repo/lib`,
   and in a list a relative path only with a slash), or when a symbolic link on the way of such a path
   leads into it, or when the test task depends on a task
-  of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
+  of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it, or that runs after a task of it
+  in the same build by their order alone (`mustRunAfter`, `shouldRunAfter`, `finalizedBy`), or when the
+  test task itself runs after one so and declares its output as an input; a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
+
+  A copy or an archive from a directory above modules reads each of them, unless every name it includes is
+  that of a file of the directory itself, without `*` or `?`, there already and no link:
+  `from(rootDir) { include("LICENSE") }` reads none.
 
   A changed file has a second name where git tracks a symbolic link that leads to it or to a directory
   above it (`app/src/test/data`, a link to `../../../beta/src/fixtures`): it counts as changed there too,
@@ -1634,11 +1640,10 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
 - **A name in another letter case than git's, where the file system ignores case** (macOS, Windows), when
   it is a path or class written as text in a resource or a file a test reads: it is not found. Write it as
-  git does, or pin the tests with `alwaysRun`. The same where a test only
-  asks whether `straße.md` exists and you add `STRASSE.md`, which macOS takes for the same file; a test that
-  reads it runs.
+  git does, or pin the tests with `alwaysRun`.
 - **Gradle: a listener in the build script writes a file that a test reads** (`beforeSuite`, `beforeTest`,
-  `addTestListener` and the like), and an edit of the script changes only what it writes. See
+  `addTestListener` and the like), and an edit of the script changes only what it writes, until
+  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) is set. See
   [Other limits](#other-limits), "Build output a test reads by path".
 - **Gradle: a library's JUnit filter shares the tests out over shards by a count** (new in 0.13.0), and selection
   leaves out a JUnit 3 `suite()` class. See [The vintage engine](#the-vintage-engine).
@@ -1817,10 +1822,11 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   file on the test classpath, where it [counts by content](#generated-files-on-the-test-classpath).
   On Gradle the same holds for a file a listener of the build writes as the tests run (`beforeSuite`,
   `beforeTest`, `afterTest`, `addTestListener`, `addTestOutputListener`, `gradle.addListener`): an edit of the
-  build script that changes only what the listener writes leaves the test that reads it out, and below a build
-  directory `buildOutputStrict` closes that too. No setting closes it for a file outside the root project:
-  write that file below the build directory with the setting on, or pin the tests that read it with
-  `alwaysRun`.
+  build script that changes only what the listener writes leaves the test that reads it out. Under
+  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) such an edit runs every test where the listener is one
+  of the test task's own, wherever it writes. A listener of the whole build (`gradle.addListener`) and an
+  action of `gradle.taskGraph` stay open: `buildOutputStrict` closes what they write below a build directory;
+  pin the tests that read a file they write outside the root project with `alwaysRun`.
 - **Build steps that write into the working tree.** A file outside the build directories that a
   build step writes during a capture, such as a generator writing into `src/`, was touched while the
   tests ran, so it counts as changed on every selecting run until a capture in which nothing writes
@@ -2167,8 +2173,9 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
-and on pull requests selects only from a map a run of the default branch vouched for (see [Who can
-write the map you restore](#who-can-write-the-map-you-restore)). Its README has [the whole
+and on pull requests and in [merge queues](#merge-queues) selects only from a map a run of the
+default branch vouched for (see [Who can write the map you
+restore](#who-can-write-the-map-you-restore)). Its README has [the whole
 workflow](https://github.com/zeuspizza/yoriwake-action#usage), with the permissions and events it
 needs, and lists [when it runs
 everything](https://github.com/zeuspizza/yoriwake-action#when-it-runs-everything) and the warning
@@ -2643,12 +2650,43 @@ still run as named, and the record's `declines` note lists every decline that he
 
 When no base resolves, the plugin says so and every run is a full run. Two common causes:
 
-- `actions/checkout` leaves a detached HEAD with no upstream.
+- `actions/checkout` leaves a detached HEAD with no upstream on a pull request.
 - The name fallback covers `main` and `master` only.
 
 Pass `-Pyoriwake.base=<ref>` explicitly: the pull request base, or `github.event.before` on a push
 (all zeroes on a branch's first push, so gate it). `./gradlew yoriwakeExplain<Task>` prints the base
 it resolved as its first line.
+
+### Merge queues
+
+A GitHub merge queue tests each entry on a temporary branch, `gh-readonly-queue/<target>/pr-<n>-<sha>`,
+that stacks the queued pull requests on the target branch.
+
+- **Base.** Pass `-Pyoriwake.base=origin/<target>` (Maven: `-Dyoriwake.base`) with that branch
+  fetched. Without one, the base resolves to HEAD, since the checked-out branch tracks itself. With
+  either, the base is widened to the commit the map was recorded at. For a map recorded on the target
+  branch, the change set then holds every entry's change up to this one.
+- **Map.** Restore the target branch's map, and never save one from a queue run: a map recorded on
+  an entry says nothing of what the entries ahead of it changed.
+- **Selecting there or running everything.** Selecting saves the queue's CI time. A test selection
+  wrongly leaves out then fails on the target branch, after the merge, instead of stopping it. To
+  keep the queue as a gate that runs every test, list its branches:
+
+  ```kotlin
+  yoriwake { fullRunBranches.add("gh-readonly-queue/*") }
+  ```
+
+  On Maven, `<fullRunBranches><branch>gh-readonly-queue/*</branch></fullRunBranches>`. The queue's
+  branch must be checked out, or fetched when HEAD is detached; the run then says `full-run-branch`.
+- **One change that asks for a full run.** A `yoriwake: full` line in a commit message reaches the
+  queue only when its merge method keeps the message.
+
+[yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does this from `v0.14.0` on: a
+`merge_group` run selects against the queue's target from a map the default branch vouched for,
+honours the queued pull request's `yoriwake:full-run` label, and saves nothing. Up to `v0.13.0` it
+records every test there, so add the `fullRunBranches` entry before you upgrade to keep that.
+
+On other merge queues, such as GitLab's merge trains, pass the target branch as the base the same way.
 
 ### Recognising a cache miss
 
@@ -2690,9 +2728,9 @@ selection trusts any restored map, as in 0.1.0.
 
 On GitHub, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action#which-maps-a-pull-request-trusts)
 writes the list: a push to the default branch or a schedule that saves the map uploads its digests
-as an artifact, and a pull request lists the digests of the artifact whose run GitHub records as
+as an artifact, and a pull request or merge queue run lists the digests of the artifact whose run GitHub records as
 such a run of this repository, at a commit the default branch contains. When none qualifies, the
-pull request passes no selection flag and records every test.
+run passes no selection flag and records every test.
 Nothing supplies a list yet on GitLab, CircleCI, Jenkins or Azure Pipelines, or in a hand-written
 GitHub workflow: selection there runs without one. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
 names each CI file that restores the map on pull requests without one.
@@ -3037,7 +3075,7 @@ The settings it suggests come in three blocks, never mixed:
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
   an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
   takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
-  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; `attributeReadsStrict` for
+  test reading; `doFirstEnvironmentStrict` for an action or a listener the build adds to the test task; `attributeReadsStrict` for
   a test class that asks after a file's size, time or existence and names class or source files; `jdkInternalsStrict` where the
   last recording saw a test JVM let into the JDK's loading internals; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
@@ -3312,7 +3350,8 @@ element.
   that a test of another module reaches without naming its path (by joined names, a tree walk, the
   repository root, a convention plugin, `subprojects.map {}`, or a build script or settings helper
   that hands on a value it read from the file) is no change for that test's task when the task can
-  neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
+  neither load nor name it ([What is not supported](#what-is-not-supported)). So is a file a task
+  before the tests reads only because its `doFirst` or a late `taskGraph.whenReady` adds it. Set, every other
   module's changed file counts as a change. The doctor offers it when a compiled class of the task
   names another module's directory.
 - `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`
@@ -3346,7 +3385,8 @@ element.
   a `-javaagent` besides yoriwake's, JaCoCo's and the [reviewed ones](#reviewed-java-agents) runs
   every test (`java-agent`), and leaves no selection record. The run looks for it in the test task's
   JVM arguments as the test JVM starts and their argument files, and in `JAVA_TOOL_OPTIONS`,
-  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. Native agents (`-agentpath`, `-agentlib`)
+  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. An argument
+  file that cannot be read as the test JVM starts counts as such an agent. Native agents (`-agentpath`, `-agentlib`)
   and an agent a test attaches to its own JVM do not count. Set it on the runs that record too: a
   map recorded without it, or while such an agent was attached, runs every test
   (`environment-changed`) until one is recorded with it and without the agent; a run without the
@@ -3490,7 +3530,12 @@ element.
   run of a task whose type overrides a method of `Test` ([Build file edits](#build-file-edits)) runs every
   test (`late-task-action`), whatever the type sets, unless it is one of the three named there; explain and
   query do not show that. The doctor offers it when the test task has an action yoriwake does not know, or,
-  naming that price, when its type overrides `executeTests`.
+  naming that price, when its type overrides `executeTests`. With the setting on, the listeners of the test
+  task (`beforeSuite`, `addTestListener`, `addTestOutputListener` and their like), the build's or a plugin's,
+  count as its actions do when a build file changes: such an edit runs every test
+  (`build-edit-task-actions`), as nothing shows what a listener writes. Not so the ones Android's and Kotlin's plugins add, which only
+  report the results. A listener of the whole build
+  (`gradle.addListener`) does not count. The doctor names the listeners and offers the setting for them too.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
   selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set
@@ -3775,7 +3820,8 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
 A changed build file is judged by what it does to the test task. Every capture records what the
 test task runs its tests with apart from its classpath and its test classes: on Gradle, the Gradle
 version, the task's input properties, its working directory, `failFast`, include and exclude
-patterns, test framework, a task type that overrides a method of `Test`, `forkEvery` and `maxParallelForks` (as the build sets them, before an
+patterns, test framework, a task type that overrides a method of `Test`, under
+[`doFirstEnvironmentStrict`](#closing-the-known-gaps) its listeners, `forkEvery` and `maxParallelForks` (as the build sets them, before an
 isolated capture raises them), its JVM arguments and system properties, the files it declares
 as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
 write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's

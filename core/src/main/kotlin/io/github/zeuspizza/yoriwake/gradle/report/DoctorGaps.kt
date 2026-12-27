@@ -568,8 +568,20 @@ internal object DoctorGaps {
         )
     }
 
-    /** An action the build or a plugin adds to the test task, which may set what no run compares. */
-    private fun doFirstActions(facts: Doctor.TaskFacts): Outcome? = facts.untrustedAction?.takeUnless { it.startsWith("Execute doLast") }?.let { action ->
+    /** An action or a listener the build or a plugin adds to the test task, which may set or write what no run compares. */
+    private fun doFirstActions(facts: Doctor.TaskFacts): Outcome? {
+        val listeners = facts.hostEvidence[SettingsCatalog.doFirstEnvironmentStrict.closes!!.token].orEmpty()
+        val action = ownAction(facts) ?: return if (listeners.isEmpty()) null else Evidence(
+            "the test task has a listener of the build's or a plugin's own, and an edit to a build file that changes only what it writes " +
+                "for a test to read leaves that test out",
+            listeners,
+            cost = "a commit that changes a build file then runs every test of this task. Without the setting, write such a file in a " +
+                "task the test task depends on instead",
+        )
+        return action.copy(details = action.details + listeners)
+    }
+
+    private fun ownAction(facts: Doctor.TaskFacts): Evidence? = facts.untrustedAction?.takeUnless { it.startsWith("Execute doLast") }?.let { action ->
         val ownType = action.startsWith("Execute executeTests")
         Evidence(
             if (ownType) "the test task's type has code of its own (`$action`), and what it sets for the test JVM no selecting run compares"

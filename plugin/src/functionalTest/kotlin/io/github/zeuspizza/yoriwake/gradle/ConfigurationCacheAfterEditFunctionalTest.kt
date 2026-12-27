@@ -324,6 +324,7 @@ class ConfigurationCacheAfterEditFunctionalTest : FunctionalTestSupport() {
             Shape("file", "\"../lib/build/one.txt\"", "one.txt"),
             Shape("directory", "\"../lib/build/notes\"", "notes/one.txt"),
             Shape("below the root of the repository", "fileTree(\"..\") { include(\"lib/**/one.txt\") }", ".late/one.txt") { File(it, ".late").mkdirs() },
+            Shape("below the root, copied by its name", "\"..\") { include(\"lib/**/one.txt\") }; from(\"none\"", "notes/one.txt"),
             Shape("no longer empty", "\"../lib/build/notes\") { exclude { it.size == 0L } }; from(\"none\"", "notes/one.txt", emptyAtFirst),
             // A directory has the size 0 on Windows: excluded, nothing below it would be copied.
             Shape("no longer empty below the root", "fileTree(\"..\") { include(\"lib/**/one.txt\"); exclude { !it.isDirectory && it.size == 0L } }", "notes/one.txt", emptyAtFirst),

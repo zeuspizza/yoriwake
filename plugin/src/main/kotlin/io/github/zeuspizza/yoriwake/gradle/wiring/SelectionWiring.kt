@@ -361,8 +361,8 @@ internal fun TestTaskWiring.configureSelection(
                     )
                 } else {
                     DependencyRule.effectOf(
-                        untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir) ?: untrustedDependency(written),
-                        TestInputs.check(mapDir, testInputsView(test, rootDir, written), environment),
+                        untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir, environment.doFirstEnvironment) ?: untrustedDependency(written),
+                        TestInputs.check(mapDir, testInputsView(test, rootDir, written, environment.doFirstEnvironment), environment),
                     )
                 }
             },
