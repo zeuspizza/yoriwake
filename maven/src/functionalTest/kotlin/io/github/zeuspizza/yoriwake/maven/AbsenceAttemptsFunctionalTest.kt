@@ -327,6 +327,29 @@ class AbsenceAttemptsFunctionalTest {
     }
 
     @Test
+    fun `under javaAgentStrict a fork that reads an argument file no one can read before it starts runs every test`(@TempDir dir: File) {
+        // Beside each fork, so known by its place only once the fork is numbered.
+        val project = committed(
+            dir, "<runOrder>alphabetical</runOrder><workingDirectory>it-run\${surefire.forkNumber}</workingDirectory><argLine>@{argLine} @jvm.args</argLine>",
+            unrelatedFirst, "lib/it-run1/jvm.args" to "-Xmx256m\n",
+        )
+        val strict = "-Dyoriwake.javaAgentStrict"
+        fun select(vararg extra: String) = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", *extra,
+        ).succeeded().output
+        capture(project, strict).succeeded()
+        editGreeter(project)
+
+        val without = select()
+        assertFalse("Running dev.demo.lib.AaUnrelatedTest" in without, without)
+        val declined = select(strict)
+        assertContains(declined, "Running dev.demo.lib.AaUnrelatedTest")
+        assertContains(declined, "the test JVM starts with an argument file that could not be read: jvm.args;")
+        val doctor = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        assertFalse("javaAgentStrict closes a gap" in doctor, doctor)
+    }
+
+    @Test
     fun `under nestedLauncherStrict a fork whose listeners are switched off runs every test`(@TempDir dir: File) {
         val project = committed(dir, "<runOrder>alphabetical</runOrder>", unrelatedFirst)
         // In the fork's environment, which no map compares: a system property would run everything by itself.

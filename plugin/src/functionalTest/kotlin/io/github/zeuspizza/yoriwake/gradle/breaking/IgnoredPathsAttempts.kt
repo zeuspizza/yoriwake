@@ -1333,6 +1333,19 @@ class IgnoredPathsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
+    // Track: campaign. Boundary: the test only asks whether the file is there, so its class's text is all that names it, and
+    // the file system takes the added one's ASCII name for that text.
+    @Test
+    fun `a document added as STRASSE where a test asked whether one with a sharp s exists runs that test`(@TempDir dir: File) {
+        File(dir, "stra\u00dfe").writeText("")
+        org.junit.jupiter.api.Assumptions.assumeTrue(File(dir, "STRASSE").exists(), "this file system tells the two names apart")
+        File(dir, "stra\u00dfe").delete()
+        val reader = readerOf("""assertEquals(false, Files.exists(Paths.get("docs/stra\u00dfe.md")));""")
+        val result = documented(dir, reader, aim = Aim.Forced("unmappable-paths")) { File(it, "docs/STRASSE.md").writeText("two") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
     // Track: code reading. Boundary: the query is made by the stream's code through a method reference,
     // which must count as the test's own call and not the JDK's.
     @Test

@@ -284,6 +284,17 @@ internal object ForcingPaths {
         }
     }
 
+    /**
+     * The line for those of [classified] in [paths], files of modules [task] does not run with, of which a
+     * selecting run leaves out each one the task does not reach otherwise. Only [explain] tells which.
+     */
+    fun elsewhereLine(task: String, classified: Classified, paths: Set<String>, explain: String): String {
+        val here = classified.origins.keys.filter(paths::contains)
+        return "${named(grouped(here, classified), ::counted)} ${be(here)} untracked or ignored and in ${if (here.size == 1) "a module" else "modules"} " +
+            "$task does not run with: no change for it, unless a class, a resource or a build script of the build names " +
+            "${them(here)}, or the task hands its tests a path there or depends on a task of that module. $explain says what a run does."
+    }
+
     private fun trackedLine(classified: Classified, listable: (String) -> Boolean): String {
         val paths = classified.tracked
         val offered = paths.take(NAMED).filter(listable)

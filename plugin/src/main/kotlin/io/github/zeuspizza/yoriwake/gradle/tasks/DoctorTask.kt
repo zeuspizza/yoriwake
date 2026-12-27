@@ -11,7 +11,10 @@ import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
+import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.storedHandedPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
@@ -38,6 +41,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.StoredStart
+import io.github.zeuspizza.yoriwake.gradle.wiring.TestListeners
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedActionNamed
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
@@ -171,8 +175,9 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var moduleBuildDirs: Map<String, String> = emptyMap()
 
-    @get:Internal
-    var ownPath: String = ""
+    /** What a selecting run knows the modules this task runs with from; null for a declined task. */
+    @get:Internal("read from the test task and the project's classpaths; the task is untracked")
+    var facts: ClasspathFacts? = null
 
     /** The root-relative source directories of the project's source sets but `main`: where its test classes are edited. */
     @get:Internal
@@ -185,6 +190,10 @@ internal abstract class DoctorTask : DefaultTask() {
     /** The directory each of this project's source sets processes its resources into, to the source set's name. */
     @get:Internal
     var resourceOutputs: Map<String, String> = emptyMap()
+
+    /** [TestListeners.of] the test task, whatever its settings. */
+    @get:Internal("the test task's listeners, by name")
+    abstract val testListeners: Property<String>
 
     /** The test task's first action no rule trusts, read once the task graph is ready, as a selecting run reads it. */
     @get:Internal
@@ -259,7 +268,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
                     SettingsCatalog.otherModulesStrict.closes!!.token to otherModules,
                     SettingsCatalog.javaAgentStrict.closes!!.token to JavaAgents
-                        .read(startOptions) { classpath.getOrDefault(emptyList()) }.foreign.map { it.toString() },
+                        .read(startOptions) { classpath.getOrDefault(emptyList()) }.agents.map { it.toString() },
                     SettingsCatalog.wrappedActionsStrict.closes!!.token to
                         listOfNotNull("the test task's actions are wrapped".takeIf { wrappedActions.getOrElse(false) }),
                     SettingsCatalog.nestedLauncherStrict.closes!!.token to listOfNotNull(
@@ -267,6 +276,7 @@ internal abstract class DoctorTask : DefaultTask() {
                             parallelProperties.getOrElse(emptyMap()), startOptions, classpath.getOrDefault(emptyList()),
                         ),
                     ),
+                    SettingsCatalog.doFirstEnvironmentStrict.closes!!.token to listOfNotNull(testListeners.orNull),
                     SettingsCatalog.jvmArgumentsStrict.closes!!.token to
                         DoctorGaps.jvmOptionsOf(jvmOptions.getOrElse(emptyList()), started?.environment()?.keys.orEmpty()),
                     SettingsCatalog.zoneAndLocaleStrict.closes!!.token to started?.let { MachineDefaults().taken(it.view(StrictStart()) { classpath.getOrDefault(emptyList()) }) }.orEmpty(),
@@ -274,7 +284,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
                 moduleDirs = moduleDirs,
-                presentModules = presentModules(classpath.getOrDefault(emptyList())),
+                presentModules = facts?.let(::modulesOnClasspath).orEmpty(),
                 convertedText = { service.convertedText(resourceDirs(classpath.getOrDefault(emptyList()), rootDir, moduleDirs, moduleBuildDirs, resourceSets, resourceOutputs)) },
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
@@ -317,12 +327,6 @@ internal abstract class DoctorTask : DefaultTask() {
      * modules the task runs with by its files, as a selecting run matches them. Empty when the
      * classpath is.
      */
-    private fun presentModules(classpath: List<File>): Set<String> {
-        if (classpath.isEmpty()) return emptySet()
-        val paths = classpath.map { it.absolutePath }
-        return moduleBuildDirs.filter { (_, dir) -> paths.any { it.startsWith(dir + File.separator) } }.keys + ownPath
-    }
-
     internal companion object {
         const val AGGREGATE = "yoriwakeDoctor"
 
@@ -450,7 +454,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.homes = dependencyHomes(project)
                     task.moduleDirs = projectFacts.moduleDirs
                     task.moduleBuildDirs = projectFacts.buildDirs
-                    task.ownPath = project.path
+                    task.facts = classpathFacts(project, test, changedPaths = null)
                     task.testSourceDirs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
                         ?.filter { it.name != org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME }
                         ?.flatMap { it.allSource.srcDirs }
@@ -466,8 +470,11 @@ internal abstract class DoctorTask : DefaultTask() {
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
-                        runCatching { untrustedActionNamed(test, jacoco?.isEnabled == true, project.rootDir) }.getOrNull()
+                        runCatching {
+                            untrustedActionNamed(test, jacoco?.isEnabled == true, project.rootDir, settings[SettingsCatalog.doFirstEnvironmentStrict])
+                        }.getOrNull()
                     })
+                    task.testListeners.set(project.provider { TestListeners.of(test).takeUnless { it == TestListeners.UNREAD } })
                 }
             }
             val aggregate = if (AGGREGATE in project.tasks.names) project.tasks.named(AGGREGATE)

@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
@@ -740,11 +741,27 @@ internal object Doctor {
     private fun forcing(facts: TaskFacts, mapDir: File): List<Finding> = buildList {
         facts.forcingFailure?.let { add(notChecked("The change set", it)); return@buildList }
         val classified = facts.forcing?.let { it.without(leftOut(facts, mapDir, it.origins.keys)) } ?: return@buildList
-        val lines = ForcingPaths.lines(facts.taskPath, classified)
+        val elsewhere = classified.origins.keys.filterTo(mutableSetOf()) { elsewhere(facts, it) }
+        val lines = ForcingPaths.lines(facts.taskPath, classified.without(elsewhere))
         lines.forEach { add(Finding(Token.FORCING_PATH.token, Severity.WIDENS, it)) }
+        if (elsewhere.isNotEmpty()) {
+            val explain = if (facts.host == Host.MAVEN) "mvn package -DskipTests yoriwake:explain" else ForcingPaths.explainTask(facts.taskPath)
+            add(Finding(Token.FORCING_PATH.token, Severity.INFO, ForcingPaths.elsewhereLine(facts.taskPath, classified, elsewhere, explain)))
+        }
         facts.trackedEdits?.takeIf { it > 0 }?.let {
             add(Finding(Token.TRACKED_EDITS.token, Severity.INFO, "$it tracked ${if (it == 1) "path differs" else "paths differ"} from the base"))
         }
+    }
+
+    /**
+     * Whether [path] is of a module the task does not run with, which a selecting run may leave out: on Maven
+     * only below its `src`, as [ClasspathScope] keeps every other file there. None where the modules it runs
+     * with could not be told, or under `otherModulesStrict`.
+     */
+    private fun elsewhere(facts: TaskFacts, path: String): Boolean {
+        if (facts.presentModules.isEmpty() || facts.settings[SettingsCatalog.otherModulesStrict]) return false
+        val (dir, module) = ClasspathScope.ownerOf(path, facts.moduleDirs) ?: return false
+        return module !in facts.presentModules && (facts.host != Host.MAVEN || path.startsWith("$dir/src/"))
     }
 
     /**

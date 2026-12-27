@@ -34,7 +34,7 @@ class TestInputsViewTest {
         project.pluginManager.apply("java")
         val test = project.tasks.getByName("test") as TestTask
         test.configure()
-        return testInputsView(test, root, emptySet()).components
+        return testInputsView(test, root, emptySet(), listeners = false).components
     }
 
     @Test
@@ -78,7 +78,7 @@ class TestInputsViewTest {
         val many = File(root, "build/many").apply { mkdirs() }
         val single = File(root, "build/single.txt").apply { writeText("s") }
         fun fill(count: Int) = (1..count).forEach { File(many, "f$it.txt").writeText("$it") }
-        fun view() = testInputsView(test, root, setOf(many, single))
+        fun view() = testInputsView(test, root, setOf(many, single), listeners = false)
         fun rows() = view().components.filterKeys { it.startsWith("out:") }
 
         fill(200)
@@ -267,7 +267,7 @@ class TestInputsViewTest {
         test.inputs.property("settings", "token=y;mode=1")
         test.jvmArgs("-javaagent:/opt/probe.jar=secret=z")
 
-        val inputs = testInputsView(test, root, emptySet())
+        val inputs = testInputsView(test, root, emptySet(), listeners = false)
 
         assertFalse("YORIWAKE_FINGERPRINT_KEY" in inputs.toString(), inputs.toString())
         assertFalse("YORIWAKE_FINGERPRINT_KEY" in environmentView(test).toString())
