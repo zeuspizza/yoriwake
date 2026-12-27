@@ -41,6 +41,9 @@ abstract class SettingsParameters : AbstractMojo() {
     private var failFastOrder: PlexusConfiguration? = null
 
     @Parameter
+    private var namedTestsHint: PlexusConfiguration? = null
+
+    @Parameter
     private var fullRunBranches: PlexusConfiguration? = null
 
     @Parameter

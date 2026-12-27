@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
@@ -17,6 +18,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
@@ -115,6 +117,16 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Input
     @get:Optional
     abstract val ideStateStrict: Property<Boolean>
+
+    /** The source directories the build adds to the conventional ones, relative to its root. */
+    @get:Input
+    @get:Optional
+    abstract val sourceRoots: ListProperty<String>
+
+    /** Whether the project's `namedTestsHint` is on. */
+    @get:Input
+    @get:Optional
+    abstract val namedTestsHint: Property<Boolean>
 
     /** The project's `secretNames`, whose values the map may not hold a guessable digest of. */
     @get:Input
@@ -312,6 +324,9 @@ internal abstract class DecodeTask : DefaultTask() {
             // By its place in the whole build: an included build's `:test` is another than this one's.
             answers = runAnswers.orNull?.let { File(it) to MapLocation.sanitize(treePath.getOrElse(taskPath)) },
             narrowsPlainRunners = SettingsCatalog.narrowPlainRunners.property in settingsOn.settings,
+            // By its path in the build tree, which reaches an included build's task too.
+            selectCommand = "./gradlew ${LeftOutTests.quoted(treePath.getOrElse(taskPath))} -P${SettingNames.SELECT}".takeIf { namedTestsHint.getOrElse(true) },
+            sourceRoots = sourceRoots.getOrElse(emptyList()),
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
                 retries = retries.getOrElse(false), failsOnRetryPass = failsOnRetryPass.getOrElse(false),
@@ -358,6 +373,8 @@ internal abstract class DecodeTask : DefaultTask() {
         val isolatedWithinBudget: Boolean = false,
         /** Whether `ideStateStrict` is on. */
         val ideStateStrict: Boolean = false,
+        /** Whether `namedTestsHint` is on. */
+        val namedTestsHint: Boolean = true,
         /** The project's `secretNames`. */
         val secretNames: List<String> = emptyList(),
         /** The `secretNames` of every project of the build. */
@@ -431,7 +448,11 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.optimistic.set(wired.optimistic)
                 task.fullRunPolicy.set(wired.fullRunPolicy)
                 task.ideStateStrict.set(wired.ideStateStrict)
+                task.namedTestsHint.set(wired.namedTestsHint)
                 task.buildOutput.set(project.provider { projectFacts(project, BuildMemo.of(project)).buildOutput })
+                if (wired.namedTestsHint) {
+                    task.sourceRoots.set(project.provider { projectFacts(project, BuildMemo.of(project)).ownSourceRoots })
+                }
                 task.secretNames.set(wired.secretNames)
                 wired.secretFiles?.let(task.secretFiles::set)
                 if (wired.environmentReads) {

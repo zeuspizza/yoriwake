@@ -231,6 +231,11 @@ internal class Settings(
             return module != false && asked
         }
 
+        /** `-Dyoriwake.namedTestsHint` over the module's `<namedTestsHint>`; on when neither is given. */
+        fun namedTestsHintOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
+            project, session, SettingNames.NAMED_TESTS_HINT, moduleConfiguration(project, session)?.getChild("namedTestsHint"),
+        ) ?: true
+
         /** `-Dyoriwake.looseSourcesUnread` over the module's `<looseSourcesUnread>`; off when neither is given. */
         fun looseSourcesUnreadOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
             project, session, SettingNames.LOOSE_SOURCES_UNREAD, moduleConfiguration(project, session)?.getChild("looseSourcesUnread"),

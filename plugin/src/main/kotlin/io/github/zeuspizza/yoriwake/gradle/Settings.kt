@@ -90,6 +90,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         lookup(LOOSE_SOURCES_UNREAD)?.let { parseFlag(LOOSE_SOURCES_UNREAD, it) }
     /** Null when not passed, so the build's `failFastOrder` answers; it answers too where it is `false`. */
     val failFastOrder: Boolean? = lookup(FAIL_FAST_ORDER)?.let { parseFlag(FAIL_FAST_ORDER, it) }
+    /** Null when not passed, so the build's `namedTestsHint` answers. */
+    val namedTestsHint: Boolean? = lookup(NAMED_TESTS_HINT)?.let { parseFlag(NAMED_TESTS_HINT, it) }
 
     /** Null when not passed, so the build's `testWrittenPathsUnread` answers. */
     val testWrittenPathsUnread: Boolean? =
@@ -161,6 +163,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val TEST_WRITTEN_PATHS_UNREAD = SettingNames.TEST_WRITTEN_PATHS_UNREAD
         const val LOOSE_SOURCES_UNREAD = SettingNames.LOOSE_SOURCES_UNREAD
         const val FAIL_FAST_ORDER = SettingNames.FAIL_FAST_ORDER
+        const val NAMED_TESTS_HINT = SettingNames.NAMED_TESTS_HINT
         const val TRUSTED_MAPS = SettingNames.TRUSTED_MAPS
         const val MEASURE_TOLL = SettingNames.MEASURE_TOLL
         const val INSTRUMENTED_SECONDS = SettingNames.INSTRUMENTED_SECONDS

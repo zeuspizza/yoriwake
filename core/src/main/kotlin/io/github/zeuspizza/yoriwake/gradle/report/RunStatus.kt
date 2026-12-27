@@ -24,6 +24,9 @@ internal class RunStatus private constructor(
 
     val taskPassed: Boolean? get() = ran?.passed
 
+    /** Whether somebody named the run's tests on the command line, which each host's word for its filter starts with. */
+    val namesTests: Boolean get() = filter != null && NAMING.any(filter::startsWith)
+
     /** The kinds, as the reference documents them. */
     enum class Kind(val token: String) {
         /** Left out only what no change reaches. */
@@ -127,6 +130,8 @@ internal class RunStatus private constructor(
     }
 
     companion object {
+
+        private val NAMING = listOf("--tests ", "-Dtest=", "-Dit.test=")
 
         private const val VERIFIES_NOTHING = "This does not verify the change."
 

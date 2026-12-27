@@ -40,7 +40,8 @@ internal object JUnitXmlFailures {
             .mapValues { (_, tests) -> tests.associateWith { it in passed } }
     }
 
-    private data class Test(val type: String, val name: String)
+    /** A test as a report names it, by a display name where it has one. */
+    data class Test(val type: String, val name: String)
 
     private const val PASSED = "passed"
     private const val FAILED = "failed"
@@ -50,6 +51,13 @@ internal object JUnitXmlFailures {
     fun anyRan(dir: File?, since: Long): Boolean? {
         val reports = reports(dir, since).ifEmpty { return null }
         return runCatching { reports.any { report -> testsIn(report).any { it.second != SKIPPED } } }.getOrNull()
+    }
+
+    /** The tests the reports under [dir] written [since] list as skipped and no other round ran; null without a report, or with one that cannot be read. */
+    fun skipped(dir: File?, since: Long): Set<Test>? {
+        val reports = reports(dir, since).ifEmpty { return null }
+        val ended = runCatching { reports.flatMap(::testsIn) }.getOrElse { return null }.groupBy({ it.first }, { it.second })
+        return ended.filterValues { rounds -> rounds.all { it == SKIPPED } }.keys
     }
 
     private fun reports(dir: File?, since: Long): List<File> =
