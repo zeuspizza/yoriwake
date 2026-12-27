@@ -6390,7 +6390,8 @@ def case_repeated_budget_recordings_keep_each_pick():
             failures += fail(f"{given} was taken")
     with tempfile.TemporaryDirectory() as map_dir:
         empty = run.capture_pick(map_dir, 12.5)
-        if empty["classes"] != [] or empty["in_test_task"] or empty["budgeted_wall_seconds"] is not None \
+        if empty["classes"] != [] or empty["in_test_task"] or empty["isolated_forks"] is not None \
+                or empty["budgeted_wall_seconds"] is not None \
                 or empty["capture_seconds"] != 12.5:
             failures += fail(f"a map with no pick or wall record read as {empty}")
         with open(os.path.join(map_dir, run.ISOLATED_PICK_FILE), "w", encoding="utf-8") as handle:
@@ -6399,12 +6400,58 @@ def case_repeated_budget_recordings_keep_each_pick():
         with open(os.path.join(map_dir, run.RECORDING_WALL_FILE), "w", encoding="utf-8") as handle:
             handle.write("shared-wall-seconds\t10.0\nbudgeted-wall-seconds\t19.0\n"
                          "isolated-wall-seconds\t5.5\n")
-        got = run.capture_pick(map_dir, 30.0)
+        got = run.capture_pick(map_dir, 30.0, 2)
         want = {"classes": ["p.A", "p.B"], "isolated_wall_seconds": 5.5, "predicted_extra": 4.0,
-                "in_test_task": True, "shared_wall_seconds": 10.0, "budgeted_wall_seconds": 19.0,
-                "wall_isolated_seconds": 5.5, "capture_seconds": 30.0}
+                "in_test_task": True, "isolated_forks": 2, "shared_wall_seconds": 10.0,
+                "budgeted_wall_seconds": 19.0, "wall_isolated_seconds": 5.5, "capture_seconds": 30.0}
         if got != want:
             failures += fail(f"the pick read as {got}")
+    return failures
+
+
+def case_the_budget_arm_records_with_the_builds_own_fork_count():
+    """The count is the measured task's `maxParallelForks` as the shared recording's log gives it,
+    and each recording says how many JVMs its picked classes ran in at once, which the plugin caps
+    at the machine's cores."""
+    failures = 0
+    shared = ("> Task :a:testFixtures\n"
+              "[yoriwake] :a:testOther map=/x/y scope=derived(p.*) includes=[p.*] agent=true forks=9 unfiltered=true\n"
+              "[yoriwake] :a:test map=/x/forks=7 unfiltered=/y scope=derived(p.*) includes=[p.*] nolocation=true "
+              "exclloaders=unknown agent=true forks=2 unfiltered=true\n"
+              "[yoriwake] :b:test map=/x/y scope=derived(p.*) agent=true forks=5 unfiltered=true\n")
+    own = ("[yoriwake] :a:test: recording 12 test classes in their own JVM "
+           "(-Pyoriwake.isolatedCaptureBudget=2x), up to 2 at a time, the rest in shared JVMs\n")
+    beside = ("[yoriwake] :a:test: recording 12 test classes in their own JVM "
+              "(-Pyoriwake.isolatedCaptureBudget=2x) in :a:testYoriwakeIsolated (a timeout), the rest in shared JVMs\n"
+              "[yoriwake] :a:testYoriwakeIsolated: recording 12 test classes, each in its own JVM, up to 3 at a time\n")
+    none = ("[yoriwake] :a:test: -Pyoriwake.isolatedCaptureBudget=2x picked no test class: none ranks above 0\n"
+            "[yoriwake] :b:test: recording 1 test classes in their own JVM (x), up to 8 at a time, the rest\n")
+    with tempfile.TemporaryDirectory() as root:
+        log = os.path.join(root, "capture.log")
+        for read, text, task, want in (
+                (run.recorded_forks, shared, ":a:test", 2), (run.recorded_forks, shared, "a:test", 2),
+                (run.recorded_forks, shared, ":b:test", 5), (run.recorded_forks, shared, ":c:test", None),
+                (run.recorded_forks, own, ":a:test", None),
+                (run.recorded_forks, "[yoriwake] :test map=/m agent=true forks=1 unfiltered=true\n", "test", 1),
+                (run.isolated_at_once, own, ":a:test", 2), (run.isolated_at_once, beside, ":a:test", 3),
+                (run.isolated_at_once, none, ":a:test", None), (run.isolated_at_once, shared, ":a:test", None)):
+            with open(log, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            if read(log, task) != want:
+                failures += fail(f"{read.__name__} read {read(log, task)} for {task}, not {want}, from {text!r}")
+        if run.recorded_forks(os.path.join(root, "none.log"), ":a:test") is not None:
+            failures += fail("a count was read from no log")
+    # What the recording stamps and passes, or refuses: never the setting's default of 4 unsaid.
+    with tempfile.TemporaryDirectory() as root:
+        log = os.path.join(root, "capture.log")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(shared)
+        got = run.budget_forks(log, ":a:test")
+        if got != ({"capture_max_parallel_forks": 2}, ["-Pyoriwake.isolatedCaptureForks=2"], None):
+            failures += fail(f"a build of 2 test forks gave {got}")
+        stamps, arguments, refusal = run.budget_forks(log, ":c:test")
+        if stamps or arguments or ":c:test" not in (refusal or ""):
+            failures += fail(f"a log without the task's count gave {stamps}, {arguments}, {refusal!r}")
     return failures
 
 
@@ -6867,6 +6914,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_named_shape_set_writes_its_own_results_and_scratch,
          case_the_budget_arm_takes_a_multiple_above_one_and_refuses_an_empty_pick,
          case_repeated_budget_recordings_keep_each_pick,
+         case_the_budget_arm_records_with_the_builds_own_fork_count,
          case_the_budget_arm_records_over_the_shared_map_or_measures_paired_rows_only,
          case_narrow_dependencies_is_on_once_for_the_run_and_writes_its_own_folder,
          case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle,

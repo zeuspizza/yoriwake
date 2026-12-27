@@ -1,0 +1,174 @@
+"""
+Reads what Maven Central says of a deployment, so that a re-run of a release's upload waits for the
+one already under way instead of uploading the same version again.
+
+    python3 scripts/central_publish.py lookup <id file>   # writes in-flight=true|false to $GITHUB_OUTPUT
+    python3 scripts/central_publish.py wait <id file>     # until Central published it, or refused it
+
+Central finds a deployment by its id alone, never by its version, so the upload keeps the id in a file.
+Both read CENTRAL_USERNAME and CENTRAL_PASSWORD, a user token of the Central Portal.
+"""
+
+import base64
+import http.client
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+STATUS = "https://central.sonatype.com/api/v1/publisher/status?id="
+ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+ARTIFACT = "central-deployment"
+# What the file holds from just before the upload until Central has answered it with an id.
+STARTED = "upload started"
+
+WAIT, DONE, FAILED, UNKNOWN = "wait", "done", "failed", "unknown"
+LOOKUP_READS, LOOKUP_PAUSE = 3, 10
+WAIT_READS, WAIT_PAUSE = 120, 30
+
+
+class Unreadable(Exception):
+    """Central gave no answer that says how the deployment stands."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The token goes to Central's own address and nowhere it might point to."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def post(url, token):
+    """`(HTTP status, body)` of Central's answer; raises where there is none."""
+    request = urllib.request.Request(url, data=b"", method="POST",
+                                     headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=60) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode("utf-8", "replace")
+
+
+def decide(status, body):
+    """What one answer says: published, refused, no such deployment, or still under way, which a state
+    this script does not know is too, so that one Central adds never causes a second upload."""
+    if status == 404:
+        return UNKNOWN, "NOT FOUND"  # a missing deployment, or a fault in front of Central: read again
+    if status != 200:
+        raise Unreadable(f"HTTP {status}")
+    try:
+        state = json.loads(body)["deploymentState"]
+    except (ValueError, KeyError, TypeError):
+        raise Unreadable("an answer without a deploymentState") from None
+    if not isinstance(state, str):
+        raise Unreadable("an answer without a deploymentState")
+    return {"PUBLISHED": DONE, "FAILED": FAILED}.get(state, WAIT), state
+
+
+def read(deployment, token, ask=post):
+    """`(verdict, state, body)` of one status read."""
+    try:
+        status, body = ask(STATUS + deployment, token)
+    except (OSError, http.client.HTTPException) as error:
+        raise Unreadable(f"no answer ({type(error).__name__})") from None
+    return (*decide(status, body), body)
+
+
+def kept_id(path):
+    """The id the upload kept, or None where none was."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read().strip()
+    except FileNotFoundError:
+        return None
+    if text == STARTED:
+        raise SystemExit(f"an earlier attempt's upload ended before Central's answer was kept, so a deployment "
+                         f"may be under way: nothing is uploaded. Look at the Portal's deployments. Once none of "
+                         f"this version is there, or it was dropped, delete this run's {ARTIFACT} artifact and re-run")
+    if not ID.fullmatch(text):
+        raise SystemExit(f"{path} holds no deployment id: {text[:80]!r}")
+    return text
+
+
+def lookup(path, token, ask=post, sleep=time.sleep):
+    """Whether the deployment an earlier attempt uploaded still counts: `(exit status, in flight)`."""
+    deployment = kept_id(path)
+    if deployment is None:
+        print("no deployment recorded by an earlier attempt: uploading")
+        return 0, False
+    missing = 0
+    for attempt in range(LOOKUP_READS):
+        if attempt:
+            sleep(LOOKUP_PAUSE)
+        try:
+            verdict, state, body = read(deployment, token, ask)
+        except Unreadable as reason:
+            print(f"deployment {deployment}: {reason}")
+            continue
+        print(f"deployment {deployment}: {state}")
+        if verdict == UNKNOWN:
+            missing += 1
+            continue
+        if verdict == FAILED:
+            print(body)
+            print("uploading again")
+        return 0, verdict != FAILED
+    if missing == LOOKUP_READS:
+        print("uploading again")
+        return 0, False
+    print(f"Central does not say how deployment {deployment} stands, so nothing is uploaded: re-run once it "
+          f"answers. If the Portal no longer lists it, delete this run's {ARTIFACT} artifact first.")
+    return 1, None
+
+
+def wait(path, token, ask=post, sleep=time.sleep):
+    """0 once Central published the deployment, 1 once it refused it or after an hour."""
+    deployment = kept_id(path)
+    if deployment is None:
+        print(f"no deployment id in {path}")
+        return 1
+    print(f"deployment {deployment}")
+    for attempt in range(WAIT_READS):
+        if attempt:
+            sleep(WAIT_PAUSE)
+        try:
+            verdict, state, body = read(deployment, token, ask)
+        except Unreadable as reason:
+            print(f"unreadable, reading again: {reason}")
+            continue
+        print(state)
+        if verdict == DONE:
+            return 0
+        if verdict == FAILED:
+            print(body)
+            return 1
+    print(f"Central did not publish deployment {deployment} within an hour")
+    return 1
+
+
+def main(argv, ask=post, sleep=time.sleep):
+    if len(argv) != 2 or argv[0] not in ("lookup", "wait"):
+        print(__doc__)
+        return 2
+    user, password = os.environ.get("CENTRAL_USERNAME"), os.environ.get("CENTRAL_PASSWORD")
+    if not user or not password:
+        print("the release environment has no CENTRAL_USERNAME and CENTRAL_PASSWORD")
+        return 1
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    print(f"::add-mask::{token}", flush=True)
+    if argv[0] == "wait":
+        return wait(argv[1], token, ask, sleep)
+    code, in_flight = lookup(argv[1], token, ask, sleep)
+    if in_flight is not None:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write(f"in-flight={str(in_flight).lower()}\n")
+    return code
+
+
+if __name__ == "__main__":
+    # A runner shows each state as it is read, not all of them at the end.
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.exit(main(sys.argv[1:]))

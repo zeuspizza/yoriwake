@@ -213,6 +213,8 @@ jobs:
           "$RUNNER_TEMP/actionlint" -shellcheck "$RUNNER_TEMP/shellcheck" -pyflakes=
       - run: python3 scripts/test_central_bundle.py
         if: needs.changes.outputs.unit != 'false'
+      - run: python3 scripts/test_central_publish.py
+        if: needs.changes.outputs.unit != 'false'
       # Its list quotes docs/reference.md: a sentence reworded there shows here.
       - run: python3 scripts/test_same_build.py
         if: needs.changes.outputs.unit != 'false'
