@@ -60,7 +60,7 @@ def run(command, answers, kept=DEPLOYMENT):
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(kept + "\n")
         printed = io.StringIO()
-        with contextlib.redirect_stdout(printed), unittest.mock.patch.dict(os.environ, {
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed), unittest.mock.patch.dict(os.environ, {
                 "CENTRAL_USERNAME": "user", "CENTRAL_PASSWORD": "word", "GITHUB_OUTPUT": output}):
             try:
                 code = cp.main([command, path], ask, pauses.append)
@@ -142,7 +142,7 @@ def case_the_wait_ends_with_central_s_verdict_or_after_an_hour():
     return problems
 
 
-def case_the_token_is_masked_and_sent_as_a_header_that_follows_no_redirect():
+def case_the_token_is_sent_as_a_header_that_follows_no_redirect():
     problems = 0
     seen = []
 
@@ -175,9 +175,35 @@ def case_the_token_is_masked_and_sent_as_a_header_that_follows_no_redirect():
         problems += fail(f"Central was asked {seen}")
     if not cp.STATUS.startswith("https://central.sonatype.com/"):
         problems += fail(f"the token goes to {cp.STATUS}")
-    _, printed, _, _, _ = run("lookup", [answer("PUBLISHED")])
-    if not printed.startswith("::add-mask::dXNlcjp3b3Jk\n"):
-        problems += fail(f"the token is not masked before anything is printed: {printed!r}")
+    return problems
+
+
+def case_the_credentials_are_never_printed():
+    problems = 0
+    token = "dXNlcjp3b3Jk"  # base64 of user:word, what main() derives from the environment
+    echoing = (200, json.dumps({"deploymentState": f"FAILED {token}", "errors": f"Bearer {token} user word"}))
+    refused = (200, json.dumps({"deploymentState": "FAILED", "errors": f"Bearer {token} user word"}))
+    for command, answers in (("lookup", [echoing]), ("wait", [echoing]),
+                             ("lookup", [refused]), ("wait", [refused]),
+                             ("lookup", [(401, f"Bearer {token}")] * 3),
+                             ("lookup", [OSError(f"Authorization: Bearer {token} word")] * 3),
+                             ("wait", [OSError(f"Authorization: Bearer {token} word")] * 120)):
+        _, printed, handed, _, _ = run(command, answers)
+        for secret in (token, "word", "user", "add-mask"):
+            if secret in printed + handed:
+                problems += fail(f"{command} printed {secret!r}: {printed[:200]!r}")
+    _, printed, _, _, _ = run("lookup", [OSError("TimeoutError")] * 3)
+    if "TimeoutError" not in printed:
+        problems += fail(f"the fault's kind is not printed: {printed!r}")
+    if cp.scrub(f"{token} user word", token) != "*** *** ***":
+        problems += fail("scrub leaves a credential")
+    # The request's own fault names no header.
+    with unittest.mock.patch("urllib.request.OpenerDirector.open", side_effect=OSError("Bearer dXNlcjp3b3Jk")):
+        try:
+            cp.post("https://central.sonatype.com/x", token)
+        except OSError as error:
+            if token in str(error) or error.__cause__ is not None or error.__context__ is not None and not error.__suppress_context__:
+                problems += fail(f"the fault carries the header: {error!r}")
     return problems
 
 
@@ -186,7 +212,8 @@ CASES = (
     case_a_refused_or_dropped_deployment_or_none_is_uploaded,
     case_an_unanswered_lookup_uploads_nothing,
     case_the_wait_ends_with_central_s_verdict_or_after_an_hour,
-    case_the_token_is_masked_and_sent_as_a_header_that_follows_no_redirect,
+    case_the_token_is_sent_as_a_header_that_follows_no_redirect,
+    case_the_credentials_are_never_printed,
 )
 
 
