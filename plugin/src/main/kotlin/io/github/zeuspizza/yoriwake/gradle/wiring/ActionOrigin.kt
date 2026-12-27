@@ -54,12 +54,8 @@ internal object ActionOrigin {
 
     /** The object holding the action's code: the closure, lambda or action Gradle wraps; the action itself unwrapped. */
     private fun code(action: Any): Any? =
-        runCatching { action.field("closure") }.getOrNull()
-            ?: runCatching { action.field("action") }.getOrNull()?.let { runCatching { it.field(GROOVY_CLOSURE) }.getOrNull() ?: it }
+        runCatching { action.field("closure") }.getOrNull() ?: runCatching { action.field("action") }.getOrNull()
             ?: action.takeIf { it !is Describable }
-
-    /** Where Gradle's own action around a closure keeps it, as for Groovy's `doFirst('name') {}`. */
-    private const val GROOVY_CLOSURE = "configureClosure"
 
     private fun Any.field(name: String): Any =
         javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
