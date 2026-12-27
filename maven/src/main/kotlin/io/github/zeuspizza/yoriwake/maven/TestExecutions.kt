@@ -28,6 +28,9 @@ internal object TestExecutions {
             get() = "${project.artifactId} ${plugin.artifactId.removePrefix("maven-").removeSuffix("-plugin")}:" +
                 "${goalOf(plugin)} (${execution.id})"
 
+        /** Whether it runs in its goal's own phase, named as the goal is. */
+        val inOwnPhase: Boolean get() = execution.phase.let { it == null || it == goalOf(plugin) }
+
         /** Its map's key, as Recording keys it. */
         val key: String get() = "${project.groupId}:${project.artifactId}:${plugin.artifactId}:${execution.id}"
     }

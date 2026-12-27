@@ -133,6 +133,21 @@ class AgentScopeTest {
     }
 
     @Test
+    fun `the other agent of one execution is left as configured where it comes too late or too early for the recorded tests`() {
+        val project = project(execution("agents", "prepare-agent", "prepare-agent-integration"), execution("together", "prepare-agent", "prepare-agent-integration", phase = "initialize"))
+        for ((goal, other) in listOf("prepare-agent" to "prepare-agent-integration", "prepare-agent-integration" to "prepare-agent")) {
+            val scope = AgentScope().also { it.add(project, goal, derived, inOrder = true) }
+
+            assertEquals(derived, includesOf(started(scope, project, goal, "agents")), goal)
+            assertEquals(null, includesOf(started(scope, project, other, "agents")), "$other beside $goal")
+            assertEquals(derived, includesOf(started(scope, project, other, "together")), "$other in one phase with $goal")
+
+            scope.add(project, other, derived, inOrder = true)
+            for (each in listOf(goal, other)) assertEquals(derived, includesOf(started(scope, project, each, "agents")), "$each once both are recorded")
+        }
+    }
+
+    @Test
     fun `a version set once the build runs leaves the agent scoped`() {
         val project = project(execution("agent", "prepare-agent"))
         val scope = scoped(project)
