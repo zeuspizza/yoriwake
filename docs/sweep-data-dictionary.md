@@ -657,7 +657,9 @@ walk starts from), `verdict` (`attached`, `declined`, or `undecided`, which take
 In a carried walk `history.md` opens with a line naming the mode and adds "By map age", per
 project its measured pairs by bucket. `history.md` counts the measured pairs that did not narrow per project and `cause`, a row without
 one as `unrecorded`, and lists `not_measured` under "Not measured (n)"; a file without the field
-prints `missing` instead.
+prints `missing` instead. With `history.yml`'s `against`, a set run's page also puts an earlier set
+run beside it, over the drawn entries both measured: test executions and misses of each, the entries
+whose selected number changed, and those left out because either run excluded them.
 
 ## Raw evidence
 
