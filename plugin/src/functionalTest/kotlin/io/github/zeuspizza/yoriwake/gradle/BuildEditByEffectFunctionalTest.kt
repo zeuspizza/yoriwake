@@ -851,6 +851,77 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under doFirstEnvironmentStrict a build edit runs every test of a task with a listener of its own`(@TempDir dir: File) {
+        val strict = "-Pyoriwake.doFirstEnvironmentStrict"
+        // Outside the root, where no read is recorded: only the listener's body says what it writes.
+        val reader = "src/test/java/dev/sample/FlagTest.java" to """
+            package dev.sample;
+            import java.nio.file.*;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class FlagTest {
+                @Test void one() throws Exception {
+                    Path flag = Path.of(System.getProperty("flag"));
+                    System.out.println("for a listener of the output");
+                    for (int i = 0; i < 50 && !(Files.exists(flag) && Files.size(flag) > 0); i++) Thread.sleep(100);
+                    assertEquals("1", Files.readString(flag));
+                }
+            }
+        """.trimIndent()
+        val listeners = mapOf(
+            "suite" to "beforeSuite(KotlinClosure1<TestDescriptor, Unit>({ flag.writeText(\"1\") }))",
+            "each" to "beforeTest(KotlinClosure1<TestDescriptor, Unit>({ flag.writeText(\"1\") }))",
+            "object" to """addTestListener(object : TestListener {
+                    override fun beforeSuite(suite: TestDescriptor) { flag.writeText("1") }
+                    override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
+                    override fun beforeTest(testDescriptor: TestDescriptor) {}
+                    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
+                })""",
+            "output" to "addTestOutputListener { _, _ -> flag.writeText(\"1\") }",
+            "gone" to "beforeSuite(KotlinClosure1<TestDescriptor, Unit>({ flag.writeText(\"1\") })) // gone",
+        )
+        val script = "import org.gradle.api.tasks.testing.TestDescriptor\nimport org.gradle.api.tasks.testing.TestListener\n" +
+            "import org.gradle.api.tasks.testing.TestResult\n$minimalBuild\n" + listeners.entries.joinToString("\n") { (name, listener) ->
+                """
+                tasks.register<Test>("$name") {
+                    useJUnitPlatform()
+                    testClassesDirs = sourceSets.test.get().output.classesDirs
+                    classpath = sourceSets.test.get().runtimeClasspath
+                    val flag = rootDir.parentFile.resolve(rootDir.name + "-$name.txt")
+                    systemProperty("flag", flag.absolutePath)
+                    $listener
+                }
+                """.trimIndent()
+            }
+        build(dir, "build.gradle.kts" to script, oneClass, reader)
+        committed(dir)
+        val tasks = listeners.keys.toTypedArray()
+        runner(dir, *tasks, strict).build()
+        val build = File(dir, "build.gradle.kts")
+        build.writeText(build.readText().lines().filterNot { it.endsWith("// gone") }.joinToString("\n").replace("writeText(\"1\")", "writeText(\"2\")"))
+        fun run(vararg arguments: String): Pair<Set<String>, String> {
+            File(dir, "build/test-results").deleteRecursively()
+            listeners.keys.forEach { File(dir.parentFile, "${dir.name}-$it.txt").delete() }
+            val output = runner(dir, *tasks, "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "--continue", *arguments).run().output
+            return tasks.filterTo(sortedSetOf()) { task -> File(dir, "build/test-results/$task").listFiles { f: File -> f.name.endsWith(".xml") }.orEmpty().isNotEmpty() } to output
+        }
+
+        val (without, narrowed) = run()
+        assertEquals(emptySet(), without, "the setting is what counts them\n$narrowed")
+        val (ran, output) = run(strict)
+
+        assertEquals(listeners.keys.toSortedSet(), ran, output)
+        assertEquals(emptyList(), tasks.filterNot { "Execution failed for task ':$it'" in output }, output)
+        for (named in listOf("beforeSuite {}", "beforeTest {}", "addTestListener(Build_gradle)", "addTestOutputListener {}")) {
+            assertContains(output, "(listener $named), whose code no record shows")
+        }
+        assertContains(output, "differs from the map's record (setting:listeners)")
+        val doctor = runner(dir, "yoriwakeDoctorSuite").build().output
+        assertContains(doctor, "doFirstEnvironmentStrict closes a gap")
+        assertContains(doctor, "listener beforeSuite {}")
+    }
+
+    @Test
     fun `a wrapper edit keeps forcing`(@TempDir dir: File) {
         captured(dir, minimalBuild, "gradle/wrapper/gradle-wrapper.properties" to "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.0-bin.zip\n")
         edit(dir, "gradle/wrapper/gradle-wrapper.properties", "9.0", "9.1")

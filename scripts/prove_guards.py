@@ -313,6 +313,7 @@ MAVEN_COMPILED_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven
 MAVEN_JACOCO_ADOPTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/JacocoAdoption.kt"
 MAVEN_AGENT_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentScope.kt"
 MAVEN_HOST_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/HostCoverage.kt"
+TEST_LISTENERS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TestListeners.kt"
 OWN_TEST_TYPE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/OwnTestType.kt"
 PRINTED_IDENTITY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/PrintedIdentity.kt"
 MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
@@ -788,7 +789,7 @@ def unit_suite():
          # What the test-settings record leaves out as yoriwake's own.
          "--tests", "*TestInputsViewTest*",
          # Which test task types bring code of their own.
-         "--tests", "*OwnTestTypeTest*",
+         "--tests", "*OwnTestTypeTest*", "--tests", "*TestListenersTest*",
          # The entry jar's extraction: written only when its bytes change, replaced whole.
          "--tests", "*AgentJarTest*", "--tests", "*McpJarTest*",
          # What the doctor offers as a fix, and what it reads from the audit's computation.
@@ -10848,6 +10849,18 @@ MUTATIONS = [
      " || OwnTestType.action(task) != null)",
      ")",
      functional_suite, "under doFirstEnvironmentStrict a selecting run runs every test of a type that sets something as it runs them"),
+    ("under doFirstEnvironmentStrict a build edit trusts what the test task's listeners write", TEST_TASK_WIRING,
+     "        ?: if (listeners) TestListeners.of(test) else null\n",
+     "",
+     functional_suite, "under doFirstEnvironmentStrict a build edit runs every test of a task with a listener of its own"),
+    ("under doFirstEnvironmentStrict a build edit that takes a listener away is none", TEST_TASK_WIRING,
+     '    if (listeners) TestListeners.of(test)?.let { components["setting:listeners"] = it }\n',
+     "",
+     functional_suite, "under doFirstEnvironmentStrict a build edit runs every test of a task with a listener of its own"),
+    ("a listener added as a closure is taken for Gradle's own", TEST_LISTENERS,
+     '        runCatching { listener.field("closure") as Closure<*> }.getOrNull()?.let { return "${listener.field("methodName")} {}" }\n',
+     "",
+     unit_suite, "every way to add one counts, named as the build writes it"),
     ("Kotlin's test task type runs every test on a build edit", OWN_TEST_TYPE,
      '"org.jetbrains.kotlin.gradle.targets.jvm.tasks.KotlinJvmTest" to setOf("createTestExecuter")',
      '"org.jetbrains.kotlin.gradle.targets.jvm.tasks.KotlinJvmTest" to emptySet()',

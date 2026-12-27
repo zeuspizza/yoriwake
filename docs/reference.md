@@ -1816,10 +1816,11 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   file on the test classpath, where it [counts by content](#generated-files-on-the-test-classpath).
   On Gradle the same holds for a file a listener of the build writes as the tests run (`beforeSuite`,
   `beforeTest`, `afterTest`, `addTestListener`, `addTestOutputListener`, `gradle.addListener`): an edit of the
-  build script that changes only what the listener writes leaves the test that reads it out, and below a build
-  directory `buildOutputStrict` closes that too. No setting closes it for a file outside the root project:
-  write that file below the build directory with the setting on, or pin the tests that read it with
-  `alwaysRun`.
+  build script that changes only what the listener writes leaves the test that reads it out. Under
+  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) such an edit runs every test where the listener is one
+  of the test task's own, wherever it writes. A listener of the whole build (`gradle.addListener`) and an
+  action of `gradle.taskGraph` stay open: `buildOutputStrict` closes what they write below a build directory;
+  pin the tests that read a file they write outside the root project with `alwaysRun`.
 - **Build steps that write into the working tree.** A file outside the build directories that a
   build step writes during a capture, such as a generator writing into `src/`, was touched while the
   tests ran, so it counts as changed on every selecting run until a capture in which nothing writes
@@ -3036,7 +3037,7 @@ The settings it suggests come in three blocks, never mixed:
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
   an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
   takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
-  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; `attributeReadsStrict` for
+  test reading; `doFirstEnvironmentStrict` for an action or a listener the build adds to the test task; `attributeReadsStrict` for
   a test class that asks after a file's size, time or existence and names class or source files; `jdkInternalsStrict` where the
   last recording saw a test JVM let into the JDK's loading internals; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
@@ -3490,7 +3491,11 @@ element.
   run of a task whose type overrides a method of `Test` ([Build file edits](#build-file-edits)) runs every
   test (`late-task-action`), whatever the type sets, unless it is one of the three named there; explain and
   query do not show that. The doctor offers it when the test task has an action yoriwake does not know, or,
-  naming that price, when its type overrides `executeTests`.
+  naming that price, when its type overrides `executeTests`. With the setting on, the listeners of the test
+  task (`beforeSuite`, `addTestListener`, `addTestOutputListener` and their like), the build's or a plugin's,
+  count as its actions do when a build file changes: such an edit runs every test
+  (`build-edit-task-actions`), as nothing shows what a listener writes. A listener of the whole build
+  (`gradle.addListener`) does not count. The doctor names the listeners and offers the setting for them too.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
   selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set
@@ -3775,7 +3780,8 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
 A changed build file is judged by what it does to the test task. Every capture records what the
 test task runs its tests with apart from its classpath and its test classes: on Gradle, the Gradle
 version, the task's input properties, its working directory, `failFast`, include and exclude
-patterns, test framework, a task type that overrides a method of `Test`, `forkEvery` and `maxParallelForks` (as the build sets them, before an
+patterns, test framework, a task type that overrides a method of `Test`, under
+[`doFirstEnvironmentStrict`](#closing-the-known-gaps) its listeners, `forkEvery` and `maxParallelForks` (as the build sets them, before an
 isolated capture raises them), its JVM arguments and system properties, the files it declares
 as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
 write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's

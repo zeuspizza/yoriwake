@@ -38,6 +38,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.StoredStart
+import io.github.zeuspizza.yoriwake.gradle.wiring.TestListeners
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedActionNamed
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
@@ -108,6 +109,10 @@ internal abstract class DoctorTask : DefaultTask() {
 
     // What the gap detectors read, built by the selecting run's own code at configuration: a task
     // action may not touch Project under the configuration cache.
+    /** [TestListeners.of] the test task, whatever its settings. */
+    @get:Internal("the test task's listeners, by name")
+    abstract val testListeners: Property<String>
+
     @get:Internal("the selecting run's pathIgnore declaration, plain values")
     var pathIgnore: PathIgnore.Declaration? = null
 
@@ -267,6 +272,7 @@ internal abstract class DoctorTask : DefaultTask() {
                             parallelProperties.getOrElse(emptyMap()), startOptions, classpath.getOrDefault(emptyList()),
                         ),
                     ),
+                    SettingsCatalog.doFirstEnvironmentStrict.closes!!.token to listOfNotNull(testListeners.orNull),
                     SettingsCatalog.jvmArgumentsStrict.closes!!.token to
                         DoctorGaps.jvmOptionsOf(jvmOptions.getOrElse(emptyList()), started?.environment()?.keys.orEmpty()),
                     SettingsCatalog.zoneAndLocaleStrict.closes!!.token to started?.let { MachineDefaults().taken(it.view(StrictStart()) { classpath.getOrDefault(emptyList()) }) }.orEmpty(),
@@ -466,8 +472,11 @@ internal abstract class DoctorTask : DefaultTask() {
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
-                        runCatching { untrustedActionNamed(test, jacoco?.isEnabled == true, project.rootDir) }.getOrNull()
+                        runCatching {
+                            untrustedActionNamed(test, jacoco?.isEnabled == true, project.rootDir, settings[SettingsCatalog.doFirstEnvironmentStrict])
+                        }.getOrNull()
                     })
+                    task.testListeners.set(project.provider { TestListeners.of(test).takeUnless { it == TestListeners.UNREAD } })
                 }
             }
             val aggregate = if (AGGREGATE in project.tasks.names) project.tasks.named(AGGREGATE)

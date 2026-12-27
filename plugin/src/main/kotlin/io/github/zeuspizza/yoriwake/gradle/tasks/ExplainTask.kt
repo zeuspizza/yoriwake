@@ -1113,11 +1113,12 @@ internal abstract class ExplainTask : DefaultTask() {
                         // Beside a selecting run whose inputs may not be asked for yet, not known.
                         if (written == null || hasContentJudgedByClasspath(test)) null
                         else Triple(
-                            testInputsSettings(test, rootDir, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) { home ->
+                            testInputsSettings(test, rootDir, values[SettingsCatalog.doFirstEnvironmentStrict], JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) { home ->
                                 project.providers.of(JdkInstallSource::class.java) { it.parameters.home.set(home.path) }.orNull
                             },
                             written,
-                            (untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir) ?: untrustedDependency(written)).orEmpty(),
+                            (untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir, values[SettingsCatalog.doFirstEnvironmentStrict])
+                                ?: untrustedDependency(written)).orEmpty(),
                         )
                     },
                 )
