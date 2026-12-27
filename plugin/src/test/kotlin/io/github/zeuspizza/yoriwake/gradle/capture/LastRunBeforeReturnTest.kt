@@ -118,6 +118,7 @@ class LastRunBeforeReturnTest {
             val start = File(mapDir, SelectionRecord.START_FILE).apply { writeText("a start\n") }
             decode(mapDir, selecting)
             assertEquals(!selecting, start.exists(), "a selecting run leaves no start")
+            assertContains(LastRun.fileIn(mapDir).readText(), "\"taskPassed\": false")
             assertContains(said.joinToString("\n"), "another build ran this test task in this checkout at the same time (another-1)")
             assertTrue(File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile, "the map is as it was")
             assertEquals(!selecting, File(mapDir, AgentContract.SELECTION_FILE).exists(), "a selecting run leaves no record")

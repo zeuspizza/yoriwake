@@ -215,6 +215,7 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         @TempDir dir: File,
     ) {
         recordedWithinBudget(dir, "-x", "testYoriwakeIsolated")
+        assertContains(File(mapDir(dir), "raw/last-run.json").readText(), "\"kind\": \"filtered\"")
         assertTrue(rows(dir, AgentContract.COVERAGE_FILE).none { "[class:dev.sample.E2LaterTest]" in it[3] })
         File(dir, "src/main/java/dev/sample/Adder.java").writeText(
             "package dev.sample;\npublic class Adder { public int add(int a, int b) { return b + a; } }",

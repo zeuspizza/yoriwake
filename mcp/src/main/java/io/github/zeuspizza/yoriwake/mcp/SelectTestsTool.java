@@ -169,7 +169,7 @@ final class SelectTestsTool {
         } else {
             first = "COMPLETE: the selecting run runs the listed tests";
         }
-        StringBuilder text = new StringBuilder(first).append('\n')
+        StringBuilder text = new StringBuilder("Nothing has run yet. ").append(first).append('\n')
                 .append(runCommand == null ? "Run: nothing; no test of an answered task reaches the change" : "Run: " + runCommand).append('\n');
         if (truncated) {
             Map<String, Object> full = BuildQuery.map(

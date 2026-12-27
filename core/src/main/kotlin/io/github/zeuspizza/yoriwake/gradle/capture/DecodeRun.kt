@@ -42,6 +42,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.pendingHead
 import io.github.zeuspizza.yoriwake.gradle.wiring.pendingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.wiring.pendingStats
 import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.runFilterMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.undatedRunMarker
 import java.io.File
 
@@ -131,6 +132,10 @@ internal class DecodeRun(
     private val taskFailed: Boolean = false,
     /** What the build tool said of the run that failing tests do not explain; see [LastRun.Run.unaccounted]. */
     private val unaccounted: () -> String? = { null },
+    /** What narrowed this one run beside the build's own definition of the task, where no marker says it; null when nothing did. */
+    private val filter: () -> String? = { null },
+    /** Whether `narrowPlainRunners` is on, without which a selecting run off the JUnit Platform leaves nothing out. */
+    private val narrowsPlainRunners: Boolean = false,
     /** What the build does with a failure. */
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
     /** The build tool, whose settings [SharedJvmAdvice] names. */
@@ -288,6 +293,10 @@ internal class DecodeRun(
             file.takeIf(File::isFile)?.let { runCatching { it.readText().trim() }.getOrDefault("") }
                 .also { runCatching { file.delete() } }
         }
+        val filterAtExecution = runFilterMarker(CoverageDecoder.recordsDir(mapDir)).let { file ->
+            file.takeIf(File::isFile)?.let { runCatching { it.readText().trim() }.getOrDefault("").ifEmpty { "a filter that could not be read" } }
+                .also { runCatching { file.delete() } }
+        }
         // This run's pick of classes recorded alone, read once and removed: it becomes the map's
         // stamp only if this decode writes the map.
         val pick = IsolatedPick.takePending(mapDir)
@@ -324,7 +333,11 @@ internal class DecodeRun(
         if (mergesDecisions && marker.isFile) mergeDecisions()
         // Before every return below, and before anything changes the map: it says how each failing test
         // ended when the map was recorded.
-        val outcomes = if (startedByThisBuild(marker)) writeLastRun(pending) else null
+        val lastRun = if (startedByThisBuild(marker)) writeLastRun(pending, filterAtExecution, beside = other != null) else null
+        val outcomes = lastRun?.outcomes
+        // A run that recorded says nothing: whoever filters it knows. One asked for less than the suite may read as a pass.
+        lastRun?.status?.takeIf { (asksSelection || complementing) && !it.kind.verifies }
+            ?.let { logger.lifecycle("[yoriwake] $taskPath: ${it.statement}") }
         // Not a run that captured nothing on purpose: it kept the build's test JVMs. A complement run with nothing to leave out records.
         val capturedNothing = parallelRefused.isFile || develocityDeclined.isFile ||
             declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir)).isFile ||
@@ -787,17 +800,17 @@ internal class DecodeRun(
         marker.isFile && runCatching { marker.readText() }.getOrNull() == ChangeSetFile.process
 
     /** Only a report: one that cannot be written costs the report, and leaves no file to be taken for this run's. */
-    private fun writeLastRun(pending: CaptureStart.Pending?): Outcomes? =
+    private fun writeLastRun(pending: CaptureStart.Pending?, filterAtExecution: String?, beside: Boolean): LastRun.Written? =
         runCatching {
             LastRun.write(
                 mapDir,
                 LastRun.Run(
                     taskPath,
                     kind = when {
-                        observing -> "observe"
-                        complementing -> "complement"
-                        selecting -> "select"
-                        else -> "record"
+                        observing -> LastRun.OBSERVE
+                        complementing -> LastRun.COMPLEMENT
+                        selecting -> LastRun.SELECT
+                        else -> LastRun.RECORD
                     },
                     commit = pending?.reading?.head ?: CaptureStart.read(rootDir).head,
                     taskFailed = taskFailed,
@@ -805,6 +818,12 @@ internal class DecodeRun(
                     policy = failurePolicy,
                     junitXml = junitXml,
                     unionFilter = unionFilter,
+                    optimistic = optimistic,
+                    filter = filterAtExecution ?: filter(),
+                    beside = beside,
+                    narrowsPlainRunners = narrowsPlainRunners,
+                    // Without a selecting run's record it left nothing out, and records.
+                    leftNothingOut = complementing && !ChangeSetFile.complementRecord(mapDir).isFile,
                 ),
             )
         }.onFailure {

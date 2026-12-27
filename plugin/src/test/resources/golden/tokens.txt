@@ -308,6 +308,15 @@ run-outcome	full-run
 run-outcome	narrowed
 run-outcome	not-decided
 run-outcome	selection-not-requested
+run-status-kind	bypass
+run-status-kind	complement
+run-status-kind	filtered
+run-status-kind	full-run
+run-status-kind	not-selectable
+run-status-kind	safe-selection
+run-status-reason	already-ran-at-commit
+run-status-reason	loosened
+run-status-reason	no-change-reaches
 settings-basis	at-least
 settings-basis	number
 settings-basis	words

@@ -49,6 +49,19 @@ class FilterVerdictTest {
         assertContains(verdict.detail, "a.Filter")
     }
 
+    /** What narrows one run is told apart from what the build defines, on the JUnit Platform or off it. */
+    @Test
+    fun `a filter of this run alone is known as one`() {
+        assertTrue(verdict(unreadable = "a.Filter").ofThisRun)
+        assertTrue(verdict(commandLine = setOf("*BetaTest"), fromBuildScript = scriptExcludesAlpha).ofThisRun)
+        assertTrue(verdict(fromBuildScript = scriptExcludesAlpha, live = TestPatterns(setOf("*BetaTest"), setOf("*AlphaTest"))).ofThisRun)
+        for (onPlatform in listOf(true, false)) {
+            assertFalse(verdict(onPlatform = onPlatform).ofThisRun)
+            assertFalse(verdict(fromBuildScript = scriptExcludesAlpha, onPlatform = onPlatform).ofThisRun)
+            assertFalse(verdict(framework = "tags", onPlatform = onPlatform).ofThisRun)
+        }
+    }
+
     @Test
     fun `--tests leaves the map undated, whatever the build script also set`() {
         val verdict = verdict(commandLine = setOf("*BetaTest"), fromBuildScript = scriptExcludesAlpha)

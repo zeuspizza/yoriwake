@@ -8,7 +8,9 @@ import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.agent.select.Rule
 import io.github.zeuspizza.yoriwake.agent.select.Selector
+import io.github.zeuspizza.yoriwake.agent.select.Verdict
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.capture.DecisionParts
 import io.github.zeuspizza.yoriwake.gradle.capture.JUnitXmlFailures
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
@@ -31,7 +33,7 @@ internal object LastRun {
     /** What the decode knows of the run beside the files. */
     class Run(
         val taskPath: String,
-        /** `record`, `select`, `observe` or `complement`. */
+        /** [RECORD], [SELECT], [OBSERVE] or [COMPLEMENT]. */
         val kind: String,
         /** HEAD as the run started, or now when that was not read. */
         val commit: String?,
@@ -48,7 +50,25 @@ internal object LastRun {
         val junitXml: File?,
         /** The filter the loaded-class union is read under, as the test JVMs read it. */
         val unionFilter: String?,
+        /** Whether the build selects in optimistic mode. */
+        val optimistic: Boolean = false,
+        /** What narrowed this one run beside the build's own definition of the task; null when nothing did. */
+        val filter: String? = null,
+        /** Whether another build ran the task meanwhile. */
+        val beside: Boolean = false,
+        /** Whether `narrowPlainRunners` is on. */
+        val narrowsPlainRunners: Boolean = false,
+        /** Whether the build itself knows that nothing was left out of a run asked to. */
+        val leftNothingOut: Boolean = false,
     )
+
+    const val RECORD = "record"
+    const val SELECT = "select"
+    const val OBSERVE = "observe"
+    const val COMPLEMENT = "complement"
+
+    /** What [write] read of the run, and what it says of it. */
+    class Written(val outcomes: Outcomes, val status: RunStatus)
 
     /** What a failing test has to do with the change; the first that holds. */
     enum class Link(val token: String) {
@@ -91,27 +111,56 @@ internal object LastRun {
      * Writes the file for the run [mapDir] holds the journals and the decision record of, and answers
      * what it read of them.
      */
-    fun write(mapDir: File, run: Run): Outcomes {
+    fun write(mapDir: File, run: Run): Written {
         val file = fileIn(mapDir)
         file.parentFile.mkdirs()
         // Written as it is made: many failures over a large change are more than a build's heap holds.
         val recordsDir = CoverageDecoder.recordsDir(mapDir)
         val since = ranMarker(recordsDir).lastModified()
         val outcomes = Outcomes.read(recordsDir, since, ChangeSetFile.process, run.policy, run.taskFailed, run.unaccounted)
-        writeAtomically(file) { json(mapDir, run, outcomes, since, it) }
-        return outcomes
-    }
-
-    private fun json(mapDir: File, run: Run, outcomes: Outcomes, since: Long, out: Writer) {
-        val change = Change.of(mapDir, run.unionFilter)
         val record = Record.of(mapDir)
         val incomplete = outcomes.incomplete + unseen(mapDir, run, outcomes, since)
+        val status = statusOf(mapDir, run, outcomes, record, incomplete)
+        writeAtomically(file) { json(mapDir, run, outcomes, record, incomplete, status, it) }
+        return Written(outcomes, status)
+    }
+
+    private fun statusOf(mapDir: File, run: Run, outcomes: Outcomes, record: Record, incomplete: List<Outcomes.Incomplete>): RunStatus {
+        val framework = Audit.TaskFacts.read(mapDir).framework
+        // Off the Platform a test JVM leaves out plain JUnit 4 classes alone, and only when asked to.
+        val leftNothingOut = run.leftNothingOut || outcomes.jvms.isEmpty() && framework in HEARD &&
+            !(framework == Audit.TaskFacts.JUNIT4 && run.narrowsPlainRunners)
+        val plainLeftOut = record.notes[AgentContract.PLAIN_LEFT_OUT_NOTE]?.toIntOrNull()
+        val ran = if (plainLeftOut == null) outcomes.jvms else outcomes.jvms + outcomes.plainJvms
+        val whole = record.decided != null && ran.all(DecisionParts.jvmsIn(mapDir)::contains)
+        val notRun = record.decided?.takeIf { whole && plainLeftOut == null }?.let { verdicts ->
+            val left = verdicts.values.mapNotNull(RunStatus.Reason::of).groupingBy { it }.eachCount()
+            // A test the build's or the run's own filter drops is judged before that filter is asked.
+            val filtered = run.unionFilter != null || run.filter != null
+            RunStatus.NotRun(left, if (filtered) null else verdicts.count { (id, verdict) -> verdict.included() && id !in outcomes.started })
+        }
+        return RunStatus.ofRun(
+            RunStatus.Run(
+                run.kind, run.optimistic, run.filter, leftNothingOut, run.taskFailed, run.beside, outcomes.counts.executed, outcomes.counts.aborted,
+                failures = outcomes.failures.count { !it.passedOnRetry }, incomplete.map { it.kind },
+            ),
+            RunStatus.Noted(
+                record.notes[AgentContract.OUTCOME_NOTE].takeIf { whole }, record.notes[AgentContract.MODE_NOTE], notRun, plainLeftOut.takeIf { whole },
+            ),
+        )
+    }
+
+    private fun json(
+        mapDir: File, run: Run, outcomes: Outcomes, record: Record, incomplete: List<Outcomes.Incomplete>, status: RunStatus, out: Writer,
+    ) {
+        val change = Change.of(mapDir, run.unionFilter)
         val judged = judge(mapDir, run, outcomes, change, record)
         out.apply {
             append("{\n")
             field("version", "1")
             field("task", Json.string(run.taskPath))
             field("kind", Json.string(run.kind))
+            field("status", status.toJson())
             field("commit", Json.string(run.commit))
             field("mapCommit", Json.string(textOf(mapDir, AgentContract.CAPTURE_COMMIT_FILE)))
             field("mapDigest", Json.string(textOf(mapDir, AgentContract.MAP_DIGEST_FILE)))
@@ -215,7 +264,11 @@ internal object LastRun {
     }
 
     /** What the run's decision record says: its notes, and each test's rules, which hold what only the test JVM sees. */
-    private class Record(val notes: Map<String, String>, val rulesById: Map<String, Set<String>>) {
+    private class Record(
+        val notes: Map<String, String>, val rulesById: Map<String, Set<String>>,
+        /** What became of each test, one that runs under any of its verdicts as run; null when the record does not hold the whole task. */
+        val decided: Map<String, Verdict>?,
+    ) {
         /** The classes a test of which declares a dependency on a changed file. */
         val declaring: Set<String> by lazy {
             rulesById.filterValues { AgentContract.RULE_DECLARES_CHANGED_PATH in it }.keys.mapNotNullTo(HashSet(), Outcomes::classPrefixOf)
@@ -236,13 +289,17 @@ internal object LastRun {
         }
 
         companion object {
+            private val VERDICTS = Verdict.entries.associateBy { it.reasonToken() }
+
             /** An id whose last segment is a class template, so no test of it. */
             private val TEMPLATE_ALONE = Regex("""\[(fq-)?(nested-)?class-template:[^]]*]$""")
 
             fun of(mapDir: File): Record {
                 val notes = HashMap<String, String>()
                 val rules = HashMap<String, Set<String>>()
-                runCatching {
+                val decided = HashMap<String, Verdict>()
+                var judged = true
+                val read = runCatching {
                     File(mapDir, AgentContract.DECISIONS_FILE).takeIf(File::isFile)?.forEachLine { line ->
                         if (line.startsWith(AgentContract.NOTE_PREFIX)) {
                             val fields = Tsv.split(line.removePrefix(AgentContract.NOTE_PREFIX))
@@ -250,10 +307,18 @@ internal object LastRun {
                         } else if (line.startsWith(AgentContract.RULES_LINE_PREFIX)) {
                             val fields = Tsv.split(line.removePrefix(AgentContract.RULES_LINE_PREFIX))
                             fields.getOrNull(1)?.let { rules[fields[0]] = it.split(',').toSet() }
+                        } else if (line.isNotBlank() && !line.startsWith("#")) {
+                            val fields = Tsv.split(line)
+                            // A test judged again once its class or a dependent runs has a row for each verdict.
+                            val verdict = VERDICTS[fields.getOrNull(2)]
+                            if (verdict == null) judged = false
+                            else decided.merge(fields[0], verdict) { one, other -> if (one.included()) one else other }
                         }
                     }
                 }
-                return Record(notes, rules)
+                // Only what the build merged from every test JVM's names how many there were.
+                val whole = read.isSuccess && judged && AgentContract.JVMS_NOTE in notes && AgentContract.PARTIAL_NOTE !in notes
+                return Record(notes, rules, decided.takeIf { whole })
             }
         }
     }

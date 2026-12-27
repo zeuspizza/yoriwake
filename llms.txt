@@ -312,6 +312,7 @@ constant, an inline function or an annotation can make the run wider than the an
 | Field | Meaning |
 |---|---|
 | `task`, `pluginVersion`, `base`, `mapCommit`, `mode` | Which task, which plugin, against which commit, the map's capture commit, the mode |
+| `status` | What the answer is, for whoever reads nothing else: `kind` (`safe-selection`, `full-run`, `bypass`, `filtered`, `not-selectable`), `bypass` (the mode that leaves out tests the safe rule runs, or null), `filter` (what narrows the run beside the build's own filter, or null) and `statement`, which begins `Nothing has run yet.` |
 | `selectable` | False when yoriwake neither captures nor selects for the task (declined, no agent on the classpath): every test runs |
 | `fullRun`, `fullRunKind`, `refusalKind`, `reason` | Whether, and why, every test runs; the tokens `explain.json` uses |
 | `run` | `selected`, or `everything`. With `everything` there is no `tests` field at all, so a reader that iterates it fails rather than running nothing |
@@ -356,7 +357,7 @@ The server speaks MCP over stdio, revisions 2026-07-28 and 2025-11-25, and offer
 it was started in,
 fixed when it starts (`--project <dir>`, else its working directory): no call can point it at
 another checkout, and a value starting with `-` is refused, so none can become a build switch. It
-returns every task's answer, the projects that wrote none (`unanswered`: every test of them runs),
+begins `Nothing has run yet.` and returns every task's answer, the projects that wrote none (`unanswered`: every test of them runs),
 whether the whole answer is `complete`, and one `runCommand` for every task with tests to run. A
 failed or timed-out build (300 seconds) is a tool error, never an empty answer; so is a class no
 project holds. A list cut at `limit` (500 by default) is saved whole to `last-query.json` beside the
@@ -406,6 +407,8 @@ Before and after editing, call yoriwake_select_tests (or ./gradlew yoriwakeQuery
 Run the tests with the answer's runCommand, never with --tests built from its list.
 complete: false is normal: the run also runs tests the list cannot name.
 run: "everything" means the whole suite; read reason first.
+After a run, read status in raw/last-run.json of each task's map: report tests as passing only where
+taskPassed is true, for the tasks that ran and the code the run was started on, and pass on statement.
 ```
 
 ## Links

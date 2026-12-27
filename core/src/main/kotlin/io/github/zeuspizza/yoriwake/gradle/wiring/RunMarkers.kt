@@ -68,6 +68,13 @@ internal fun fullRunMarker(recordsDir: File) = File(recordsDir.parentFile, "full
 internal fun undatedRunMarker(recordsDir: File) = File(recordsDir.parentFile, "undated-run.marker")
 
 /**
+ * Written as the test task executes when something narrows this one run beside the build's own
+ * definition of the task, such as `--tests`; holds what. Beside the undated marker, and not told by
+ * it: that one names `--fail-fast` first, and a build script's filter off the JUnit Platform too.
+ */
+internal fun runFilterMarker(recordsDir: File) = File(recordsDir.parentFile, "run-filter.marker")
+
+/**
  * Deletes the test JVM's arguments, as they are and so with any password among them, that a budgeted
  * recording of releases 0.7.0 to 0.11.0 left in the map's directory when the build was killed.
  */

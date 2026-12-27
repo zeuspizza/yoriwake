@@ -201,6 +201,7 @@ yoriwake adds nothing to a result file.
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
 | `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out. From 50 such tests on, when they are a quarter of the suite or more; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test: <class> failed in a Java process (a test JVM) of its own, …` | a recording with `isolatedCapture` or `isolatedCaptureBudget` had failing tests in classes it ran alone, which may need tests that usually run before them, or be failing anyway; five by name, with the command that tells. See [When a test fails only in its own JVM](#when-a-test-fails-only-in-its-own-jvm) |
+| `… BYPASS (…): …`, `… Filtered run (…): …`, `… Complement run: …` | a run asked to select or to complement that does not verify the change by itself, and what it ran; see [What a run says of itself](#what-a-run-says-of-itself) |
 | `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `First recording done: this full test run (…) is what yoriwake learns from. …` | at the end of the build that recorded for the first time: a table of what each setting would change here. See [What each setting would change](#what-each-setting-would-change) |
@@ -3791,6 +3792,7 @@ passes over a test JVM it killed, and every run of that execution says so.
 | `version` | The format of this file, `1`; it changes when a field's meaning changes, not when one is added |
 | `task` | The test task's path, or the Maven execution's name |
 | `kind` | What the run did: `record`, `select`, `observe` or `complement` |
+| `status` | Whether the run verified the change for this task: see [below](#what-a-run-says-of-itself) |
 | `commit` | The commit the run started at, or the one checked out as it ended when a run that cannot date the map (`--tests`, `--fail-fast`) did not read it |
 | `mapCommit`, `mapDigest` | The map the outcomes and links come from, as the run found it: its `capture-commit` and `map-digest`; null without one |
 | `run` | The decision record's `outcome`, `fullRunKind`, `refusalKind`, `declines` and `mode`, each null when it has none |
@@ -3871,6 +3873,36 @@ beside the files in `alsoChangedUnlinked`, which it does not count. It is the fi
 | `runner-not-journaled` | Tests ran, or may have run, on a runner the test JVM could not listen to, such as JUnit 3's own; or on plain JUnit 4 or TestNG with the build's XML report off, which alone shows a class the build could not load. The `detail` names the runner |
 | `develocity` | Develocity ran or chose the tests |
 | `journal-unreadable` | What a test JVM wrote could not be read whole, or is an earlier run's or another build's |
+
+### What a run says of itself
+
+Gradle and Maven print `BUILD SUCCESSFUL` or `BUILD SUCCESS` for a run of three tests as for one of all. `status` says which it was, so
+that nobody, and no coding agent, takes a run of some tests for one of all the change needs:
+
+| Field | Meaning |
+|---|---|
+| `kind` | The first below that holds |
+| `bypass` | The mode that left out tests the safe rule runs (`optimistic`), else null |
+| `filter` | What narrowed this one run, such as `--tests [*FooTest]`, else null |
+| `notRun` | `count` and `byReason`: the tests left out as `no-change-reaches`, as `loosened` by the mode, or as `already-ran-at-commit` in a complement run. `notExecuted` counts apart the selected tests that never started: disabled, never reached, or under a set-up that failed; null where a filter, of the run or of the build, drops tests too. All null where the decision record may lack a test JVM, off the JUnit Platform, and under `narrowPlainRunners`, which leaves out whole classes |
+| `taskPassed` | True only for a `safe-selection` or `full-run` whose task succeeded, with no failure but those a retry passed, none that may be missing (`complete`), and no other build running the task meanwhile |
+| `statement` | All of it in one line to pass on. It holds counts, the names of kinds and the filter as it was given, never a test's id or output |
+
+| `kind` | Meaning |
+|---|---|
+| `filtered` | Tests were named or left out for this run: `--tests`, patterns an IDE adds, `-Dtest`, `-Dit.test`, `-Dgroups` or another filter of Surefire's or Failsafe's given on Maven's command line or in `.mvn/maven.config`, by the plugin's property or by one the POM puts into its filter, `runLastFailed`, a dry run, Develocity running or choosing the tests, a budgeted recording whose isolated task `-x` excludes, or a filter that cannot be read. One the build script or the POM sets is the task as the build defines it, and is not counted, even where a `-P` property or a Maven profile of this run switches it on; nor is one an init script sets before the build script is done |
+| `full-run` | It left nothing out: a recording or observing run, or a selecting or complement run that ran everything |
+| `bypass` | It selected in [optimistic mode](#optimistic-mode) |
+| `complement` | It [left out what a selecting run had run](#running-what-a-selection-skipped); the two together cover the task |
+| `safe-selection` | Any other selecting run |
+
+It speaks for one test task and the code its run was started on: not for the build's other tasks, nor for an
+edit made during the run or since. A test disabled or deleted in the change is not run and does not make
+`taskPassed` false, nor does one that an assumption ends, which `statement` counts; what a test engine
+skips by itself, as Cucumber does by its own tag filter, is not told from it. A selecting
+or complement run that is `filtered`, `bypass` or `complement` prints the statement too. `query.json` has a
+`status` with `kind`, `bypass`, `filter` and `statement` alone, where `not-selectable` is a task yoriwake declines;
+its statement begins `Nothing has run yet.`
 
 ### Failures of plain JUnit 4 and TestNG
 

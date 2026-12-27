@@ -88,6 +88,9 @@ internal class Explaining(private val session: MavenSession, private val project
 
     private var query: Query? = null
 
+    /** What narrows the current execution's run beside the POM; see [RunFilter]. */
+    private var filter: String? = null
+
     /** The current execution's variant decisions, when its query asked for any. */
     private var variants: Map<String, QueryReport.VariantAnswer>? = null
 
@@ -128,6 +131,14 @@ internal class Explaining(private val session: MavenSession, private val project
     ) {
         val name = each.name
         variants = null
+        val resolving = Recording.ForkEnvironment(session, root)
+        val lastFailed = "${if (each.failsafe) "failsafe" else "surefire"}.runLastFailed"
+        filter = RunFilter.of(
+            session, project, each.plugin.artifactId,
+            RunFilter.namedTests(session, project, each.plugin.artifactId, resolving.resolved(project, each.configuration.getChild("test")?.value)),
+            // Without the reports, whether an earlier run failed is not known here.
+            lastFailed = (resolving.resolved(project, each.configuration.getChild("runLastFailed")?.value) ?: Declines.property(project, session, lastFailed)).toBoolean(),
+        )
         // Declined as the build would decline it, in the same order, before any selection step.
         val agentGoal = each.ownAgentGoal.takeIf { JacocoAdoption.executions(project, it).isNotEmpty() }
             ?: JacocoAdoption.PREPARE_AGENT
@@ -423,7 +434,7 @@ internal class Explaining(private val session: MavenSession, private val project
 
     private fun answer(mapDir: File, answer: QueryReport.Answer) {
         val file = QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
-        QueryReport.write(file, answer)
+        QueryReport.write(file, answer, filter)
         consoleLog.info("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 

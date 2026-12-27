@@ -966,7 +966,7 @@ internal abstract class ExplainTask : DefaultTask() {
     private fun writeQuery(answer: QueryReport.Answer) {
         val outputDir = query?.outputDir?.orNull?.let(::File)
         val file = QueryReport.fileFor(mapDir, outputDir, MapLocation.sanitize(answer.task))
-        QueryReport.write(file, answer)
+        QueryReport.write(file, answer, filter = namedTestsReason.orNull)
         logger.lifecycle("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 

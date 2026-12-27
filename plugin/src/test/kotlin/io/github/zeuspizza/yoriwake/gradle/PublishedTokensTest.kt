@@ -57,6 +57,8 @@ class PublishedTokensTest {
                 AgentContract.RUN_NOT_DECIDED, AgentContract.RUN_COMPLEMENTED,
             ),
         )
+        add("run-status-kind", io.github.zeuspizza.yoriwake.gradle.report.RunStatus.Kind.entries.map { it.token })
+        add("run-status-reason", io.github.zeuspizza.yoriwake.gradle.report.RunStatus.Reason.entries.map { it.token })
         add(
             "plain-filter",
             listOf(AgentContract.PLAIN_FILTER_HOOKED, AgentContract.PLAIN_FILTER_UNHOOKED, AgentContract.PLAIN_FILTER_UNSUPPORTED),

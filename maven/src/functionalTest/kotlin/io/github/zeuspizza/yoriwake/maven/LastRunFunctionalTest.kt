@@ -136,6 +136,39 @@ class LastRunFunctionalTest : SelectionFunctionalFixture() {
         assertEquals(setOf<Any?>("coverage" to "changed-class-not-recorded"), lastRun(project).failures().map { it["link"] to it["linkUnjudged"] }.toSet())
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun status(project: File, plugin: String = "surefire") = lastRun(project, plugin)["status"] as Map<String, Any?>
+
+    @Test
+    fun `a run says what kind it was, and a filter given for it is none of the POM's`(@TempDir dir: File) {
+        val project = recorded(dir)
+        fun told(plugin: String = "surefire") = listOf("kind", "taskPassed").map(status(project, plugin)::get)
+        assertEquals(listOf<Any?>("full-run", true), told(), status(project).toString())
+
+        thing(project, "2 - 1")
+        mvn(project, "verify", *select).succeeded()
+        assertEquals(listOf<Any?>("safe-selection", true), told(), status(project).toString())
+        assertEquals(listOf<Any?>("safe-selection", true), told("failsafe"), status(project, "failsafe").toString())
+
+        mvn(project, "test", *select, "-Dtest=ThingTest").succeeded()
+        assertEquals(listOf<Any?>("filtered", false), told(), status(project).toString())
+
+        mvn(project, "test", *select, "-Dyoriwake.mode=optimistic").succeeded()
+        assertEquals(listOf<Any?>("bypass", false), told(), status(project).toString())
+
+        write(project, ".mvn/maven.config", "-DexcludedGroups=slow\n")
+        mvn(project, "test", *select).succeeded()
+        assertEquals(listOf<Any?>("filtered", false), told(), status(project).toString())
+        File(project, ".mvn/maven.config").delete()
+
+        File(project, "pom.xml").edit { it.replaceFirst("<version>3.5.6</version>", "<version>3.5.6</version><configuration><excludedGroups>\${tags}</excludedGroups></configuration>")
+            .replaceFirst("<properties>", "<properties><tags>slow</tags>") }
+        mvn(project, "test").succeeded()
+        assertEquals(listOf<Any?>("full-run", true), told(), status(project).toString())
+        mvn(project, "test", "-Dtags=quick").succeeded()
+        assertEquals(listOf<Any?>("filtered", false), told(), status(project).toString())
+    }
+
     /** Fails, and leaves the next JVM an option it does not know: it ends before any agent starts in it. */
     private fun lastJvm(project: File, name: String, options: File) = write(
         project, "src/test/java/acme/$name.java",

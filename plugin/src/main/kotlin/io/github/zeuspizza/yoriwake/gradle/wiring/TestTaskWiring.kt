@@ -86,6 +86,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.RunStatus
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
@@ -651,21 +652,30 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
-     * Records, as the task executes, why this run cannot date the map, for the decode to read:
+     * Records, as the task executes, why this run cannot date the map and what filters it, for the decode to read:
      * the decode's own inputs were fixed when the configuration cache stored its entry, before an
      * IDE's test launcher added the tests it was asked to run. Deleted first, so an earlier run's
      * reason never outlives it; when it cannot be written, those inputs decide.
      */
     private fun recordWhetherTheRunDates(test: Test, recordsDir: File, fromBuildScript: TestPatterns) {
         val marker = undatedRunMarker(recordsDir)
+        val filterMarker = runFilterMarker(recordsDir)
         test.doFirst(YORIWAKE_ACTION) {
             marker.delete()
-            if (declinedUnderDevelocity(test)) return@doFirst
-            val reason = readFilterVerdict(test, fromBuildScript).undatedBy(test.failFast) ?: return@doFirst
-            runCatching {
-                marker.parentFile.mkdirs()
-                marker.writeText(reason)
+            filterMarker.delete()
+            fun write(file: File, text: String?) = text?.let {
+                runCatching {
+                    file.parentFile.mkdirs()
+                    file.writeText(it)
+                }
             }
+            if (declinedUnderDevelocity(test)) {
+                write(filterMarker, "Develocity, which ran the tests or may have chosen them")
+                return@doFirst
+            }
+            val verdict = readFilterVerdict(test, fromBuildScript)
+            write(filterMarker, if (runsDry(test)) RunStatus.DRY_RUN else verdict.detail.takeIf { verdict.ofThisRun })
+            write(marker, verdict.undatedBy(test.failFast))
         }
     }
 
@@ -1578,6 +1588,10 @@ internal fun readFilterVerdict(test: Test, fromBuildScript: TestPatterns): Filte
     )
 }
 
+/** Whether [test] only pretends to run its tests: `--test-dry-run`, or the JUnit Platform's own switch. */
+private fun runsDry(test: Test): Boolean =
+    test.dryRun.getOrElse(false) || test.systemProperties["junit.platform.execution.dryRun.enabled"]?.toString().toBoolean()
+
 /** A test filter's name patterns: `filter.includePatterns` and `filter.excludePatterns`. */
 internal data class TestPatterns(val includes: Set<String>, val excludes: Set<String>) {
     fun isEmpty() = includes.isEmpty() && excludes.isEmpty()
@@ -1619,9 +1633,10 @@ internal fun decideFilterVerdict(
             "the test filter is a $unreadable, not a DefaultTestFilter, " +
                 "so this build's filtering cannot be read",
             filterReadable = false,
+            ofThisRun = true,
         )
-        commandLine.isNotEmpty() -> FilterVerdict(false, "--tests $commandLine")
-        !added.isEmpty() -> FilterVerdict(false, "${added.describe()} added after the build script ran")
+        commandLine.isNotEmpty() -> FilterVerdict(false, "--tests $commandLine", ofThisRun = true)
+        !added.isEmpty() -> FilterVerdict(false, "${added.describe()} added after the build script ran", ofThisRun = true)
         !live.isEmpty() -> FilterVerdict(
             false,
             listOfNotNull("${live.describe()} from the build script", framework).joinToString(" "),
@@ -2455,6 +2470,8 @@ internal data class FilterVerdict(
     val addedIncludePatterns: Set<String> = emptySet(),
     val filterReadable: Boolean = true,
     val byBuildScript: Boolean = false,
+    /** Whether it holds, or may hold, what somebody asked this one run for, beside the build's own filter. */
+    val ofThisRun: Boolean = false,
 ) {
     override fun toString(): String = if (unfiltered) "$UNFILTERED $detail" else "$FILTERED: $detail"
 

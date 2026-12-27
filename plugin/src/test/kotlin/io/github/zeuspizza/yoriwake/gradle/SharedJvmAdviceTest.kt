@@ -118,6 +118,7 @@ class SharedJvmAdviceTest {
     private fun red(vararg failures: Outcomes.Failure, others: Set<String> = setOf("dev.Other"), stopped: Boolean = false) = Outcomes(
         failures.toList(), Outcomes.Counts(0, 0, 0, 0, 0), if (stopped) listOf(Outcomes.Incomplete(Outcomes.STOPPED_EARLY, null)) else emptyList(),
         anyJournal = true, anyRun = true, plainFailures = null, declared = null, tests = others.mapTo(HashSet(), ::id),
+        started = emptySet(), jvms = emptySet(), plainJvms = emptySet(),
     )
 
     private fun failedAlone(outcomes: Outcomes, picked: Set<String>? = null, host: Doctor.Host = Doctor.Host.GRADLE, budgetBeside: Boolean = false, includedBuild: Boolean = false) =
