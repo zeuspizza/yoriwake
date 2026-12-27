@@ -41,8 +41,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def scrub(text, token):
+    """`text` with the token, and the user name and password it holds, replaced by `***`: Central's words
+    and a fault's are printed, and the log is the one place they must not give the credentials away."""
+    try:
+        user, _, password = base64.b64decode(token).decode().partition(":")
+    except ValueError:
+        user = password = ""
+    for secret in sorted({token, user, password} - {""}, key=len, reverse=True):
+        text = str(text).replace(secret, "***")
+    return str(text)
+
+
 def post(url, token):
-    """`(HTTP status, body)` of Central's answer; raises where there is none."""
+    """`(HTTP status, body)` of Central's answer; raises, naming no more than the kind of fault, where
+    there is none: the request's own words carry the Authorization header."""
     request = urllib.request.Request(url, data=b"", method="POST",
                                      headers={"Authorization": f"Bearer {token}"})
     try:
@@ -50,6 +63,8 @@ def post(url, token):
             return response.status, response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException) as error:
+        raise OSError(type(error).__name__) from None
 
 
 def decide(status, body):
@@ -73,7 +88,7 @@ def read(deployment, token, ask=post):
     try:
         status, body = ask(STATUS + deployment, token)
     except (OSError, http.client.HTTPException) as error:
-        raise Unreadable(f"no answer ({type(error).__name__})") from None
+        raise Unreadable(f"no answer ({scrub(str(error) or type(error).__name__, token)})") from None
     return (*decide(status, body), body)
 
 
@@ -108,12 +123,12 @@ def lookup(path, token, ask=post, sleep=time.sleep):
         except Unreadable as reason:
             print(f"deployment {deployment}: {reason}")
             continue
-        print(f"deployment {deployment}: {state}")
+        print(f"deployment {deployment}: {scrub(state, token)}")
         if verdict == UNKNOWN:
             missing += 1
             continue
         if verdict == FAILED:
-            print(body)
+            print(scrub(body, token))
             print("uploading again")
         return 0, verdict != FAILED
     if missing == LOOKUP_READS:
@@ -139,11 +154,11 @@ def wait(path, token, ask=post, sleep=time.sleep):
         except Unreadable as reason:
             print(f"unreadable, reading again: {reason}")
             continue
-        print(state)
+        print(scrub(state, token))
         if verdict == DONE:
             return 0
         if verdict == FAILED:
-            print(body)
+            print(scrub(body, token))
             return 1
     print(f"Central did not publish deployment {deployment} within an hour")
     return 1
@@ -158,7 +173,6 @@ def main(argv, ask=post, sleep=time.sleep):
         print("the release environment has no CENTRAL_USERNAME and CENTRAL_PASSWORD")
         return 1
     token = base64.b64encode(f"{user}:{password}".encode()).decode()
-    print(f"::add-mask::{token}", flush=True)
     if argv[0] == "wait":
         return wait(argv[1], token, ask, sleep)
     code, in_flight = lookup(argv[1], token, ask, sleep)
