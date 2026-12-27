@@ -2166,8 +2166,9 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
-and on pull requests selects only from a map a run of the default branch vouched for (see [Who can
-write the map you restore](#who-can-write-the-map-you-restore)). Its README has [the whole
+and on pull requests and in [merge queues](#merge-queues) selects only from a map a run of the
+default branch vouched for (see [Who can write the map you
+restore](#who-can-write-the-map-you-restore)). Its README has [the whole
 workflow](https://github.com/zeuspizza/yoriwake-action#usage), with the permissions and events it
 needs, and lists [when it runs
 everything](https://github.com/zeuspizza/yoriwake-action#when-it-runs-everything) and the warning
@@ -2642,12 +2643,43 @@ still run as named, and the record's `declines` note lists every decline that he
 
 When no base resolves, the plugin says so and every run is a full run. Two common causes:
 
-- `actions/checkout` leaves a detached HEAD with no upstream.
+- `actions/checkout` leaves a detached HEAD with no upstream on a pull request.
 - The name fallback covers `main` and `master` only.
 
 Pass `-Pyoriwake.base=<ref>` explicitly: the pull request base, or `github.event.before` on a push
 (all zeroes on a branch's first push, so gate it). `./gradlew yoriwakeExplain<Task>` prints the base
 it resolved as its first line.
+
+### Merge queues
+
+A GitHub merge queue tests each entry on a temporary branch, `gh-readonly-queue/<target>/pr-<n>-<sha>`,
+that stacks the queued pull requests on the target branch.
+
+- **Base.** Pass `-Pyoriwake.base=origin/<target>` (Maven: `-Dyoriwake.base`) with that branch
+  fetched. Without one, the base resolves to HEAD, since the checked-out branch tracks itself. With
+  either, the base is widened to the commit the map was recorded at. For a map recorded on the target
+  branch, the change set then holds every entry's change up to this one.
+- **Map.** Restore the target branch's map, and never save one from a queue run: a map recorded on
+  an entry says nothing of what the entries ahead of it changed.
+- **Selecting there or running everything.** Selecting saves the queue's CI time. A test selection
+  wrongly leaves out then fails on the target branch, after the merge, instead of stopping it. To
+  keep the queue as a gate that runs every test, list its branches:
+
+  ```kotlin
+  yoriwake { fullRunBranches.add("gh-readonly-queue/*") }
+  ```
+
+  On Maven, `<fullRunBranches><branch>gh-readonly-queue/*</branch></fullRunBranches>`. The queue's
+  branch must be checked out, or fetched when HEAD is detached; the run then says `full-run-branch`.
+- **One change that asks for a full run.** A `yoriwake: full` line in a commit message reaches the
+  queue only when its merge method keeps the message.
+
+[yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does this from `v0.14.0` on: a
+`merge_group` run selects against the queue's target from a map the default branch vouched for,
+honours the queued pull request's `yoriwake:full-run` label, and saves nothing. Up to `v0.13.0` it
+records every test there, so add the `fullRunBranches` entry before you upgrade to keep that.
+
+On other merge queues, such as GitLab's merge trains, pass the target branch as the base the same way.
 
 ### Recognising a cache miss
 
@@ -2689,9 +2721,9 @@ selection trusts any restored map, as in 0.1.0.
 
 On GitHub, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action#which-maps-a-pull-request-trusts)
 writes the list: a push to the default branch or a schedule that saves the map uploads its digests
-as an artifact, and a pull request lists the digests of the artifact whose run GitHub records as
+as an artifact, and a pull request or merge queue run lists the digests of the artifact whose run GitHub records as
 such a run of this repository, at a commit the default branch contains. When none qualifies, the
-pull request passes no selection flag and records every test.
+run passes no selection flag and records every test.
 Nothing supplies a list yet on GitLab, CircleCI, Jenkins or Azure Pipelines, or in a hand-written
 GitHub workflow: selection there runs without one. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
 names each CI file that restores the map on pull requests without one.
