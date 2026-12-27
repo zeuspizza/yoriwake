@@ -10,6 +10,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
+import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
@@ -186,6 +187,7 @@ internal abstract class FetchMapTask : DefaultTask() {
                 task.testWrittenPathsUnread = values[SettingsCatalog.testWrittenPathsUnread]
                 val facts = classpathFacts(project, test, changedPaths = null)
                 task.facts = facts
+                TaskLookups.of(project).before(test, reporter = task)
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs
                 if (values[SettingsCatalog.pathIgnoreDefaults]) {

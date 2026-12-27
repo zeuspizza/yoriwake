@@ -136,6 +136,23 @@ class LeftOutTestsTest {
     }
 
     @Test
+    fun `an edit git was told to overlook counts only where the map was recorded with one of that file`() {
+        for (mark in listOf("assume-unchanged", "skip-worktree")) {
+            recorded(row(alphaTest, "dev.Alpha"), row(betaTest, "dev.Beta"))
+            git("update-index", "--$mark", "src/main/java/dev/Beta.java")
+            source("Beta", 2)
+            assertNull(find(alphaTest), mark)
+
+            recorded(row(alphaTest, "dev.Alpha"), row(betaTest, "dev.Beta"))
+            assertNull(find(alphaTest), "$mark: edited then, and the same now")
+            source("Beta", 3)
+            assertEquals(1 to listOf("BetaTest"), left(alphaTest), mark)
+            git("update-index", "--no-$mark", "src/main/java/dev/Beta.java")
+            source("Beta")
+        }
+    }
+
+    @Test
     fun `a deleted source, and one of a source directory of the build's own, count by their paths`() {
         write("src/main/java11/dev/Gamma.java", "package dev;\nclass Gamma { int f() { return 1; } }\n")
         commit()

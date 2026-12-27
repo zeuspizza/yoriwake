@@ -198,22 +198,25 @@ class TreeStateTest {
     }
 
     @Test
-    void anEditOfTheSameLengthInTheSameInstantShows() throws IOException {
-        // Its size and time are those git keeps, so only the index's own time tells it to read the file.
-        // Not the time of its last change of any kind, which no test can set back.
-        git(top, "config", "core.trustctime", "false");
+    void anEditOfTheSameLengthInTheSameInstantShows() throws IOException, InterruptedException {
         write("src/A.java", "z");
-        git(top, "add", ".");
-        File index = new File(top, ".git/index");
-        long time = index.lastModified();
-        assertTrue(new File(top, "src/A.java").setLastModified(time));
-        git(top, "update-index", "--refresh");
-        git(top, "commit", "-q", "-m", "z");
-        time = new File(top, "src/A.java").lastModified();
+        git(top, "commit", "-q", "-a", "-m", "z");
         TreeState before = TreeState.of(top, List.of());
-        write("src/A.java", "y");
-        assertTrue(new File(top, "src/A.java").setLastModified(time));
-        assertTrue(index.setLastModified(time));
+        File file = new File(top, "src/A.java");
+        File index = new File(top, ".git/index");
+        // git compares whole seconds, so in the second it read the file only the index's own time tells it to read it again.
+        long second;
+        int tries = 0;
+        do {
+            assertTrue(tries++ < 20, "no second was long enough");
+            Thread.sleep(1_010 - System.currentTimeMillis() % 1_000);
+            second = System.currentTimeMillis() / 1_000;
+            write("src/A.java", "z");
+            git(top, "update-index", "--refresh");
+            write("src/A.java", "y");
+        } while (index.lastModified() / 1_000 != second || file.lastModified() / 1_000 != second);
+        Thread.sleep(1_010 - System.currentTimeMillis() % 1_000);
+
         assertEquals(Set.of("src/A.java"), TreeState.of(top, List.of()).movedSince(before));
     }
 

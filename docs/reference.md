@@ -54,6 +54,22 @@ guess.
   classpath](#generated-files-on-the-test-classpath). A build-directory file off the classpath,
   put there by hand or by a build step, is never seen as a change, unless
   [`buildOutputStrict`](#closing-the-known-gaps) is set.
+- **A clone that is used again.** A CI machine's clone, or a developer's, keeps what an earlier build left in
+  it, and git obeys some of that in a way that hides a change. yoriwake asks git for the commits and files that
+  are there:
+  - `git replace` and `.git/info/grafts` count for nothing: a commit is compared as it was made. A clone that
+    joins an old history with them gets a larger change at most.
+  - A file marked `--assume-unchanged` or `--skip-worktree` counts by its content, in a submodule too: an edit
+    of it is a change like any other uncommitted one. So is one a sparse checkout leaves out and the map was
+    recorded with: with a map from a full checkout every test runs, until you record once in the sparse one.
+  - A submodule whose files stand there without its `.git` counts as changed.
+  - `core.fsmonitor` is not asked, `core.trustctime` and `core.checkStat` are at git's defaults,
+    `status.showUntrackedFiles` is `all`, and `diff.relative` and, on a file system that tells letter case
+    apart, `core.ignoreCase` are off.
+  - Where `core.worktree` names a directory other than the build's, or a submodule's other than its own, every
+    test runs. So it does where a shallow clone leaves out a commit whose message may ask for a full run.
+
+  [Other limits](#other-limits) has what git alone knows and still decides.
 - **Changed classes.** A changed Java, Kotlin, Groovy or Scala source stands for the classes the
   build compiled from it: those of its package in its own module's output whose `SourceFile` is that
   file. A nested or local type is named as compiled (`Outer$Inner`, `Outer$1Local`), a typealias or
@@ -1899,6 +1915,15 @@ What a default setup can meet comes first. Earlier releases have these too, unle
 - **Gradle Isolated Projects.** The instrumentation scope is derived by reading every project in the
   build, which Isolated Projects forbids. The plugin detects it and declines: every run is a full
   run, and the audit reports `isolated-projects`.
+- **Gradle's configure on demand** (`--configure-on-demand`, or `org.gradle.configureondemand=true` in
+  `gradle.properties`). Gradle then says that the build is configured only after it has listed the tasks, and
+  leaves out the projects no asked task needs, so the plugin could neither see every module nor add what writes
+  the map. It declines: every run is a full run, and the audit reports `configure-on-demand`, also on
+  Gradle 8.14, where such a run once narrowed with a map recorded without it. To record or select, leave the
+  flag out, or run with `-Dorg.gradle.configureondemand=false` where the property is set. A run that drops the
+  flag alone may reuse a configuration cache entry the declined one stored, which Gradle does not tell apart:
+  pass the `-D` there too. Where Gradle's properties or options turn it on, the command a query or the line
+  after [a run of tests you named](#after-a-run-of-tests-you-named) gives you has it already.
 - **In-JVM parallelism** (JUnit Jupiter's parallel mode, TestNG `parallel` / `threadCount`).
   Interleaved tests in one JVM share one coverage agent and cannot be told apart. The task runs in
   full, nothing is captured, the map is left as it was, and the audit reports `in-jvm-parallelism`.
@@ -1969,6 +1994,14 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   an unreviewed [native library](#native-libraries) it loads makes every later test in that JVM run after any change. An exploded
   JDK build's classes are not in an image, so all of them count as yours. Both select wider, never
   narrower.
+- **Uncommitted edits git is configured not to see.** Committed changes always count. An uncommitted edit does
+  not where git itself takes the file for unchanged: a changed line ending alone under `core.autocrlf` or a
+  `text` attribute, the executable bit under `core.fileMode=false`, a link replaced by a file that names its
+  target under `core.symlinks=false`, and whatever a clean filter (`filter.<name>.clean`), `ident` or
+  `working-tree-encoding` turns into the committed content. In a submodule, a new file git ignores there is no
+  change either. A build that can write a clone's
+  configuration can also run any command there: do not let untrusted pull requests share a clone, or
+  [a map](#who-can-write-the-map-you-restore), with trusted runs.
 - **Edits that do not change bytecode.** A comment or formatting change is already served by
   Gradle's build cache, which is better than this tool for anything it covers.
 
@@ -2886,6 +2919,8 @@ A second trial runs every test again and records again. A failing test does not 
   unverified artifact for that run; that is your choice to make, and the trial never passes it.
 - **Isolated Projects.** `yoriwakeTrial` fails saying so: everything the plugin needs to see the
   whole build is a cross-project read Isolated Projects forbids.
+- **Configure on demand.** `yoriwakeTrial` fails saying so: add `-Dorg.gradle.configureondemand=false`, and
+  leave out `--configure-on-demand`.
 - **A build that applies yoriwake itself.** The script leaves each project that applies the plugin
   to the build's own copy, whatever its release, and applies its own only to the others.
 
@@ -3792,7 +3827,8 @@ On Maven the command is `mvn verify -Dyoriwake.select`. Add the profiles and opt
   test classes that touched the fewest classes come first. A parameterized or overloaded test counts once.
 - It says "at least" because it counts too few: not a new test, a change to a resource, a build file or a submodule,
   code that ran before the first test or between two test classes, a test that shares a JVM with a changed class,
-  a class deleted with a file of another name, a file that changed while the map was recorded, or a test
+  a class deleted with a file of another name, a file that changed while the map was recorded, an edit made since
+  of a file marked `--assume-unchanged` or `--skip-worktree`, unless the map was recorded with one of it, or a test
   that may be gone: one whose class is not among the task's compiled ones, one an edited test class no longer has
   or has switched off, one of a class that ran here where the build's JUnit XML does not say by its method which
   tests it skipped, any of an edited Spock or Kotest spec, and Cucumber's. The selecting run decides what the change
@@ -5275,7 +5311,8 @@ pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
 1. asks the build for its test tasks, as `yoriwakeQuery` does,
 2. runs the safe selection in all of them, and in full the JVM test tasks yoriwake does not watch (of a
    project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
-   with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline, and
+   with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline,
+   on Gradle with configure on demand off, under which yoriwake declines (steps 1 and 2 alike), and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 

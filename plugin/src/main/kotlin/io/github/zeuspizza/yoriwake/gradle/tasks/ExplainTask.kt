@@ -40,6 +40,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.defaultBase
 import io.github.zeuspizza.yoriwake.gradle.change.outsideRoot
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
+import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
@@ -123,6 +124,10 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @get:Input
     abstract val taskPath: Property<String>
+
+    /** Whether the command it names has to turn configure on demand off. */
+    @get:Internal
+    abstract val onDemand: Property<Boolean>
 
     /** The project's settings as the run reads them, taken when this task is configured. */
     @get:Input
@@ -917,7 +922,7 @@ internal abstract class ExplainTask : DefaultTask() {
     }
 
     private fun runCommand(): String =
-        "./gradlew ${taskPath.get()} -P${Settings.SELECT}" + (values[SettingsCatalog.base]?.let { " -P${Settings.BASE}=$it" } ?: "")
+        SelectingCommand.of(taskPath.get(), onDemand.getOrElse(false), values[SettingsCatalog.base])
 
     private fun answerEverything(
         base: String?,
@@ -1024,6 +1029,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 }
                 val (mapDir, scope, fromBuildScript) = outcome(test)
                 task.taskPath.set(test.path)
+                task.onDemand.set(SelectingCommand.onDemandByDefault(project))
                 task.rootDir = project.rootDir
                 task.mapDir = mapDir
                 // Before the declined return: a required input left unset fails the task's validation. A
@@ -1099,6 +1105,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 // resolution.
                 val facts = classpathFacts(project, test, changedPaths = null)
                 task.facts = facts
+                TaskLookups.of(project).before(test, reporter = task)
                 val outputs = dependencyOutputs(project, test)
                 val rootDir = project.rootDir
                 task.dependencies = DependencyFacts(

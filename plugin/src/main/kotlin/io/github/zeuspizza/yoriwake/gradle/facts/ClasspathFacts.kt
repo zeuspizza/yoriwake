@@ -281,7 +281,7 @@ private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<S
  * task reads (a copy from a sibling's `src`), and those whose jar a transform rewrites for an input of
  * [test] or of such a task, as the task graph has them once it is ready: before
  * the configuration cache stores its entry, and never from a task action. A task not in the graph,
- * as the test task is when only `yoriwakeExplain` runs, is asked for its own dependencies then.
+ * as the test task is when only `yoriwakeExplain` runs, was asked for its own dependencies before ([TaskLookups]).
  * Unset, so unknown, when the graph never becomes ready for it or a walk fails.
  */
 internal fun dependencyClosure(
@@ -295,6 +295,7 @@ internal fun dependencyClosure(
     val build = project.rootProject
     val rootDir = project.rootDir
     val moduleDirs = facts.moduleDirs
+    val lookups = TaskLookups.of(project)
     val listener = facts.closures.add(project.gradle.taskGraph, { closure.set(it) }) { graph ->
         runCatching {
             val read = mutableSetOf<File>()
@@ -308,7 +309,7 @@ internal fun dependencyClosure(
                     read += inputs.files
                     transformed += inputs.projects
                 }
-                (if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)) +
+                lookups.dependencies(task, graph) +
                     if (task == test) behind + writersFor(test, facts.closures.orderedBefore(test, graph), graph, facts.moduleDirectories)
                     else facts.closures.orderedBefore(task, graph)
             } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
@@ -348,7 +349,7 @@ private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph
  * gains it too, as the task that reads the tree will. None is set before that look, so one it never came to
  * stays unknown.
  */
-internal class DependencyClosures(private val modules: ModuleDirectories) {
+internal class DependencyClosures(private val modules: ModuleDirectories, private val lookups: TaskLookups) {
     private class One(val set: (Set<String>?) -> Unit, val tell: (TaskExecutionGraph) -> Set<String>?, val told: Set<String>?)
 
     private val asked = mutableListOf<One>()
@@ -366,11 +367,11 @@ internal class DependencyClosures(private val modules: ModuleDirectories) {
         if (!graph.hasTask(task)) return emptySet()
         val finalizers = synchronized(this) {
             finalized ?: mutableMapOf<Task, MutableSet<Task>>().also { found ->
-                graph.allTasks.forEach { each -> each.finalizedBy.getDependencies(each).forEach { found.getOrPut(it, ::mutableSetOf) += each } }
+                graph.allTasks.forEach { each -> lookups.order(each).finalizers.forEach { found.getOrPut(it, ::mutableSetOf) += each } }
                 finalized = found
             }
         }
-        return (task.mustRunAfter.getDependencies(task) + task.shouldRunAfter.getDependencies(task) + finalizers[task].orEmpty())
+        return (lookups.order(task).after + finalizers[task].orEmpty())
             .filterTo(mutableSetOf()) { it !is Delete && graph.hasTask(it) }
     }
 
@@ -401,7 +402,9 @@ private fun transformedInputs(test: Test): Set<TransformedProject> =
 /**
  * The tasks that make what [modules] publish, which the task graph does not give for a task that takes it
  * through a transform: a jar may hold another module's classes that no resolution names. Those the build
- * runs, or all where it runs none, as when only `yoriwakeExplain` runs.
+ * runs, or all where it runs none, as when only `yoriwakeExplain` runs. An artifact made by a task its build
+ * names by path in another project cannot be told here on Gradle 9: the closure is then unknown, which only
+ * widens.
  */
 private fun producersOf(modules: Set<String>, build: Project, graph: TaskExecutionGraph): Set<org.gradle.api.Task> {
     val all = modules.map { build.project(it) }.flatMapTo(mutableSetOf()) { module ->

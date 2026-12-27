@@ -132,6 +132,20 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         assertEquals("", hook("stop"), "it was told what failed")
     }
 
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "the wrapper that adds the init script is a shell script")
+    fun `a build whose properties configure it on demand has a done check all the same`(@TempDir dir: File) {
+        val repo = checkout(dir)
+        File(repo, "gradle.properties").appendText("\norg.gradle.configureondemand=true\n")
+        commit(repo, "on demand")
+        lib(repo, "2 - 1")
+
+        val (passed, yes) = check(repo)
+
+        assertEquals(0, passed, yes)
+        assertContains(yes, "Done check passed: ")
+    }
+
     /** The query runs without what the run is given, and a build script may ask for just that. */
     @Test
     @DisabledOnOs(OS.WINDOWS, disabledReason = "the check starts the build with its shell wrapper")

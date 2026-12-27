@@ -5,6 +5,9 @@ import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import org.gradle.api.InvalidUserDataException
 import org.gradle.api.Project
 
+/** Gradle's own property for `--configure-on-demand`. */
+internal const val ON_DEMAND_PROPERTY = "org.gradle.configureondemand"
+
 /**
  * The plugin's `-P` flags, and the only place they are read.
  *
@@ -216,6 +219,15 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
          * configuration cache; the root build's start parameter says only whether the command line
          * passed it.
          */
+        /**
+         * Makes [ON_DEMAND_PROPERTY] an input of the configuration cache's entry, by reading it for nothing else: Gradle does
+         * not tell the two kinds of build apart there, and a run that turns it off would reuse what was declined.
+         */
+        fun keyOnDemand(project: Project) {
+            project.providers.systemProperty(ON_DEMAND_PROPERTY).orNull
+            project.providers.gradleProperty(ON_DEMAND_PROPERTY).orNull
+        }
+
         fun of(project: Project): Settings {
             // The root build's, also in buildSrc or an included build: a nested build's own start
             // parameter lacks the -P properties the user typed, while its Gradle properties hold them.

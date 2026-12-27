@@ -180,8 +180,9 @@ internal object WorkingTree {
     }
 
     /**
-     * Every path HEAD does not pin: tracked files that differ from it (deleted ones included) and
-     * every untracked file, ignored or not, except build output. Null when git could not answer.
+     * Every path HEAD does not pin: tracked files that differ from it (deleted ones included), those git
+     * was told to take as unchanged, and every untracked file, ignored or not, except build output. Null
+     * when git could not answer.
      *
      * Tracked paths are not excluded: a tracked file is never regenerated noise.
      */
@@ -191,14 +192,16 @@ internal object WorkingTree {
         git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
     ): List<String>? = askGit(excluded, git)?.let { filter(rootDir, excluded, it) }
 
-    /** git's two answers [listing] is filtered from, NUL-separated as git printed them. */
-    class GitListing(val tracked: String, val untracked: String)
+    /** git's answers [listing] is filtered from: two NUL-separated as git printed them, and what it was told to overlook. */
+    class GitListing(val tracked: String, val untracked: String, val overlooked: List<String>)
 
     fun askGit(excluded: Collection<String>, git: (List<String>) -> String?): GitListing? {
         // As in ChangeDetection.trackedPaths: a submodule's `ignore` setting must not hide it.
         val tracked = git(
             listOf("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "--relative", "-z", "HEAD")
         ) ?: return null
+        // Those left out too: one that was there at the capture is gone for the tests that read it.
+        val overlooked = ChangeDetection.overlookedIn(git(ChangeDetection.OVERLOOKED) ?: return null).map { it.path }
         // The pathspecs spare git the walk, and keep what the Kotlin Gradle plugin writes during a
         // build out of git's answer: the configuration cache re-checks that answer, and a build that
         // wrote `.kotlin` would cost the next one its stored entry. The filter below is what decides.
@@ -206,13 +209,13 @@ internal object WorkingTree {
             listOf("ls-files", "-z", "--others", "--", ".", ":(exclude,glob)**/.gradle/**", ":(exclude,glob)**/.kotlin/**") +
                 leavingOut(excluded)
         ) ?: return null
-        return GitListing(tracked, untracked)
+        return GitListing(tracked, untracked, overlooked)
     }
 
     fun filter(rootDir: File, excluded: Collection<String>, said: GitListing): List<String>? {
         val isGradleBuild = gradleBuildAt(rootDir)
         val excludedSet = excluded.toHashSet()
-        val paths = (said.tracked.split('\u0000') +
+        val paths = (said.tracked.split('\u0000') + said.overlooked +
             said.untracked.split('\u0000').filterNot { isExcluded(it, excludedSet, isGradleBuild, withIdeState = true) })
             .filter(String::isNotEmpty)
             .distinct()
@@ -343,7 +346,7 @@ internal object WorkingTree {
             }
         }
         // Git's own answer too: the stats leave out a tracked file below a build directory.
-        val pinned = tracked.keys + said.tracked.split('\u0000')
+        val pinned = tracked.keys + said.tracked.split('\u0000') + said.overlooked
         val kept = entries.mapValues { (path, state) ->
             val form = (state as? Present)?.let { hidden(path, it.sha) }
             when {

@@ -245,12 +245,16 @@ final class BuildQuery {
         return new File(new File(new File(root, host == Host.GRADLE ? ".gradle" : ".yoriwake"), "yoriwake-mcp"), "last-query.json");
     }
 
-    /** The command a person runs to execute the selecting run of {@code tasks}, or of the whole reactor. */
-    String runCommand(List<String> tasks, String base) {
+    /**
+     * The command a person runs to execute the selecting run of {@code tasks}, or of the whole reactor. The build
+     * itself knows whether it is configured on demand, and says so in the commands of its {@code answers}.
+     */
+    String runCommand(List<String> tasks, String base, Answers answers) {
         if (host == Host.MAVEN) {
             return "mvn verify -Dyoriwake.select" + (base == null ? "" : " -Dyoriwake.base=" + base);
         }
-        return "./gradlew " + String.join(" ", tasks) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base);
+        return "./gradlew " + String.join(" ", tasks) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base)
+                + (answers.tasks.stream().anyMatch(task -> String.valueOf(task.get("runCommand")).endsWith(" " + WHOLE_BUILD)) ? " " + WHOLE_BUILD : "");
     }
 
     /** Forgets an earlier call's cancel, before the next call starts. */
@@ -349,11 +353,16 @@ final class BuildQuery {
         }
     }
 
+    /** As the plugin's own {@code SelectingCommand} has it; a test holds the two together. */
+    static final String WHOLE_BUILD = "-Dorg.gradle.configureondemand=false";
+
     /** The build tool, told to run offline and to say no more than it must. */
     private List<String> tool() {
         if (host == Host.GRADLE) {
             boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
-            return List.of(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath(), "--offline", "-q", "--console=plain");
+            // yoriwake declines a build configured on demand, so the query would not be there to ask.
+            return List.of(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath(), "--offline", "-q", "--console=plain",
+                    WHOLE_BUILD);
         }
         // Windows starts neither the shell script nor a bare name that is a batch file.
         String suffix = System.getProperty("os.name", "").toLowerCase().contains("win") ? ".cmd" : "";

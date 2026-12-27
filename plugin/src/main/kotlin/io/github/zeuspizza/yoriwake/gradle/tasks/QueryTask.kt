@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
-import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
@@ -101,6 +100,10 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Internal
     val askedOutputDir: Provider<String> get() = requested().map { it.getProperty("outputDir") }.orElse(outputDir)
 
+    /** Whether the command it names has to turn configure on demand off. */
+    @get:Internal
+    abstract val onDemand: Property<Boolean>
+
     @get:Internal("names the project in the project file")
     lateinit var projectPath: String
 
@@ -122,7 +125,7 @@ internal abstract class QueryTask : DefaultTask() {
         asked.filterNot { it.third }.forEach { (_, path, _) ->
             val answer = QueryReport.Answer(
                 task = path, pluginVersion = McpJar.bundledVersion(),
-                runCommand = "./gradlew $path -P${Settings.SELECT}", selectable = false, fullRun = true,
+                runCommand = SelectingCommand.of(path, onDemand.getOrElse(false)), selectable = false, fullRun = true,
                 reason = "yoriwake neither captures nor selects for $path, so every test of it runs",
             )
             if (dir == null) logger.lifecycle("[yoriwake] $path: every test runs: ${answer.reason}")
@@ -167,6 +170,7 @@ internal abstract class QueryTask : DefaultTask() {
                 task.group = "verification"
                 task.description = "Answers which tests a selecting run of the pending change would run, into query.json"
                 task.projectPath = project.path
+                task.onDemand.set(SelectingCommand.onDemandByDefault(project))
                 // Only projects with tests: a root project that holds none must not leave every answer open.
                 task.projects = project.rootProject.allprojects
                     .filter { it.tasks.withType(Test::class.java).isNotEmpty() }

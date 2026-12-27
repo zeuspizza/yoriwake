@@ -299,7 +299,7 @@ internal object DependencyRule {
             val old = inputs.context.raw(listOf("show", "${inputs.against}:./$path"))
                 ?: return Verdict.Unaccepted(path, "the file is new")
             val diff = inputs.git.run(
-                listOf("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", inputs.against, "--", path)
+                listOf("diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", inputs.against, "--", path)
             ) ?: return Verdict.Unaccepted(path, "git gave no diff of it")
             when (val verdict = CoordinateDiff.classify(path, shape, diff, old, new)) {
                 is CoordinateDiff.Verdict.Refused -> return Verdict.Unaccepted(path, "${verdict.why}: `${verdict.hunk.trim()}`")

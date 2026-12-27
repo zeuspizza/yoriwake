@@ -6,7 +6,8 @@ import java.nio.file.Files
 /**
  * A directory holding a `git` to put first on PATH: it appends each call's arguments to [log] when
  * given one, exits 128 when its arguments contain any of [failOn] or begin with any of
- * [failCommands], and otherwise runs the real git with the same arguments, input and output.
+ * [failCommands], and otherwise runs the real git with the same arguments, input and output. The
+ * settings yoriwake puts before every command (`-c <name>=<value>`) are neither logged nor compared.
  *
  * On Windows it is a compiled `git.exe`: there ProcessBuilder("git") resolves only `git.exe`, so a
  * script named `git` or `git.cmd` would be passed over and the real git would answer instead.
@@ -27,10 +28,11 @@ internal fun gitShim(
     } else {
         File(dir, "git").apply {
             writeText(
-                "#!/bin/sh\n" +
-                    (log?.let { "echo \"\$*\" >> '${it.absolutePath}'\n" } ?: "") +
-                    failOn.joinToString("") { "case \"\$*\" in *'$it'*) exit 128;; esac\n" } +
-                    failCommands.joinToString("") { "if [ \"\$1\" = '$it' ]; then exit 128; fi\n" } +
+                "#!/bin/sh\nasked=\"\$*\"\n" +
+                    "while case \"\$asked\" in '-c '*) true;; *) false;; esac; do asked=\"\${asked#-c * }\"; done\n" +
+                    (log?.let { "echo \"\$asked\" >> '${it.absolutePath}'\n" } ?: "") +
+                    failOn.joinToString("") { "case \"\$asked\" in *'$it'*) exit 128;; esac\n" } +
+                    failCommands.joinToString("") { "case \"\$asked \" in '$it '*) exit 128;; esac\n" } +
                     "exec '${realGit()}' \"\$@\"\n"
             )
             setExecutable(true)

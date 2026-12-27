@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.refuseTrialBesideSelection
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
@@ -111,6 +112,10 @@ internal object TrialWiring {
     fun registerRoot(root: Project, seen: () -> Map<String, Boolean>, buildDirs: () -> List<String>) {
         root.gradle.extensions.extraProperties.set(REGISTERED, true)
         val start = root.gradle.startParameter
+        if (YoriwakePlugin.isConfiguredOnDemand(root)) {
+            if (root.gradle.parent == null) registerDeclined(root, "[yoriwake] The trial cannot run here: ${YoriwakePlugin.ON_DEMAND}.")
+            return
+        }
         if (root.gradle.parent != null) {
             val nested = root.providers.of(TrialPreconditions::class.java) { spec ->
                 spec.parameters.rootDir.set(root.rootDir.absolutePath)
@@ -173,11 +178,11 @@ internal object TrialWiring {
         }
     }
 
-    /** Under Isolated Projects the plugin is not applied, so the trial fails saying why. */
+    /** Where the plugin declines the whole build, the trial fails saying why. */
     fun registerDeclined(root: Project, reason: String) {
         root.tasks.register(TRIAL_TASK) { task ->
             task.group = "verification"
-            task.description = "Fails: the trial cannot run under Isolated Projects"
+            task.description = "Fails: the trial cannot run in this build"
             task.doFirst { throw GradleException(reason) }
         }
     }

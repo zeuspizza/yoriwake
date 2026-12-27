@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
-import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
@@ -171,6 +170,10 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Optional
     abstract val treePath: Property<String>
 
+    /** Whether the command it names has to turn configure on demand off. */
+    @get:Internal
+    abstract val onDemand: Property<Boolean>
+
     /** Whether the build stops the run at its first failure. */
     @get:Input
     @get:Optional
@@ -325,7 +328,7 @@ internal abstract class DecodeTask : DefaultTask() {
             answers = runAnswers.orNull?.let { File(it) to MapLocation.sanitize(treePath.getOrElse(taskPath)) },
             narrowsPlainRunners = SettingsCatalog.narrowPlainRunners.property in settingsOn.settings,
             // By its path in the build tree, which reaches an included build's task too.
-            selectCommand = "./gradlew ${LeftOutTests.quoted(treePath.getOrElse(taskPath))} -P${SettingNames.SELECT}".takeIf { namedTestsHint.getOrElse(true) },
+            selectCommand = if (namedTestsHint.getOrElse(true)) SelectingCommand.of(LeftOutTests.quoted(treePath.getOrElse(taskPath)), onDemand.getOrElse(false)) else null,
             sourceRoots = sourceRoots.getOrElse(emptyList()),
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
@@ -473,6 +476,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.usesService(failures)
                 task.failures.set(failures)
                 task.treePath.set(TaskFailures.treePath(project, testName))
+                task.onDemand.set(SelectingCommand.onDemandByDefault(project))
                 task.afterTest = wired.afterTest
                 // A File, not the property: wired as a property it carries the test task as its
                 // producer, which the configuration cache cannot store on this task. None when the

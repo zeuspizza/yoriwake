@@ -27,7 +27,7 @@ class MavenStampTest {
         // A clean tree at one commit, so the stamp carries the classpath digest.
         val git = ChangeDetection.Runner { arguments ->
             when (arguments.first()) {
-                "status" -> emptyList()
+                "status", "ls-files" -> emptyList()
                 else -> listOf(if (arguments == listOf("rev-parse", "HEAD")) "c0ffee" else build.path)
             }
         }

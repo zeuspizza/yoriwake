@@ -308,6 +308,15 @@ class ServeTest {
     }
 
     @Test
+    void theCommandTurnsConfigureOnDemandOffWhereTheBuildSaysSo() throws IOException {
+        oneTask(narrowed(":test", "1.2.3", 1, true).replaceFirst("\\{", "{\"runCommand\":\"./gradlew :test -Pyoriwake.select " + BuildQuery.WHOLE_BUILD + "\","));
+
+        Map<String, Object> structured = cast(result(serve(call(1, "{\"base\":\"HEAD\"}", true)).get(0)).get("structuredContent"));
+
+        assertEquals("./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD -Dorg.gradle.configureondemand=false", structured.get("runCommand"));
+    }
+
+    @Test
     void anOpenAnswerWithNoListedTestStillRunsItsTask() throws IOException {
         oneTask(narrowed(":test", "1.2.3", 0, false));
 

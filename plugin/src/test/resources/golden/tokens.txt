@@ -1,6 +1,7 @@
 audit-blocker	class-file-unsupported
 audit-blocker	classes-absent-from-map
 audit-blocker	classpath-unresolved-here
+audit-blocker	configure-on-demand
 audit-blocker	decode-refused
 audit-blocker	develocity-test-distribution
 audit-blocker	develocity-test-selection
@@ -39,6 +40,7 @@ console-tally	not-known-to-pass
 console-tally	reaches-change
 console-tally	shares-jvm-with-change
 console-tally	skipped
+decline-kind	configure-on-demand
 decline-kind	develocity-test-distribution
 decline-kind	develocity-test-selection
 decline-kind	develocity-undetermined

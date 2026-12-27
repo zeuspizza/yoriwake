@@ -170,7 +170,7 @@ class WorkingTreeFilterTest {
         // git lists an untracked nested repository as `nested/`, and a symlink as the link's own path.
         val untracked = listOf("nested/", "out", "kept.txt").joinToString("\u0000", postfix = "\u0000")
         val listed = WorkingTree.listing(root, listOf("nested", "out")) { arguments ->
-            if (arguments.first() == "diff") "" else untracked
+            if ("--others" !in arguments) "" else untracked
         }
 
         assertEquals(listOf("kept.txt"), listed)
@@ -182,7 +182,7 @@ class WorkingTreeFilterTest {
         val untracked = listOf("app/x", "app2/x", "apple", "build/x", "buildSrc/x", "buildSrc.txt")
             .joinToString("\u0000", postfix = "\u0000")
         val listed = WorkingTree.listing(root, listOf("app")) { arguments ->
-            if (arguments.first() == "diff") "" else untracked
+            if ("--others" !in arguments) "" else untracked
         }
 
         assertEquals(listOf("app2/x", "apple", "buildSrc/x", "buildSrc.txt"), listed)
@@ -203,7 +203,7 @@ class WorkingTreeFilterTest {
     fun `a non-UTF-8 name still makes the tree unlisted`(@TempDir root: File) {
         // A name that does not decode reads as a file that is always absent, so it is no answer.
         fun listing(vararg untracked: String) = WorkingTree.listing(root, listOf("build")) { arguments ->
-            if (arguments.first() == "diff") "" else untracked.joinToString("\u0000", postfix = "\u0000")
+            if ("--others" !in arguments) "" else untracked.joinToString("\u0000", postfix = "\u0000")
         }
 
         assertNull(listing("kept.txt", "caf�.txt"))

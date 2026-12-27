@@ -11,6 +11,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.LateInputs
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
@@ -389,7 +390,8 @@ internal abstract class DoctorTask : DefaultTask() {
             val service = DoctorBuildService.register(project, mapRoot, crossProject)
             val buildMemo = io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo.of(project)
             val ofBuild = {
-                LateInputs(project.gradle.taskGraph, project.rootDir) {
+                // Another project's extensions may not be read under Isolated Projects.
+                LateInputs(project.gradle.taskGraph, project.rootDir, if (crossProject) TaskLookups.of(project).dependencies else mutableMapOf()) {
                     io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(project, buildMemo).moduleDirs
                 }
             }

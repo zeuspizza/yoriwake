@@ -141,7 +141,7 @@ class DoneCheckTest {
 
         assertEquals("Done check passed: 6 tests ran in 3 test tasks and none failed; 6 left out, as no change since the map reaches them.", result.statement);
         List<String> command = Files.readAllLines(new File(root, "args-run").toPath());
-        assertEquals(List.of("--offline", "-q", "--console=plain", "--continue", "integrationTest", "--rerun", "test", "--rerun", "-Pyoriwake.select", "-Pyoriwake.internal.doneCheck"),
+        assertEquals(List.of("--offline", "-q", "--console=plain", BuildQuery.WHOLE_BUILD, "--continue", "integrationTest", "--rerun", "test", "--rerun", "-Pyoriwake.select", "-Pyoriwake.internal.doneCheck"),
                 command.subList(0, command.size() - 1));
         assertFalse(result.text().contains("Report the work"), result.text());
         // The query meets the build as the run does: a build script may ignore failures under `--continue`.

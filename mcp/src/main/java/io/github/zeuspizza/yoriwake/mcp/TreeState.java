@@ -244,9 +244,7 @@ final class TreeState {
     }
 
     private static byte[] git(File directory, File index, boolean mayFail, String... arguments) throws IOException {
-        List<String> command = new ArrayList<>(List.of("git"));
-        command.addAll(Arrays.asList(arguments));
-        ProcessBuilder builder = new ProcessBuilder(command).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
+        ProcessBuilder builder = GitCommand.in(directory, arguments).redirectError(ProcessBuilder.Redirect.DISCARD);
         // For the git this one starts in each submodule.
         builder.environment().put("GIT_OPTIONAL_LOCKS", "0");
         if (index != null) {
