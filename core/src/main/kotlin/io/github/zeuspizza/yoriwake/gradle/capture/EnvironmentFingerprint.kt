@@ -87,6 +87,26 @@ internal object EnvironmentFingerprint {
     /** What stands for a property the recording set itself, so that what they made of it is not known. */
     private const val UNKNOWN = "not-known"
 
+    /**
+     * Starts a component every recording holds of where its test JVMs ran: what they take from the machine
+     * and its user, whatever the build's settings are. No selecting run compares one, so another zone or
+     * an operating system's update costs no full run; [checkPlace] does, before a map recorded in another
+     * place is used. Each is kept under the clone's secret ([CloneSecret]), which the map does not hold: a
+     * user's name is short, and the salt would let whoever reads the map confirm a guess.
+     */
+    private const val PLACE = "place."
+    private const val PLACE_ZONE = PLACE + "zone"
+    private const val PLACE_LOCALE = PLACE + "locale"
+
+    /** Starts the form of a [PLACE] component only the clone's secret can recompute. */
+    private const val OF_CLONE = "clone:"
+
+    /** What a reason calls each [PLACE] component, and the names `secretNames` lists it by. */
+    private val PLACES = linkedMapOf(
+        PLACE_ZONE to Pair("the machine's time zone", listOf("user.timezone")),
+        PLACE_LOCALE to Pair("the machine's locale", listOf("user.language", "user.country", "user.variant")),
+    ) + listOf("os.version", "user.name", "user.home").associate { PLACE + it to Pair(it, listOf(it)) }
+
     /** The variables the JVM and its launcher take arguments from, compared under `jvmArgumentsStrict`. */
     val OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 
@@ -136,7 +156,7 @@ internal object EnvironmentFingerprint {
     class Rules(
         private val systemPropertyIgnore: List<String>,
         private val environmentInclude: List<String>,
-        rootDir: String,
+        val rootDir: String,
         gradleUserHome: String,
         userHome: String,
         osVersion: String? = System.getProperty("os.version"),
@@ -433,6 +453,7 @@ internal object EnvironmentFingerprint {
                 when {
                     component.startsWith(PROPERTY) -> !rules.ignoresProperty(component.removePrefix(PROPERTY))
                     component.startsWith(VARIABLE) -> component in values
+                    component.startsWith(PLACE) -> false
                     component.startsWith(STRICT) -> component in current.plain
                     component == READS -> rules.environmentReads
                     component == ACTIONS -> rules.doFirstEnvironment
@@ -480,7 +501,7 @@ internal object EnvironmentFingerprint {
         val pending = readPending(mapDir) ?: return false
         val salt = saltOf(mapDir)
         val now = see(view, rules, machine)
-        val components = now.plain.keys + now.values.keys + pending.keys.filter { it != ValueDigests.PROTECTION }.map(::ownerOf)
+        val components = now.plain.keys + now.values.keys + pending.keys.filter { it != ValueDigests.PROTECTION && !it.startsWith(PLACE) }.map(::ownerOf)
         val unknown = own.map { PROPERTY + it }.toSet()
         val changed = (components.toSet() - unknown).flatMap { component ->
             val before = pending.filterKeys { ownerOf(it) == component }
@@ -590,7 +611,68 @@ internal object EnvironmentFingerprint {
     fun writePending(
         mapDir: File, view: View, rules: Rules, protection: ValueDigests.Protection = rules.protection(), machine: MachineDefaults = MachineDefaults(),
     ) {
-        records.writePending(mapDir, compute(view, saltOf(mapDir), rules, protection, machine).components)
+        val salt = saltOf(mapDir)
+        records.writePending(mapDir, compute(view, salt, rules, protection, machine).components + placeForms(view, salt, rules, protection, machine))
+    }
+
+    /**
+     * What a recording keeps of its place: each value under the clone's secret, and one [protection] hides under
+     * the key besides, or withheld without one. Nothing where the clone's secret cannot be had.
+     */
+    private fun placeForms(view: View, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection, machine: MachineDefaults): Map<String, String> {
+        val secret = machine.cloneSecret(File(rules.rootDir), true) ?: return emptyMap()
+        return placeOf(view, rules, machine, salt, secret).mapValues { (name, value) ->
+            if (protection.secretName(PLACES.getValue(name).second) == null) value else protection.form(salt, name, value)
+        }
+    }
+
+    /**
+     * Digested as they are: [Rules.normalize] puts one placeholder for every home directory and OS version.
+     * A zone or locale the build sets itself is compared by what sets it, and has no component.
+     */
+    private fun placeOf(view: View, rules: Rules, machine: MachineDefaults, salt: ByteArray, secret: ByteArray): Map<String, String> {
+        // A key of the map's own, so that two maps do not show that they are one user's.
+        val key = ValueDigests.mac(secret, "yoriwake-place-1\u0000".toByteArray(Charsets.UTF_8) + salt)
+        val values = mapOf(PLACE_ZONE to machine.zoneOf(view, rules::isListed), PLACE_LOCALE to machine.localeOf(view, rules::isListed)) +
+            machine.facts().mapKeys { PLACE + it.key }
+        return values.mapNotNull { (name, value) -> value?.let { name to OF_CLONE + ValueDigests.hmac(key, name, it) } }.toMap()
+    }
+
+    /**
+     * Whether every test JVM of the map ran where [view]'s would: [Verdict.Matches] when each did, what
+     * differs as [Verdict.Changed], or [Verdict.Unrecorded] where that cannot be told: a map recorded before
+     * the place was, in another clone or where its secret could not be kept, or one that withholds a fact.
+     */
+    fun checkPlace(
+        mapDir: File, view: View, rules: Rules, machine: MachineDefaults = MachineDefaults(), key: String? = ValueDigests.key(),
+    ): Verdict {
+        val salt = readSalt(mapDir) ?: return Verdict.Unrecorded(UNRECORDED)
+        val recorded = runCatching { readRecorded(mapDir, jvmsWithPositions(mapDir)) }.getOrNull()
+            ?: return Verdict.Unrecorded(UNRECORDED)
+        val secret = machine.cloneSecret(File(rules.rootDir), false)
+            ?: return Verdict.Unrecorded("this clone's git directory holds no secret of yoriwake's that can be read, so where the map was recorded cannot be told")
+        val now = placeOf(view, rules, machine, salt, secret)
+        var untold: String? = null
+        for (fingerprint in recorded) {
+            val then = fingerprint.filterKeys { it.startsWith(PLACE) }
+            if (machine.facts().keys.any { PLACE + it !in then }) return Verdict.Unrecorded(
+                "the map does not say in which time zone, locale and operating system version, and as which user, its tests ran, " +
+                    "as one recorded by an earlier yoriwake or where the clone's git directory cannot be written"
+            )
+            for ((name, known) in PLACES) {
+                val was = then[name]
+                val form = now[name]
+                val match = when {
+                    was == null || form == null -> if (was == form) ValueDigests.Match.SAME else ValueDigests.Match.DIFFERENT
+                    ValueDigests.isWithheld(was) -> { untold = untold ?: "secretNames lists ${known.first}, so the map withholds it"; continue }
+                    ValueDigests.isKeyed(was) -> ValueDigests.compare(was, salt, key, name, form)
+                    else -> if (was == form) ValueDigests.Match.SAME else ValueDigests.Match.DIFFERENT
+                }
+                if (match == ValueDigests.Match.DIFFERENT) return Verdict.Changed(name, "${known.first} is not what it was when the map was recorded")
+                if (match != ValueDigests.Match.SAME) untold = untold ?: ValueDigests.uncomparable(known.first, match)
+            }
+        }
+        return untold?.let(Verdict::Unrecorded) ?: Verdict.Matches
     }
 
     /**

@@ -243,6 +243,10 @@ CHANGED_CONTENT = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/ch
 IGNORED_DIRECTORY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/IgnoredDirectorySource.kt"
 CHANGE_SET_FILE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeSetFile.kt"
 RUNNING_TASKS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/RunningTasks.kt"
+FETCH_MAP_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/FetchMapTask.kt"
+WORKTREE_MAPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/WorktreeMaps.kt"
+HIDDEN_DIFFERENCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/HiddenDifferences.kt"
+MAP_LOCATION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MapLocation.kt"
 BUILDS_AT_ONCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/BuildsAtOnce.kt"
 JDK_INSTALL = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JdkInstall.kt"
 NATIVE_TEST_IDS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/NativeTestIds.kt"
@@ -820,6 +824,8 @@ def unit_suite():
          "--tests", "*SharedJvmAdviceTest*",
          # Which source files looseSourcesUnread leaves out, by which facts of the build.
          "--tests", "*LooseSourcesTest*", "--tests", "*LooseSourceFactsTest*",
+         # Which map of another git worktree a new one may start from.
+         "--tests", "*WorktreeMapsTest*", "--tests", "*NamedPlacesTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
          "--tests", "*ChangeSetFileNameTest*", "--tests", "*BuildsAtOnceTest*", "--tests", "*LastRunBeforeReturnTest*", "--tests", "*RunningTasksTest*",
          # One decision record out of every test JVM's, and what is told to the build of a run that ran none.
@@ -2927,6 +2933,83 @@ MUTATIONS = [
      "        !failsafe && !ignores.isSet",
      "        !ignores.isSet",
      maven_unit_suite, "a goal that succeeds says its tests passed only where it would have failed over one"),
+    # A map copied from another git worktree: whole, of a finished recording, and true of this one.
+    ("a map being written is copied", WORKTREE_MAPS,
+     "            if (digestLine(copy) != from.digest || digestLine(from.map) != from.digest || quickly(from.map) != from.digest ||",
+     "            if (false && digestLine(copy) != from.digest ||",
+     unit_suite, "a map written while it is copied is not installed"),
+    ("a map beside which a build runs its tests is copied", WORKTREE_MAPS,
+     "        BuildsAtOnce.runningIn(source)?.let { throw",
+     "        BuildsAtOnce.runningIn(source)?.takeIf { false }?.let { throw",
+     unit_suite, "a map another build is recording is not copied"),
+    ("a map of another place is copied", WORKTREE_MAPS,
+     "machine = machine).verdict, EnvironmentFingerprint.checkPlace(copy, view, rules, machine))) {",
+     "machine = machine).verdict)) {",
+     unit_suite, "a map recorded elsewhere is not copied"),
+    ("whoever reads a map can test a guess of its user's name", ENVIRONMENT_FINGERPRINT,
+     "        val key = ValueDigests.mac(secret, ",
+     "        val key = ValueDigests.mac(ByteArray(32), ",
+     unit_suite, "whoever reads the map cannot confirm a guess of where it was recorded"),
+    ("a listed fact of a map's place is kept as any other", ENVIRONMENT_FINGERPRINT,
+     "            if (protection.secretName(PLACES.getValue(name).second) == null) value",
+     "            if (name.isNotEmpty()) value",
+     unit_suite, "a listed fact of the place is withheld, or compared under the key alone"),
+    ("a copied map keeps the source's stat tokens", WORKING_TREE,
+     "if (state is Present) state.copy(stat = TOKEN_ELSEWHERE) else state",
+     "state",
+     unit_suite, "the copy judges each local file by its content and names those that differ"),
+    ("a copy drops an entry a test may read", WORKTREE_MAPS,
+     "[path] == PathIgnore.Evidence.NOT_READ &&",
+     "[path] != null &&",
+     unit_suite, "another worktree inside the source is dropped from the copy only where a run there leaves it out"),
+    ("an empty directory that is not here is no change of a copied map", WORKTREE_MAPS,
+     "WorkingTree.inAnotherPlace(text, nested, missing)",
+     "WorkingTree.inAnotherPlace(text, nested, emptySet())",
+     unit_suite, "an empty directory of the source that is not here is a change"),
+    ("a map git hides a difference from is copied", HIDDEN_DIFFERENCES,
+     "            .firstOrNull { it[0] == 'S' || it[0].isLowerCase() }",
+     "            .firstOrNull { false }",
+     unit_suite, "what git hides keeps a map from being copied"),
+    ("a filtered file's bytes count as alike once the sibling moved on", HIDDEN_DIFFERENCES,
+     "it in unreported && !(asCaptured(it) && sameBytes(",
+     "it in unreported && asCaptured(it) && !(sameBytes(",
+     unit_suite, "a file a filter wrote otherwise keeps a map from being copied, and an unfiltered one does not"),
+    ("a file checked out again since the recording counts as the one its tests saw", HIDDEN_DIFFERENCES,
+     " && !writtenAfter(File(source, path), takenMillis)",
+     "",
+     unit_suite, "a file written again since the recording is not known to be what its tests saw"),
+    ("another worktree is asked of with this one's index", CHANGE_DETECTION,
+     "System.getenv() + given - OF_ONE_WORKTREE",
+     "System.getenv() + given - emptySet<String>()",
+     unit_suite, "another worktree answers for itself in a build a git hook started"),
+    ("a map whose tests read .git is copied", WORKTREE_MAPS,
+     "            .firstOrNull { path -> path == GIT || path.startsWith(\"$GIT/\") ||",
+     "            .firstOrNull { path -> path.isEmpty() &&",
+     unit_suite, "a map whose tests read git's own directory or a tool's file that is not here is not copied"),
+    ("a map whose tests name a path outside the worktree is copied", WORKTREE_MAPS,
+     "        if (found != null) throw Refused(",
+     "        if (found != null && found.text.isEmpty()) throw Refused(",
+     unit_suite, "a build whose classes name a place outside the worktree gets no copy"),
+    ("an installed copy replaces what a build left", WORKTREE_MAPS,
+     "            Files.deleteIfExists(mapDir.toPath())",
+     "            mapDir.deleteRecursively()",
+     unit_suite, "a build that starts while the copy is put in place keeps its own files and no map"),
+    ("a copy forgets that a run failed here", WORKTREE_MAPS,
+     "firstOrNull { it !in REPORTS }",
+     "firstOrNull { it.isEmpty() }",
+     unit_suite, "a task that ran here before keeps what it left, and a report is nothing it left"),
+    ("a fetch installs a map before the tests of its own build", WORKTREE_MAPS,
+     "        if (host.runsTests) return Outcome(",
+     "        if (host.runsTests && mapDir.name.isEmpty()) return Outcome(",
+     unit_suite, "nothing is copied in CI, beside the tests, or without another worktree's map"),
+    ("a linked worktree shares a map directory", MAP_LOCATION,
+     "        if (!linked || canonical(cacheDir).startsWith(root)) return cacheDir",
+     "        if (!linked || canonical(cacheDir).exists() || root.exists()) return cacheDir",
+     unit_suite, "a linked worktree keeps its maps apart in a cache directory outside it"),
+    ("a fetch task does not know that its build runs the tests", FETCH_MAP_TASK,
+     "        override val runsTests: Boolean get() = testsRun.getOrElse(true)",
+     "        override val runsTests: Boolean get() = false",
+     functional_suite, "a fetch beside the tests of its own build installs nothing"),
     # Two recordings at once: the map then holds the tests of one under the environment of the other.
     ("a recording beside another build's changes the map", BUILDS_AT_ONCE,
      "        ChangeSetFile.overlapped(mapDir).takeIf(File::exists)",
@@ -6040,12 +6123,12 @@ MUTATIONS = [
      "Audit.TaskFacts.recordWorkers(mapDir, 1)", functional_suite,
      "parallel forks are not refused"),
     ("git creeps back into the configuration phase", TEST_TASK_WIRING,
-     "        val mapDir = MapLocation.forTask(project.cacheDir(), test.path)",
+     "        val mapDir = MapLocation.forTask(project.mapsHome(), test.path)",
      # Qualified, because ChangeDetection moved out of this file's imports with the selection
      # wiring; unqualified, the mutation stopped compiling and proved nothing.
      "        io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.head(project.providers, "
      "project.rootDir, buildMemo)\n"
-     "        val mapDir = MapLocation.forTask(project.cacheDir(), test.path)", guard_suite,
+     "        val mapDir = MapLocation.forTask(project.mapsHome(), test.path)", guard_suite,
      "a build that never selects asks git only where a capture starts"),
     # EVERY RULE BEHIND EACH DECISION, recorded for an optimistic mode decided on evidence. A
     # rule that stops being recorded changes nothing that runs, so nothing but these would notice:
@@ -12140,7 +12223,7 @@ MUTATIONS = [
      "",
      maven_suite, "a JaCoCo agent the build brings any other way gets no second one"),
     ("a JaCoCo agent a Maven build names itself gets a second one beside it", MAVEN_ADDED_AGENT,
-     "                    namesJacoco(text) || namedProperties(text, lookup).any { namesJacoco(it) || namesJacoco(lookup(it)) }\n",
+     "                    namesJacoco(text) || namedProperties(text, lookup).any { namesJacoco(lookup(it)) }\n",
      "                    namesJacoco(text)\n",
      maven_suite, "a JaCoCo agent the build brings any other way gets no second one"),
     ("the agent yoriwake adds writes a jacoco.exec", MAVEN_JACOCO_ADOPTION,
@@ -12193,10 +12276,10 @@ MUTATIONS = [
      "            project.dependencies.orEmpty().any { namesJacoco(it.groupId) || namesJacoco(it.artifactId) } ||\n",
      "",
      maven_suite, "a module that depends on JaCoCo's runtime gets no agent beside it"),
-    ("a Maven module with every execution declined gets an agent", MAVEN_ADDED_AGENT,
-     "        if (runs.none { (_, decline) -> decline == null }) return true\n",
-     "",
-     maven_suite, "a module with nothing to record is given no agent"),
+    ("a Maven module's added agent reaches an execution that is declined", MAVEN_ADDED_AGENT,
+     "decline != null && decline.kind != ScopeOutcome.NotApplied.Kind.SUREFIRE_IN_PROCESS }?.let",
+     "false }?.let",
+     maven_suite, "a module that skips JaCoCo, or shares its agent with a declined execution, gets none"),
     ("TestNG tests run with the added agent and record nothing", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt",
      "        if (facts.agentAdded && facts.framework == Audit.TaskFacts.TESTNG) {\n",
      "        if (false) {\n",

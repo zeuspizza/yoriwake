@@ -38,8 +38,6 @@ internal class AddedAgent(
         if (runs.isEmpty() || bringsJacoco(project, runs.map { it.first })) return true
         // A yoriwake goal answers for the build that does run them.
         if (!asksYoriwake(goals) && (!hasPhase(goals) || !reachesTests(goals) || runs.all { (found, _) -> skips(found) })) return false
-        // Each has its own reason, and an agent would only slow it down.
-        if (runs.none { (_, decline) -> decline == null }) return true
         val refusal = refusal(project, runs)
         if (refusal != null) {
             session.repositorySession.data.set(keyOf(project), listOf(refusal.kind.name, refusal.detail, refusal.remedy.orEmpty()).joinToString(SEPARATOR))
@@ -67,6 +65,7 @@ internal class AddedAgent(
                 "the JaCoCo agent yoriwake would add also reaches ${found.name}, which is declined", requireNotNull(decline).kind,
             )
         }
+        // Where every execution is declined too: each keeps its own reason, and none gets an agent.
         if (runs.none { (found, decline) -> decline == null && reaches(found) }) {
             return ScopeOutcome.NotApplied(
                 "the <argLine> of ${project.artifactId} leaves out the JaCoCo agent yoriwake would add",
@@ -115,7 +114,7 @@ internal class AddedAgent(
                 val configuration = found.configuration
                 val lookup = { name: String -> Declines.property(project, session, name) }
                 listOf(argLineOf(found), toolOptionsOf(configuration), launcherOptionsOf(configuration)).any { text ->
-                    namesJacoco(text) || namedProperties(text, lookup).any { namesJacoco(it) || namesJacoco(lookup(it)) }
+                    namesJacoco(text) || namedProperties(text, lookup).any { namesJacoco(lookup(it)) }
                 }
             }
 

@@ -40,6 +40,15 @@ answers only from two timings you supply (`yoriwake.audit.measureToll`, see the
 [properties](#properties-and-tasks)). It writes `audit.json` beside the map.
 [What widens selection](reference.md#what-widens-selection).
 
+## Start a new git worktree from another one's map
+
+- **Does:** copies the map another worktree of the clone recorded, so that a new worktree's first
+  selecting run selects; or says why it copied none.
+- **Use it:** in a new worktree, before its first test run and in a build of its own.
+- **Gradle:** `./gradlew yoriwakeFetchMaps`. **Maven:** `mvn package -DskipTests yoriwake:fetch-map`.
+
+[Several worktrees of one clone](reference.md#several-worktrees-of-one-clone).
+
 ## Observe
 
 - **Answers:** what selection would have skipped on this change, and any failure it would have
@@ -357,6 +366,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](reference.md#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. With several in one build, the last adds what the whole build's audits say of the payback. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
+| `yoriwakeFetchMap<Task>` | Copies the map another git worktree of the clone holds for this task, for [a new worktree's first selecting run](reference.md#several-worktrees-of-one-clone). Compiles what the test task compiles, runs no tests and never fails the build; `yoriwakeFetchMaps` runs it for every test task of the project. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
 | `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM, where the test task cannot run them itself; skipped elsewhere. A finalizer of the test task; you do not call it. |
 

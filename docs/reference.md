@@ -821,7 +821,9 @@ What it does not compare:
   set; and files on the classpath or in the JDK;
 - a variable read only by a child process the tests start;
 - the machine's own time zone and locale when `TZ`, `LANG` and `LC_ALL` are unset: two machines in
-  different zones compare equal. Set `TZ`, or `-Duser.timezone` on the task, to pin and compare it,
+  different zones compare equal. A map notes them for
+  [a copy into another worktree](#several-worktrees-of-one-clone) alone, in a form
+  [nobody else can compare](#secrets-in-a-map). Set `TZ`, or `-Duser.timezone` on the task, to pin and compare it,
   or [`zoneAndLocaleStrict`](#closing-the-known-gaps) to compare the machines'.
 
 A property whose value changes on every build, such as a build number, makes every selecting run
@@ -931,6 +933,16 @@ A file recorded under a key counts as changed where it cannot be compared, and s
 git tracks that had an uncommitted edit when the map was recorded without a key. If your builds give a
 secret-named value to everyone, such as a test database's password in the build script, a key makes
 every build without it run everything: leave the key out, and the value is compared as any other.
+
+A map also says in which time zone and locale, on which OS version, as which user (`user.name`) and with
+which home directory (`user.home`) it was recorded, for
+[a copy into another worktree](#several-worktrees-of-one-clone). None of these can be guessed from it:
+each is an HMAC-SHA256 under 32 random bytes that the clone's first recording writes to
+`yoriwake-clone-secret` in the clone's git directory, readable by that user alone where the file system
+allows it, and that no map holds. Do not publish that file with a map. Where it cannot be written or
+read, the map says nothing of the place and is copied nowhere. A name `secretNames` lists
+(`user.name`; `user.timezone` and `user.language` for the zone and the locale) is kept under
+`YORIWAKE_FINGERPRINT_KEY` besides, or withheld without one, and then the map is not copied.
 
 What a map and `selection.tsv` hold a digest of:
 
@@ -4620,6 +4632,89 @@ open-source projects, the recorded times of the selected Jupiter tests up to the
 one add up to a median of 10.8 s in the suite's order and 0.10 s in this one. Class setup and the start of
 the build and the test JVM are not in either figure, and on about one edit in nine no failing test reached
 the change by its own coverage.
+
+## Several worktrees of one clone
+
+A map lives in the checkout that recorded it, so a new git worktree has none: its first run with
+`-Pyoriwake.select` runs every test and records one. When another worktree of the clone has a map,
+copy it first, in a build of its own:
+
+```
+git worktree add ../feature-x -b feature-x && cd ../feature-x
+./gradlew yoriwakeFetchMaps              # mvn package -DskipTests yoriwake:fetch-map
+./gradlew test -Pyoriwake.select
+```
+
+Coding agents that work in worktrees can run the command as the worktree's setup step. It needs no
+network, compiles the test classes, runs no test and never fails the build. It prints one line per
+test task:
+
+```
+[yoriwake] :test: fetch-copied: copied the map of /work/app, captured at 6aa07c0f3b21
+```
+
+The copy is a map like any other from then on, and the other worktree's stays as it is. A worktree
+on another branch may supply it: what differs between the commit it was captured at and this
+worktree is part of the change. So is each local file git does not track that differs, is new or is
+missing here. The command names up to five. One that coverage cannot place, such as
+`local.properties`, runs every test: create such files in the new worktree too (some tools copy
+those a `.worktreeinclude` file lists), or set [`testWrittenPathsUnread`](#files-the-tests-write-and-never-read) for those no test reads. Do
+not copy `.gradle/yoriwake` or `.yoriwake` that way: a copy made while the other worktree records can
+hold halves of two maps.
+
+A map is copied only when everything it says of its worktree is known to hold here. Otherwise
+nothing is installed, the line says why, and the next run records as it would have:
+
+| Outcome | Why nothing was copied |
+|---|---|
+| `fetch-local-kept` | The task ran here before. Only what that run left tells which tests failed here. |
+| `fetch-no-worktree-map` | No other worktree has a map of this task, of this map version and of the same user. |
+| `fetch-worktree-writing` | A build runs those tests in the other worktree, or was stopped before its map was whole. |
+| `fetch-environment-differs` | The [environment](#the-environment-fingerprint) differs, or the machine's time zone, locale, `os.version`, `user.name` or `user.home`: a container over the same clone is another place. |
+| `fetch-environment-unknown` | The map does not say where it was recorded, as one from before this release (record again there), or [withholds it](#secrets-in-a-map). |
+| `fetch-checkout-differs` | git hides a difference, or a test may ask for one: see below. |
+| `fetch-tests-in-build` | The same build runs the tests. It was configured without the map, so they all run and record. |
+| `fetch-in-ci` | `CI`, or another variable a CI system sets, is set: there another worktree can be a pull request's. |
+| `fetch-failed` | git or a file could not be read, or the captured commit is gone. |
+
+`fetch-checkout-differs` is any of these:
+
+- a path marked skip-worktree (a sparse checkout) or assume-unchanged in either worktree, or
+  `core.fileMode` off outside Windows;
+- a submodule checked out in either;
+- a Git LFS file, or another one git writes otherwise than it keeps it (`ident`), whose bytes here are
+  not known to be those the tests saw: they differ, or the other worktree edited the file or checked it
+  out again since. The same for the line endings of a file a test may have read, where git converts any;
+- a test that read a file under `.git`, or a tool's file this worktree does not hold alike
+  (`.vscode/settings.json`);
+- a class of the build that names `.git` (a linked worktree's is a file, not a directory), or a path
+  that leads out of the worktree (`../shared.txt`) where the two do not lie in one directory;
+- a build below the top of its repository.
+
+**What it cannot check**, as no map records it, and copies all the same. A test that would fail here
+only for one of these is left out until something else selects it:
+
+- a variable the tests read and the build does not compare. The command names them; list them in
+  `environmentInclude`, or set [`environmentReadsStrict`](#closing-the-known-gaps);
+- the worktree's own path: a space in it, its length, a library that looks for a directory named
+  `.git`;
+- what a test JVM opened after it loaded native code or started a process, and a path joined from
+  parts;
+- files outside the repository, services, and build output a test reads by path
+  ([Other limits](#other-limits)).
+
+With `fullRunEveryBuilds` each copy counts on from the other worktree's count, so many short-lived
+worktrees can share one old map for longer; `fullRunEveryDays` travels with the copy. With
+[`trustedMaps`](#who-can-write-the-map-you-restore) the copy is not the listed map and runs every
+test. A detached worktree at a commit of a branch `fullRunBranches` lists runs every test, whatever
+map it has, until its first commit.
+
+Two worktrees never write one map. A linked worktree whose `--project-cache-dir` lies outside it
+keeps its maps below `yoriwake-worktrees/` there; the main checkout's stay where they are.
+Give each worktree a cache directory of its own where the configuration cache is on: Gradle keeps its
+entries there too, and one that another worktree stored runs that worktree's tests, not these.
+`git worktree remove` leaves the maps: delete that directory too, or a later worktree at the same path
+takes the old map for its own.
 
 ## Optimistic mode
 

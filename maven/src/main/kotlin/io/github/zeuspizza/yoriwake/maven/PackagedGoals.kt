@@ -1,6 +1,6 @@
 package io.github.zeuspizza.yoriwake.maven
 
-// Whether doctor, explain and query see the build `mvn verify` runs its tests in, decided from the
+// Whether doctor, explain, query and fetch-map see the build `mvn verify` runs its tests in, decided from the
 // invocation alone, so a unit test can load it without Maven on its class path.
 
 /** The lifecycle phases by which a module's jar is built. */
@@ -14,7 +14,7 @@ private val FROM_INTEGRATION = FROM_PACKAGE - "package"
 /** The lifecycle phases that run Surefire or Failsafe, or come after them. */
 private val FROM_TEST = FROM_PACKAGE + setOf("test", "prepare-package")
 
-private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query)(?:@.*)?""")
+private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query|fetch-map)(?:@.*)?""")
 
 /** A goal by the prefix, with or without a version, or by coordinates without one; `@` and an execution's id may follow. */
 private val LOOKED_UP_GOAL = Regex("""(?:yoriwake(?::[^:]+)?|io\.github\.zeuspizza:yoriwake-maven-plugin):[^:]+""")
@@ -49,6 +49,10 @@ internal fun answersWithoutTests(goals: List<String>, userProperty: (String) -> 
 internal fun skipsAnswerTests(name: String, value: String?): Boolean =
     name in ANSWER_SKIPS && value != null && (value.isEmpty() || value.equals("true", ignoreCase = true))
 
+/** Whether the invocation of [goals] runs tests beside an answering goal. */
+internal fun runsTests(goals: List<String>, userProperty: (String) -> String?): Boolean =
+    !answersWithoutTests(goals, userProperty) && reachesTests(goals)
+
 /** Whether [goals] name a phase of the build, whose plugins then set the `argLine`; `clean` sets none. */
 internal fun hasPhase(goals: List<String>): Boolean = goals.any { ':' !in it && it != "clean" }
 
@@ -60,7 +64,7 @@ internal fun agentPrepared(goals: List<String>, agentGoal: String): Boolean =
     if (agentGoal == JacocoAdoption.PREPARE_AGENT_INTEGRATION) goals.any { it in FROM_INTEGRATION } else hasPhase(goals)
 
 /**
- * What to warn before a doctor, explain or query goal among [goals] that runs before the jars exist,
+ * What to warn before a doctor, explain, query or fetch-map goal among [goals] that runs before the jars exist,
  * or null when it needs none. A test's classpath holds its sibling modules' jars in `mvn verify` and
  * their class directories after `test-compile`, which compare as another classpath; with no phase at
  * all Maven finds neither, and no plugin has set the `argLine`. One module alone needs its classes only.

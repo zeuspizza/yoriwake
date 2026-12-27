@@ -29,6 +29,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.noBaseFound
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
+import io.github.zeuspizza.yoriwake.gradle.tasks.FetchMapTask
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
@@ -1212,6 +1213,8 @@ private class GradleSelectingHost(
     override fun flag(name: String) = "-P$name"
 
     override val explain: String get() = ForcingPaths.explainTask(test.path)
+
+    override val fetchMaps: String get() = FetchMapTask.COMMAND
 
     // The property the wiring set for the test JVM, so the two cannot disagree.
     override val optimistic: Boolean

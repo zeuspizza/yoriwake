@@ -47,6 +47,9 @@ internal object WorkingTree {
     private const val STATS_HEADER = "yoriwake-capture-stats 1"
     private const val TOKEN_ABSENT = "-"
     private const val TOKEN_UNREADABLE = "?"
+
+    /** Stands for the stat of a file in the worktree a map was copied from; no file's token. */
+    private const val TOKEN_ELSEWHERE = "elsewhere"
     private const val FOOTER = "end"
 
     /**
@@ -526,6 +529,53 @@ internal object WorkingTree {
         val asked = if (paths.size <= MOST_ASKED) listOf("--") + paths else emptyList()
         val tracked by lazy { git(listOf("ls-tree", "-r", "-z", "--name-only", stamp) + asked)?.split('\u0000')?.toHashSet() }
         return { path -> seen[path]?.let { it !== Absent } ?: tracked?.contains(path) }
+    }
+
+    /**
+     * [text], a snapshot, as a copy of its map in another worktree keeps it: [without] some paths, [unknown]
+     * ones added, and no stat, which would vouch for a file of another tree: on Windows one is only a size
+     * and a time. Null when [text] is no snapshot.
+     */
+    fun inAnotherPlace(text: String, without: Set<String>, unknown: Set<String>): String? {
+        val snapshot = parse(text) ?: return null
+        val entries = (snapshot.entries - without).mapValues { (_, state) -> if (state is Present) state.copy(stat = TOKEN_ELSEWHERE) else state }
+        return render(Snapshot(snapshot.takenMillis, entries + unknown.associateWith { Unknown }))
+    }
+
+    /** Whether an untracked file at [path] is tool state, no build output, that a listing leaves out: what a snapshot never holds. */
+    fun isToolState(path: String): Boolean = isExcluded(path, emptySet(), { false }, withIdeState = true)
+
+    /**
+     * The untracked directories of [rootDir] that hold no file, as paths that end in `/`: git's listing of
+     * files, which a snapshot is made from, names none. One of [excluded] or of a tool is left out, and a
+     * directory too large to walk stands for all below it. Null when git could not answer.
+     */
+    fun emptyDirectories(
+        rootDir: File,
+        excluded: Collection<String>,
+        most: Int = 200_000,
+        git: (List<String>) -> String?,
+    ): List<String>? {
+        val listed = git(listOf("ls-files", "-z", "--others", "--directory", "--", ".") + leavingOut(excluded)) ?: return null
+        val isBuildState = buildState(rootDir, excluded)
+        val found = sortedSetOf<String>()
+        var seen = 0
+        for (top in listed.split('\u0000').filter { it.endsWith("/") }) {
+            val pending = ArrayDeque(listOf(top))
+            while (pending.isNotEmpty()) {
+                val dir = pending.removeLast()
+                // Another repository or worktree, which git lists as one path.
+                if (File(rootDir, "$dir.git").exists()) continue
+                // As a file in it is asked for.
+                if (isBuildState(dir + "x")) continue
+                val entries = File(rootDir, dir).listFiles()
+                seen += entries?.size ?: 0
+                if (entries == null || seen > most) { found += dir; continue }
+                if (entries.isEmpty()) found += dir
+                entries.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }.forEach { pending += "$dir${it.name}/" }
+            }
+        }
+        return found.toList()
     }
 
     /** What a [Hidden] path's component is named by, before the path. */

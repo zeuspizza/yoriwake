@@ -53,7 +53,7 @@ internal object TrialWiring {
         project.tasks.named(testName, Test::class.java).configure { test ->
             test.doNotTrackState("a trial's evidence must be this run's, so its test tasks always run")
             test.finalizedBy(doctor, report)
-            val runFile = File(MapLocation.forTask(project.cacheDir(), test.path), TrialReport.RUN_FILE)
+            val runFile = File(MapLocation.forTask(project.mapsHome(), test.path), TrialReport.RUN_FILE)
             // Each test's own result, which a filtered run leaves nowhere else: the map keeps a failure it
             // saw before. A replay reads it to tell whether a re-run passed.
             val testsFile = File(runFile.parentFile, TrialReport.TESTS_FILE)
@@ -82,7 +82,7 @@ internal object TrialWiring {
         }
         val testPath = if (project.path == ":") ":$testName" else "${project.path}:$testName"
         val classDirs = project.files(project.tasks.named(testName, Test::class.java).map { it.testClassesDirs })
-        val cacheDir = project.cacheDir()
+        val cacheDir = project.mapsHome()
         project.tasks.named(doctor).configure { task ->
             // The doctor compiles what the test task compiles but does not run it; it reads the map
             // this run's decode wrote, so it waits for both.
@@ -156,7 +156,7 @@ internal object TrialWiring {
             task.usesService(table)
             task.settingsTable.set(table)
             task.tasksSeen.set(root.provider { seen() })
-            task.cacheDir.set(root.cacheDir().absolutePath)
+            task.cacheDir.set(root.mapsHome().absolutePath)
             task.baseline.set(root.provider { baseline })
             task.outputDir.set(root.layout.buildDirectory.dir("yoriwake-trial").map { it.asFile.absolutePath })
         }

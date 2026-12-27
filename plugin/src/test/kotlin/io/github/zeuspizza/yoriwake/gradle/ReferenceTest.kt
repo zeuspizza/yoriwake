@@ -141,6 +141,7 @@ class ReferenceTest {
         "\"os.name\"" to "part of the environment fingerprint",
         "\"os.arch\"" to "part of the environment fingerprint",
         "\"os.version\"" to "replaced by a placeholder before a fingerprint value is digested",
+        "\"user.name\"" to "a fact of the place a map was recorded in, compared before it is copied to another worktree",
         "\"java.home\"" to "the Java a forked entry jar runs on: the daemon's own",
         "\"org.gradle.project.\$MODE\"" to "Gradle's own spelling of -Pyoriwake.mode, read only to key the configuration cache",
         "property" to "the doctor's mark of which build wrote the map root's doctor.json, set by the plugin itself, not a user's flag",

@@ -229,6 +229,12 @@ internal object PathIgnore {
         /** This declaration with [outside] as [outsideRoot]. */
         fun withOutsideRoot(outside: Set<String>) = copy(outsideRoot = outside)
 
+        /** This declaration in another worktree of the same clone, at [root]. */
+        fun rootedAt(root: File) = Declaration(
+            entries, root, sourceDirs, buildLogicDirs, outsideRoot, defaults, maven, moduleDirs, sourceFiles,
+            includedBuildDirs, sourceSetNames, nodeStrict, untrackedUnread, looseSources,
+        )
+
         /** This declaration with the build's directories as [spelling] spells them. */
         internal fun spelledAs(spelling: DirectorySpelling) = Declaration(
             entries, rootDir, spelling.of(sourceDirs), spelling.of(buildLogicDirs), outsideRoot, defaults, maven, spelling.of(moduleDirs), sourceFiles,

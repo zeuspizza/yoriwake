@@ -143,6 +143,16 @@ doctor-source	map
 doctor-source	recorded
 doctor-source	replay
 doctor-source	static
+fetch-outcome	fetch-checkout-differs
+fetch-outcome	fetch-copied
+fetch-outcome	fetch-environment-differs
+fetch-outcome	fetch-environment-unknown
+fetch-outcome	fetch-failed
+fetch-outcome	fetch-in-ci
+fetch-outcome	fetch-local-kept
+fetch-outcome	fetch-no-worktree-map
+fetch-outcome	fetch-tests-in-build
+fetch-outcome	fetch-worktree-writing
 filter-verdict	no
 filter-verdict	yes
 forcing-path-origin	generated-in-sources

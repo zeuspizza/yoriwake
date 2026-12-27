@@ -7,7 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTableBoard
 import io.github.zeuspizza.yoriwake.gradle.report.addTo
 import io.github.zeuspizza.yoriwake.gradle.report.lines
-import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
+import io.github.zeuspizza.yoriwake.gradle.wiring.mapsHome
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.configuration.BuildFeatures
@@ -87,6 +87,9 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
         /** Set in every build a replay runs. */
         private const val REPLAYED = "yoriwake.replay.pluginVersions"
 
+        /** Whether this is a build of a replay's, which reads the maps where it told the build to keep them. */
+        fun isReplayed(project: Project): Boolean = project.providers.systemProperty(REPLAYED).isPresent
+
         /** What Gradle injects only into an object it creates. */
         internal abstract class Features @Inject constructor(val features: BuildFeatures)
 
@@ -98,7 +101,7 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
             val start = project.gradle.startParameter
             // The configuration cache runs the tasks of one project side by side too.
             val cached = project.objects.newInstance(Features::class.java).features.configurationCache.requested.getOrElse(false)
-            spec.parameters.mapRoot.set(File(project.cacheDir(), AgentContract.MAP_ROOT_DIR))
+            spec.parameters.mapRoot.set(File(project.mapsHome(), AgentContract.MAP_ROOT_DIR))
             spec.parameters.included.set(project.gradle.parent != null)
             spec.parameters.atOnce.set(if (start.isParallelProjectExecutionEnabled || cached) start.maxWorkerCount else 1)
         }

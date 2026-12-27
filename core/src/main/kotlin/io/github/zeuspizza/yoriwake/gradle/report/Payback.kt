@@ -214,7 +214,7 @@ internal object Payback {
     const val NO_TESTS = "no tests"
 
     /** Each task's contribution, beside its map; a sibling's may date from another commit. */
-    private const val TASK_FILE = "payback.tsv"
+    const val TASK_FILE = "payback.tsv"
 
     /** Records this task's contribution where a later audit of any task in the build can read it. */
     fun writeTask(mapDir: File, task: TaskPayback) {

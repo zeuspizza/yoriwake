@@ -698,6 +698,22 @@ internal object ChangeDetection {
         return if (output == FAILED || output == TIMED_OUT) null else output
     }
 
+    /**
+     * [rawGit] in [workingDir] whatever repository this build was started in: git hands a hook and an alias the
+     * directory and index of the worktree they run in, which would answer for every other worktree too.
+     */
+    internal fun rawGitIn(workingDir: File, arguments: List<String>, given: Map<String, String> = emptyMap()): String? {
+        // From this build's variables: a build tool's daemon starts a process with none named in those of the build,
+        // and with any named in those the daemon itself was started with.
+        val variables = System.getenv() + given - OF_ONE_WORKTREE
+        val output = runCatching { spawn(workingDir, arguments, variables) }.getOrDefault(FAILED)
+        return if (output == FAILED || output == TIMED_OUT) null else output
+    }
+
+    private val OF_ONE_WORKTREE = setOf(
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    )
+
     /** Sentinel for "git could not answer", never to be confused with "git said nothing". */
     internal const val FAILED = "\u0000yoriwake-git-failed"
 
@@ -751,13 +767,14 @@ internal object ChangeDetection {
         return names.distinct().flatMap { listOf("-c", "submodule.$it.ignore=none") }
     }
 
-    private fun spawn(workingDir: File, arguments: List<String>): String {
+    private fun spawn(workingDir: File, arguments: List<String>, variables: Map<String, String>? = null): String {
         val process = runCatching {
             ProcessBuilder(listOf("git") + arguments)
                 .directory(workingDir)
                 // stderr is discarded, not merged: git's advisory warnings (one CRLF notice per
                 // file on Windows) would otherwise read as changed paths.
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .apply { if (variables != null) environment().run { clear(); putAll(variables) } }
                 .start()
         }.getOrNull() ?: return FAILED
 

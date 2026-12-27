@@ -373,7 +373,7 @@ internal class Selection(
                 stampedFiles = ignore.stampedFiles,
                 stampedConstants = stampedConstants,
                 testJvmArgs = { environment?.first?.jvmArgs.orEmpty() },
-                asked = unedited,
+                asked = unedited, shownMapDir = shownMapDir,
             ),
             host,
         )
@@ -630,6 +630,8 @@ internal class Selection(
         override fun flag(name: String) = "-D$name"
 
         override val explain = packaged("explain")
+
+        override val fetchMaps = packaged("fetch-map")
 
         // The run file's answer, so the fork and this step cannot disagree.
         override val optimistic: Boolean

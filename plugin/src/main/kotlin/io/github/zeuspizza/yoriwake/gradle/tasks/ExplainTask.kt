@@ -83,6 +83,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedActionNamed
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.WorktreeMaps
 import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
 import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
@@ -625,6 +626,7 @@ internal abstract class ExplainTask : DefaultTask() {
         val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir, unionFilter.orNull)
         if (!map.isUsable) {
             logger.lifecycle("[yoriwake] $taskPath would run everything: ${map.unusableReason()}")
+            if (io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)) WorktreeMaps.hint(rootDir, mapDir, FetchMapTask.COMMAND)?.let { logger.lifecycle("[yoriwake] $taskPath: $it") }
             unanswered(
                 base,
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.MAP_UNUSABLE,
@@ -1198,6 +1200,8 @@ private class ExplainingHost(
     override fun flag(name: String) = "-P$name"
 
     override val explain: String get() = ForcingPaths.explainTask(name)
+
+    override val fetchMaps: String get() = FetchMapTask.COMMAND
 
     override val optimistic: Boolean
         get() = properties.getProperty(AgentContract.MODE_PROPERTY) == Strictness.OPTIMISTIC.token()

@@ -20,6 +20,42 @@ import java.util.Locale
  */
 internal object MapLocation {
 
+    /**
+     * What stands in for the project cache directory [cacheDir] above the maps of the build at [rootDir]: a
+     * directory of its own below it when [linked], a git worktree beside another, keeps it somewhere else,
+     * where the main checkout or another worktree may keep it too. Two worktrees never write one map.
+     */
+    fun homeFor(rootDir: File, cacheDir: File, linked: Boolean): File {
+        val root = canonical(rootDir)
+        if (!linked || canonical(cacheDir).startsWith(root)) return cacheDir
+        return File(cacheDir, "$OF_WORKTREES/${fingerprint(root.path)}")
+    }
+
+    /** Whether [rootDir] lies in a git worktree beside the clone's main one: its `.git` is a file that names a directory of the clone's. */
+    fun isLinkedWorktree(rootDir: File): Boolean = gitDirectory(rootDir)?.let { File(it, COMMON).isFile } ?: false
+
+    /** The git directory every worktree of [rootDir]'s clone shares, or null when it lies in none. */
+    fun commonGitDirectory(rootDir: File): File? = runCatching {
+        val own = gitDirectory(rootDir) ?: return null
+        val common = File(own, COMMON).takeIf(File::isFile)?.readText()?.trim()?.let(::File) ?: return own
+        (if (common.isAbsolute) common else File(own, common.path)).canonicalFile.takeIf(File::isDirectory)
+    }.getOrNull()
+
+    /** The git directory of [rootDir]'s own worktree, read from the files: asking git would cost every recording a process. */
+    private fun gitDirectory(rootDir: File): File? = runCatching {
+        val git = generateSequence(rootDir.absoluteFile, File::getParentFile).map { File(it, ".git") }.firstOrNull(File::exists) ?: return null
+        if (git.isDirectory) return git
+        val named = File(git.readText().trim().removePrefix("gitdir:").trim())
+        (if (named.isAbsolute) named else File(git.parentFile, named.path)).takeIf(File::isDirectory)
+    }.getOrNull()
+
+    /** Names the shared directory in a linked worktree's own. A submodule's, which `.git` names as well, has none. */
+    private const val COMMON = "commondir"
+
+    private fun canonical(file: File): File = runCatching { file.canonicalFile }.getOrDefault(file.absoluteFile)
+
+    private const val OF_WORKTREES = "yoriwake-worktrees"
+
     /** The map directory for one test task. */
     fun forTask(gradleUserSubdir: File, taskPath: String): File =
         File(File(gradleUserSubdir, AgentContract.MAP_ROOT_DIR), sanitize(taskPath))
