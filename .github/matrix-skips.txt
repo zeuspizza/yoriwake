@@ -33,3 +33,7 @@ ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings 
 ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings that holds a package json | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
 ModuleDirectoryLetterCaseFunctionalTest.a project directory set in the settings below another module's | linux/*/* | Linux file systems tell letter cases apart, so a build cannot name a directory in another letter case
 OptimisticModeFunctionalTest.a disabled build leaves no configuration cache report at the root | */9.8.0/* | Gradle 9 reports every Gradle property a plugin asks for, so only Gradle 8 leaves no report
+OffClasspathFilesFunctionalTest.a link into a sibling the test task hands over forces the run | windows/*/* | links need a privilege on Windows, and the test makes one
+OffClasspathFilesFunctionalTest.a second edit of a sibling's class source a tracked link gives the tested project runs its test again | windows/*/* | links need a privilege on Windows, and the test makes one
+OffClasspathFilesFunctionalTest.a sibling's file a tracked link gives the tested project forces the run, and another one of the sibling does not | windows/*/* | links need a privilege on Windows, and the test makes one
+PathIgnoreFunctionalTest.documentation a tracked link puts among the tests' files counts, and another name of it elsewhere does not | windows/*/* | git for Windows records a link as a plain file unless core.symlinks is on
