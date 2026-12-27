@@ -3,6 +3,8 @@ package io.github.zeuspizza.yoriwake.gradle.facts
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
+import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
+import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
 import org.gradle.api.Project
 import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.SourceSet
@@ -39,6 +41,8 @@ internal class ProjectFacts(
     val compiledSourceDirs: Set<File> = emptySet(),
     /** The directories of the projects with an Android or Kotlin Multiplatform plugin, whose source trees [allSourceDirs] may miss. */
     val unreported: Set<String> = emptySet(),
+    /** The directories of the builds this one includes, at any depth, repository-relative. */
+    private val includedBuildDirs: () -> List<String> = { emptyList() },
     private val rootDir: File,
     private val readingTree: () -> Unit = {},
 ) {
@@ -50,9 +54,26 @@ internal class ProjectFacts(
     /** The [dependencyClosure] of every test task, told together. */
     val closures: DependencyClosures by lazy { DependencyClosures(moduleDirectories) }
 
-    /** [allSourceDirs] and [buildDirs] by their paths from the root: told once per build, as every test task asks for them. */
+    /** [allSourceDirs], and [buildDirs] with [buildOutput], by their paths from the root: told once per build, as every test task asks for them. */
     val sourceDirPaths: List<String> by lazy { ForcingPaths.sourceDirs(rootDir, allSourceDirs) }
-    val excludedPaths: List<String> by lazy { WorkingTree.excluded(rootDir, buildDirs.values) }
+    val excludedPaths: List<String> by lazy { (WorkingTree.excluded(rootDir, buildDirs.values) + buildOutput).distinct() }
+
+    /**
+     * The directories whose untracked files are no change, ignored by git or not: those of [buildDirs]
+     * and the root's `.gradle`, and `build` and `.gradle` of `buildSrc` and of each included build.
+     * Told by place and never by name, as a fixture may hold a directory named `build`.
+     */
+    val buildOutput: List<String> by lazy {
+        val logic = includedBuildDirs() + "buildSrc"
+        val modules = moduleDirs.keys + logic
+        // Only those below a module's `src`: a build adds what it generates below `build` as a source directory too.
+        val conventional = modules.mapTo(mutableSetOf()) { "$it/src".trimStart('/') }
+        val sources = sourceDirPaths.filter { path -> generateSequence(path) { it.substringBeforeLast('/', "").ifEmpty { null } }.any(conventional::contains) }
+        fun at(paths: Collection<String>) = paths.map { File(rootDir, it).path }
+        WorkingTree.buildOutput(
+            rootDir, buildDirs.values + at(logic.flatMap { listOf("$it/build", "$it/.gradle") } + ".gradle"), at(modules), at(sources),
+        )
+    }
 
     /** Module directory to its source sets' names, for the projects of [sourceSets]. */
     val sourceSetNames: Map<String, Set<String>> get() = sourceSets.mapValues { (_, sets) -> sets.mapTo(mutableSetOf()) { it.name } }
@@ -124,7 +145,9 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                 }
             }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported, project.rootDir) {
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported,
+            { (buildLogicDirs(project) + includedBuildDirs(project).orEmpty()).distinct() }, project.rootDir,
+        ) {
             memo?.count(YoriwakePlugin.INPUT_TREES_COUNTER)
         }
     }

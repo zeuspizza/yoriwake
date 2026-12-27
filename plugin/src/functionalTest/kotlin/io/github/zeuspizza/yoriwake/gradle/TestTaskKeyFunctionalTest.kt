@@ -372,8 +372,6 @@ class TestTaskKeyFunctionalTest : FunctionalTestSupport() {
         File(dir, config.first).writeText("{\"rows\": 2}\n")
         // The configuration cache's report is a new file under build/ each time.
         fun select() = withoutConfigurationCache(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD")
-        // The first run adds files under build/ to what git lists, which the next one's key names.
-        select()
         select()
 
         val again = select()

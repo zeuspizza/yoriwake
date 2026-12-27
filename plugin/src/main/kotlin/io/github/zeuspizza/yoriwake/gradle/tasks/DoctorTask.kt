@@ -182,6 +182,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var resourceSets: Map<String, Map<String, List<String>>> = emptyMap()
 
+    /** The directories whose untracked files are no change. */
+    @get:Internal
+    var buildOutput: List<String> = emptyList()
+
     /** The directory each of this project's source sets processes its resources into, to the source set's name. */
     @get:Internal
     var resourceOutputs: Map<String, String> = emptyMap()
@@ -218,7 +222,7 @@ internal abstract class DoctorTask : DefaultTask() {
             testngParallel = testngParallel.orNull,
             testngThreadCount = testngThreadCount.orNull,
         )
-        val change = service.changeSet
+        val change = service.changeSet(buildOutput)
         val forcing = if (declined || change.base == null || change.changed == null) null else runCatching {
             Doctor.forcing(rootDir, mapDir, change.changed, sourceDirs, change.base)
         }
@@ -415,6 +419,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     val memo = io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo.of(project)
                     val projectFacts = io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(project, memo)
                     task.sourceDirs = ForcingPaths.sourceDirs(project.rootDir, projectFacts.allSourceDirs)
+                    task.buildOutput = projectFacts.buildOutput
                     runCatching {
                         pathIgnoreProbe(
                             project, settings[SettingsCatalog.pathIgnore], settings[SettingsCatalog.pathIgnoreDefaults],

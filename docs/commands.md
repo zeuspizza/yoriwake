@@ -327,7 +327,7 @@ everything anyway: a path no class is compiled from (a fixture, a migration) sti
 unless `pathIgnore` leaves it out. A declaration can
 only cause more tests to run. An entry that matches every path, or names no `Test` task of its
 project, fails the build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
-ignored, nor, on Maven, below a module's build directory) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
+ignored, nor below a module's build directory) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
 Maven) warn about it, naming the
 entry and its task, or the tag, a test class carrying it and how many do; they never fail the
 build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.

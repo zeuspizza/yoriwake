@@ -36,9 +36,16 @@ guess.
   submodule's path instead (`/specs`). Build state does not: `.gradle/`, `.kotlin/` (a file tracked
   there still counts), `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
   beside any other Gradle build script (`buildSrc`, an included build, a project a TestKit test
-  wrote). On Maven that holds whether or not git ignores the build directory: a file tracked there
-  still counts, and so does an untracked file git does not ignore in a build directory that is or
-  holds a module's own directory, its `src` or a source directory its POM declares. A change reaches a test
+  wrote). That holds whether or not git ignores the root's `.gradle/`, a project's build
+  directory, and `build/` and `.gradle/` directly below `buildSrc` and an included build: a file
+  tracked there still counts, and so does an untracked file git does not ignore in a build directory
+  that is or holds a module's own directory, its `src` or, on Maven, a source directory its POM
+  declares. Two kinds of source or fixture below a build directory count only once git tracks them
+  (`git add`): one `.gitignore` names as an exception (`!build/expected/`), and, on Gradle, one in a
+  source directory below the build directory or a project below an included build's `build/`, which
+  cannot be told from generated output. Where git does not ignore them, these still count and cost
+  full runs: the build directory of an included build's own subproject, one an included build names
+  otherwise, a project cache moved into the tree. A change reaches a test
   that reads such a file through the tracked sources that produce it. A non-class file the build
   put on a test task's runtime classpath (a resource, an entry of one of your own jars) is the
   exception: it counts by content, compared with the capture's just before the tests start, so one

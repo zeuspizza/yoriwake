@@ -611,10 +611,13 @@ internal object ChangeDetection {
 
     /**
      * The untracked paths no diff from [against] reports: one a base tracked, since removed from the
-     * index, is a change. Null when git could not answer.
+     * index, is a change. What lies below [buildOutput] is left out as [untrackedPaths] does. Null when
+     * git could not answer.
      */
-    fun untrackedSince(git: Runner, projectDir: File, against: List<String>): Set<String>? {
-        val untracked = untrackedPaths(git)?.toSet() ?: return null
+    fun untrackedSince(
+        git: Runner, projectDir: File, against: List<String>, buildOutput: Collection<String> = emptyList(),
+    ): Set<String>? {
+        val untracked = untrackedPaths(git, buildOutput)?.toSet() ?: return null
         return against.fold(untracked) { left, base -> left - (trackedPaths(git, projectDir, base) ?: return null).toSet() }
     }
 

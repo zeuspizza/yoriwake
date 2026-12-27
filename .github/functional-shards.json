@@ -139,6 +139,7 @@
       "io.github.zeuspizza.yoriwake.gradle.TestTaskWiringCharacterizationTest": 4,
       "io.github.zeuspizza.yoriwake.gradle.TestWrittenFilesFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.TrialFunctionalTest": 2,
+      "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 5
     }
@@ -238,6 +239,7 @@
       "io.github.zeuspizza.yoriwake.gradle.TestTaskWiringCharacterizationTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.TestWrittenFilesFunctionalTest": 3,
       "io.github.zeuspizza.yoriwake.gradle.TrialFunctionalTest": 2,
+      "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 1,
       "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 2,
       "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 3
     }

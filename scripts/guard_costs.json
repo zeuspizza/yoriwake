@@ -10,6 +10,7 @@
   "functional/BuildsAtOnceFunctionalTest",
   "functional/KoverFunctionalTest",
   "functional/LooseSourcesFunctionalTest",
+  "functional/UnignoredBuildOutputFunctionalTest",
   "maven/BuildsAtOnceFunctionalTest",
   "maven/MavenAttachFunctionalTest",
   "maven/UnignoredBuildOutputFunctionalTest"
@@ -146,6 +147,7 @@
   "functional/TestTaskKeyFunctionalTest": {"baseline": 40, "guard": 33},
   "functional/TestWrittenFilesFunctionalTest": {"baseline": 40, "guard": 45},
   "functional/TrialFunctionalTest": {"baseline": 47, "guard": 45},
+  "functional/UnignoredBuildOutputFunctionalTest": {"baseline": 150, "guard": 50},
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 51, "guard": 47},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 44, "guard": 43},
   "maven/AbsenceAttemptsFunctionalTest": {"baseline": 51, "guard": 51},
