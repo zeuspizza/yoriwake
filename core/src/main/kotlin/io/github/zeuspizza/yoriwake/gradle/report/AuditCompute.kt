@@ -77,6 +77,8 @@ internal fun Audit.audit(
     configureCost: Payback.ConfigureCost? = null,
     /** Whether this is a Maven execution, whose toll keeps the build's own JaCoCo agent on both sides. */
     maven: Boolean = false,
+    /** Whether yoriwake adds that agent itself, which a run with yoriwake off then lacks. */
+    agentAdded: Boolean = false,
     /** Whether the task has no tests, as its last build found. */
     noTests: Boolean = TaskFacts.read(mapDir).noTests == true,
 ): Result {
@@ -269,7 +271,10 @@ internal fun Audit.audit(
         "This toll was NOT written into the map. It is a property of this machine at this " +
             "moment, and a cached one becomes another project's borrowed number.",
     ) + listOfNotNull(
-        if (maven) {
+        if (agentAdded) {
+            "The module has no JaCoCo of its own, so the run with yoriwake off had none: this toll holds the " +
+                "cost of the JaCoCo agent yoriwake adds too."
+        } else if (maven) {
             "Both runs keep the build's own JaCoCo agent, which yoriwake adopts and does not own, so " +
                 "this toll is what yoriwake adds over the build as configured, without JaCoCo's own cost."
         } else null,
@@ -336,11 +341,12 @@ internal fun Audit.blockers(
                     else -> Audit.BlockerKind.SCOPE_NOT_APPLIED
                 },
                 oneLine("the plugin declined to configure this task: ${refusal.detail}"),
-                when (refusal.kind) {
+                refusal.remedy ?: when (refusal.kind) {
                     ScopeOutcome.NotApplied.Kind.NO_JACOCO_PLUGIN -> if (maven) {
                         "add a jacoco-maven-plugin execution of its `prepare-agent` goal to this " +
-                            "module's POM. Coverage is what this tool selects from; without it " +
-                            "there is nothing to select on."
+                            "module's POM, or take JaCoCo out of the module: yoriwake adds the " +
+                            "agent itself where a module brings none. Coverage is what this tool " +
+                            "selects from; without it there is nothing to select on."
                     } else {
                         "apply the `jacoco` plugin to this project. Coverage is what this " +
                             "tool selects from; without it there is nothing to select on."
@@ -519,7 +525,7 @@ internal fun Audit.blockers(
                 "the last run of this execution was declined: the JaCoCo agent does not reach the " +
                     "test JVM's argLine, so nothing was captured",
                 "if the POM sets Surefire's `<argLine>`, keep `@{argLine}` in it, so the property " +
-                    "jacoco-maven-plugin's `prepare-agent` sets reaches the test JVM",
+                    "`prepare-agent`, the POM's or yoriwake's, sets reaches the test JVM",
             )
         )
     }

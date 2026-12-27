@@ -18,7 +18,10 @@ name: history
 # files name them, and the last 50 commits up to the pin of a corpus project. `window` latest walks
 # the 20 most recent first-parent commits of each project's default branch, or the fewer its file's
 # `history_latest` names. `window` set walks the entries of bench/history-set.toml of the projects
-# named, each commit alone against its first parent, and the page adds a table per kind of change.
+# named (`projects` `all`: every project with an entry or a red commit), each commit alone against
+# its first parent, and the page adds a table per kind of change. With `against`, the id of an earlier
+# set run, the page also compares the two over the entries both measured: the list changes between
+# releases, so their totals do not compare.
 # In any, each commit a
 # project file lists under `history_red` is one more shard, `red-<sha12>`, walking that commit alone.
 # `isolated` names the Gradle projects that also walk a map recorded with a fresh test JVM per class;
@@ -28,8 +31,8 @@ name: history
 # page adds a table by map age. It names no `isolated` project, and
 # `window` set does not take it.
 #
-# Dispatched in a release check on the gate commit, back to back with the sweep, never on a
-# schedule.
+# Dispatched in a release check on the gate commit, once the sweep has no job waiting for a runner,
+# never on a schedule.
 on:
   workflow_dispatch:
     inputs:
@@ -39,7 +42,7 @@ on:
         options: [latest, full, set]
         default: latest
       projects:
-        description: space-separated project files under bench/projects, without .toml
+        description: space-separated project files under bench/projects, without .toml; all with window set is every project it walks
         type: string
         default: shenyu httpcomponents-client jsoup-history commons-io moshi resilience4j grpc-java
       isolated:
@@ -50,6 +53,10 @@ on:
         description: carry each window shard's map through its commits, as a CI cache does, instead of re-recording it at every commit
         type: boolean
         default: false
+      against:
+        description: the id of an earlier window=set run to compare the entries both measured with; empty for none
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -96,8 +103,13 @@ jobs:
           PROJECTS: ${{ inputs.projects }}
           ISOLATED: ${{ inputs.isolated }}
           CARRY_MAP: ${{ inputs.carry_map }}
+          AGAINST: ${{ inputs.against }}
         run: |
           set -eu
+          case $AGAINST in
+            *[!0-9]*) echo "against takes a run id, not '$AGAINST'"; exit 1 ;;
+          esac
+          [ -z "$AGAINST" ] || [ "$WINDOW" = set ] || { echo "against compares set runs, not window $WINDOW"; exit 1; }
           read -ra projects <<< "$PROJECTS"
           read -ra isolated <<< "$ISOLATED"
           carry=()
@@ -306,12 +318,27 @@ jobs:
           RUN: ${{ github.run_id }}
           WINDOW: ${{ inputs.window }}
           REPO: ${{ github.repository }}
+          AGAINST: ${{ inputs.against }}
         run: |
           set -eu
           status=0
           python3 bench/history_replay.py merge downloaded --plan "$PLAN" --out history.json \
             --preflight preflight/preflight.json || status=$?
-          python3 bench/history_replay.py page history.json > history.md
+          # The earlier run's newest draft, by its id: a tag names none of a re-run merge's drafts
+          # alone. Without it the page has no comparison and says so; the run stands.
+          against=()
+          if [ -n "$AGAINST" ]; then
+            asset=$(gh api --paginate "repos/$REPO/releases" --jq ".[] | select(.tag_name == \"history-$AGAINST\")
+              | {at: .created_at, asset: .assets[]} | select(.asset.name == \"history.json\") | [.at, .asset.id] | @tsv" \
+              | sort -r | head -n 1 | cut -f 2) || asset=""
+            if [ -n "$asset" ] && gh api -H 'Accept: application/octet-stream' \
+                "repos/$REPO/releases/assets/$asset" > against.json && jq -e .projects against.json > /dev/null; then
+              against=(--against "$AGAINST=against.json")
+            else
+              echo "::warning::run $AGAINST left no history.json to compare with"
+            fi
+          fi
+          python3 bench/history_replay.py page history.json "${against[@]+"${against[@]}"}" > history.md
           cat history.md >> "$GITHUB_STEP_SUMMARY"
           missing=$(jq -r '.missing | join("; ")' history.json)
           unmeasured=$(jq -r '[(.not_measured // [])[] | select(.status != "by-design")

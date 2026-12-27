@@ -31,6 +31,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import process  # noqa: E402
+import corpus_state  # noqa: E402
 import run  # noqa: E402
 import target_ordering  # noqa: E402  (the subsystem these tests actually cover)
 import isolation  # noqa: E402  (order_dependent, the only code allowed to discount a miss)
@@ -3899,7 +3900,7 @@ def case_a_repeat_that_reached_no_tests_is_not_read_as_clean():
     if found != {flaky}:
         print(f"  FAIL: {found}, expected only the repeat that answered")
         failures += 1
-    if removed.get("com.acme.FlakyTest::sometimes") != [3]:
+    if removed.get("com.acme.FlakyTest::sometimes") != ["repeat-3"]:
         print(f"  FAIL: {removed} -- the repeat that removed the test was not named")
         failures += 1
     return failures
@@ -3917,7 +3918,8 @@ def case_the_repeats_name_which_tests_they_removed():
     if answered != 3:
         print(f"  FAIL: answered={answered}, expected 3")
         failures += 1
-    if removed.get("com.acme.T::often") != [2, 3, 4] or removed.get("com.acme.T::once") != [3]:
+    if removed.get("com.acme.T::often") != ["repeat-2", "repeat-3", "repeat-4"] \
+            or removed.get("com.acme.T::once") != ["repeat-3"]:
         print(f"  FAIL: {removed} -- the per-repeat provenance is wrong")
         failures += 1
     # ROUND-TRIPPED THROUGH JSON, because that is what the field is for and it is where this broke.
@@ -5515,13 +5517,165 @@ def case_a_timing_project_times_its_first_rows_whatever_they_decide():
         failures += fail("a --recall-only row was timed")
     forced = {"notes": {"outcome": "full-run"}}
     ran = {("p.T", "t")}
-    if run.full_arm_skipped(True, forced, ran):
+    if run.own_full_arm(True, forced, (ran, set()))[0]:
         failures += fail("a forced row among the timed rows skipped its full arm, so it has no "
                          "paired time")
-    if not run.full_arm_skipped(False, forced, ran):
+    if run.own_full_arm(False, forced, (ran, set())) != (True, run.FORCED_RAN_ALL):
         failures += fail("a forced row past the cap paid for a second full run")
-    if run.full_arm_skipped(False, {"notes": {"outcome": "narrowed"}}, ran):
-        failures += fail("a narrowed row past the cap took its selected arm as ground truth")
+    return failures
+
+
+def _decided(outcome="narrowed", kept=2, left_out=0):
+    ids = [f"t{n}" for n in range(kept + left_out)]
+    return {"notes": {"outcome": outcome}, "included": ids[:kept],
+            "decided": [(test, "included/X" if n < kept else "excluded/X")
+                        for n, test in enumerate(ids)]}
+
+
+def case_a_selection_that_left_nothing_out_is_its_own_full_run():
+    """Only where the record left out no test and every test of the unmodified suite ran."""
+    failures = 0
+    suite = [("p.T", "a"), ("p.T", "b")]
+    ran = set(suite) | {("p.T", "c")}
+    renamed = [("p.T", "x@1a2b3c"), ("p.T", "x@4d5e6f")]
+    for timed, record, tests, baseline, expected, what in (
+            (False, _decided(), ran, suite, (True, run.NOTHING_LEFT_OUT), "nothing was left out"),
+            (False, _decided(left_out=1), ran, suite, (False, None), "one test was left out"),
+            (False, _decided(), {("p.T", "a")}, suite, (False, run.BASELINE_TESTS_NOT_RUN),
+             "a test the record does not name was dropped"),
+            (False, _decided(), ran, None, (False, run.BASELINE_TESTS_NOT_RUN),
+             "the baseline's tests are not known"),
+            (True, _decided(), ran, suite, (False, None), "a timed row"),
+            (True, _decided("full-run"), ran, suite, (False, None), "a timed row that forced"),
+            (False, None, ran, suite, (False, None), "no trusted record"),
+            (False, _decided(None), ran, suite, (False, None), "writers that disagree"),
+            (False, _decided("full-run", left_out=1), ran, None, (True, run.FORCED_RAN_ALL),
+             "a forced row"),
+            (False, _decided(), set(), [], (False, None), "an arm that reached no test"),
+            (False, _decided(), {("p.T", "x@777777"), ("p.T", "x@888888")}, renamed,
+             (True, run.NOTHING_LEFT_OUT), "names that carry an identity hash"),
+            (False, _decided(), {("p.T", "x@777777")}, renamed, (False, run.BASELINE_TESTS_NOT_RUN),
+             "one of two tests that share a stable name was dropped")):
+        got = run.own_full_arm(timed, record, run.Outcomes(tests, set()),
+                               None if baseline is None else run.Outcomes(baseline, set()))
+        if got != expected:
+            failures += fail(f"{what}: {got}, expected {expected}")
+    # Two tests of one XML key, told apart per method where both runs name them so.
+    whole = run.Outcomes(suite, set(), run.Methods({("p.T", "m > a"), ("p.T", "n > a"), ("p.T", "b")}, set()))
+    short = run.Outcomes(suite, set(), run.Methods({("p.T", "m > a"), ("p.T", "b")}, set()))
+    for selected, baseline, expected in ((short, whole, False), (whole, whole, True),
+                                         (run.Outcomes(suite, set()), whole, True)):
+        if run.own_full_arm(False, _decided(), selected, baseline)[0] is not expected:
+            failures += fail(f"a dropped test that shares its XML key: taken as the full run is not {expected}")
+    if run.own_full_arm(False, _decided(), whole, whole, True) != (False, run.DISAGREED_BEFORE) \
+            or run.own_full_arm(False, _decided("full-run"), whole, whole, True)[0] is not True:
+        failures += fail("an edit whose two arms disagreed before does not run both, or a forced one does")
+    return failures
+
+
+def case_the_baseline_names_its_tests_for_later_rows():
+    failures = 0
+    with tempfile.TemporaryDirectory() as scratch:
+        path = os.path.join(scratch, "suite-profile.json")
+        baseline = run.Outcomes({("p.T", "a"), (None, "b"), ("p.T", "x@1a2b3c"), ("p.T", "x@4d5e6f")},
+                                set(), run.Methods({("p.T", "m > a")}, set()))
+        # Another run met a test this one left out, and the two hashed ones under other names.
+        other = run.Outcomes({("p.T", "late"), ("p.T", "x@777777")}, set())
+        run.write_suite_profile(path, {"commit": "c"}, baseline, {"p.T": 1.0}, [other])
+        profile = run.read_suite_profile(path, {"commit": "c"})
+        named = run.baseline_tests_of(profile)
+        if profile["suite_distinct"] != 4 or sorted(named[0], key=str) != sorted(
+                [("p.T", "a"), (None, "b"), ("p.T", "late"), ("p.T", "x@?"), ("p.T", "x@?")], key=str) \
+                or named.methods.ran != [("p.T", "m > a")]:
+            failures += fail(f"the suite's tests did not survive the file: {profile}")
+        if run.tests_not_run(named, run.Outcomes(baseline[0] | {("p.T", "late")}, set())) != 0:
+            failures += fail("a run of every test lacks one")
+        if run.baseline_tests_of(run.read_suite_profile(path, {"commit": "d"})) is not None \
+                or run.baseline_tests_of({"suite_distinct": 2}) is not None:
+            failures += fail("a profile of another tree, or without names, named tests")
+    return failures
+
+
+def case_an_edit_that_broke_nothing_is_asked_and_not_run():
+    """A paired arm on an edit whose shared row broke no test: nothing can be missed there."""
+    failures = 0
+    quiet = {"status": "no-effect", "induced": [], "full_distinct": 90, "ground_truth": "full"}
+    broke = {**quiet, "status": "checked", "induced": ["p.T::a"]}
+    key, probe = ("T.java::body::f", "body", 0), ["T.java::body::g", "body", 0]
+    for always, row, expected, what in (
+            (probe, quiet, True, "broke nothing"), (probe, broke, False, "broke a test"),
+            (list(key), quiet, False, "is the edit the arm always runs"),
+            (None, quiet, False, "of a project whose edits all run")):
+        if run.asked_only(always, row, key) is not expected:
+            failures += fail(f"an edit that {what}: asked alone is {not expected}")
+    for answer, expected in (
+            ({"fullRun": False, "selected": 3, "known": 12}, (3, 12)),
+            ({"fullRun": False, "selected": 0, "known": 12}, (0, 12)),
+            ({"fullRun": True, "selected": 12, "known": 12}, None), (None, None),
+            ({"fullRun": False, "selected": 0, "known": 0}, None),
+            ({"fullRun": False, "known": 12}, None), ({"selected": 3, "known": 12}, None)):
+        if run.answer_counts(answer) != expected:
+            failures += fail(f"the answer {answer} counted {run.answer_counts(answer)}")
+    row = run.paired_asked_row(quiet, *key, (3, 12), 4, 1.5)
+    wanted = {"status": "no-effect", "selected_arm_from": "asked", "selected_distinct": None,
+              "selected_seconds": None, "decision_included": 3, "decision_rows": 12,
+              "decision_outcome": "narrowed", "missed": [], "full_distinct": 90}
+    if {field: row[field] for field in wanted} != wanted:
+        failures += fail(f"the asked row: {row}")
+    if corpus_state.miss_was_possible(row) or run.counts_toward_narrowed_target(row):
+        failures += fail("an asked row counts where a miss was possible")
+    return failures
+
+
+def case_a_share_is_counted_from_the_decision():
+    failures = 0
+    for row, expected in (
+            ({"decision_outcome": "full-run"}, 1.0),
+            ({"decision_outcome": "narrowed", "decision_included": 1, "decision_rows": 4,
+              "selected_distinct": 9, "full_distinct": 10}, 0.25),
+            ({"decision_outcome": "narrowed", "decision_included": 0, "decision_rows": 4}, 0.0),
+            # A test the map has never seen runs, and the explain answer knows nothing of it.
+            ({"decision_outcome": "narrowed", "decision_included": 3, "decision_rows": 6,
+              "rule_counts": {"not-in-map": 2}}, 0.25),
+            ({"decision_outcome": "narrowed", "decision_included": 2, "decision_rows": 2,
+              "rule_counts": {"not-in-map": 2}}, None),
+            ({"decision_outcome": "narrowed"}, None), ({"selected_distinct": 1}, None)):
+        if run.decided_share(row) != expected:
+            failures += fail(f"{row}: share {run.decided_share(row)}, expected {expected}")
+    return failures
+
+
+def _outcomes(*failed, listened=True):
+    keys = {("p.T", name) for name in failed}
+    methods = run.Methods(set(), {(cls, f"m > {name}") for cls, name in keys}) if listened else None
+    return run.Outcomes({("p.T", "other")} | keys, keys, methods, None if listened else "no listener")
+
+
+def case_runs_with_yoriwake_spare_a_repeat_and_never_decide_what_fails_by_itself():
+    failures = 0
+    first, recording = run.FIRST_BUILD, run.RECORDING
+    clean, broke, own = _outcomes("b"), _outcomes("b", "ours"), _outcomes(listened=False)
+    for repeats, runs, expected, what in (
+            (3, [(first, own), (recording, clean)], (3, 4), "both agree with the baseline"),
+            (4, [(first, own), (recording, clean)], (4, 4), "four are asked for"),
+            (3, [(recording, clean)], (3, 3), "the first build reached no test"),
+            (3, [(first, own), (recording, broke)], (4, 4), "the recording alone failed a test"),
+            (3, [(first, _outcomes("ours", listened=False)), (recording, clean)], (4, 4),
+             "the first build alone failed a test"),
+            (3, [(first, broke), (first, own), (recording, clean)], (4, 4),
+             "the first build failed one and passed again"),
+            (1, [], (1, 2), "one run is enough")):
+        got = run.runs_to_ask_for(repeats, runs, clean)
+        if got != expected:
+            failures += fail(f"{what}: {got}, expected {expected}")
+        if len(range(got[1], got[0] + 1)) != (0 if what in ("both agree with the baseline",
+                                                            "one run is enough") else 1):
+            failures += fail(f"{what}: asks for runs {got[1]} to {got[0]}")
+    named = run.failed_in([(first, broke), (first, broke), (recording, broke), (run.BASELINE, clean)],
+                          {"p.T::ours": ["repeat-4"], "p.T::late": ["repeat-4"]})
+    if named != {"p.T::b": [first, recording, run.BASELINE], "p.T::late": ["repeat-4"],
+                 "p.T::ours": [first, recording, "repeat-4"]}:
+        failures += fail(f"the runs each test failed in: {named}")
     return failures
 
 
@@ -6745,6 +6899,11 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_complement_row_not_keyed_per_method_runs_the_full_arm,
          case_an_isolated_row_never_pairs_with_a_complement_row,
          case_a_timing_project_times_its_first_rows_whatever_they_decide,
+         case_a_selection_that_left_nothing_out_is_its_own_full_run,
+         case_the_baseline_names_its_tests_for_later_rows,
+         case_an_edit_that_broke_nothing_is_asked_and_not_run,
+         case_a_share_is_counted_from_the_decision,
+         case_runs_with_yoriwake_spare_a_repeat_and_never_decide_what_fails_by_itself,
          case_a_preflight_that_forced_for_its_setup_says_so,
          case_three_identical_project_forces_stop_the_project,
          case_paired_ground_truth_is_the_same_mutations,

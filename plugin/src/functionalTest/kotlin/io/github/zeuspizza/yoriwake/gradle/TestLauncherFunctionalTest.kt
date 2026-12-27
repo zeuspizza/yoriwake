@@ -2,7 +2,6 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
-import org.gradle.tooling.GradleConnector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -21,16 +20,6 @@ import kotlin.test.assertEquals
  */
 class TestLauncherFunctionalTest : FunctionalTestSupport() {
 
-    private val repository = File(
-        requireNotNull(System.getProperty("yoriwake.localRepository")) {
-            "the build did not say where it published the plugin; run this through Gradle"
-        },
-    )
-
-    private val version = requireNotNull(System.getProperty("yoriwake.pluginVersion")) {
-        "the build did not say which version it published; run this through Gradle"
-    }
-
     private val alphaTests = "src/test/java/dev/sample/AlphaTest.java" to """
         package dev.sample;
         import org.junit.jupiter.api.Test;
@@ -41,31 +30,10 @@ class TestLauncherFunctionalTest : FunctionalTestSupport() {
         }
     """.trimIndent()
 
-    private val publishedBuild = minimalBuild.replace(
-        "id(\"io.github.zeuspizza.yoriwake\")",
-        "id(\"io.github.zeuspizza.yoriwake\") version \"$version\"",
-    )
-
     /** A committed sample with a map captured by an ordinary build of `test`. */
     private fun captured(dir: File, vararg args: String) {
-        build(dir, "build.gradle.kts" to publishedBuild, oneClass, alphaTests, secondClass, secondTest, classOrderByName)
-        File(dir, "settings.gradle.kts").writeText(
-            """
-            pluginManagement {
-                repositories {
-                    exclusiveContent {
-                        forRepository { maven { url = uri("${repository.toURI()}") } }
-                        filter {
-                            includeGroup("io.github.zeuspizza")
-                            includeGroup("io.github.zeuspizza.yoriwake")
-                        }
-                    }
-                    mavenCentral()
-                }
-            }
-            rootProject.name = "sample"
-            """.trimIndent(),
-        )
+        build(dir, "build.gradle.kts" to PublishedPlugin.versioned(minimalBuild), oneClass, alphaTests, secondClass, secondTest, classOrderByName)
+        File(dir, "settings.gradle.kts").writeText(PublishedPlugin.settings)
         committed(dir)
         connected(dir, *args) { it.newBuild().forTasks("test") }
         File(dir, "build/test-results").deleteRecursively()
@@ -85,10 +53,7 @@ class TestLauncherFunctionalTest : FunctionalTestSupport() {
         operation: (org.gradle.tooling.ProjectConnection) -> org.gradle.tooling.ConfigurableLauncher<*>,
     ): String {
         val output = ByteArrayOutputStream()
-        val connector = GradleConnector.newConnector()
-            .forProjectDirectory(dir)
-            .useGradleVersion(FunctionalGradle.version)
-            .useGradleUserHomeDir(FunctionalGradle.toolingApiDir())
+        val connector = PublishedPlugin.connector(dir)
         try {
             connector.connect().use { connection ->
                 val launcher = operation(connection)

@@ -2,6 +2,7 @@
  "maven/linux/functionalTest": {
   "6": {
    "io.github.zeuspizza.yoriwake.maven.AbsenceAttemptsFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.AddedAgentFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.AuditAndExplainFunctionalTest": 6,
    "io.github.zeuspizza.yoriwake.maven.BuildCacheFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.BuildEditByEffectFunctionalTest": 5,
@@ -42,7 +43,8 @@
    "io.github.zeuspizza.yoriwake.maven.SeveralPlansFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.UnignoredBuildOutputFunctionalTest": 6
+   "io.github.zeuspizza.yoriwake.maven.UnignoredBuildOutputFunctionalTest": 6,
+   "io.github.zeuspizza.yoriwake.maven.WatchLoopFunctionalTest": 2
   }
  },
  "plugin/linux/functionalTest": {
@@ -66,6 +68,7 @@
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheAfterEditFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheFunctionalTest": 5,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationWorkGuardTest": 4,
+   "io.github.zeuspizza.yoriwake.gradle.ContinuousBuildFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.DecisionRulesFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.DeclaredDependenciesFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.DeclineFunctionalTest": 8,
@@ -169,6 +172,7 @@
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheAfterEditFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheFunctionalTest": 5,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationWorkGuardTest": 4,
+   "io.github.zeuspizza.yoriwake.gradle.ContinuousBuildFunctionalTest": 7,
    "io.github.zeuspizza.yoriwake.gradle.DecisionRulesFunctionalTest": 5,
    "io.github.zeuspizza.yoriwake.gradle.DeclaredDependenciesFunctionalTest": 7,
    "io.github.zeuspizza.yoriwake.gradle.DeclineFunctionalTest": 2,

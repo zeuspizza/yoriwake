@@ -10,9 +10,26 @@ An entry is never edited in place. One that stops being walked keeps its row wit
 `retired = "<release>: <reason>"`, and a new one names the release it was `added` in.
 
 Picks are not chosen by hand. `classify` decides a commit's kind from its diff alone, before any
-outcome is read, and `pick` draws from a history run's measured pairs: within each kind, every
-candidate with a failure at risk first (only those can show a miss), up to three, then a draw
-seeded with the run's id, so the list reproduces from the pool, the rule and the seed.
+outcome is read, and `pick` brings a list up to the quotas below from the measured pairs of earlier
+history runs. It reads what a pair costs, never how selection did on it:
+
+1. Retired: the entries of a repository beyond its cap, `CAP`, or `SLOW_CAP` where the median pair
+   of its project takes over `SLOW_SECONDS`. The seed picks which; the last entry of a kind stays.
+2. Candidates: the pairs that have a kind, less the commits a project file lists under
+   `history_red` (every run walks them apart, because they fail), those listed already, retired ones
+   included, the projects of `SECOND_FILES`, and those whose median pair takes over `TOO_SLOW_SECONDS`.
+3. One pick for each group of `REQUIRED` that has no entry, in the first kind that wants one.
+4. Then kind by kind up to `WANTED`: the kinds a diff alone decides, fewest candidates first, then
+   `leaf-body`, then `central-class`. A pick is a project, at random among those with the fewest
+   entries, then one of its commits. A repository at its cap is skipped, and a Maven project once
+   Maven holds half of the wanted total.
+
+A quota the rule cannot meet stops `pick` with its name; nothing relaxes it.
+
+A body change needs its project's test reach to be `leaf-body` or `central-class`. The order in
+which body changes are tried does not depend on any map: `pick` stops at the first project without
+one and names it, and a change that turns out to be of the other kind, or of neither, is passed
+over. So recording that map changes no earlier pick.
 
 A commit chosen for another reason, such as a past run's outcome on it, is added with `--add` and
 its reason, marked `outside_draw = true` and given the classifier's kind, or `unclassified` when
@@ -20,13 +37,13 @@ the classifier gives none. A run reports those entries in a row of their own, ne
 figures or the total, which stay a sample drawn without reading any outcome.
 
     python3 bench/history_set.py check bench/history-set.toml
-    python3 bench/history_set.py pick HISTORY_JSON --checkouts DIR --reach DIR --seed RUN_ID \
-        --release 0.11 [--fill moshi resilience4j grpc-java]
+    python3 bench/history_set.py pick RUN_ID=HISTORY_JSON [RUN_ID=HISTORY_JSON ...] \
+        --keep bench/history-set.toml --checkouts DIR --reach DIR --seed RUN_ID --release 0.14
 
 `--reach DIR` holds one `<project>.json` per project, read from one map recorded at the newest
 commit of that project's pool: `{"commit", "test_classes", "reach": {"<main class>": <test classes
 that executed it>}}`. It stands for every candidate of the project, a coverage fact rather than a
-selection outcome; the draft's header names each map's commit.
+selection outcome; the list's header names each map's commit.
 """
 
 import argparse
@@ -34,9 +51,15 @@ import json
 import os
 import random
 import re
+import statistics
 import subprocess
 import sys
 import tomllib
+from collections import Counter, defaultdict
+from typing import NamedTuple
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maven_build  # noqa: E402
 
 KINDS = ("leaf-body", "central-class", "constant-or-interface", "kotlin-move", "resource",
          "build-script", "dependency-bump", "docs-only", "test-only")
@@ -45,10 +68,24 @@ UNCLASSIFIED = "unclassified"
 # A main class executed by more than this share of the project's test classes makes a body change
 # central; every changed class under LEAF makes it leaf. A pair between them is no candidate.
 CENTRAL, LEAF = 0.25, 0.05
-# Picks per kind: the at-risk pairs first, up to AT_RISK, then the draw up to PER_KIND.
-PER_KIND, AT_RISK = 2, 3
-# The fill walks this many first-parent commits back from the checkout's tip.
-FILL_COMMITS = 200
+# How many entries of each kind the counted set wants.
+WANTED = {**{kind: 3 for kind in KINDS}, "leaf-body": 4, "central-class": 4,
+          "constant-or-interface": 4, "kotlin-move": 1}
+# Entries a repository may hold, and one whose project's median pair takes over SLOW_SECONDS; from a
+# project over TOO_SLOW_SECONDS nothing new is drawn.
+CAP, SLOW_CAP = 4, 2
+SLOW_SECONDS, TOO_SLOW_SECONDS = 1000, 2500
+# Kinds of project the set must hold, each by at least one of the named projects.
+REQUIRED = {"spring-security": ("spring-security",), "spring-petclinic": ("spring-petclinic",),
+            "an Android app": ("duckduckgo-android",),
+            "a Kotlin project": ("detekt", "ktlint", "okio", "mockk", "kotest",
+                                 "kotlinx-serialization")}
+# Second project files of a repository whose first one is in the pool.
+SECOND_FILES = ("mockito-junit4", "spring-test", "jsoup")
+# The two kinds only a reach map tells apart, in the order they are drawn, after every other kind.
+BODY_KINDS = ("leaf-body", "central-class")
+# A body change of a project without a reach map.
+UNMAPPED = "unmapped"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 SOURCE = re.compile(r"(?:^|/)src/main/(?:java|kotlin|groovy|scala)/(.+)\.(?:java|kt|groovy|scala)$")
 RESOURCE = re.compile(r"(?:^|/)src/main/resources/")
@@ -238,121 +275,178 @@ def reach_of(data):
 
 # ---- picks --------------------------------------------------------------------------------------
 
-def draw(candidates, seed):
-    """Per kind, the picks: every at-risk candidate first, up to AT_RISK, then a draw seeded by
-    `seed` and the kind up to PER_KIND. Candidates are `{"project", "commit", "kind", "at_risk"}`;
-    the order in which they come does not change the picks."""
-    picks = {}
-    for kind in KINDS:
-        pool = sorted((c for c in candidates if c["kind"] == kind),
-                      key=lambda c: (c["project"], c["commit"]))
-        risky = [c for c in pool if c["at_risk"]]
-        if len(risky) > AT_RISK:
-            risky = sorted(random.Random(f"{seed}:{kind}:at-risk").sample(risky, AT_RISK),
-                           key=lambda c: (c["project"], c["commit"]))
-        rest = [c for c in pool if c not in risky]
-        wanted = max(0, PER_KIND - len(risky))
-        drawn = random.Random(f"{seed}:{kind}").sample(rest, min(wanted, len(rest)))
-        picks[kind] = risky + sorted(drawn, key=lambda c: (c["project"], c["commit"]))
-    return picks
+class NoPick(Exception):
+    """The rule cannot go on: a quota no candidate meets, or a project whose map it needs."""
 
 
-def pool_candidates(history, classify_pair, red=frozenset()):
-    """The measured pairs of a history run's windows, each with its kind; excluded pairs are no
-    candidates (they would likely be excluded every release), nor are the `red` commits, which
-    every run already walks apart because they fail."""
-    candidates = []
-    for project, data in history["projects"].items():
-        for row in data.get("rows") or []:
-            if row.get("outcome") != "measured" or row["sha"] in red:
-                continue
-            kind = classify_pair(project, row["sha"])
-            if kind:
-                # A failure the walk already found flaky cannot show a miss.
-                at_risk = set(row.get("at_risk") or []) - set(row.get("flaky") or [])
-                candidates.append({"project": project, "commit": row["sha"], "kind": kind,
-                                   "at_risk": len(at_risk)})
-    return candidates
+class Project(NamedTuple):
+    """What the draw reads of a project file."""
+    repository: str
+    maven: bool
+    red: set
 
 
-def red_commits(names, projects_dir):
-    """The commits the named projects' files list under `history_red`."""
-    red = set()
-    for name in names:
-        path = os.path.join(projects_dir, f"{name}.toml")
-        if os.path.isfile(path):
-            with open(path, "rb") as handle:
-                red |= {r["commit"] for r in tomllib.load(handle).get("history_red") or []}
-    return red
+def projects_of(names, projects_dir):
+    """`{name: Project}` from the project files."""
+    known = {}
+    for name in sorted(names):
+        with open(os.path.join(projects_dir, f"{name}.toml"), "rb") as handle:
+            project = tomllib.load(handle)
+        url = re.sub(r"(?:\.git)?/*$", "", project.get("url") or name).lower()
+        known[name] = Project(url, maven_build.is_maven(project),
+                              {red["commit"] for red in project.get("history_red") or []})
+    return known
 
 
-def mark_reruns(candidates, recurs=(), did_not_recur=()):
-    """Applies the re-runs of at-risk pairs' failing tests alone at the commit: one that recurred
-    stays at risk and says so; one that passed alone is drawn, not taken first. A sha that is no
-    at-risk candidate is refused, so a typo cannot pass for a re-run."""
-    at_risk = {c["commit"] for c in candidates if c["at_risk"]}
-    unknown = sorted((set(recurs) | set(did_not_recur)) - at_risk)
-    if unknown:
-        raise ValueError(f"not an at-risk candidate: {', '.join(unknown)}")
-    for candidate in candidates:
-        if candidate["commit"] in did_not_recur:
-            candidate.update(at_risk=0, did_not_recur=True)
-        elif candidate["commit"] in recurs:
-            candidate["recurs"] = True
-    return candidates
+def measured_pairs(histories):
+    """`({project: {commits}}, {project: median seconds of a pair})` over every history run given;
+    an excluded pair is no candidate, as it would likely be excluded every release. A pair counts as
+    two runs of everything: what its selecting run took says how selection did."""
+    commits, seconds = defaultdict(set), defaultdict(list)
+    for history in histories:
+        for project, data in history["projects"].items():
+            for row in data.get("rows") or []:
+                if row.get("outcome") == "measured":
+                    commits[project].add(row["sha"])
+                    seconds[project].append(2 * row["seconds_by_run"]["full"])
+    return dict(commits), {name: statistics.median(sorted(taken)) for name, taken in seconds.items()}
 
 
-def draft(picks, *, seed, source, release, maps, fill=None, fill_tips=None, recurs=(),
-          did_not_recur=(), added=()):
-    """The draft list as TOML: the rule's seed and pool, each map's commit, every kind with no
-    pick named, then one entry per pick saying why it was taken."""
-    missing = [kind for kind in KINDS if not picks.get(kind)]
-    lines = ["# The history set: real commits walked one by one by history.yml's window=set,",
-             "# picked by bench/history_set.py pick from the pool below; see that file's docstring.",
-             f'seed = "{seed}"', f'pool = "{source}"',
-             "# Test reach per project: one map each, at this commit, standing for every candidate.",
-             "maps = { " + ", ".join(f'{json.dumps(p)} = {json.dumps(c)}' for p, c in sorted(maps.items())) + " }",
-             f"missing = {json.dumps(missing)}",
-             "# Commits a project file lists under `history_red` are no candidates: every run "
-             "walks them apart.",
-             "# At-risk pairs re-run alone at the commit, three times at most: failing again, or "
-             "passing and so drawn.",
-             f"recurs = {json.dumps(sorted(recurs))}",
-             f"did_not_recur = {json.dumps(sorted(did_not_recur))}"]
-    if fill:
-        lines.append("# Kinds the pool lacked, filled from these projects' recent first-parent "
-                     "history up to these tips: those pairs have no outcome in the pool.")
-        lines.append("fill = [" + ", ".join(f'"{p}"' for p in fill) + "]")
-        lines.append("fill_tips = { " + ", ".join(f"{json.dumps(p)} = {json.dumps(t)}"
-                                                  for p, t in (fill_tips or {}).items()) + " }")
-    for kind in KINDS:
-        for pick in picks.get(kind) or []:
-            if pick["at_risk"]:
-                why = (f"at risk: {pick['at_risk']} failing test(s) in the pool's run, "
-                       + ("failing again alone" if pick.get("recurs") else "not yet re-run alone"))
-            elif pick.get("did_not_recur"):
-                why = (f"drawn (seed {seed}); its failure at risk in the pool's run passed "
-                       f"alone, so it is not taken first")
-            elif pick.get("fill"):
-                why = f"drawn from the fill (seed {seed}); no outcome in the pool"
-            else:
-                why = f"drawn (seed {seed})"
-            lines += ["", "[[entry]]", f'project = "{pick["project"]}"',
-                      f'commit = "{pick["commit"]}"', f'kind = "{kind}"', f'why = "{why}"',
-                      f'added = "{release}"']
-    for addition in added:
-        lines += ["", "[[entry]]", f'project = "{addition["project"]}"',
-                  f'commit = "{addition["commit"]}"', f'kind = "{addition["kind"]}"',
-                  f'why = {json.dumps(addition["reason"])}', f'added = "{release}"',
-                  "outside_draw = true"]
-    return "\n".join(lines) + "\n"
+def kind_in_pool(checkout, sha, reach):
+    """`classify`'s kind; for a body change `unmapped` without a reach map, and `body` where the map
+    puts it in neither body kind, so that the order body changes are tried in needs no map."""
+    kind = classify(checkout, sha, reach)
+    if kind or not classify(checkout, sha, lambda cls: 1.0):
+        return kind
+    return UNMAPPED if reach is None else "body"
 
 
-def added_entries(additions, classify_pair, drawn):
+class Draw:
+    """The rule of the module's docstring over one pool. `known` is `projects_of`, `commits` and
+    `seconds` are `measured_pairs`, `kinds` is `{(project, commit): kind_in_pool}`."""
+
+    def __init__(self, entries, *, known, commits, seconds, kinds, seed):
+        self.known, self.seconds, self.kinds, self.seed = known, seconds, kinds, seed
+        self.kept = [e for e in active(entries) if not e.get("outside_draw")]
+        self.retired, self.picks = [], []
+        self._retire()
+        listed = {e["commit"] for e in entries}
+        self.pool = sorted((project, sha) for project, shas in commits.items() for sha in shas
+                           if project not in SECOND_FILES and sha not in listed
+                           and sha not in known[project].red
+                           and seconds[project] <= TOO_SLOW_SECONDS)
+
+    def _cap(self, project):
+        return SLOW_CAP if self.seconds.get(project, 0) > SLOW_SECONDS else CAP
+
+    def _retire(self):
+        by_repository = defaultdict(set)
+        for entry in self.kept:
+            by_repository[self.known[entry["project"]].repository].add(entry["project"])
+        for names in sorted(sorted(group) for group in by_repository.values()):
+            cap = min(map(self._cap, names))
+            while True:
+                held = [e for e in self.kept if e["project"] in names]
+                of_kind = Counter(e["kind"] for e in self.kept)
+                spare = sorted((e for e in held if of_kind[e["kind"]] > 1), key=lambda e: e["commit"])
+                if len(held) <= cap or not spare:
+                    break
+                gone = random.Random(f"{self.seed}:retire:{names[0]}:{len(self.retired)}").choice(spare)
+                self.kept.remove(gone)
+                self.retired.append((gone, cap))
+
+    def _held(self):
+        return self.kept + self.picks
+
+    def _short(self, kind):
+        return sum(e["kind"] == kind for e in self._held()) < WANTED[kind]
+
+    def _open(self, kind, only=None):
+        """The pool's pairs that may still be drawn for `kind`; for a body kind every body change."""
+        held = Counter(self.known[e["project"]].repository for e in self._held())
+        maven = sum(self.known[e["project"]].maven for e in self._held())
+        drawn = {e["commit"] for e in self.picks}
+        kinds = (*BODY_KINDS, "body", UNMAPPED) if kind in BODY_KINDS else (kind,)
+        return [(project, sha) for project, sha in self.pool
+                if self.kinds.get((project, sha)) in kinds and sha not in drawn
+                and (only is None or project in only)
+                and held[self.known[project].repository] < self._cap(project)
+                and not (self.known[project].maven and maven >= sum(WANTED.values()) // 2)]
+
+    def _take(self, kind, only=None):
+        """Draws one entry of `kind`; False when no candidate is left."""
+        have = sum(e["kind"] == kind for e in self._held())
+        rnd = random.Random(f"{self.seed}:{kind}:{have}")
+        left = self._open(kind, only)
+        held = Counter(self.known[e["project"]].repository for e in self._held())
+        while left:
+            fewest = min(held[self.known[project].repository] for project, _ in left)
+            project = rnd.choice(sorted({p for p, _ in left if held[self.known[p].repository] == fewest}))
+            sha = rnd.choice([s for p, s in left if p == project])
+            found = self.kinds[project, sha]
+            if found == UNMAPPED:
+                raise NoPick(f"{kind}: {project} has no reach map; record one at its pool's newest "
+                             f"commit and run pick again")
+            if found == kind:
+                self.picks.append({"project": project, "commit": sha, "kind": kind})
+                return True
+            left.remove((project, sha))
+        return False
+
+    def run(self):
+        """`(picks, [(retired entry, its cap)])`, or `NoPick`."""
+        bare = [kind for kind in KINDS if kind not in BODY_KINDS]
+        order = sorted(bare, key=lambda k: (len(self._open(k)), KINDS.index(k))) + list(BODY_KINDS)
+        for name, group in REQUIRED.items():
+            if not any(e["project"] in group for e in self._held()) and not any(
+                    self._short(kind) and self._take(kind, group) for kind in order):
+                raise NoPick(f"no candidate for the required {name} ({', '.join(group)})")
+        for kind in order:
+            while self._short(kind):
+                if not self._take(kind):
+                    raise NoPick(f"{kind}: {WANTED[kind]} entries wanted, and no candidate is left")
+        return self.picks, self.retired
+
+
+def _table(values):
+    return "{ " + ", ".join(f"{json.dumps(k)} = {json.dumps(v)}"
+                            for k, v in sorted(values.items())) + " }"
+
+
+def redraw(text, picks, retired, *, seed, pools, release, maps, added=()):
+    """The list `text` with the draw's changes and nothing else: a `retired` line on each entry over
+    its cap, the picks and additions at the end, and the draw's seed, pools and maps in the header.
+    Unchanged when the draw changed nothing."""
+    if not (picks or retired or added):
+        return text
+    over = {entry["commit"]: cap for entry, cap in retired}
+    head, *blocks = text.split("[[entry]]\n")
+    if picks or retired:
+        head += (f'[[draw]]\nrelease = "{release}"\nseed = "{seed}"\n'
+                 f"pools = {json.dumps(sorted(pools))}\nmaps = {_table(maps)}\n\n")
+    out = [head]
+    for block in blocks:
+        for commit, cap in over.items():
+            if f'commit = "{commit}"' in block:
+                body = block.rstrip("\n")
+                block = (f'{body}\nretired = "{release}: over the cap of {cap} per project, chosen by '
+                         f'the seed"\n' + block[len(body) + 1:])
+        out.append(block)
+    text = "[[entry]]\n".join(out)
+    new = [{**pick, "why": f"drawn (seed {seed})"} for pick in picks]
+    new += [{**addition, "why": addition["reason"], "outside_draw": True} for addition in added]
+    for entry in new:
+        text += (f'\n[[entry]]\nproject = "{entry["project"]}"\ncommit = "{entry["commit"]}"\n'
+                 f'kind = "{entry["kind"]}"\nwhy = {json.dumps(entry["why"])}\nadded = "{release}"\n'
+                 + ("outside_draw = true\n" if entry.get("outside_draw") else ""))
+    return text
+
+
+def added_entries(additions, classify_pair, listed):
     """The entries for commits added outside the draw, each `(project, sha, reason)`, with the
     classifier's kind or `unclassified`. Raises ValueError on a malformed addition or a commit
-    already drawn or added."""
-    added, seen = [], set(drawn)
+    already in the list."""
+    added, seen = [], set(listed)
     for addition in additions:
         if len(addition) != 3 or not SHA.match(addition[1]) or not addition[2].strip():
             raise ValueError(f"--add {':'.join(addition)}: not PROJECT:SHA:REASON with a full sha")
@@ -365,85 +459,60 @@ def added_entries(additions, classify_pair, drawn):
     return added
 
 
-def recent(checkout, tip="HEAD", commits=FILL_COMMITS):
-    """The last `commits` first-parent commits up to `tip`, each with a parent."""
-    shas = _git(checkout, "rev-list", "--first-parent", "-n", str(commits), tip).split()
-    return [sha for sha in shas if _git(checkout, "rev-list", "--parents", "-n", "1", sha)
-            .split()[1:]]
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="history_set.py")
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="validate a list")
     check.add_argument("path")
-    pick = sub.add_parser("pick", help="print a draft list from a history run's pool")
-    pick.add_argument("history", help="the history run's history.json")
+    pick = sub.add_parser("pick", help="print the list brought up to the quotas")
+    pick.add_argument("histories", nargs="+", metavar="RUN_ID=HISTORY_JSON",
+                      help="history runs whose measured pairs are the pool")
+    pick.add_argument("--keep", required=True, help="the list to start from")
     pick.add_argument("--checkouts", required=True, help="one clone per project, named for it")
     pick.add_argument("--reach", required=True, help="one <project>.json reach file per project")
-    pick.add_argument("--seed", required=True, help="the history run's id")
+    pick.add_argument("--seed", required=True, help="a history run's id")
     pick.add_argument("--release", required=True)
-    pick.add_argument("--pool-name", help="how the list names the pool (default: its path)")
-    pick.add_argument("--recurs", nargs="*", default=[], metavar="SHA",
-                      help="at-risk pairs whose failing tests failed again when re-run alone")
-    pick.add_argument("--did-not-recur", nargs="*", default=[], metavar="SHA",
-                      help="at-risk pairs whose failing tests passed when re-run alone: drawn, "
-                           "not taken first")
-    pick.add_argument("--fill", nargs="*", default=[],
-                      help="projects whose recent history fills the kinds the pool lacks")
     pick.add_argument("--add", nargs="*", default=[], metavar="PROJECT:SHA:REASON",
                       help="commits added outside the draw, each with its reason; reported "
                            "apart from the drawn entries")
-    pick.add_argument("--fill-tips", nargs="*", default=[], metavar="PROJECT=SHA",
-                      help="the commit each fill project's history is read up to (default HEAD)")
     args = parser.parse_args(argv)
     if args.command == "check":
         header, entries = load(args.path)
         print(f"{len(entries)} entries, {len(active(entries))} active")
         return 0
-    with open(args.history, encoding="utf-8") as handle:
-        history = json.load(handle)
-    maps, reaches = {}, {}
+    header, entries = load(args.keep)
+    runs = dict(sorted(given.split("=", 1) for given in args.histories))
+    histories = []
+    for path in runs.values():
+        with open(path, encoding="utf-8") as handle:
+            histories.append(json.load(handle))
+    commits, seconds = measured_pairs(histories)
     additions = [a.split(":", 2) for a in args.add]
-    for name in sorted(set(history["projects"]) | set(args.fill) | {a[0] for a in additions}):
+    names = set(commits) | {e["project"] for e in entries} | {a[0] for a in additions}
+    maps, reaches = {}, {}
+    for name in sorted(names):
         path = os.path.join(args.reach, f"{name}.json")
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
             maps[name], reaches[name] = data["commit"], reach_of(data)
-
-    def classify_pair(project, sha):
-        return classify(os.path.join(args.checkouts, project), sha, reaches.get(project))
-
-    red = red_commits(set(history["projects"]) | set(args.fill),
-                      os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects"))
-    candidates = mark_reruns(pool_candidates(history, classify_pair, red), args.recurs,
-                             args.did_not_recur)
-    picks = draw(candidates, args.seed)
-    lacking = {kind for kind in KINDS if not picks[kind]}
-    tips = dict(tip.split("=", 1) for tip in args.fill_tips)
-    if lacking and args.fill:
-        extra = []
-        for project in args.fill:
-            checkout = os.path.join(args.checkouts, project)
-            tips[project] = _git(checkout, "rev-parse", tips.get(project, "HEAD")).strip()
-            for sha in recent(checkout, tips[project]):
-                kind = None if sha in red else classify_pair(project, sha)
-                if kind in lacking:
-                    extra.append({"project": project, "commit": sha, "kind": kind, "at_risk": 0,
-                                  "fill": True})
-        for kind, chosen in draw(extra, args.seed).items():
-            if kind in lacking:
-                picks[kind] = chosen
+    known = projects_of(names, os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects"))
+    kinds = {(name, sha): kind_in_pool(os.path.join(args.checkouts, name), sha, reaches.get(name))
+             for name, shas in commits.items() if name not in SECOND_FILES for sha in shas}
     try:
-        added = added_entries(additions, classify_pair,
-                              {pick["commit"] for chosen in picks.values() for pick in chosen})
-    except ValueError as error:
+        picks, retired = Draw(entries, known=known, commits=commits, seconds=seconds, kinds=kinds,
+                              seed=args.seed).run()
+        added = added_entries(
+            additions, lambda project, sha: classify(os.path.join(args.checkouts, project), sha,
+                                                     reaches.get(project)),
+            {e["commit"] for e in entries + picks})
+    except (NoPick, ValueError) as error:
         raise SystemExit(str(error))
-    sys.stdout.write(draft(picks, seed=args.seed, source=args.pool_name or args.history,
-                           release=args.release, maps=maps, fill=args.fill if lacking else None,
-                           fill_tips=tips, recurs=args.recurs, did_not_recur=args.did_not_recur,
-                           added=added))
+    with open(args.keep, encoding="utf-8") as handle:
+        text = handle.read()
+    earlier = header.get("maps") or {}
+    sys.stdout.write(redraw(text, picks, retired, seed=args.seed, pools=runs, release=args.release,
+                            maps={n: c for n, c in maps.items() if earlier.get(n) != c}, added=added))
     return 0
 
 

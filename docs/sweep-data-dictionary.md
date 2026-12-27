@@ -13,14 +13,18 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
 - **Shared** (`results/<project>.json`, scratch `logs/<project>/`): the host's own test layout,
   as in every 0.1 sweep.
 - **Shared, lighter 0.1.0 rules** (`sweep_corpus.py --arm full`; the reduced arm keeps its own):
-  - **forced rows run once** outside `TIMING_SUBSET`: `run.py --recall-only` takes a forced
-    selected arm as the ground truth, so the row has `full_arm_skipped: true` and no
-    `full_seconds` (absent, never invented). Narrowed rows still run both arms everywhere;
+  - **rows that ran everything run once** outside `TIMING_SUBSET`: `run.py --recall-only` takes a
+    selected arm as the ground truth when it forced or, from 0.14, when its record left out no test
+    and it ran every test of the unmodified baseline (`run.own_full_arm`), so the row has
+    `full_arm_skipped: true` and no `full_seconds` (absent, never invented). Every other narrowed row
+    runs both arms;
   - **stopping rule** `--narrowed-target 4`: a project draws targets in the reach-stratified order
     until 4 rows narrowed and induced a failure (`status: checked`, `narrowed_at_all`), or until
     its cap (`sweep_limit`, else `--limit 16`). The rule reads only arm sizes, the selector's
     outcome token and the full arm's failures, never a missed or caught test, so it cannot choose
-    rows by their recall outcome (`run.counts_toward_narrowed_target`).
+    rows by their recall outcome (`run.counts_toward_narrowed_target`). On Actions a project's list
+    ends one target after the later of the points where its last two full sweeps stopped counting,
+    when both did (`sweep_corpus.list_limit`): the rows past it were measured and dropped.
 - **Isolated** (`results/<project>.isolated.json`, scratch `logs/<project>.isolated/`): the map is
   recorded with `-Pyoriwake.isolatedCapture` (a fresh test JVM per class) and **`maxParallelForks`
   raised to the machine's core count** for that recording only (`isolated-forks.init.gradle`,
@@ -44,11 +48,18 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   that forces every test is not run, the paired row's full arm standing in for its selected arm
   (`selected_arm_from: "paired"`, `paired_decision: "forced"`, `decision_source: "explain"`); a
   row that runs says `selected_arm_from: "own"` and `paired_decision` `narrowed` or
-  `unanswered`. `merge.py --isolated` writes
+  `unanswered`. From 0.14 a row whose shared row broke no test is not run where the answer narrows:
+  it cannot show a miss. It says `selected_arm_from: "asked"`, holds the answer's tests as
+  `decision_included` of `decision_rows`, and has no `selected_distinct` nor `selected_seconds`. Two
+  exceptions run: one edit per project and arm, and every edit of a project with tests only the test
+  JVM keeps, which the answer does not count (`shard.py`, `paired_always_run` in the accepted
+  list). `merge.py --isolated` writes
   `<project>.isolated.json` beside the shared file and, in `sweep.json`, `isolated.<project>`:
   `status` (`ran`, `did-not-finish`, `not run`) with a `reason`, or `slices_measured` of `slices`,
-  `paired_rows` of `shared_rows`, and for each arm over the rows both measured `rows`, `narrowed`,
-  `tests_run`, `selected_seconds` (null when a row has none), `recording_seconds`, and `missed`
+  `paired_rows` of `shared_rows`, `asked_rows` of them only asked, and for each arm over the rows both
+  measured `rows`, `narrowed`, `share_median` (the median share selected, from each row's decision:
+  `run.decided_share`), `tests_run` and `selected_seconds` (both over the rows both arms ran; null
+  when a row has no seconds), `recording_seconds`, and `missed`
   with its `order_dependent` part (missed tests that are also in the row's `order_dependent`). Those
   seconds are single untimed runs on shared runners. `sweep.json`'s `isolated_arm` is the best of
   those states: `ran` once one project has its file. A recording or a slice's second pass that
@@ -105,6 +116,8 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   is subtracted: `missed` is the whole count, the split names its parts. `readme_charts.py
   --headline` prints the same split over the projects it is given. A completion recomputes it over
   both runs' projects. Absent from a sweep merged before the field existed.
+- **Short lists** (`sweep.json`'s `short_lists`, from `merge.py`): each project whose list ended before
+  its own `sweep_limit` and without reaching the narrowed target, `[edits, limit]`; the run page names it.
 - **Unstable tests** (`sweep.json`'s `unstable`, from `merge.py`): per project, the tests induced
   on changes to 3 or more distinct source files (the target before its first `::`) and run and
   passed by the selected arm on at least one of those rows (`ran_but_passed`), every row of the
@@ -182,7 +195,7 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
 
 Constants, not computed per run, so the sample cannot drift between sweeps.
 
-**`TIMING_SUBSET`, paired times** (both arms on every row; from 0.2 on its first 8 rows): six projects spanning suite length,
+**`TIMING_SUBSET`, paired times** (both arms on every row; from 0.2 on its first 8 rows): five projects spanning suite length,
 each with rows that narrow, from the last results files' median `full_seconds`.
 
 | project | median full arm | tests | rows narrowed | why |
@@ -192,10 +205,10 @@ each with rows that narrow, from the last results files' median `full_seconds`.
 | mockito | 48 s | 2,356 | 12 of 16 | |
 | spring-boot | 85 s | 3,682 | 8 of 13 | the configuration-cost case |
 | rxjava | 181 s | 13,921 | 14 of 16 | the largest suite |
-| bitwarden-android | 626 s | 7,341 | 7 of 16 | long end, Android |
 
 iceberg (1,039 s) is the longer end and was left out on price: 17 minutes per forced row's second
-arm. **A time-saved figure is drawn from these six only.** A `recall_only: true` file still times
+arm. bitwarden-android (626 s, Android) was timed until 0.13 and left for the same reason: 6.5
+runner-hours a sweep. **A time-saved figure is drawn from these five only.** A `recall_only: true` file still times
 its narrowed rows, and a median over them leaves out every forced row; `bench/readme_charts.py`
 skips those files in chart 2.
 
@@ -230,7 +243,7 @@ failure would save more hours and keep fewer of those rows.
 | `revert` | `revert/v1` only: the census window and classifier, eligible commits per stratum, not-eligible counts by reason, rejections as `[target, reason, variant, census labels]` and counted by reason and label, and per inverted label the rows, the miss-possible rows and whether the shape is reached | published beside a revert figure; no rejection ceiling applies |
 | `forcing` | `forcing/v1` only: `population` (`flag-on` when a narrowing flag is in `flags`, else `flag-off`), `rows_per_family` (a number; under `--narrow-dependencies` `{"dependency-revert": 4}`, the one family drawn; under `--narrow-line-only` 4 for each line-only family), the dependency reverts' window, eligible count and not-eligible counts by reason, and rejections as `[target, reason]`; under `--narrow-line-only` also `line_only_reverts` (window, eligible, not eligible by reason), `line_shifts` (`targets`, `debug_touched`) and `jvms_seeing_everything_first` (`[JVMs whose first touch of every class precedes their first test, JVMs recorded]`, None without `debug-touch.tsv`) | a forcing figure; flag-on rows are never pooled with flag-off ones; no rejection ceiling applies |
 | `narrowed_target` | `--narrowed-target` of the invocation that last wrote the file; None = no rule | sample definition (rows carry their own) |
-| `recall_only` | `--recall-only` of that invocation | true: forced rows ran once, no time-saved figure from this file |
+| `recall_only` | `--recall-only` of that invocation | true: rows that ran everything ran once, no time-saved figure from this file |
 | `ground_truth_mode` | `--ground-truth` of the invocation; None in older files | which rows could have taken a complement |
 | `complement_switched_off` | `{at, disagreements}` when a check row disagreed under `auto`; None otherwise | the complement is off for this project |
 | `control` | true on a planted-miss control run (`--control`); None in older files | every reader refuses it |
@@ -247,7 +260,8 @@ failure would save more hours and keep fewer of those rows.
 | `setup_forced` | `{reason, at: preflight\|rows, rows}`: the decision's untruncated reason and the rows that showed it; None otherwise | the finding to file and fix |
 | `preflight` | the preflight's `target`, `line`, `untracked_reset`, `decision_outcome`, `full_run_kind`, `decision_reason`, `seconds`, `setup_forced`, or `skipped` with why; absent on `--only-target` and `--pair-with` | whether the setup forces before any row is drawn |
 | `untracked_reset` | false under `--no-untracked-reset`; None in older files | population boundary |
-| existing: `plugin_commit`, `selector_digest`, `commit`, seeds, grammar, `flags`, `staged_sources`, `baseline_repeats*`, `targets_available`, `mutations_rejected`, `map_*`, `daemon_uptime_at_start` | unchanged | freshness, sample definition |
+| `baseline_repeats`, `baseline_repeats_answered`, `baseline_removed` | how many runs of the unmodified suite were asked for (default 3 from 0.14, 2 before), how many beside the baseline answered, and each test one of them failed with the runs it failed in: `first-build`, `recording`, `baseline`, `repeat-<n>` (before 0.14 the repeats alone, as numbers). From 0.14 the first build and the recording count as two of them while they agree with the baseline; one that failed a test the baseline passed brings a repeat without yoriwake. Only `baseline` and the repeats decide the already-failing set | which tests no row asks about, and which failed with yoriwake alone: the run page names them |
+| existing: `plugin_commit`, `selector_digest`, `commit`, seeds, grammar, `flags`, `staged_sources`, `targets_available`, `mutations_rejected`, `map_*`, `daemon_uptime_at_start` | unchanged | freshness, sample definition |
 
 ## Row (one per mutation; per replayed commit in files the retired `--replay` wrote)
 
@@ -279,7 +293,9 @@ failure would save more hours and keep fewer of those rows.
 | `raw_bytes_kept` | raw records of the selecting arm, without `.exec` unless `--keep-exec`; None when the arm recorded nothing (a narrowed arm does not) | raw evidence |
 | `ground_truth_from` | `own` or `paired` | isolated arm provenance |
 | `narrowed_target` | `--narrowed-target`; None on a row drawn without the rule, and on the isolated arm, whose rows are the paired file's | sample definition |
-| `full_arm_skipped` | true when `--recall-only` took a forced selected arm as the ground truth; `full_seconds` is then None | which rows carry a paired time |
+| `full_arm_skipped` | true when `--recall-only` took a selected arm that ran everything as the ground truth; `full_seconds` is then None | which rows carry a paired time |
+| `full_arm_rule` | why: `forced`, or `nothing-left-out` (narrowed, its record left out no test, and it ran every test of the unmodified baseline); `baseline-tests-not-run` or `disagreed-before` on a row whose record left nothing out and whose full arm ran all the same: its run lacked a test of the unmodified suite, or its two arms disagreed on a test in one of the last two sweeps; None otherwise, on a paired arm, and before 0.14 | where the ground truth comes from |
+| `selected_arm_from`, `paired_decision`, `decision_source` | on a slice's paired arm: `own` (it ran), `paired` (forced: the shared row's full arm stands in) or `asked` (not run: its shared row broke no test); what the explain answer said; `explain` where the decision fields hold that answer | which rows of an arm ran: only those have `selected_distinct` |
 | `ground_truth` | `full`, `complement` or `complement+full` (a check row: the full arm is the truth, the complement compared); a paired row carries the shared row's; None in older files, which reads as `full` | every recall figure states its mix (`assert_recall.ground_truth_line`) |
 | `ground_truth_rules` | why the full arm ran beside or instead of the complement: `check-mode`, `first-rows`, `paired-arm`, `shares-jvm`, `order-dependent-project`, `sampled`, `keys`, `cost`, `unpriced`, `unnamed-class`, `nothing-dropped`, `switched-off`, `complement-failed`; empty when nothing chose | the controls' shared-JVM condition; the adoption review |
 | `complement_classes`, `complement_seconds` | classes the complement ran, and its wall clock; None when none ran | cost report |
@@ -657,7 +673,9 @@ walk starts from), `verdict` (`attached`, `declined`, or `undecided`, which take
 In a carried walk `history.md` opens with a line naming the mode and adds "By map age", per
 project its measured pairs by bucket. `history.md` counts the measured pairs that did not narrow per project and `cause`, a row without
 one as `unrecorded`, and lists `not_measured` under "Not measured (n)"; a file without the field
-prints `missing` instead.
+prints `missing` instead. With `history.yml`'s `against`, a set run's page also puts an earlier set
+run beside it, over the drawn entries both measured: test executions and misses of each, the entries
+whose selected number changed, and those left out because either run excluded them.
 
 ## Raw evidence
 

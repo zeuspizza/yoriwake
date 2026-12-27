@@ -1576,6 +1576,79 @@ def case_red_commits_are_one_commit_shards_kept_apart_from_the_window():
     return failures
 
 
+def case_a_set_run_named_all_walks_every_project_with_an_entry_or_a_red_commit():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-all-")
+    TMP.append(directory)
+    for name, red in (("drawn", ""), ("failing", '\n[[history_red]]\ncommit = "' + "b" * 40
+                                      + '"\nwhy = "fails T"\n'), ("gone", ""), ("other", "")):
+        with open(os.path.join(directory, f"{name}.toml"), "w") as handle:
+            handle.write(f'url = "u"\ncommit = "pin"\n{red}')
+    listed = os.path.join(directory, "set.list")
+    with open(listed, "w") as handle:
+        for name, sha, retired in (("drawn", "1" * 40, ""), ("gone", "2" * 40, "0.12: gone")):
+            handle.write(f'[[entry]]\nproject = "{name}"\ncommit = "{sha}"\nkind = "resource"\n'
+                         f'why = "drawn"\nadded = "0.11"\n'
+                         + (f'retired = "{retired}"\n' if retired else ""))
+    planned = hr.plan(["all"], "set", projects_dir=directory, set_path=listed, version="v")
+    if [(e["project"], e["shard"]) for e in planned] != [("drawn", "set-" + "1" * 12),
+                                                         ("failing", "red-" + "b" * 12)]:
+        failures += fail(f"a set run of all projects planned {planned}")
+    for names, mode in ((["all"], "latest"), (["all"], "full"), (["all", "drawn"], "set")):
+        try:
+            hr.plan(names, mode, projects_dir=directory, set_path=listed, version="v",
+                    tip=lambda url: "tip")
+        except SystemExit as refused:
+            if "pass it alone, with --window set" not in str(refused):
+                failures += fail(f"{names} {mode}: {refused}")
+        else:
+            failures += fail(f"{names} was planned with --window {mode}")
+    return failures
+
+
+def case_a_set_run_is_compared_with_an_earlier_one_over_the_entries_both_measured():
+    failures = 0
+
+    def merged(rows):
+        return {"projects": {"p": {"rows": rows}}}
+
+    def row(digit, selected=1, outcome=hr.MEASURED, **fields):
+        counts = ({"selected_executions": selected, "full_executions": 10, "narrowed": selected < 10,
+                   "at_risk": ["T::a"], "missed": [], "flaky": [], "failing_both": 0}
+                  if outcome == hr.MEASURED else {"reason": "does-not-build"})
+        return {"sha": digit * 40, "kind": "resource", "outcome": outcome, **counts, **fields}
+
+    now = merged([row("1", 2), row("2", 5), row("3", 9), row("4", outcome=hr.EXCLUDED),
+                  row("5", 7, outside_draw=True), row("7", 3)])
+    then = merged([row("1", 4), row("2", 5), row("4", 8), row("5", 1, outside_draw=True),
+                   row("7", outcome=hr.EXCLUDED),
+                   row("6", 1)])
+    page = "\n".join(hr.against_lines(now, then, "77"))
+    for wanted in ("Over the 2 entries of the set both runs measured, of 5 walked here",
+                   "| run 77 | 9 / 20 | 55.0% | 0 of 2 |", "| this run | 7 / 20 | 65.0% | 0 of 2 |",
+                   "- p 111111111111 (resource): selected 4 before, 2 now",
+                   "- p 444444444444: left out, excluded in this one (does-not-build)",
+                   "- p 777777777777: left out, excluded in that run (does-not-build)"):
+        if wanted not in page:
+            failures += fail(f"the comparison lacks {wanted!r}:\n{page}")
+    if any(digit * 12 in page for digit in "2356"):
+        failures += fail(f"an unchanged entry, one of a single run or one outside the draw was "
+                         f"named:\n{page}")
+    whole = {"projects": {"p": {"rows": now["projects"]["p"]["rows"], "first": "a", "last": "b",
+                                "sums": hr.sums(now["projects"]["p"]["rows"])}},
+             "missing": [], "caveats": []}
+    if "## Against run 77" not in hr.page(whole, ("77", then)) or "## Against run" in hr.page(whole):
+        failures += fail("the page compares only when asked to, and then does")
+    same = "\n".join(hr.against_lines(now, now, "77"))
+    if "No entry selected another number of tests." not in same:
+        failures += fail(f"the same run twice:\n{same}")
+    for earlier in (merged([row("6")]), merged([{"sha": "1" * 40, "outcome": hr.MEASURED}])):
+        page = "\n".join(hr.against_lines(now, earlier, "77"))
+        if "No entry was measured in both runs." not in page or "| this run" in page:
+            failures += fail(f"no common entry:\n{page}")
+    return failures
+
+
 def case_many_missed_tests_of_one_class_cost_at_most_three_lone_runs_per_commit():
     failures = 0
     builds = hr.Builds.__new__(hr.Builds)

@@ -715,6 +715,105 @@ def case_the_reduced_arm_compares_on_full_arm_truth():
     return failures
 
 
+def _last_sweep(directory, back, name, rows, narrowed_target=sweep_corpus.NARROWED_TARGET, **header):
+    folder = os.path.join(directory, str(back))
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{name}.json"), "w", encoding="utf-8") as handle:
+        json.dump({"project": name, "narrowed_target": narrowed_target, "capture_seconds": 60,
+                   "commit": sweep_corpus.pinned_commit(name),
+                   "grammar_digest": run.grammar_digest(),
+                   "baseline_seconds": 60, "mutations": rows, **header}, handle)
+
+
+def _swept(counting, others, seconds=10.0):
+    """Rows of one sweep: `others` that broke nothing, then `counting` that narrowed and broke a test."""
+    return [{"target": f"A{n}.java::body::f", "kind": "body", "index": 0, "gate_seconds": 1,
+             "decision_outcome": "narrowed", "decision_included": 1, "decision_rows": 5,
+             "selected_distinct": 1, "full_distinct": 5, "selected_seconds": seconds,
+             "full_seconds": seconds, "missed": ["T::a"] if n >= others else [],
+             "status": "checked" if n >= others else "no-effect"} for n in range(others + counting)]
+
+
+def case_a_list_ends_one_edit_after_the_point_both_last_sweeps_stopped_counting():
+    failures = 0
+    stop = {"narrowed_target": 4, "mutations": _swept(4, 6), "commit": "pin", "grammar_digest": "g"}
+    later, never = {**stop, "mutations": _swept(4, 8)}, {**stop, "mutations": _swept(3, 9)}
+    for sweeps, expected, what in (
+            ([stop, stop], 11, "both stopped after 10 edits"),
+            ([stop, later], 13, "the later stopped after 12"), ([later, stop], 13, "either order"),
+            ([stop, never], 16, "only one of them stopped"), ([stop, None], 16, "one lacks it"),
+            ([stop], 16, "one sweep alone"), ([], 16, "no sweep"),
+            ([stop, {**stop, "narrowed_target": None}], 16, "one ran without the rule"),
+            ([stop, {**stop, "commit": "an older pin"}], 16, "one drew from another commit"),
+            ([{**stop, "grammar_digest": "h"}, stop], 16, "one drew under another grammar"),
+            ([stop, {**stop, "mutations": _swept(4, 20)}], 16, "past the project's limit")):
+        got = sweep_corpus.list_limit(16, sweeps, "pin", "g")
+        if got != expected:
+            failures += fail(f"{what}: a list of {got}, not {expected}")
+    missed = [dict(row, missed=[]) for row in stop["mutations"]]
+    if sweep_corpus.list_limit(16, [{**stop, "mutations": missed}, stop], "pin", "g") != 11:
+        failures += fail("what an edit missed moved the end of the list")
+    return failures
+
+
+def case_the_plan_starts_the_longest_chain_first_from_the_last_full_sweep():
+    failures = 0
+
+    def planned(*extra):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            sweep_corpus.main(["--print-commands", "--only", "demo", "okio", "moshi", "junit5", *extra])
+        plan = json.loads(out.getvalue())
+        return [entry["project"] for entry in plan], {
+            entry["project"]: int(entry["args"][entry["args"].index("--limit") + 1]) for entry in plan}
+
+    today, limits = planned()
+    with tempfile.TemporaryDirectory() as directory:
+        if planned("--last-sweeps", directory) != (today, limits):
+            failures += fail("without a last sweep the plan is not today's")
+        for back in (1, 2):
+            _last_sweep(directory, back, "okio", _swept(4, 1, seconds=1000.0))
+            _last_sweep(directory, back, "moshi", _swept(1, 9, seconds=100.0))
+        # One slice of 20 edits against one edit of its own slice: the chain counts, not the sum.
+        _last_sweep(directory, 1, "demo", _swept(1, 19, seconds=10.0), capture_seconds=1)
+        names, shorter = planned("--last-sweeps", directory)
+    # junit5 has no row: priced from its qualification run, and not lost.
+    if sorted(names) != sorted(today) or [n for n in names if n != "junit5"] != ["okio", "moshi", "demo"]:
+        failures += fail(f"the plan's order: {names}")
+    if shorter["okio"] != 6 or shorter["moshi"] != limits["moshi"]:
+        failures += fail(f"the plan's limits: {shorter}, {limits} before")
+    with tempfile.TemporaryDirectory() as directory:
+        _last_sweep(directory, 1, "ktlint", _swept(4, 1, seconds=9000.0))
+        plans = []
+        for extra in ([], ["--last-sweeps", directory]):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                sweep_corpus.main(["--arm", "reduced", "--print-commands", *extra])
+            plans.append(out.getvalue())
+        if plans[0] != plans[1]:
+            failures += fail("the reduced arm's plan moved with the last sweep")
+    with tempfile.TemporaryDirectory() as directory:
+        # The record job: setup, first build, recording, baseline and one selected arm, and a gate an
+        # edit. Then the longest slice: its setup, and for a timed project its warm-up.
+        _last_sweep(directory, 1, "okio", _swept(2, 1, seconds=100.0))
+        _last_sweep(directory, 1, "mockito", _swept(2, 1, seconds=100.0))
+        record = 300 + 60 + 60 + 60 + 100 + 3
+        for name, limit, slice_seconds in (("okio", 9, 3 * 201), ("okio", 1, 201), ("mockito", 9, 3 * 201 + 60)):
+            got = sweep_corpus.chain_seconds(name, limit, directory, {}, 1.5)
+            if got != record + slice_seconds + 300:
+                failures += fail(f"{name} at {limit} edits: a chain of {got} s, not {record + slice_seconds + 300}")
+        with contextlib.redirect_stdout(io.StringIO()) as named, contextlib.redirect_stderr(io.StringIO()):
+            sweep_corpus.main(["--print-commands", "--set", "forcing/v1", "--last-sweeps", directory])
+        with contextlib.redirect_stdout(io.StringIO()) as bare, contextlib.redirect_stderr(io.StringIO()):
+            sweep_corpus.main(["--print-commands", "--set", "forcing/v1"])
+        if named.getvalue() != bare.getvalue():
+            failures += fail("another edit set was planned from the default one's sweeps")
+    seconds = {"new": 400.0}
+    if not 0 < sweep_corpus.chain_seconds("new", 8, None, seconds, 1.5) < float("inf"):
+        failures += fail("a project never swept has no price")
+    if sweep_corpus.chain_seconds("unknown", 8, None, seconds, 1.5) != float("inf"):
+        failures += fail("a project nothing prices does not start first")
+    return failures
+
+
 def case_the_cost_projection_moves_no_cap():
     """The projection is printed and summarised, never consulted for a limit."""
     failures = 0

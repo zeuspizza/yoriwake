@@ -1,8 +1,11 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import org.apache.maven.artifact.versioning.ComparableVersion
 import org.apache.maven.execution.MavenSession
+import org.apache.maven.model.Plugin
 import org.apache.maven.model.PluginExecution
+import org.apache.maven.plugin.MojoExecution
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
 
@@ -19,6 +22,18 @@ internal object JacocoAdoption {
     const val PREPARE_AGENT = "prepare-agent"
     const val PREPARE_AGENT_INTEGRATION = "prepare-agent-integration"
 
+    /** The execution that adds JaCoCo's agent to a module whose POM gives it none; see [AddedAgent]. */
+    private const val ADDED_EXECUTION = "yoriwake-prepare-agent"
+
+    /**
+     * JaCoCo's version where the POM manages none: the one yoriwake attaches on Gradle in place of an
+     * older default, whose data it is known to read. A row of jacoco-java-support.tsv must name it.
+     */
+    const val ADDED_VERSION = "0.8.15"
+
+    /** The first JaCoCo whose agent starts in a JVM of any newer Java; an older one ends the JVM before its first test. */
+    val OLDEST_ADDED = ComparableVersion("0.8.3")
+
     /** JaCoCo's default `exclclassloader`, which naming any loader replaces. */
     private const val DEFAULT_EXCLUDED_LOADER = "sun.reflect.DelegatingClassLoader"
     private val REFLECTION_ACCESSOR_CLASSLOADERS = listOf(DEFAULT_EXCLUDED_LOADER, "jdk.internal.reflect.DelegatingClassLoader")
@@ -30,11 +45,58 @@ internal object JacocoAdoption {
     fun executions(project: MavenProject, goal: String): List<PluginExecution> =
         project.getPlugin(JACOCO)?.executions.orEmpty().filter { goal in it.goals && it.phase != "none" }
 
+    /** Whether yoriwake added [project]'s agent, which its POM does not ask for. */
+    fun isAdded(project: MavenProject): Boolean = executions(project, PREPARE_AGENT).any { it.id == ADDED_EXECUTION }
+
+    /** Whether [execution] is the one that hands the added agent over. */
+    fun isAdded(execution: MojoExecution): Boolean =
+        execution.executionId == ADDED_EXECUTION && "${execution.groupId}:${execution.artifactId}" == JACOCO
+
+    /** The version an added agent has: the one the POM manages, which is how a build picks another. */
+    fun addedVersion(project: MavenProject): String = managed(project)?.version ?: ADDED_VERSION
+
+    /** What the POM manages of the plugin's configuration, as Maven gives it to a module that declares the plugin. */
+    fun managedConfiguration(project: MavenProject): Xpp3Dom? = managed(project)?.configuration as? Xpp3Dom
+
+    private fun managed(project: MavenProject): Plugin? = project.build?.pluginManagement?.plugins.orEmpty().firstOrNull { it.key == JACOCO }
+
+    /**
+     * Adds a `prepare-agent` execution to [project]. Its agent writes no file: yoriwake reads the
+     * coverage in the test JVM.
+     */
+    fun addAgent(project: MavenProject, session: MavenSession, added: String = addedVersion(project)) {
+        val build = project.build ?: return
+        val existing = build.plugins.firstOrNull { it.key == JACOCO }
+        val plugin = existing ?: Plugin().apply {
+            groupId = JACOCO.substringBefore(':')
+            artifactId = JACOCO.substringAfter(':')
+            version = added
+        }
+        plugin.addExecution(
+            PluginExecution().apply {
+                id = ADDED_EXECUTION
+                phase = "initialize"
+                addGoal(PREPARE_AGENT)
+                configuration = (managedConfiguration(project)?.takeIf { existing == null }?.let(::Xpp3Dom) ?: Xpp3Dom("configuration")).also { configuration ->
+                    set(configuration, "output", "none")
+                    // As an element, which [scope] adds to: it replaces what the property alone names.
+                    if (configuration.getChild("exclClassLoaders") == null) {
+                        Declines.property(project, session, "jacoco.exclClassLoaders")?.let { set(configuration, "exclClassLoaders", it) }
+                    }
+                }
+            },
+        )
+        if (existing == null) build.addPlugin(plugin)
+        build.flushPluginMap()
+        plugin.flushExecutionMap()
+    }
+
     /**
      * Whether [project]'s agent for [goal] can reach a test JVM at all, as a decline; null when it
      * can. Asked before anything is changed.
      */
     fun decline(project: MavenProject, goal: String, session: MavenSession): ScopeOutcome.NotApplied? {
+        AddedAgent.declineOf(project, session)?.let { return it }
         val executions = executions(project, goal)
         if (executions.isEmpty()) {
             return ScopeOutcome.NotApplied(

@@ -32,7 +32,7 @@ dependencies by its marker:
 
 Maven needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform or plain JUnit 4, and
 `git` on `PATH`.
-Add the build extension and JaCoCo's agent to the POM every module inherits its build from, usually
+Add the build extension to the POM every module inherits its build from, usually
 the root POM (in a build whose root only aggregates, the shared parent):
 
 ```xml
@@ -42,23 +42,16 @@ the root POM (in a build whose root only aggregates, the shared parent):
   <version>0.13.0</version>
   <extensions>true</extensions>
 </plugin>
-<plugin>
-  <groupId>org.jacoco</groupId>
-  <artifactId>jacoco-maven-plugin</artifactId>
-  <version>0.8.15</version>
-  <executions>
-    <execution>
-      <goals><goal>prepare-agent</goal></goals>
-    </execution>
-  </executions>
-</plugin>
 ```
 
 On Maven, also check:
 
-- **Failsafe** needs JaCoCo's `prepare-agent-integration` goal as well.
+- **JaCoCo**: from 0.14.0 a module without it gets its agent from yoriwake. Before, and in a module
+  that declares `jacoco-maven-plugin`, the POM needs its `prepare-agent` goal, and for Failsafe
+  `prepare-agent-integration` as well ([JaCoCo on Maven](reference.md#jacoco-on-maven)).
 - **A module that sets its own Surefire `<argLine>`** must keep `@{argLine}` in it, or JaCoCo's
-  agent never reaches its test JVM: `<argLine>@{argLine} -Xmx1g</argLine>`.
+  agent never reaches its test JVM: `<argLine>@{argLine} -Xmx1g</argLine>`. Without a JaCoCo of its
+  own, also give the POM an empty `<argLine></argLine>` property, for a build without yoriwake.
 - **Plain JUnit 4** is recorded, but a selecting run runs every test unless `narrowPlainRunners` lets
   it leave out whole classes. To select by test, add `org.junit.vintage:junit-vintage-engine` as a
   test dependency, at the version of your `junit-jupiter`

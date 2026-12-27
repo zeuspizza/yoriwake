@@ -96,8 +96,10 @@ root only aggregates, the shared parent):
 </plugin>
 ```
 
-Beside JaCoCo's `prepare-agent` (`prepare-agent-integration` for Failsafe). The flags are `-D`
-properties with the Gradle names ([Maven](docs/reference.md#maven)).
+From 0.14.0 it needs nothing else: a module without JaCoCo gets its agent from yoriwake, and one with a
+JaCoCo of its own keeps it ([JaCoCo on Maven](docs/reference.md#jacoco-on-maven)). Before, the POM needs
+JaCoCo's `prepare-agent` too (`prepare-agent-integration` for Failsafe). The flags are `-D` properties with the Gradle
+names ([Maven](docs/reference.md#maven)).
 
 ```bash
 mvn package -DskipTests yoriwake:doctor    # 1. doctor

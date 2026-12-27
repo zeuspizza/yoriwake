@@ -24,6 +24,12 @@ The plugin under test is built from this repository, or from wherever `YORIWAKE_
 `bench/` is refused. Run one measurement at a time on a machine doing nothing else: two at once
 measure each other.
 
+A mutation the suite cannot answer, because it hangs on it, gives no row and costs ten minutes every
+sweep. Once it was stopped as stalled in two sweeps in a row, and its thread dumps show the project's own
+code in the loop (or it hangs without yoriwake too), name it in the project file's
+`[mutation_skipped]` with the reason; the draw takes the next one in its place. A hang no one has
+explained stays in the draw: only a selecting run has met it, so the plugin may be its cause.
+
 ## What it does per mutation
 
 1. Apply one mutation to one source file.
@@ -131,16 +137,20 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   runs do not settle which of them failed). Optimistic mode is asked of the explain task on the same tree; `--isolated`
   walks a second, isolated map beside the shared one. `scope = "reactor"` in a Maven project file
   runs `mvn test` over the whole reactor. `plan`, `merge` and `page` drive `history.yml`, which
-  shards each window into jobs. Fields:
+  shards each window into jobs; `page --against` compares two set runs over the entries both
+  measured. Fields:
   [`docs/sweep-data-dictionary.md`](../docs/sweep-data-dictionary.md#consecutive-real-commits-historyjson).
 - `history_set.py`: the history set, `history-set.toml`, a fixed list of real commits each
   labelled with its kind of change, which `history.yml`'s `window=set` walks one commit at a time
-  so releases compare kind by kind. `check` validates the list; `pick` drafts it from a history
-  run's measured pairs by a written rule (kind from the diff, at-risk pairs first, then a seeded
-  draw), never by how selection did on them; a commit added for another reason (`--add`) is
+  so releases compare kind by kind. `check` validates the list; `pick` brings it up to the quotas its
+  docstring states (so many of each kind, a cap per repository, named kinds of project, at most
+  half Maven) from earlier runs' measured pairs, by a seeded draw that never reads how selection
+  did on them; a commit added for another reason (`--add`) is
   marked `outside_draw` and reported in a row of its own. `history-set-reach/` holds the test reach each
   project's candidates were classified with, so `pick` reproduces the list.
 - `config_cost.py`: what applying the plugin costs a project before it runs a test.
+- `last_sweeps.py`: fetches the last two full sweeps' results, which `sweep.yml` orders its projects,
+  cuts its slices (`shard.py`) and ends its lists by (`sweep_corpus.py --last-sweeps`).
 - `cost.py`: what a sweep will cost before it starts, and what it cost after; `--isolated` adds
   what the paired isolated arm of `sweep.yml` would.
 - `corpus_state.py`: per project, whether its recall evidence is clean, and if not, what it is.

@@ -60,6 +60,8 @@ One console line per run, and `observation.json` beside the map:
 - **Answers:** runs only the tests the change reaches; anything it cannot prove safe to skip runs.
 - **Use it:** once observing shows no would-be miss.
 - **Gradle:** `./gradlew test -Pyoriwake.select`. **Maven:** `mvn verify -Dyoriwake.select`.
+- **On every save:** `./gradlew -t test -Pyoriwake.select`; on Maven, a file watcher
+  ([Continuous builds](reference.md#continuous-builds)).
 
 It prints what it decided; `decisions.tsv` beside the map holds one row per test with its verdict
 and rule. `yoriwakeExplainTest` (`mvn package -DskipTests yoriwake:explain`) says what would run
@@ -191,7 +193,8 @@ then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml
 wrapper) it takes a goal, `<dir> verify -pl <module>`, runs `./mvnw` or `mvn`, and calls
 `mvn yoriwake:audit`; the timings are the whole invocation's, so the audit answers only when it
 audits one execution (`-pl`, `-Dyoriwake.execution=<id>`). Both runs keep the build's JaCoCo
-agent, so the toll leaves JaCoCo's own cost out.
+agent, so the toll leaves JaCoCo's own cost out; where yoriwake adds the agent, only one run has it
+and the toll holds its cost.
 
 The extension, `yoriwake { }` in the build script of each project that applies the plugin:
 

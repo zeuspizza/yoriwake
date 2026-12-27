@@ -135,7 +135,7 @@ internal class Explaining(private val session: MavenSession, private val project
             ?: BuildCache.decline(session)
             ?: JacocoAdoption.decline(project, agentGoal, session)
         if (declined != null) {
-            val reason = "declined, ${declined.kind.token}: ${declined.detail}"
+            val reason = "declined, ${declined.kind.token}: ${declined.detail}" + declined.remedy?.let { ". $it" }.orEmpty()
             consoleLog.info("[yoriwake] $name would run everything: $reason")
             unanswered(mapDir, name, null, reason, declined.kind.token, selectable = false)
             return

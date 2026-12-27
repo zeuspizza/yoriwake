@@ -42,7 +42,8 @@ internal fun classpathView(
             runCatching { project.compileClasspathElements.map(::File).toSet() }.getOrDefault(emptySet())
         override fun declaredModules(): Set<String>? = reactorModulesNamed(session, root, project, configuration, failsafe)
         override fun jacocoVersion(): String? = project.getPlugin(JacocoAdoption.JACOCO)?.version.orEmpty()
-        override fun jacocoSetting(): String = "jacoco-maven-plugin `<version>`"
+        override fun jacocoSetting(): String =
+            "jacoco-maven-plugin `<version>`" + if (JacocoAdoption.isAdded(project)) " in `<pluginManagement>`" else ""
         override fun testJvm(): Int? = null
         override fun agentCeiling(): String? = null
         override val buildFiles = session.allProjects.mapNotNull { module ->

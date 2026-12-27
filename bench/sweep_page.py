@@ -14,8 +14,8 @@ With `--commit-replay`, the page opens with the share of real commits that narro
 A run that only replayed commits has no `sweep.json`, and its page is that section alone.
 
 Where the run measured a paired isolated or budget arm, the page has one table per arm of it and
-the shared arm over the rows both measured (rows narrowed, tests run, selected seconds, recording
-seconds), names each project whose arm did not run or did not finish, with the reason, and counts
+the shared arm over the rows both measured (rows narrowed, median share selected, tests run,
+selected seconds, recording seconds), names each project whose arm did not run or did not finish, with the reason, and counts
 the projects whose budget picked no class to isolate (by design, left out of the budget figure).
 
 Under the results line, the shared arm's recall over every merged project with its missed count
@@ -51,6 +51,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import first_build  # noqa: E402
 import merge  # noqa: E402  (one split of a row's missed tests)
+import run as run_names  # noqa: E402  (the runs of the unmodified suite, named once)
 
 # The induced failures the selected arm did not catch, or that count as neither caught nor missed.
 # One test can sit in two of them (a test failing unmutated is also one that ran but passed).
@@ -58,7 +59,9 @@ NOT_CAUGHT = ("missed", "ran_but_passed", "undetermined", "nondeterministic", "c
               "fails_unmutated", "shared_key")
 
 SKIPPED_NOTE = ("† full arm skipped: the complement's classes and seconds when it ran, else the "
-                "forced selected arm stood as the full run.")
+                "selected arm stood as the full run, as it forced or left out no test.")
+# What a record job's own runs with yoriwake are called in `baseline_removed`.
+WITH_YORIWAKE = {run_names.FIRST_BUILD, run_names.RECORDING}
 
 
 def find_sweep(merged_dir):
@@ -74,6 +77,10 @@ def _cell(value):
 
 def _seconds(value):
     return "" if not isinstance(value, (int, float)) else f"{value:.0f}"
+
+
+def _percent(value):
+    return "" if not isinstance(value, (int, float)) else f"{100 * value:.1f}%"
 
 
 def _code(text):
@@ -141,7 +148,7 @@ def record_line(data):
     if isinstance(data.get("baseline_seconds"), (int, float)):
         repeats = data.get("baseline_repeats")
         parts.append(f"baseline {_seconds(data['baseline_seconds'])} s"
-                     + (f" ({repeats} repeats)" if repeats is not None else ""))
+                     + (f" ({repeats} unmodified runs asked for)" if repeats is not None else ""))
     preflight = data.get("preflight")
     if isinstance(preflight, dict) and isinstance(preflight.get("seconds"), (int, float)):
         parts.append(f"preflight {_seconds(preflight['seconds'])} s")
@@ -178,6 +185,18 @@ def already_failing(unpacked_dir, name, data):
         f"- {_code(test)}" for test in sorted(names)]
 
 
+def failed_only_with_yoriwake(data):
+    """A line naming the tests that failed in a run of the unmodified suite with yoriwake, the first
+    build or the recording, and in no run without it: flaky, or broken by the plugin."""
+    names = sorted(test for test, runs in (data.get("baseline_removed") or {}).items()
+                   if runs and set(runs) <= WITH_YORIWAKE)
+    if not names:
+        return []
+    said = [f"{_code(test)} ({', '.join(data['baseline_removed'][test])})" for test in names]
+    return ["", f"**Failed on the unmodified tree with yoriwake and in no run without it "
+            f"({len(names)}):** {', '.join(said)}."]
+
+
 def project_section(name, path, unpacked_dir, unstable=()):
     try:
         with open(path, encoding="utf-8") as handle:
@@ -206,6 +225,7 @@ def project_section(name, path, unpacked_dir, unstable=()):
         # Failed on changes to 3 or more files and passed once in the selected arm: still counted.
         lines += [f"Unstable: {', '.join(_code(test) for test in unstable)}.", ""]
     lines += already_failing(unpacked_dir, name, data)
+    lines += failed_only_with_yoriwake(data)
     lines += ["", "</details>", ""]
     return lines
 
@@ -254,15 +274,21 @@ def isolated_section(states, arm="isolated", empty_picks=()):
     lines = [f"### {title}, paired ({len(ran)} of {len(states)} projects)", ""]
     if ran:
         lines += [f"Each row's change measured a second time against {recorded}, shared arm → "
-                  f"{arm} arm, over the rows both measured. The seconds are single untimed runs.",
+                  f"{arm} arm, over the rows both measured. A change that broke no test cannot show a "
+                  f"miss, so the {arm} arm only asked what it would select (*asked*): the median "
+                  f"share is counted from every row's decision, the tests run and the seconds over the "
+                  f"rows both arms ran. The seconds are single untimed runs.",
                   "",
-                  "| Project | Rows | Narrowed | Tests run | Selected s | Recording s | Missed |",
-                  "|---|---:|---:|---:|---:|---:|---:|"]
+                  "| Project | Rows | Narrowed | Median share | Tests run | Selected s | Recording s "
+                  "| Missed |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|"]
         for name, state in ran.items():
             shared, isolated = state["shared"], state[arm]
             pair = lambda field, show=_cell: (  # noqa: E731
                 f"{show(shared.get(field))} → {show(isolated.get(field))}")
             rows = _cell(state.get("paired_rows"))
+            if state.get("asked_rows"):
+                rows += f", {state['asked_rows']} asked"
             if state.get("slices_measured") != state.get("slices"):
                 # Fewer slices than the shared arm's: say so where the figures are read.
                 rows += (f" ({_cell(state.get('slices_measured'))} of "
@@ -270,7 +296,7 @@ def isolated_section(states, arm="isolated", empty_picks=()):
             missed = lambda side: ("" if side.get("missed") is None  # noqa: E731
                                    else _missed(side["missed"], side.get("order_dependent")))
             lines.append(f"| {name} | {rows} | {pair('narrowed')} | "
-                         f"{pair('tests_run')} | {pair('selected_seconds', _seconds)} | "
+                         f"{pair('share_median', _percent)} | {pair('tests_run')} | {pair('selected_seconds', _seconds)} | "
                          f"{pair('recording_seconds', _seconds)} | "
                          f"{missed(shared)} → {missed(isolated)} |")
         lines.append("")
@@ -285,6 +311,15 @@ def isolated_section(states, arm="isolated", empty_picks=()):
         lines.append(f"- {len(empty)} project(s) picked no test class within the budget, so their "
                      f"map is the shared one and they are left out: {', '.join(empty)}")
     return lines + [""]
+
+
+def short_list_lines(short):
+    """A line naming the projects whose shortened list ended before enough edits counted."""
+    if not isinstance(short, dict) or not short:
+        return []
+    named = ", ".join(f"{name} ({drawn} of {limit} edits)" for name, (drawn, limit) in sorted(short.items()))
+    return [f"Ended a shortened list without reaching the narrowed target, so an edit where a miss could "
+            f"show may not have been drawn: {named}.", ""]
 
 
 def not_measured_section(sweep, missing):
@@ -351,6 +386,7 @@ def page(merged_dir, unpacked_dir, run=None):
                   f"with the maps and decision records")
     lines += [f"Results: {where}.", ""]
     lines += recall_line(sweep.get("recall"))
+    lines += short_list_lines(sweep.get("short_lists"))
     empty_picks = {entry.get("project") for entry in sweep.get("not_measured") or []
                    if isinstance(entry, dict) and entry.get("status") == "by-design"
                    and entry.get("cause") == "empty-pick"}

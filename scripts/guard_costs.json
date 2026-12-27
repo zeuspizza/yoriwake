@@ -4,6 +4,7 @@
   {"run": 43377912747, "commit": "99ad9fc2", "modes": ["fast"]}
  ],
  "estimated": [
+  "maven/AddedAgentFunctionalTest",
   "functional/FailFastOrderFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
@@ -148,6 +149,7 @@
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 58, "guard": 55},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 38, "guard": 37},
   "maven/AbsenceAttemptsFunctionalTest": {"baseline": 64, "guard": 54},
+  "maven/AddedAgentFunctionalTest": {"baseline": 60, "guard": 40},
   "maven/AuditAndExplainFunctionalTest": {"baseline": 37, "guard": 30},
   "maven/BuildCacheFunctionalTest": {"baseline": 44, "guard": 22},
   "maven/BuildEditByEffectFunctionalTest": {"baseline": 25, "guard": 18},

@@ -11,6 +11,9 @@ private val FROM_PACKAGE = setOf(
 /** Those of [FROM_PACKAGE] by which JaCoCo's `prepare-agent-integration`, bound by default to the first, has run. */
 private val FROM_INTEGRATION = FROM_PACKAGE - "package"
 
+/** The lifecycle phases that run Surefire or Failsafe, or come after them. */
+private val FROM_TEST = FROM_PACKAGE + setOf("test", "prepare-package")
+
 private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query)(?:@.*)?""")
 
 /** A goal by the prefix, with or without a version, or by coordinates without one; `@` and an execution's id may follow. */
@@ -24,6 +27,14 @@ internal fun asksLookedUpGoal(goals: List<String>): Boolean = goals.any(LOOKED_U
  * selecting run it answers for has neither.
  */
 internal val ANSWER_SKIPS = setOf("skipTests", "maven.test.skip.exec")
+
+/** Whether one of [goals] is yoriwake's own, whichever way it is named. */
+internal fun asksYoriwake(goals: List<String>): Boolean =
+    goals.any { it.startsWith("yoriwake:") || it.startsWith("io.github.zeuspizza:yoriwake-maven-plugin:") }
+
+/** Whether [goals] can run a test execution at all: a lifecycle phase from `test` on, or a Surefire or Failsafe goal. */
+internal fun reachesTests(goals: List<String>): Boolean =
+    goals.any { it in FROM_TEST || it.contains("surefire") || it.contains("failsafe") }
 
 private fun answeringGoal(goals: List<String>): String? = goals.firstNotNullOfOrNull { ANSWERING_GOAL.matchEntire(it)?.groupValues?.get(1) }
 

@@ -921,11 +921,48 @@ def failed_before_the_tests(log_path, module, task):
     return not test_task_ran(log_path, module, task) and build_failed(log_path)
 
 
-def full_arm_skipped(timed, decisions, selected_ran):
-    """Whether an untimed row takes its selected arm as the full arm: it forced, every writer
-    agreeing, and reached tests. A timed row runs the full arm whatever it decided."""
-    return (not timed and decisions is not None
-            and decisions["notes"].get("outcome") == "full-run" and bool(selected_ran))
+# Why an untimed row's selected arm is its own full arm, or why one that left nothing out is not.
+FORCED_RAN_ALL, NOTHING_LEFT_OUT = "forced", "nothing-left-out"
+BASELINE_TESTS_NOT_RUN, DISAGREED_BEFORE = "baseline-tests-not-run", "disagreed-before"
+
+
+def own_full_arm(timed, decisions, selected, baseline=None, disagreed=False):
+    """`(whether the selected arm is this row's full arm, why)`; `why` is None where nothing says so.
+
+    A timed row runs both arms whatever it decided. An untimed one that reached tests takes its
+    selected arm when it forced, every writer agreeing (`forced`), or when it narrowed, its record
+    left out no test and it ran every test of `baseline`, the unmodified suite's
+    (`nothing-left-out`): the full arm would be the same run again. The names are the second look a
+    full arm gave: a test the build dropped and the record does not know of is still seen, and its
+    row runs the full arm (`baseline-tests-not-run`).
+
+    So does a row whose two runs of everything `disagreed` in one of the last sweeps
+    (`disagreed-before`): a test that fails in one and passes in the other is what the isolated and
+    the budget arm may miss, and one run alone would take it out of their question.
+    """
+    if timed or decisions is None or not selected[0]:
+        return False, None
+    outcome = decisions["notes"].get("outcome")
+    if outcome == "full-run":
+        return True, FORCED_RAN_ALL
+    if outcome != "narrowed" or len(decisions["included"]) != len(decisions["decided"]):
+        return False, None
+    if disagreed:
+        return False, DISAGREED_BEFORE
+    if baseline is None or tests_not_run(baseline, selected):
+        return False, BASELINE_TESTS_NOT_RUN
+    return True, NOTHING_LEFT_OUT
+
+
+def tests_not_run(baseline, selected):
+    """How many of the unmodified suite's tests are not among those that ran, `Outcomes` both. By XML
+    key and, where both runs have them, per method, as two tests may share an XML key. Compared on
+    stable names and counted, as one name with an identity hash can stand for several."""
+    pairs = [(baseline[0], selected[0])]
+    if baseline.methods is not None and getattr(selected, "methods", None) is not None:
+        pairs.append((baseline.methods.ran, selected.methods.ran))
+    return max(sum((Counter(map(stable_name, wanted)) - Counter(map(stable_name, ran))).values())
+               for wanted, ran in pairs)
 
 
 def setup_forced_streak(findings, declared=None):
@@ -1098,10 +1135,33 @@ def read_suite_profile(path, key):
     return stored if stored.get("key") == key else None
 
 
-def write_suite_profile(path, key, suite_distinct, seconds):
+def write_suite_profile(path, key, baseline, seconds, runs=()):
+    """What later rows compare with: the unmutated suite's size and time per class, from its
+    `baseline`, and its tests' names, from that and every other of its `runs`: one run may happen to
+    leave a test out. Per method from the runs that name them so."""
+    seen = [baseline, *runs]
+
+    def names(runs_of_tests):
+        """Every test of any run: a stable name as often as the run that holds it most often."""
+        most = Counter()
+        for tests in runs_of_tests:
+            most |= Counter(map(stable_name, tests))
+        return sorted(map(list, most.elements()), key=str)
+
+    listed = [build.methods.ran for build in seen if build.methods is not None]
     with open(path, "w", encoding="utf-8") as handle:
-        json.dump({"key": key, "suite_distinct": suite_distinct, "class_seconds": seconds}, handle,
-                  indent=1)
+        json.dump({"key": key, "suite_distinct": len(baseline[0]), "class_seconds": seconds,
+                   "tests": names(build[0] for build in seen),
+                   "test_methods": names(listed) if listed else None}, handle, indent=1)
+
+
+def baseline_tests_of(profile):
+    """The unmutated suite's tests as `Outcomes`, or None where no profile names them."""
+    if (profile or {}).get("tests") is None:
+        return None
+    methods = profile.get("test_methods")
+    return Outcomes(list(map(tuple, profile["tests"])), set(),
+                    None if methods is None else Methods(list(map(tuple, methods)), set()))
 
 
 def union_outcomes(selected, complement):
@@ -3770,7 +3830,9 @@ def mutation_skips(project, targets):
     return skips, stale
 
 
-DEFAULT_BASELINE_REPEATS = 2
+# A recording job makes three before any row: its first build, the recording and the baseline.
+DEFAULT_BASELINE_REPEATS = 3
+FIRST_BUILD, RECORDING, BASELINE = "first-build", "recording", "baseline"
 
 
 def baseline_repeats_for(project, default):
@@ -3782,7 +3844,7 @@ def baseline_repeats_for(project, default):
     arm. A ground-truth arm that can silently omit 100 tests cannot support a recall figure: a
     failure among those 100 would be invisible and the row would read clean. The remedy is more
     unmutated runs on THAT project, and raising `--baseline-repeats` corpus-wide to get them costs
-    one extra full suite run per project per sweep -- two hours on kafka-core's 7,399-second suite
+    one more full suite run per project per sweep -- two hours on kafka-core's 7,399-second suite
     alone, to answer a question about a different guest.
 
     So it is a project-file key with the CLI flag as its default, which is exactly how `sweep_limit`
@@ -3792,7 +3854,7 @@ def baseline_repeats_for(project, default):
     """
     stated = project.get("baseline_repeats")
     # `isinstance(True, int)` IS TRUE IN PYTHON, so `baseline_repeats = true` would resolve to 1 --
-    # which buys no repeat at all, since `extra_baseline_failures` counts from 2 -- and would then
+    # which buys no repeat at all, since `extra_baseline_failures` never starts at 1 -- and would then
     # be stamped into the results file as `true`, where the freshness check compares it against
     # integers for the rest of that file's life. A bool is not a count.
     if isinstance(stated, bool):
@@ -3820,8 +3882,8 @@ def baseline_repeats_changed(stored, project, default):
 
 
 def extra_baseline_failures(checkout, project, task_path, results_dir, task_name, scratch, *,
-                            gradle, results_of, repeats, flags=(), stem="baseline-repeat"):
-    """The tests that fail on the UNMUTATED tree in runs two onwards, as one union.
+                            gradle, results_of, repeats, flags=(), stem="baseline-repeat", first=2):
+    """The tests that fail on the UNMUTATED tree in runs `first` onwards, as one union.
 
     THE HALF OF THE FLAKY-TEST PROBLEM THAT WAS STILL OPEN. `isolation.py` has repeated the ISOLATED
     re-run since 5d5ec33, so a "missed" test that cannot repeat its own answer is already reported as
@@ -3839,10 +3901,12 @@ def extra_baseline_failures(checkout, project, task_path, results_dir, task_name
     It does not suppress a real induced failure: a test that passes every baseline repeat is in none
     of these sets, so a later arm failing it still counts.
 
-    WHAT IT COSTS, stated rather than discovered: one extra full suite run per project per sweep for
-    each repeat above the first. On kafka-core's 7,399-second suite that is two hours. `repeats` is
+    WHAT IT COSTS, stated rather than discovered: one full suite run per project per sweep for each
+    repeat from `first` on. On kafka-core's 7,399-second suite that is two hours. `repeats` is
     the knob and [DEFAULT_BASELINE_REPEATS] is its default; `repeats <= 1` runs nothing at all and is
     the old behaviour, kept reachable so a measurement can be compared against what came before.
+    `first` is past the runs that already answered: a recording job's first build, its recording and
+    its baseline are three, so at the default none is made here.
 
     A repeat that STALLS answers nothing and is reported rather than treated as a clean run. Taking
     silence for "nothing failed" is how a single-shot check became too weak in the first place.
@@ -3851,7 +3915,7 @@ def extra_baseline_failures(checkout, project, task_path, results_dir, task_name
     key schemes.
     """
     answers, answered, removed = [], 0, {}
-    for attempt in range(2, max(repeats, 1) + 1):
+    for attempt in range(first, max(repeats, 1) + 1):
         print(f"  baseline repeat {attempt} of {repeats}, with nothing mutated", flush=True)
         started = time.time()
         log = os.path.join(scratch, f"{stem}-{attempt}.log")
@@ -3880,13 +3944,41 @@ def extra_baseline_failures(checkout, project, task_path, results_dir, task_name
             # `sweep_corpus.summarise` then reported as `unreadable (JSONDecodeError)` and the whole
             # project's rows were lost. It only fired on a project whose baseline repeats found
             # something failing, so three projects passed before glide hit it.
-            removed.setdefault(f"{cls}::{name}", []).append(attempt)
+            removed.setdefault(f"{cls}::{name}", []).append(f"repeat-{attempt}")
         answers.append(outcomes)
     # WHICH TESTS THE REPEATS REMOVED, AND BY WHICH RUN. A test that failed one baseline of three is
     # a different fact from one that failed all three, and the difference decides whether a row's
     # recall question was narrowed by evidence or by noise -- the repeats themselves add the load
     # that can produce that noise. Counting alone cannot tell the two apart, so the names travel.
     return failing_union(answers), answered, removed
+
+
+def failed_in(runs, removed):
+    """`{test: the runs of the unmutated suite it failed in}` over `[(name, Outcomes)]` and the
+    repeats' own answer (`extra_baseline_failures`)."""
+    found = {}
+    for name, outcomes in runs:
+        for cls, test in outcomes[1] or ():
+            named = found.setdefault(f"{cls}::{test}", [])
+            named += [name] if name not in named else []
+    for test, attempts in removed.items():
+        found.setdefault(test, []).extend(attempts)
+    return found
+
+
+def runs_to_ask_for(repeats, with_yoriwake, baseline):
+    """`(how many runs of the unmutated suite to ask for, the first one still to make)`.
+
+    `with_yoriwake` is `[(name, Outcomes)]` of a recording job's first build and recording, those that
+    reached the tests. They count as two of `repeats` while they agree with the baseline. When one of
+    them failed a test the baseline passed, one more run without yoriwake is made to tell a test that
+    fails now and then from one yoriwake breaks. Only runs without yoriwake decide the already-failing
+    set: taking a failure of the others would stop every row from asking about a test the plugin
+    itself breaks.
+    """
+    answered = len({name for name, _ in with_yoriwake}) + 1
+    alone = {test for _, outcomes in with_yoriwake for test in outcomes[1] or ()} - set(baseline[1] or ())
+    return max(repeats, answered + 1) if alone else repeats, answered + 1
 
 
 def checkout_commit(checkout, commit):
@@ -4578,6 +4670,71 @@ def paired_forced_row(paired_row, label, kind, index, forced, limit, gate_second
     }
 
 
+def answer_counts(explanation):
+    """`(tests selected, tests known)` of an explain answer that narrows, else None: a change that
+    forces, or an answer that counts nothing, says nothing of what a run would select."""
+    if not isinstance(explanation, dict) or explanation.get("fullRun") is not False:
+        return None
+    selected, known = explanation.get("selected"), explanation.get("known")
+    if not all(type(count) is int for count in (selected, known)) or not 0 <= selected <= known or not known:
+        return None
+    return selected, known
+
+
+def asked_only(always_run, paired_row, key):
+    """Whether a slice's paired arm only asks what this edit would select, and runs no test: its
+    shared row broke none, so the arm cannot miss one. `always_run` is the edit `shard.py` names for
+    this arm, run all the same so that each arm still selects with its map; None where it names none,
+    and every edit runs."""
+    return (always_run is not None and tuple(always_run) != tuple(key)
+            and paired_row.get("status") == "no-effect" and not paired_row.get("induced"))
+
+
+def paired_asked_row(paired_row, label, kind, index, counts, limit, gate_seconds):
+    """A paired arm's row for an edit that broke no test, written from the explain task's answer
+    alone. What only a run of the arm produces is absent, its size (`selected_distinct`) and seconds
+    first: the answer counts the tests a map holds, a run those its reports name, and the two never
+    share a figure. `decided_share` reads either kind of row."""
+    selected, known = counts
+    return {
+        "target": label, "kind": kind, "index": index, "sweep_limit": limit,
+        "narrowed_target": None,
+        "status": paired_row["status"],
+        "full_distinct": paired_row["full_distinct"], "full_failures": 0,
+        "already_failing": paired_row.get("already_failing"),
+        "selected_distinct": None, "induced": [],
+        "full_arm_skipped": False, "timed": False, "control": False,
+        "ground_truth": paired_row.get("ground_truth"), "ground_truth_from": "paired",
+        "full_ci": paired_row.get("ci"), "remeasured": False,
+        "selected_arm_from": "asked", "paired_decision": "narrowed",
+        "decision_outcome": "narrowed", "decision_source": "explain",
+        "decision_included": selected, "decision_rows": known,
+        **cause_fields({"cause": "narrowed" if skipped(selected, known) >= WIDE_SKIPPED_SHARE
+                        else "wide:unknown", "detail": None}),
+        "missed": [], "order_dependent": [], "undetermined": [], "nondeterministic": [],
+        "container_failed": [], "fails_unmutated": [], "ran_but_passed": [], "shared_key": [],
+        "result_keys": paired_row.get("result_keys"),
+        "ci": ci_stamp(),
+        "selected_seconds": None, "full_seconds": paired_row.get("full_seconds"),
+        "gate_seconds": gate_seconds, "followup_seconds": 0.0,
+    }
+
+
+def decided_share(row):
+    """The share of the suite a row's selection let through, from its decision alone: 1 where it
+    forced, else the record's (or the explain answer's) selected tests of those it knows. None where
+    the row holds no decision. The one share a row that ran and a row only asked both have: a run's
+    own counts (`selected_distinct` of `full_distinct`) are in another unit and never mix with it. A
+    test the map has never seen always runs, and only a run meets it: left out of the record's side."""
+    if row.get("decision_outcome") == "full-run":
+        return 1.0
+    unseen = (row.get("rule_counts") or {}).get("not-in-map") or 0
+    known = (row.get("decision_rows") or 0) - unseen
+    if row.get("decision_outcome") != "narrowed" or known <= 0:
+        return None
+    return (row["decision_included"] - unseen) / known
+
+
 def parse_shard(text):
     """`K/N` as `(K, N)`, shard K of N counted from 1."""
     match = re.fullmatch(r"(\d+)/(\d+)", text or "")
@@ -4785,9 +4942,14 @@ def log_says(pattern, log_path):
         return False
 
 
-def run_first_build(checkout, project, seams, scratch, task_path):
+def run_first_build(checkout, project, seams, scratch, task_path, read_tests):
     """`first_build.check` on this project: each build clean, with the project's own configuration
-    cache setting, and the map it recorded discarded, so the capture after it starts from none."""
+    cache setting, and the map it recorded discarded, so the capture after it starts from none.
+
+    Returns its `(record, reached)` and what each build with yoriwake that reached the tests ran and
+    failed, as `read_tests(since, log)` reads it: one more look at the unmutated suite."""
+    answers = []
+
     maven = maven_build.is_maven(project)
     names = {"target"} if maven else {"build", build_dir(project)}
     # Off by property too: a sample applies the plugin in its own build file.
@@ -4802,6 +4964,7 @@ def run_first_build(checkout, project, seams, scratch, task_path):
         # not the project's.
         unwired = maven and not with_yoriwake and maven_build.remove_plugin(checkout)
         log = os.path.join(scratch, f"first-build-{label}.log")
+        started = time.time()
         try:
             code, seconds = gradle(checkout, project,
                                    [*(INIT_SCRIPT_ARGS if with_yoriwake else off), task_path,
@@ -4810,6 +4973,8 @@ def run_first_build(checkout, project, seams, scratch, task_path):
             if unwired and not restore(checkout):
                 raise SystemExit(f"{project['name']}: the POM without the plugin could not be put "
                                  f"back; refusing to measure on it")
+        if with_yoriwake and code != STALLED and seams.ran(log):
+            answers.append(read_tests(started, log))
         for recorded in seams.map_dirs():
             remove_tree(recorded)
         return code, seconds, log
@@ -4825,7 +4990,7 @@ def run_first_build(checkout, project, seams, scratch, task_path):
     print(f"  first build, clean and with yoriwake: {status} ({took})"
           + (f"; {record['phase']}: {record['cause']}" if status != first_build.OK else ""),
           flush=True)
-    return record, reached
+    return record, reached, answers
 
 
 # What one invocation stamps on its results file beside the rows: which capture arm it is, the
@@ -5634,7 +5799,7 @@ def main():
         "paired_with": os.path.relpath(args.pair_with, ROOT) if args.pair_with else None,
         # THIS INVOCATION'S sample rule and arm set; each row carries its own `narrowed_target`,
         # since a resumed file holds rows from several invocations. `recall_only` true means a
-        # forced row ran once and has no `full_seconds`: no time-saved figure is read from this file.
+        # row that ran everything ran once and has no `full_seconds`: no time-saved figure is read from this file.
         "narrowed_target": args.narrowed_target,
         "recall_only": args.recall_only,
         "control": args.control,
@@ -5790,12 +5955,17 @@ def main():
         # enough for this pair: --rerun-tasks recompiles in both arms anyway, so what the second arm
         # actually inherits is a warm daemon, which only running the task can produce.
         warmup_log = os.path.join(scratch, "warmup.log")
+        # The runs of the unmutated suite with yoriwake on the way to the first row, `(name, outcomes)`.
+        with_yoriwake = []
         # THE SWEEP'S FIRST BUILD IS THAT RUN, clean and with the plugin: a build that only passes
         # on another build's jars is broken for every user with a fresh checkout, and every later
         # build here has them.
         # `--capture-only` follows the shared recording in the same job, which is its warm-up.
         if first_build.opens_the_sweep(args.capture_only, paired_rows is not None, args.control):
-            first, reached = run_first_build(checkout, project, seams, scratch, task_path)
+            first, reached, answers = run_first_build(
+                checkout, project, seams, scratch, task_path,
+                lambda since, log: read_results(checkout, results_dir, since, task_name, log))
+            with_yoriwake += [(FIRST_BUILD, answer) for answer in answers]
             RUN_STAMPS["first_build"] = first
             status = first_build.exit_status(first, reached)
             if status is not None:
@@ -5963,6 +6133,9 @@ def main():
             # then had no union, so the rule that depends on one could not fire and the sweep measured a
             # switched-off rule while reporting zero missed failures. Found by breaking that rule on
             # purpose and watching nothing change.
+            # The recording ran the unmutated suite too, and its results are still on disk.
+            with_yoriwake.append((RECORDING, read_results(checkout, results_dir, capture_started,
+                                                          task_name, capture_log)))
             baseline_map = seams.find_map()
             preserved = backup_map(baseline_map, scratch, "map-before-baseline") if baseline_map else None
             baseline_started = time.time()
@@ -5993,16 +6166,21 @@ def main():
                 print("the baseline reached no tests and established nothing; aborting rather than "
                       "treating an empty already-failing set as a fact", flush=True)
                 return 1
-            # The timed baseline above is repeat one; its wall clock is the denominator of every savings
-            # figure, so the repeats run AFTER it and contribute only to the already-failing set.
-            repeated, baseline_answered, baseline_removed = extra_baseline_failures(
+            # The timed baseline's wall clock is the denominator of every savings figure, so a repeat
+            # runs AFTER it and contributes only to the already-failing set.
+            with_yoriwake = [(name, answer) for name, answer in with_yoriwake if answer[0] is not None]
+            asked_for, first = runs_to_ask_for(repeats, with_yoriwake, baseline)
+            repeated, answered_again, removed_again = extra_baseline_failures(
                 checkout, project, task_path, results_dir, task_name, scratch,
-                gradle=gradle, results_of=read_results, repeats=repeats,
-                flags=TIMING_ARM_FLAGS)
+                gradle=gradle, results_of=read_results, repeats=asked_for,
+                flags=TIMING_ARM_FLAGS, first=first)
+            baseline_answered = first - 2 + answered_again
             already_failing = failing_union([baseline, repeated])
-            write_suite_profile(profile_path, profile_key, len(baseline[0]),
+            baseline_removed = failed_in(with_yoriwake + [(BASELINE, baseline)], removed_again)
+            write_suite_profile(profile_path, profile_key, baseline,
                                 class_seconds(checkout, results_dir, baseline_started, task_name,
-                                              build_dir(project)))
+                                              build_dir(project)),
+                                [answer for _, answer in with_yoriwake])
             if already_failing[1]:
                 print(f"  {len(already_failing[1])} tests already fail on the unmutated tree; "
                       f"they are excluded from every recall question below", flush=True)
@@ -6084,7 +6262,7 @@ def main():
             gradle=gradle, results_of=read_results, repeats=repeats,
             flags=TIMING_ARM_FLAGS, stem="already-failing-repeat")
         already_failing = failing_union([reran, repeated])
-        write_suite_profile(profile_path, profile_key, len(reran[0]),
+        write_suite_profile(profile_path, profile_key, reran,
                             class_seconds(checkout, results_dir, started, task_name,
                                           build_dir(project)))
         print(f"  {len(already_failing[1])} tests already fail on the unmutated tree; "
@@ -6325,6 +6503,7 @@ def main():
     # gate instead of measuring it.
     recorded, recorded_rejections = [], []
     unwarmed = False
+    always_run, owed, disagreed = None, False, []
     if shard:
         stamps = {"selector_digest": measured_selector_digest(), "grammar_digest": grammar,
                   "plugin_commit": plugin_commit(), "commit": project["commit"],
@@ -6334,6 +6513,8 @@ def main():
             print(f"REFUSING: {why}", flush=True)
             return 1
         ordered, accepted = accepted_slice(accepted_list, shard)
+        always_run = (accepted_list.get("paired_always_run") or {}).get(arm_name)
+        disagreed = accepted_list.get("disagreed_before") or []
         # A shard runs on a fresh machine with no capture before it, so its first row would pay
         # for cold daemons and caches: the same discarded run the capture is preceded by. Only a
         # timed row's times are published, so a slice of untimed rows skips it; recall cannot
@@ -6371,6 +6552,7 @@ def main():
     # order-dependent or nondeterministic test, and whether one test JVM ran the whole suite (the
     # isolated arm's case, whose pairing needs full-arm truth on every row).
     suite_profile = read_suite_profile(profile_path, profile_key)
+    baseline_tests = baseline_tests_of(suite_profile)
     flagged_project = bool(baseline_removed or previous.get("baseline_removed")) or any(
         row.get("order_dependent") or row.get("nondeterministic")
         for row in list(previous.get("mutations") or []) + findings)
@@ -6649,6 +6831,11 @@ def main():
                 forced = forced_before_running(explanation)
                 # The task wrote its answer into the map every row starts from.
                 restore_map(map_backup, map_dir)
+                counts = answer_counts(explanation)
+                named = always_run is not None and tuple(always_run) == (label, kind, index)
+                # The edit named to run whatever it broke forces: the slice's next one that narrows
+                # runs in its place, so the arm still selects with its map.
+                owed = owed or bool(named and forced)
                 if forced:
                     findings.append(paired_forced_row(pair, label, kind, index, forced,
                                                       args.limit, gate_seconds))
@@ -6663,6 +6850,20 @@ def main():
                                   baseline_removed=baseline_removed, rejected_targets=rejected,
                                   rejected_mutations=rejected_mutations, grammar=grammar)
                     continue
+                if counts and not owed and asked_only(always_run, pair, (label, kind, index)):
+                    findings.append(paired_asked_row(pair, label, kind, index, counts, args.limit,
+                                                     gate_seconds))
+                    print(f"    broke no test, so nothing can be missed: asked, not run "
+                          f"({counts[0]} of {counts[1]} tests)", flush=True)
+                    write_results(out_path, project, module, capture_seconds, baseline_seconds,
+                                  findings, args.target_seed, map_dir=map_dir,
+                                  daemon_uptime_at_start=daemon_uptime_at_start,
+                                  shapes=args.shapes, targets_available=targets_available,
+                                  baseline_repeats=repeats, baseline_answered=baseline_answered,
+                                  baseline_removed=baseline_removed, rejected_targets=rejected,
+                                  rejected_mutations=rejected_mutations, grammar=grammar)
+                    continue
+                owed = owed and not counts
                 paired_decision = "narrowed" if explanation is not None else "unanswered"
 
             replay_map = snapshot_for_replay(map_dir, scratch)
@@ -6722,11 +6923,12 @@ def main():
                                            with_exec=args.keep_exec)
 
             # THE SELECTED ARM IS THE FULL ARM when it ran everything, and on an untimed row
-            # (--recall-only, or past --timing-cap) it is not paid for twice. Every writer must agree
-            # it was a full run -- a merged record drops an outcome its parts disagree on -- and the
-            # arm must have reached tests. Timed rows keep the second arm: a forced row's selected/full
+            # (--recall-only, or past --timing-cap) it is not paid for twice; see `own_full_arm`.
+            # Every writer must agree -- a merged record drops an outcome its parts disagree on -- and
+            # the arm must have reached tests. Timed rows keep the second arm: a forced row's selected/full
             # ratio is the published cost of forcing.
-            full_skipped = full_arm_skipped(timed, decisions, selected_ran)
+            full_skipped, full_rule = own_full_arm(
+                timed, decisions, selected, baseline_tests, [label, kind, index] in disagreed)
             paired_row = keyed_lookup(paired_rows, label, kind, index) if paired_rows else None
             # WHERE THIS ROW'S GROUND TRUTH COMES FROM: the full arm, or on an untimed
             # narrowed row under `check` or `auto` the complement, with the full arm beside it on a
@@ -6811,8 +7013,8 @@ def main():
                 full_seconds = paired_row.get("full_seconds")
                 full = paired_outcomes(paired_row)
             elif full_skipped:
-                print("    ground truth: the selected arm ran everything, so it is the full arm "
-                      "(an untimed row)", flush=True)
+                print(f"    ground truth: the selected arm ran everything ({full_rule}), so it is the "
+                      f"full arm (an untimed row)", flush=True)
                 full_log, full_conditions, full_seconds = None, None, None
                 full = selected
             else:
@@ -7015,6 +7217,9 @@ def main():
                 # True when --recall-only took the selected arm as ground truth, and `full_seconds` is
                 # then absent: the row is recall evidence and not a timing measurement.
                 "full_arm_skipped": full_skipped,
+                # Why: `forced` or `nothing-left-out`; on a row whose record left nothing out and
+                # which ran the full arm all the same, `baseline-tests-not-run`. Null otherwise.
+                "full_arm_rule": full_rule if paired_row is None else None,
                 # Whether this row's two arms are a paired time: False under --recall-only, after
                 # the timing cap, and on a paired arm, whose full arm is the paired row's.
                 "timed": timed and paired_row is None,

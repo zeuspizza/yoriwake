@@ -75,7 +75,7 @@ class AuditMojo : AbstractMojo() {
             // Recorded by the last build that ran it; tests compiled since are for the next one.
             val noTests = Audit.TaskFacts.read(mapDir).noTests == true && !testsHere(each.project, session, each.execution.configuration as? Xpp3Dom)
                 .compiledAfter(File(mapDir, Audit.TaskFacts.FILE))
-            val result = Audit.audit(mapDir, each.name, "mvn verify", noTests = noTests, toll = toll, blockers = blockers, maven = true)
+            val result = Audit.audit(mapDir, each.name, "mvn verify", noTests = noTests, agentAdded = JacocoAdoption.isAdded(each.project), toll = toll, blockers = blockers, maven = true)
             Audit.write(mapDir, result)
             log.info("[yoriwake] ${each.name}: ${result.state.token} -- ${result.headline}")
             console.lines(result).forEach { log.info("[yoriwake]   $it") }

@@ -68,7 +68,7 @@ def case_a_row_over_the_default_budget_gets_its_own_slice():
     return 0 if slices == [[0, 1], [1, 2], [2, 3]] else fail(f"a 100-minute row: {slices}")
 
 
-def _sliced(accepted, bench=None, priced_from=None, factor="3", isolated=False, budget=False):
+def _sliced(accepted, bench=None, sweeps=None, factor="3", isolated=False, budget=False):
     """`shard.py`'s slices and its per-slice costs for this list, with `bench` as the bench
     directory a record job's header and the qualification table are read from."""
     with tempfile.TemporaryDirectory() as root:
@@ -82,7 +82,7 @@ def _sliced(accepted, bench=None, priced_from=None, factor="3", isolated=False, 
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 shard.main([path, "--factor", factor] + (["--isolated"] if isolated else [])
                            + (["--budget"] if budget else [])
-                           + (["--priced-from", priced_from] if priced_from else []))
+                           + (["--last-sweeps", sweeps] if sweeps else []))
         finally:
             sweep_corpus.BENCH = saved
         with open(path, encoding="utf-8") as handle:
@@ -96,16 +96,16 @@ def _accepted(rows, **rules):
             **rules}
 
 
-def case_published_rows_are_priced_as_runners_measured_them():
-    """18-minute rows from the last published sweep: five to a 90-minute slice, the factor unused."""
+def case_the_last_sweeps_rows_are_priced_as_runners_measured_them():
+    """18-minute rows from the last full sweep: five to a 90-minute slice, the factor unused."""
     failures = 0
     with tempfile.TemporaryDirectory() as root:
-        published = os.path.join(root, "kafka.json")
+        os.makedirs(os.path.join(root, "1"))
         rows = [{"status": "checked", "decision_outcome": "narrowed", "gate_seconds": 0,
                  "selected_seconds": 540, "full_seconds": 540}] * 21
-        with open(published, "w", encoding="utf-8") as handle:
+        with open(os.path.join(root, "1", "kafka.json"), "w", encoding="utf-8") as handle:
             json.dump({"baseline_seconds": 360, "mutations": rows}, handle)
-        slices, minutes = _sliced(_accepted(21, recall_only=True), priced_from=published)
+        slices, minutes = _sliced(_accepted(21, recall_only=True), sweeps=root)
     if len(slices) != 5 or any(m > 90 for m in minutes):
         failures += fail(f"21 rows of 18 minutes: {slices}, {minutes} min of rows")
     return failures
@@ -158,6 +158,110 @@ def case_a_budget_arm_beside_the_isolated_one_prices_a_third_pass():
         failures += fail(f"rows of three passes from a 12-minute header: {slices}, {minutes}")
     if not len(slices) > len(two):
         failures += fail(f"three passes fit the slices of two: {slices}, {two}")
+    return failures
+
+
+def _edits(*minutes, **fields):
+    """One narrowed row per price, broken tests and all, its selected and full arms half of it each."""
+    return [{"target": f"T{n}", "kind": "body", "index": 0, "status": "checked", "induced": ["T::a"],
+             "decision_outcome": "narrowed", "decision_included": 1, "decision_rows": 2,
+             "gate_seconds": 0, "selected_seconds": 30 * price, "full_seconds": 30 * price, **fields}
+            for n, price in enumerate(minutes)]
+
+
+def _from_last(count, shared, targets=None, before=(), **arms):
+    """The accepted list `shard.py` writes for `count` edits T0, T1, ... priced from these files;
+    `before` are the shared rows of the sweep before the last."""
+    with tempfile.TemporaryDirectory() as root:
+        for back, arm, rows in ((1, "", shared), (2, "", before),
+                                *((1, f".{arm}", rows) for arm, rows in arms.items())):
+            os.makedirs(os.path.join(root, str(back)), exist_ok=True)
+            with open(os.path.join(root, str(back), f"kafka{arm}.json"), "w", encoding="utf-8") as handle:
+                json.dump({"baseline_seconds": 60, "mutations": rows}, handle)
+        path = os.path.join(root, "accepted.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"project": "kafka", "recall_only": True, "targets":
+                       targets or [[f"T{n}", "body", 0, f"T{n}"] for n in range(count)]}, handle)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            shard.main([path, "--factor", "3", "--isolated", "--budget", "--last-sweeps", root])
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+
+
+def case_slices_are_filled_by_each_edits_own_cost():
+    failures = 0
+    whole = {"decision_outcome": "full-run"}
+    forced = dict(isolated=_edits(*[0] * 9, **whole), budget=_edits(*[0] * 9, **whole))
+    for minutes, count, expected, what in (
+            ((80, 30, 30, 30), 4, [[0, 1], [1, 4]], "80, 30, 30 and 30 minutes"),
+            ((30, 120, 30), 3, [[0, 1], [1, 2], [2, 3]], "one over the budget"),
+            ((40, 40, 40), 5, [[0, 2], [2, 4], [4, 5]], "two without a price, at the median")):
+        got = _from_last(count, _edits(*minutes), **forced)["slices"]
+        if got != expected:
+            failures += fail(f"edits of {what}: {got}, not {expected}")
+    # The median of those priced, not the dearest.
+    unmeasured, _ = shard.edit_costs([[None, "body", 0, f"T{n}"] for n in range(4)],
+                                     {"mutations": _edits(5, 10, 85)}, {},
+                                     {"paired_always_run": {}, "disagreed_before": []}, True, None)
+    if unmeasured != [300.0, 600.0, 5100.0, 600.0]:
+        failures += fail(f"an edit without a price: {unmeasured}")
+    # A timed edit runs both arms though it left nothing out; the untimed one after the cap once.
+    whole = {"mutations": _edits(10, 10, decision_included=2)}
+    own, _ = shard.edit_costs([["T0", "body", 0, "T0"], ["T1", "body", 0, "T1"]], whole, {},
+                              {"paired_always_run": {}, "disagreed_before": []}, False, 1)
+    if own != [600.0, 300.0]:
+        failures += fail(f"a timed edit and an untimed one that ran everything: {own}")
+    # Edits that broke nothing are asked by the paired arms, but for the first, which runs in both.
+    quiet, arm = dict(status="no-effect", induced=[]), _edits(*[60] * 4)
+    asked = _from_last(4, _edits(*[20] * 4, **quiet), isolated=arm, budget=arm)["slices"]
+    run_all = _from_last(4, _edits(*[20] * 4), isolated=arm, budget=arm)["slices"]
+    if asked != [[0, 1], [1, 4]] or run_all != [[0, 1], [1, 2], [2, 3], [3, 4]]:
+        failures += fail(f"edits asked {asked}, edits run {run_all}")
+    return failures
+
+
+def case_the_list_names_the_edit_each_paired_arm_runs_whatever_it_broke():
+    failures = 0
+    shared = _edits(1, 1, 1)
+    forced_first = _edits(1, 1, 1)
+    forced_first[0]["decision_outcome"] = "full-run"
+    first, second = ["T0", "body", 0], ["T1", "body", 0]
+    named = _from_last(3, shared, isolated=forced_first, budget=_edits(1))["paired_always_run"]
+    if named != {"isolated": second, "budget": first}:
+        failures += fail(f"the first edit each arm narrowed: {named}")
+    # An arm that narrowed none, or none still on the list, runs the project's first.
+    named = _from_last(1, shared, targets=[["U", "body", 1, "U"]], isolated=forced_first,
+                       budget=_edits(1, decision_outcome="full-run"))["paired_always_run"]
+    if named != {"isolated": ["U", "body", 1], "budget": ["U", "body", 1]}:
+        failures += fail(f"no narrowed edit on the list: {named}")
+    for rule in shard.JVM_ONLY_RULES:
+        kept = _from_last(3, shared, isolated=_edits(1, rule_counts={rule: 1}), budget=shared)
+        if kept["paired_always_run"]:
+            failures += fail(f"a project with tests kept by {rule} asks its edits: {kept}")
+    # An arm without results there has nothing to say that its answers count every test.
+    named = _from_last(3, _edits(1, rule_counts={"reaches-change": 5}), budget=shared)["paired_always_run"]
+    if named != {"budget": first}:
+        failures += fail(f"an arm the last sweep did not measure: {named}")
+    if shard.always_run([["T0", "body", 0, "T0"]], {"isolated": None}, None) != {}:
+        failures += fail("a project without a last sweep asks its edits")
+    return failures
+
+
+def case_an_edit_whose_arms_disagreed_in_either_last_sweep_runs_both_again():
+    failures = 0
+    whole = dict(decision_included=2, ran_but_passed=[])
+    last, before = _edits(1, 1, 1, **whole), _edits(1, 1, 1, 1, **whole)
+    last[0]["ran_but_passed"] = ["T::a"]
+    before[2]["ran_but_passed"] = before[3]["ran_but_passed"] = ["T::a"]
+    # What one missed says nothing of a disagreement, and must not choose the edit.
+    last[1]["missed"] = ["T::a"]
+    accepted = _from_last(3, last, before=before)
+    if accepted["disagreed_before"] != [["T0", "body", 0], ["T2", "body", 0]]:
+        failures += fail(f"the edits that run both arms again: {accepted['disagreed_before']}")
+    rules = {"paired_always_run": {}, "disagreed_before": accepted["disagreed_before"]}
+    own, _ = shard.edit_costs(accepted["targets"], {"mutations": last}, {}, rules, True, None)
+    if own != [60.0, 30.0, 60.0]:
+        failures += fail(f"their price: {own}")
     return failures
 
 

@@ -268,4 +268,14 @@ class ExpressionsTest {
         val origins = PomOrigins(listOf(pom), names.associateWith { "x" }::get)
         org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(5)) { origins.of("p0", "x") }
     }
+
+    @Test
+    fun `JaCoCo's agent leaves a command line whole, quotes and all, and nothing else does`() {
+        val quoted = "\"-javaagent:C:\\\\my m2\\\\org.jacoco.agent-0.8.15-runtime.jar=output=none,includes=dev.*\""
+        assertEquals(quoted to "-Xmx1g -Dq='a b'", splitJacocoAgent("$quoted -Xmx1g -Dq='a b'"))
+        val plain = "-javaagent:/m2/org.jacoco.agent-0.8.15-runtime.jar=output=none"
+        assertEquals(plain to "", splitJacocoAgent(plain))
+        assertEquals(plain to "-javaagent:/m2/mockito.jar -Xmx1g", splitJacocoAgent("-javaagent:/m2/mockito.jar $plain -Xmx1g"))
+        assertNull(splitJacocoAgent("-javaagent:/m2/mockito.jar -Xmx1g"))
+    }
 }

@@ -28,7 +28,8 @@ plugins {
 ```
 
 Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform or plain JUnit 4, `git` on `PATH`;
-the build extension beside JaCoCo's `prepare-agent` (`prepare-agent-integration` for Failsafe):
+the build extension, which from 0.14.0 adds JaCoCo's agent itself to a module without JaCoCo (before, the
+POM needs JaCoCo's `prepare-agent` too, and `prepare-agent-integration` for Failsafe):
 
 ```xml
 <plugin>
@@ -134,7 +135,8 @@ then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml
 wrapper) it takes a goal, `<dir> verify -pl <module>`, runs `./mvnw` or `mvn`, and calls
 `mvn yoriwake:audit`; the timings are the whole invocation's, so the audit answers only when it
 audits one execution (`-pl`, `-Dyoriwake.execution=<id>`). Both runs keep the build's JaCoCo
-agent, so the toll leaves JaCoCo's own cost out.
+agent, so the toll leaves JaCoCo's own cost out; where yoriwake adds the agent, only one run has it
+and the toll holds its cost.
 
 The extension, `yoriwake { }` in the build script of each project that applies the plugin:
 
