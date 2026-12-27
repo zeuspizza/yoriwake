@@ -243,7 +243,10 @@ def without_literals(source):
     return "".join(out)
 
 
-SKIP_CALL = re.compile(r"\b(?:assumeTrue|assumeFalse|assumingThat|(?:Assumptions\s*\.\s*)?abort)\s*(?:<[^<>]*>\s*)?[({]")
+SKIPPING = r"(?:assume[A-Z]\w*|assumingThat|abort|TestAbortedException|AssumptionViolatedException)"
+SKIP_CALL = re.compile(rf"\b{SKIPPING}\s*(?:<[^(){{}}]*>\s*)?[({{]|::\s*{SKIPPING}\b")
+# An import that gives one of them another name, which the calls then have.
+SKIP_ALIAS = re.compile(rf"^import [\w.]+\.{SKIPPING} as \w+", re.M)
 SKIP_ANNOTATION = re.compile(r"@(?:[\w.]+\.)?(?:Disabled\w*|Enabled\w+)\b")
 TEST_ANNOTATION = re.compile(r"@(?:[\w.]+\.)?(?:Test|ParameterizedTest|TestFactory|RepeatedTest|TestTemplate)\b")
 # A test each of whose cases takes its name from elsewhere than the function's.
@@ -327,7 +330,8 @@ def skipping_tests(source):
     """The tests of a Kotlin source that an assumption or a condition may skip: {(test id, whether a
     case of it names itself): the line of the skip}, `None` for the id when a skip reaches no test. One
     in a function reaches the tests that call it, through any function of the file; one run before each
-    or all tests, in a property or on a class reaches every test of the class."""
+    or all tests, in a property or on a class reaches every test of the class. And what another file may
+    reach a skip by, as {name: line}: a function that is not private, or a class others may extend."""
     code, declared = _parsed(source)
     functions = [at for at, (match, *_) in enumerate(declared) if not match.group("class")]
     line = lambda at: code.count("\n", 0, at) + 1
@@ -361,7 +365,8 @@ def skipping_tests(source):
 
     name = lambda f: declared[f][0].group("quoted") or declared[f][0].group("plain")
     called = {f: {a or b or c for a, b, c in CALLED.findall(code, declared[f][0].end(), declared[f][2])} for f in functions}
-    reached, answer = [], {}
+    reached, answer, shared = [], {}, {}
+    extended = lambda at: re.search(r"\b(?:open|abstract)\b", declared[at][0].group("before")) and declared[at][0].group("type")
     for skip in SKIP_CALL.finditer(code):
         at = owner(skip.start())
         reached.append((skip.start(), outermost_function(at) if at is not None else None))
@@ -380,7 +385,11 @@ def skipping_tests(source):
             match, _, _, inside = declared[here]
             if match.group("class"):
                 tests.update(tests_in(here))
+                if extended(here):
+                    shared.setdefault(extended(here), line(position))
                 continue
+            if not re.search(r"\bprivate\b", match.group("before")) and here == outermost_function(here):
+                shared.setdefault(name(here), line(position))
             if TEST_ANNOTATION.search(match.group("before")):
                 tests.add(here)
             if LIFECYCLE.search(match.group("before")):
@@ -388,7 +397,11 @@ def skipping_tests(source):
                     inside = declared[inside][3]
                 if inside is not None:
                     tests.update(tests_in(inside))
-            pending += [caller for caller in functions if caller != here and name(here) in called[caller]]
+                    if extended(inside):
+                        shared.setdefault(extended(inside), line(position))
+            infix = re.search(r"\binfix\b", match.group("before"))
+            pending += [caller for caller in functions if caller != here and (name(here) in called[caller] or (
+                infix and re.search(rf"\b{re.escape(name(here))}\b", code[declared[caller][0].end():declared[caller][2]])))]
             # A property that calls it runs before each test of its class.
             for call in re.finditer(rf"(?<![\w`]){re.escape(name(here))}\s*[({{]", code):
                 user = owner(call.start())
@@ -399,7 +412,7 @@ def skipping_tests(source):
             answer.setdefault((f"{class_name(test)}.{name(test)}", by_case), line(position))
         if not tests:
             answer.setdefault((None, False), line(position))
-    return answer
+    return answer, shared
 
 
 def declared_tests(source):
@@ -419,7 +432,10 @@ def declared_tests(source):
 def unlisted_skips(sources, allowed, never):
     """Each skip of the functional tests nobody spoke of, and each entry whose test is gone, as
     messages. `sources` is path to text, `allowed` the test ids of `matrix-skips.txt`, `never` those of
-    the tests that skip in no cell. A test whose cases name themselves needs one entry of its class."""
+    the tests that skip in no cell. A test whose cases name themselves needs one entry of its class that
+    is no other test's name. Calls are followed within a file, so a skip another file reaches is refused.
+
+    An entry covers its test whatever it skips for: whether it names every cell is the matrix's to say."""
     problems, tests = [], {}
     listed = re.compile(r"\bclass (?:" + "|".join(sorted({re.escape(re.split(r"[.$]", entry)[0]) for entry in (*allowed, *never)})
                                                   or ["$^"]) + r")\b")
@@ -427,15 +443,28 @@ def unlisted_skips(sources, allowed, never):
         # Most files hold no skip and no listed test, and are not read further.
         if listed.search(text):
             tests.update(declared_tests(text))
+        for alias in SKIP_ALIAS.finditer(text):
+            problems.append(f"{path}:{text.count(chr(10), 0, alias.start()) + 1}: `{alias.group()}` hides what may skip a test: "
+                            "import it under its own name")
         if not SKIP_CALL.search(text) and not SKIP_ANNOTATION.search(text):
             continue
-        for (test, by_case), line in sorted(skipping_tests(text).items(), key=str):
+        found, shared = skipping_tests(text)
+        # Every test of the file: whether an entry of the class is one of theirs is asked below.
+        tests.update(declared_tests(text))
+        for reached, line in sorted(shared.items()):
+            used = re.compile(rf"(?<![\w`]){re.escape(reached)}(?![\w`])\s*[({{<]|`{re.escape(reached)}`\s*\(")
+            problems += [f"{path}:{line}: a skip {other} reaches by `{reached}`: this check follows calls within one file, so write "
+                         "it, or a private function that holds it, in each file"
+                         for other, text_there in sorted(sources.items())
+                         if other != path and used.search(text_there) and used.search(_parsed(text_there)[0])]
+        for (test, by_case), line in sorted(found.items(), key=str):
             if test is None:
                 problems.append(f"{path}:{line}: a skip no test of this file reaches: write it where the test is, so "
                                 "this check can name the test")
                 continue
             entries = set(allowed) | set(never)
-            if test in entries or (by_case and any(entry.startswith(test.split(".", 1)[0] + ".") for entry in entries)):
+            if test in entries or (by_case and any(
+                    entry.startswith(test.split(".", 1)[0] + ".") and tests.get(entry) is None for entry in entries)):
                 continue
             problems.append(f"{path}:{line}: {test} can skip: add `{test} | <cells> | <reason>` to matrix-skips.txt, or the "
                             "test to SKIPS_IN_NO_CELL in test_ci.py when no cell meets the condition")

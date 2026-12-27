@@ -526,9 +526,6 @@ def case_a_renamed_file_is_a_change_to_its_old_name():
 
 # A repository document as a unit test's source names it: from the module's directory, or below the root.
 DOCUMENT_PATH = re.compile(r'"(?:\.\./)+([^"\n]+)"|\broot, "([^"\n]+)"|"(docs/[^"\n]+)"')
-# The suites that hand `:plugin:test` only classes that read documents: a changed document selects each
-# of their guards. A suite of other classes too would select them all for a page two classes read.
-DOCUMENT_SUITES = ("reference",)
 
 
 def _members(text):
@@ -585,6 +582,37 @@ def guards_missing_their_document(mutations, sources, suite_tests):
     return problems
 
 
+def document_suite_problems(sources, suite_tests):
+    """Where a suite that hands Gradle only classes that read documents does not name every one, or a
+    change to one does not select each of its guards. A suite of other classes too would select them all
+    for a page two classes read, and is asked by guard instead."""
+    problems, found = [], 0
+    before, saved = pg._table(pg.MUTATIONS), pg.SUITE_TESTS
+    for name, suite, _cost in pg.SUITES:
+        if not any(prefix.endswith("src/test/") for prefix in suite_tests[name]):
+            continue
+        _task, filters = _gradle_run_of(suite)
+        classes = [path for path in sources if any(path.startswith(prefix) for prefix in suite_tests[name]) and any(
+            fnmatch.fnmatchcase(os.path.basename(path)[:-3], pattern) for pattern in filters)]
+        opened = [documents_opened(sources[path]) for path in classes]
+        if not classes or not all(opened):
+            continue
+        found += 1
+        documents, named = set().union(*opened), {entry for entry in suite_tests[name] if not entry.endswith("/")}
+        if documents != named:
+            problems.append(f"the {name} suite's classes open {sorted(documents)}, SUITE_TESTS names {sorted(named)}")
+        guards = {m[0] for m in pg.MUTATIONS if m[4] is suite}
+        pg.SUITE_TESTS = suite_tests
+        try:
+            for document in sorted(documents):
+                selected = {m[0] for m in pg.MUTATIONS if pg.why_affected(m, {document}, before)}
+                if selected != guards or not guards:
+                    problems.append(f"a change to {document} selects {len(selected)} guards, not the {len(guards)} of {name}")
+        finally:
+            pg.SUITE_TESTS = saved
+    return problems if found else ["no suite runs only classes that read documents: this check reads nothing"]
+
+
 def case_a_changed_document_selects_every_guard_whose_test_reads_it():
     """A pull request of documents alone runs only what its change selects, so a guard whose test reads a
     document is selected by that document, and by every document its class opens."""
@@ -595,21 +623,11 @@ def case_a_changed_document_selects_every_guard_whose_test_reads_it():
         with open(path, encoding="utf-8") as handle:
             sources[os.path.relpath(path, root).replace(os.sep, "/")] = handle.read()
     failures += sum(fail(problem) for problem in guards_missing_their_document(pg.MUTATIONS, sources, pg.SUITE_TESTS))
-    before = pg._table(pg.MUTATIONS)
-    for name in DOCUMENT_SUITES:
-        suite = {n: fn for n, fn, _cost in pg.SUITES}[name]
-        _task, filters = _gradle_run_of(suite)
-        classes = [path for path in sources if any(
-            fnmatch.fnmatchcase(os.path.basename(path)[:-3], pattern) for pattern in filters)]
-        documents = set().union(*(documents_opened(sources[path]) for path in classes))
-        named = {entry for entry in pg.SUITE_TESTS[name] if not entry.endswith("/")}
-        if not classes or documents != named:
-            failures += fail(f"the {name} suite's classes open {sorted(documents)}, SUITE_TESTS names {sorted(named)}")
-        guards = {m[0] for m in pg.MUTATIONS if m[4] is suite}
-        for document in sorted(documents):
-            selected = {m[0] for m in pg.MUTATIONS if pg.why_affected(m, {document}, before)}
-            if selected != guards or not guards:
-                failures += fail(f"a change to {document} selects {len(selected)} guards, not the {len(guards)} of {name}")
+    failures += sum(fail(problem) for problem in document_suite_problems(sources, pg.SUITE_TESTS))
+    without = {**pg.SUITE_TESTS, "reference": tuple(p for p in pg.SUITE_TESTS["reference"] if p != "docs/getting-started.md")}
+    said = document_suite_problems(sources, without)
+    if not any("docs/getting-started.md selects 0 guards" in problem for problem in said) or not any("SUITE_TESTS names" in p for p in said):
+        failures += fail(f"a document left out of its suite's tests was not reported: {said}")
     test = ("class NewTest {\n    private val page = File(\"../docs/reference.md\")\n"
             "    private fun said() = page.readText()\n"
             "    @Test\n    fun `the page says so`() { said() }\n"

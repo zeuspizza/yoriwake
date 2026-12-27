@@ -369,8 +369,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.gradle != 'false' }}
     runs-on: ubuntu-24.04
-    # About twice the slowest shard measured on CI at six shards (p95 20-22 min): a hung shard fails here,
-    # not at six hours.
+    # A shard holds about 17 minutes of tests: a hung one fails here, not at six hours.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -486,8 +485,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.gradle != 'false' }}
     runs-on: ubuntu-24.04
-    # About twice the slowest shard measured on CI at six shards (p95 20-22 min): a hung shard fails here,
-    # not at six hours.
+    # A shard holds about 17 minutes of tests: a hung one fails here, not at six hours.
     timeout-minutes: 45
     strategy:
       fail-fast: false

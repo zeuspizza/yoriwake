@@ -94,7 +94,8 @@ git diff --no-renames --name-only <gate commit> <candidate> -- \
   when the diff touches one.
 - **No change, or only documents:** nothing (a document is top-level Markdown, `llms.txt`, a
   changelog fragment, or Markdown or an image under `docs/`, as `.github/ci.py` has it; any other
-  file is another change); the gate commit's runs stand, and the tag run repeats the tests that read a changed doc (Tagging, step 2).
+  file is another change); the gate commit's runs stand, and the tag run repeats the tests that
+  read a changed doc (Tagging, step 2).
 - A change merged after the gate commit that no gate reviewed gets steps 3 and 5 over
   `<gate commit>..<candidate>`.
 - A re-run that fails stops the release; its fix makes a new candidate, decided the same way
@@ -165,7 +166,8 @@ recording it as a known limitation, as above.
    included: step 1a's, when step 7 changed nothing else. If one was, it builds the
    release version without running the suites again, with the checks that read the shipped files
    and, when a document a test reads changed since (`CHECKED_DOCS` and `CI_DOCS` in
-   `.github/ci.py`, the README among them), the tests that read one (`ci.py doc-tests`); its summary names the run it relied on. Otherwise it builds the release version the
+   `.github/ci.py`, the README among them), the tests that read one (`ci.py doc-tests`);
+   its summary names the run it relied on. Otherwise it builds the release version the
    same way, lists and uploads the files, then tests in full in the same job and compares the files
    its tests read with the list: 262 minutes on 0.11.0's candidate, which built and tested in one
    call, of the 360 GitHub gives a job. A re-run of that job replaces the files it uploaded. Watch
