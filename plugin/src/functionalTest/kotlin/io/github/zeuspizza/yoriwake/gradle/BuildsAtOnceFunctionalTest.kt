@@ -240,9 +240,15 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
         assertContains(ranTests(dir), "dev.sample.BetaTest", output)
     }
 
-    /** The first moves two classes out of its test task, the second, which picks after it, one of them. */
+    /** The task beside the test task runs what the pick beside the map names, by then a later build's as well. */
     @Test
-    fun `a budgeted recording runs every class it picked though another build picks beside it`() {
+    fun `a budgeted recording runs every class it picked though another build picks beside it`() = pickingBeside(secondTask)
+
+    @Test
+    fun `a test task that runs its pick itself runs every class though another build picks beside it`() = pickingBeside()
+
+    /** The first picks two classes, the second, which picks after it, one of them. */
+    private fun pickingBeside(vararg how: String) {
         val script = holding("").replace("tasks.test { setForkEvery(1) }", "") +
             "tasks.test { systemProperty(\"junit.jupiter.testclass.order.default\", \"org.junit.jupiter.api.ClassOrderer\\\$ClassName\") }\n"
         fun slow(name: String, body: String) = java(
@@ -259,8 +265,8 @@ class BuildsAtOnceFunctionalTest : FunctionalTestSupport() {
         results.deleteRecursively()
 
         overlapping("one", "two") { builds ->
-            val one = started("test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pheld=one").also(builds::add).reaches("one-reached")
-            started("test", "-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1", "-Pheld=two", beside).also(builds::add).reaches("two-reached")
+            val one = started("test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pheld=one", *how).also(builds::add).reaches("one-reached")
+            started("test", "-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1", "-Pheld=two", beside, *how).also(builds::add).reaches("two-reached")
             go("one")
             val output = one.get()
 
