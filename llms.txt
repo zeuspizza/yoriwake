@@ -341,7 +341,7 @@ prints the configuration to add to the project's .mcp.json:
 
 The server speaks MCP over stdio, revisions 2026-07-28 and 2025-11-25, and offers two tools:
 `yoriwake_select_tests` says which tests a change needs, and `yoriwake_tests_for`
-([below](#which-tests-ran-a-class)) which recorded tests ran a class.
+(see "Which tests ran a class" below) which recorded tests ran a class.
 
 `yoriwake_select_tests` takes `files`, `classes`, `patch`, `base`, `testTask` and `limit`. A call runs
 `yoriwakeQuery` (on Maven, `package -Dmaven.test.skip.exec=true yoriwake:query`) offline in the build
