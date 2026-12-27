@@ -188,7 +188,8 @@ together. A run a test starts on another thread than its own is not told from th
 |---|---|---|
 | `OUTCOMES_DIR` | `outcomes` | The directory, in `raw/` |
 | `JOURNAL_SUFFIX` | `.journal` | Ends each journal's name |
-| `JOURNAL_LOST_SUFFIX` | `.lost` | Follows the name of one that could not be written to its end |
+| `JOURNAL_LOST_SUFFIX` | `.lost` | Follows the name of a journal, or of a list of failures, that could not be written to its end |
+| `FAILURES_SUFFIX` | `.failures` | Ends the name of the file beside a journal that lists what failed in that JVM, one `<build> \t <id>` a line; a JVM in which nothing failed leaves none, or an empty one. A later test JVM of the run leaves out nothing it lists: a retry is handed a failed test without the others that made it run. Where the name ends in `.failures.lost`, a failure may be missing from the list, and a later test JVM leaves out no test at all |
 | `JOURNAL_JVM` | `jvm` | `jvm \t <epoch ms> \t <build>`: the JVM started, for the build `yoriwake.internal.build` names. The first line |
 | `JOURNAL_PLAN_START` | `plan-start` | A test plan started. A JVM may run several, one after the other. Off the JUnit Platform `plan-start \t <runner>`, as TestNG starts a run, and before JUnit 4's first test or failure, or as it ends a run that left every class out |
 | `RUNNER_JUNIT4` | `junit4` | Plain JUnit 4 as a runner; its ids name it as their engine |
@@ -454,7 +455,7 @@ row whose line names a rule outside the `shares-jvm-*` family, `class-granularit
 | `RULE_SHARES_JVM_LINES_OBSERVED` | `shares-jvm-lines-observed` | It ran at or after its JVM first could have seen the line numbers or the text of a class that changed in line information only, or of every class, once the class had arrived there; or, in a JVM whose stack traces were not recorded, a changed class would have run it |
 | `RULE_SHARES_JVM_UNOBSERVED` | `shares-jvm-unobserved` | It ran at or after its JVM's touches stopped being all observed (`*`): a child process, a native library off the reviewed list, a hook missing. The map does not say which; the worker's raw `touches.tsv` does |
 | `RULE_SHARES_JVM_UNPOSITIONED` | `shares-jvm-unpositioned` | The map holds no position for it, so nothing says it ran before the change arrived |
-| `RULE_NOT_KNOWN_TO_PASS` | `not-known-to-pass` | The map does not record it as having passed |
+| `RULE_NOT_KNOWN_TO_PASS` | `not-known-to-pass` | The map does not record it as having passed, or it failed in an earlier test JVM of this run |
 | `RULE_NOT_IN_MAP` | `not-in-map` | The map has never seen it |
 | `RULE_ALWAYS_RUN` | `always-run` | It is pinned by pattern or tag |
 | `RULE_DECLARES_CHANGED_PATH` | `declares-changed-path` | Its `yoriwake-depends-on:` tag, or a scoped `dependsOn` entry that names it, matches a changed path |

@@ -1,5 +1,8 @@
 package io.github.zeuspizza.yoriwake.agent.host;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Gradle as the host build. The only place the agent names Gradle's internals, which no Gradle
  * release promises to keep.
@@ -33,7 +36,7 @@ public final class GradleHost implements HostBuild {
     public static final String RUN_FINISHED_PROPERTY = "yoriwake.junit4.runFinished";
 
     /**
-     * Gradle's JUnit 4 executors, before and after Gradle 9, each with the method that ends in
+     * Gradle's JUnit 4 executors, before and after Gradle 9 and from 9.10, each with the method that ends in
      * Gradle's own return for a class its filters emptied: the class, the method and its descriptor.
      */
     private static final String[][] JUNIT4_EXECUTORS = {
@@ -41,6 +44,9 @@ public final class GradleHost implements HostBuild {
             "(Ljava/lang/String;)V"},
         {"org/gradle/api/internal/tasks/testing/junit/JUnitTestExecutor", "buildFilteredRequest",
             "(Ljava/lang/Class;)Lorg/junit/runner/Request;"},
+        // From 9.10, whose own retry names the class's tests to run again.
+        {"org/gradle/api/internal/tasks/testing/junit/JUnitTestExecutor", "buildFilteredRequest",
+            "(Ljava/lang/Class;Ljava/util/Set;)Lorg/junit/runner/Request;"},
     };
 
     /** The executors' check, followed by that return, that their filters left no test to run. */
@@ -72,14 +78,18 @@ public final class GradleHost implements HostBuild {
         return false;
     }
 
-    /** The method and descriptor to rewrite when a class, by internal name, is a JUnit 4 executor; else null. */
-    public static String[] junit4Executor(String internalName) {
+    /**
+     * The methods to rewrite, each with its descriptor, when a class, by internal name, is a JUnit 4
+     * executor; it has one of them.
+     */
+    public static List<String[]> junit4Executor(String internalName) {
+        List<String[]> methods = new ArrayList<>();
         for (String[] executor : JUNIT4_EXECUTORS) {
             if (executor[0].equals(internalName)) {
-                return new String[] {executor[1], executor[2]};
+                methods.add(new String[] {executor[1], executor[2]});
             }
         }
-        return null;
+        return methods;
     }
 
     /** Whether a class of this name is Gradle's own, its test worker's or Develocity's. */

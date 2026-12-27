@@ -95,6 +95,7 @@
   "functional/FullRunRequestFunctionalTest": {"baseline": 30, "guard": 30},
   "functional/GeneratedClasspathFilesFunctionalTest": {"baseline": 36, "guard": 32},
   "functional/GeneratedPackagesFunctionalTest": {"baseline": 34, "guard": 29},
+  "functional/GradleRetryFunctionalTest": {"baseline": 55, "guard": 40},
   "functional/HostCoverageFunctionalTest": {"baseline": 34, "guard": 31},
   "functional/InJvmParallelismCharacterizationTest": {"baseline": 52, "guard": 52},
   "functional/InitScriptFunctionalTest": {"baseline": 36, "guard": 33},

@@ -379,6 +379,13 @@ public final class FilterRule {
         return isTest ? decision.reasonForTest(id) : decision.subtreeReason(id);
     }
 
+    /** The reason {@code verdict} was reached for: the selector's, unless the test failed earlier in this run. */
+    public static Selector.Decision.Reason reasonOf(
+            Selector.Decision decision, String id, boolean isTest, Verdict verdict) {
+        return verdict == Verdict.NOT_KNOWN_TO_PASS ? Selector.Decision.Reason.NOT_KNOWN_TO_PASS
+                : reasonOf(decision, id, isTest);
+    }
+
     public static String refusalFrom(UnaryOperator<String> property) {
         String reason = orEmpty(property, AgentContract.REFUSED_PROPERTY);
         return reason.isEmpty() ? null : reason;

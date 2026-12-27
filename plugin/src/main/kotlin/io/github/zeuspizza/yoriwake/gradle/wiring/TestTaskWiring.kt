@@ -1911,8 +1911,8 @@ private fun pluginAction(action: Any): Any {
 }
 
 /**
- * Whether a plugin yoriwake knows may run [test]'s failed tests again: test-retry, or Develocity's
- * own copy of it, by the actions they add.
+ * Whether [test]'s failed tests may run again: by test-retry, or Develocity's own copy of it, told by the
+ * actions they add, or by Gradle's own retry, which adds none.
  */
 internal fun retries(test: Test): Boolean = test.actions.any { action ->
     runCatching {
@@ -1920,32 +1920,49 @@ internal fun retries(test: Test): Boolean = test.actions.any { action ->
         type.name in TEST_RETRY_ACTIONS ||
             isDevelocityAction(type) && generateSequence<Class<*>>(type) { it.superclass }.any { it.name == DEVELOCITY_RETRY_ACTION }
     }.getOrDefault(false)
-}
+} || runCatching { gradlesRetry(test)?.let(::repeats) }.getOrNull() == true
 
 /**
- * Whether test-retry's or Develocity's `failOnPassedAfterRetry` is on for [test], read by name since
- * neither plugin is a dependency; true when it cannot be read, which says of no failure that it passed.
+ * Whether test-retry's, Develocity's or Gradle's own `failOnPassedAfterRetry` is on for [test], read by name
+ * since neither plugin is a dependency; true when it cannot be read, which says of no failure that it passed.
  */
 internal fun failsOnRetryPass(test: Test): Boolean = runCatching {
     retrySettings(test).any { it.setting("getFailOnPassedAfterRetry") == true }
 }.getOrDefault(true)
 
 /**
- * Below how many failures test-retry or Develocity surely runs every failed test of [test] again: its
+ * Below how many failures test-retry, Develocity or Gradle's own retry surely runs every failed test of [test]
+ * again: its
  * `maxFailures`, at which it gives up, or [Int.MAX_VALUE] when it sets none. 0, under which no plain runner's failure is marked as passed on a
- * retry, when nothing is retried, a `filter` is set, both plugins retry, or a setting cannot be read.
+ * retry, when nothing is retried, a `filter` is set, two of them retry, or a setting cannot be read.
  */
 internal fun retriesAllBelow(test: Test): Int = runCatching {
-    val retry = retrySettings(test).singleOrNull { (it.setting("getMaxRetries") as Int?).let { most -> most != null && most > 0 } } ?: return 0
+    val retry = retrySettings(test).singleOrNull(::repeats) ?: return 0
     val filter = checkNotNull(retry.setting("getFilter"))
     val filters = listOf("getIncludeClasses", "getIncludeAnnotationClasses", "getExcludeClasses", "getExcludeAnnotationClasses")
     if (filters.any { (filter.setting(it) as Collection<*>).isNotEmpty() }) return 0
     (retry.setting("getMaxFailures") as Int?)?.takeIf { it > 0 } ?: Int.MAX_VALUE
 }.getOrDefault(0)
 
-/** What test-retry and Develocity were told to do with [test]'s failures, of those that are there. */
-private fun retrySettings(test: Test): List<Any> =
-    listOfNotNull(test.extensions.findByName("retry"), test.extensions.findByName("develocity")?.setting("getTestRetry"))
+/**
+ * What test-retry, Develocity and Gradle were told to do with [test]'s failures, of those that are there.
+ * From Gradle 9.10 on, test-retry's extension is Gradle's own block, which counts once.
+ */
+private fun retrySettings(test: Test): List<Any> {
+    val plugins = listOfNotNull(
+        test.extensions.findByName("retry"), test.extensions.findByName("develocity")?.setting("getTestRetry"),
+    )
+    return plugins + listOfNotNull(gradlesRetry(test)?.takeIf { own -> plugins.none { it === own } })
+}
+
+/**
+ * Gradle's own retry block of [test]; null before 9.10. Looked up on Gradle's type, as a build's own may have a
+ * `getRetry` too.
+ */
+private fun gradlesRetry(test: Test): Any? =
+    Test::class.java.methods.find { it.name == "getRetry" && it.parameterCount == 0 }?.invoke(test)
+
+private fun repeats(retry: Any): Boolean = (retry.setting("getMaxRetries") as Int?).let { it != null && it > 0 }
 
 /** The value [getter] gives, or that of the provider it gives. test-retry's class behind `filter` is a private one. */
 private fun Any.setting(getter: String): Any? =

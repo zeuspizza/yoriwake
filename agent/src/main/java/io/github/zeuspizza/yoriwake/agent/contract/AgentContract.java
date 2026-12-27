@@ -696,10 +696,19 @@ public final class AgentContract {
     public static final String JOURNAL_SUFFIX = ".journal";
 
     /**
-     * Follows the name of a journal that could not be written to its end: what it holds happened, and
-     * what it lacks says nothing.
+     * Follows the name of a journal, or of a list of failures, that could not be written to its end: what
+     * it holds happened, and what it lacks says nothing.
      */
     public static final String JOURNAL_LOST_SUFFIX = ".lost";
+
+    /**
+     * Ends the name of the file beside a journal that lists what failed in that test JVM, one
+     * {@code <build> \t <id>} a line, as it happens; a test JVM in which nothing failed leaves none, or an empty one. A later test JVM
+     * of the run leaves out nothing it lists: a retry is handed a failed test without the others that made
+     * it run. Where {@link #JOURNAL_LOST_SUFFIX} follows, a failure may be missing from the list, and a
+     * later test JVM leaves out no test at all.
+     */
+    public static final String FAILURES_SUFFIX = ".failures";
 
     /** {@code jvm \t <epoch ms> \t <build>}: the test JVM started, for that {@link #BUILD_PROPERTY}. The first line. */
     public static final String JOURNAL_JVM = "jvm";

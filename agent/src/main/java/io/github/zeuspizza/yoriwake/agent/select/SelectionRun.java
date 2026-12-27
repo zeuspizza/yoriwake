@@ -30,6 +30,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.platform.Concurrency;
 import io.github.zeuspizza.yoriwake.agent.platform.DecisionRecord;
+import io.github.zeuspizza.yoriwake.agent.platform.EarlierFailures;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -342,6 +343,29 @@ public final class SelectionRun {
         } catch (Throwable ignored) {
             // A row that cannot be recorded is not worth failing a build over.
         }
+    }
+
+    private EarlierFailures earlierFailures;
+
+    /**
+     * Whether {@code id} failed in an earlier test JVM of this run, or may have: a retry runs it again,
+     * whatever made it run at first. Not on an observing run, which leaves nothing out.
+     */
+    public boolean failedEarlier(String id) {
+        if (observing()) {
+            return false;
+        }
+        EarlierFailures earlier;
+        synchronized (this) {
+            if (earlierFailures == null) {
+                earlierFailures = EarlierFailures.in(mapDir());
+                if (earlierFailures.unknown() != null) {
+                    reportOnce("running everything: " + earlierFailures.unknown());
+                }
+            }
+            earlier = earlierFailures;
+        }
+        return earlier.covers(id);
     }
 
     /** Counts one test under the selector's reason, for the console tally. */

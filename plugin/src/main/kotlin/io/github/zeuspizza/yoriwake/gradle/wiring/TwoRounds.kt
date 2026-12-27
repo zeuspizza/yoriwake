@@ -49,7 +49,7 @@ internal class TwoRounds(
     private val gradles: TestExecuter<JvmTestExecutionSpec>,
     /** The paths, below their class directories, of the class files that get a JVM of their own. */
     private val ownJvm: (JvmTestExecutionSpec) -> Set<String>,
-    /** The first round's JVMs; null for those the task is set to. */
+    /** The JVMs of the first round and of a test retry's; null for those the task is set to. */
     private val rest: Jvms?,
     /** The second round's; null for those the task is set to. */
     private val alone: Jvms?,
@@ -74,8 +74,7 @@ internal class TwoRounds(
 
     override fun execute(spec: JvmTestExecutionSpec, processor: TestResultProcessor) {
         stopped = false
-        // A test retry calls again, for the failed tests alone.
-        if (executed) return gradles.execute(spec, processor)
+        if (executed) return gradles.execute(retrying(spec), processor)
         executed = true
         val (rounds, receiver) = try {
             roundsOf(spec) to shielded(processor)
@@ -105,6 +104,18 @@ internal class TwoRounds(
         failure?.let { throw it }
     }
 
+    /**
+     * What a test retry calls again with, in JVMs as the build set them. It hands over every class file and
+     * says in its test framework alone which tests to repeat, so a JVM for each would mostly run none.
+     */
+    private fun retrying(spec: JvmTestExecutionSpec): JvmTestExecutionSpec {
+        val jvms = rest ?: return spec
+        return runCatching { copy(spec, spec.candidateClassFiles, directories = true, jvms) }.getOrElse {
+            logger.info("[yoriwake] ${spec.path}: a test retry starts a test JVM for every class file ($it)")
+            spec
+        }
+    }
+
     private fun asBefore(spec: JvmTestExecutionSpec, processor: TestResultProcessor, why: Throwable) {
         logger.info("[yoriwake] ${spec.path}: $undivided ($why)")
         tookAlone(null)
@@ -129,7 +140,7 @@ internal class TwoRounds(
     companion object {
 
         /** The Gradle versions, by major and minor, on which a recording in two rounds was compared with one in JVMs per class file. */
-        private val TESTED = setOf("8.14", "9.0", "9.3", "9.4", "9.5", "9.7", "9.8", "9.9")
+        private val TESTED = setOf("8.14", "9.0", "9.1", "9.2", "9.3", "9.4", "9.5", "9.6", "9.7", "9.8", "9.9")
 
         private const val GRADLES_EXECUTER = "org.gradle.api.internal.tasks.testing.detection.DefaultTestExecuter"
         private const val ABSTRACT_TASK = "org.gradle.api.internal.AbstractTask"
