@@ -444,6 +444,8 @@ QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
+MCP_DONE_CHECK = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/DoneCheck.java"
+MCP_TREE_STATE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/TreeState.java"
 MCP_LOOKUP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/Lookup.java"
 MCP_SERVE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/ServeEntry.java"
 MCP_MAP_FILES = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/MapFiles.java"
@@ -12028,6 +12030,40 @@ MUTATIONS = [
      "        if (value.isEmpty() || value.startsWith(\"-\") || value.indexOf('\\n') >= 0",
      "        if (value.isEmpty() || value.indexOf('\\n') >= 0",
      mcp_unit_suite, "aValueThatCouldBeASwitchNeverStartsTheBuild"),
+    # The done check: each way it could say yes of tests that did not run or did not pass.
+    ("the done check passes over a task that left no answer", MCP_DONE_CHECK,
+     '                judged.reasons.add(task.name + " left no answer: it did not run, or its answer cannot be read");\n', "",
+     mcp_unit_suite, "whatIsMissingPartialOrFailedIsANo"),
+    ("the done check takes a bypass that passed for a pass", MCP_DONE_CHECK,
+     "        boolean passed = safe && failures == 0", "        boolean passed = failures == 0",
+     mcp_unit_suite, "whatIsMissingPartialOrFailedIsANo"),
+    ("the done check passes over a file edited while it ran", MCP_DONE_CHECK,
+     "        if (!moved.isEmpty()) {", "        if (false) {",
+     mcp_unit_suite, "anEditDuringTheRunIsANo"),
+    ("the done check believes a declined task whose failures the build ignores", MCP_DONE_CHECK,
+     "        } else if (failuresIgnored) {", "        } else if (false) {",
+     mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
+    ("the done check passes a task that says it did not pass", MCP_DONE_CHECK,
+     ' && Boolean.TRUE.equals(status.get("taskPassed"))', "",
+     mcp_unit_suite, "whatIsMissingPartialOrFailedIsANo"),
+    ("the done check passes a build that skips every test", MCP_DONE_CHECK,
+     "            if (!besides.isEmpty()) {", "            if (false) {",
+     mcp_unit_suite, "aTaskWithoutTestsIsNoneAndOneTheBuildSkipsIsNamed"),
+    ("the done check believes a declined task that a filter of the run narrowed", MCP_DONE_CHECK,
+     '                judged.reasons.add(name + " ran only some of its tests, by " + answer.get("by"));\n', "",
+     mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
+    ("the done check takes one of two tasks of a name for the other", MCP_BUILD_QUERY,
+     "        answers.tellApart();\n", "",
+     mcp_unit_suite, "twoTasksOfOneNameAreJudgedEachByItsOwnAnswer"),
+    ("the done check judges a build that does not hold the project it was asked in", MCP_DONE_CHECK,
+     "        if (stranger != null) {", "        if (false) {",
+     mcp_unit_suite, "aProjectTheBuildDoesNotHoldIsNotJudged"),
+    ("the done check stops at the first test task that fails", MCP_BUILD_QUERY,
+     '            command.add("--continue");\n', "",
+     mcp_unit_suite, "everyTaskOfTheSafeSelectionPassedIsAYes"),
+    ("a directory whose name begins as the build's output one does is taken for output", MCP_TREE_STATE,
+     '            output.add(prefix + directory + "/");', '            output.add(prefix + directory);',
+     mcp_unit_suite, "whatTheBuildWritesForItselfIsNoEdit"),
     # The lookup: a map that is torn or of another format is never shown as if whole, and no answer
     # reads as "no test depends on it" when the map cannot say so.
     ("the lookup reads a map while it is replaced", MCP_LOOKUP,

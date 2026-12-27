@@ -92,15 +92,21 @@ final class SelectTestsTool {
         } catch (BuildQuery.Failure failure) {
             return toolError(failure.getMessage(), null);
         }
+        String mismatch = otherVersion(build, answers);
+        return mismatch != null ? toolError(mismatch, null) : answer(build, request, answers, limit);
+    }
+
+    /** What to say when this jar and the build's plugin are not one version, or null when they are. */
+    static String otherVersion(BuildQuery build, BuildQuery.Answers answers) {
         String own = ownVersion();
         for (Map<String, Object> task : answers.tasks) {
             Object version = task.get("pluginVersion");
             if (!"unknown".equals(own) && !own.equals(version)) {
-                return toolError("this server is version " + own + " but the build's plugin is " + version
-                        + "; run " + build.setupCommand() + " and restart the server", null);
+                return "this server is version " + own + " but the build's plugin is " + version
+                        + "; run " + build.setupCommand() + " and restart the server";
             }
         }
-        return answer(build, request, answers, limit);
+        return null;
     }
 
     @SuppressWarnings("unchecked")
@@ -285,5 +291,5 @@ final class SelectTestsTool {
                     + "never turn the list into --tests filters. complete: false is the normal state and means "
                     + "the run also runs tests the list cannot name (new test classes, pins by tag); a task with "
                     + "run: \"everything\" runs its whole suite and has no tests field. The answer covers what the "
-                    + "build settles at configuration.";
+                    + "build settles at configuration. Whether the tests pass is yoriwake_done_check's to say.";
 }

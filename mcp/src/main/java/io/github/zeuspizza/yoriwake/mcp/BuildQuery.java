@@ -11,7 +11,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,31 +52,124 @@ final class BuildQuery {
     }
 
     /** A failure the caller reports as a tool error, never as an empty answer. */
-    static final class Failure extends Exception {
+    static class Failure extends Exception {
         Failure(String message) {
             super(message);
         }
     }
 
-    /** The answer files a run left: one per test task, and one per project naming what it answers. */
+    /** The build ran and failed: what it printed last is apart from the reason, since any test may have written it. */
+    static final class BuildFailed extends Failure {
+        final String reason;
+        final List<String> lines;
+
+        BuildFailed(String reason, List<String> lines) {
+            super(reason + (lines.isEmpty() ? "" : "; its last lines:\n" + String.join("\n", lines)));
+            this.reason = reason;
+            this.lines = lines;
+        }
+    }
+
+    /** A build that ran to its end, and what it printed last. */
+    static final class Ended {
+        final int exit;
+        final List<String> lines;
+
+        Ended(int exit, List<String> lines) {
+            this.exit = exit;
+            this.lines = lines;
+        }
+    }
+
+    /** One test task the query answers for, with what its own project says of it. */
+    static final class TestTask {
+        /** As the build names it, and by its project where two would share a name. */
+        String name;
+        final String project;
+        /** What a run's answer of it is called, which no two tasks share. */
+        final String file;
+        final boolean selectable;
+        /** Whether its failures do not fail the build. */
+        final boolean failuresIgnored;
+        /** Whether {@code mvn verify} does not come to it. */
+        final boolean unreached;
+
+        TestTask(String name, String project, String file, boolean selectable, boolean failuresIgnored, boolean unreached) {
+            this.name = name;
+            this.project = project;
+            this.file = file;
+            this.selectable = selectable;
+            this.failuresIgnored = failuresIgnored;
+            this.unreached = unreached;
+        }
+    }
+
+    /**
+     * The answer files a run left: one per test task, and one per project naming what it answers and what
+     * it knows of the build beside. Each set holds what any project said.
+     */
     static final class Answers {
         final List<Map<String, Object>> tasks;
         final List<String> unanswered;
+        final List<TestTask> testTasks = new ArrayList<>();
+        /** Directories below the root whose untracked files are no change. */
+        final TreeSet<String> buildOutput = new TreeSet<>();
+        /** Test tasks whose failures do not fail the build, of projects without the plugin too. */
+        final TreeSet<String> failuresIgnored = new TreeSet<>();
+        /** Test tasks that run no JVM tests, such as Kotlin Multiplatform's for JavaScript. */
+        final TreeSet<String> otherTestTasks = new TreeSet<>();
+        final TreeSet<String> includedBuilds = new TreeSet<>();
+        /** Modules of a Maven reactor this build is told to leave out. */
+        final TreeSet<String> leftOut = new TreeSet<>();
+        /** Test tasks Develocity runs or chooses the tests of, or may. */
+        final TreeSet<String> chosenElsewhere = new TreeSet<>();
+        /** Where each project of the build is. */
+        final TreeSet<String> directories = new TreeSet<>();
+        /** What {@link #buildOutput} is below; null when no project says. */
+        String root;
 
         Answers(List<Map<String, Object>> tasks, List<String> unanswered) {
             this.tasks = tasks;
             this.unanswered = unanswered;
         }
+
+        @SuppressWarnings("unchecked")
+        private void add(Map<String, Object> project) {
+            if (project.get("root") instanceof String) {
+                root = (String) project.get("root");
+            }
+            for (Map.Entry<String, TreeSet<String>> each : Map.of(
+                    "buildOutput", buildOutput, "failuresIgnored", failuresIgnored, "otherTestTasks", otherTestTasks,
+                    "includedBuilds", includedBuilds, "leftOut", leftOut,
+                    "chosenElsewhere", chosenElsewhere, "directories", directories).entrySet()) {
+                if (project.get(each.getKey()) instanceof List) {
+                    each.getValue().addAll((List<String>) project.get(each.getKey()));
+                }
+            }
+        }
+
+        /** Two modules may share an artifact id, and so two of their executions a name. */
+        private void tellApart() {
+            testTasks.sort(Comparator.comparing((TestTask task) -> task.name).thenComparing(task -> task.file));
+            Map<String, Integer> shared = new HashMap<>();
+            testTasks.forEach(task -> shared.merge(task.name, 1, Integer::sum));
+            testTasks.stream().filter(task -> shared.get(task.name) > 1).forEach(task -> task.name += " of " + task.project);
+        }
     }
 
     final File root;
+    /** Where the search for it began. */
+    private final File start;
     final Host host;
     private final long timeoutMillis;
     private final PrintStream log;
     private volatile Process running;
+    /** The directory the running build writes its answers into, which goes with this process. */
+    volatile File scratch;
     private volatile boolean cancelRequested;
 
-    private BuildQuery(File root, Host host, long timeoutMillis, PrintStream log) {
+    private BuildQuery(File start, File root, Host host, long timeoutMillis, PrintStream log) {
+        this.start = start;
         this.root = root;
         this.host = host;
         this.timeoutMillis = timeoutMillis;
@@ -90,7 +186,7 @@ final class BuildQuery {
         for (File at = dir; at != null; at = at.getParentFile()) {
             boolean settings = new File(at, "settings.gradle.kts").isFile() || new File(at, "settings.gradle").isFile();
             if (settings && (new File(at, "gradlew").isFile() || new File(at, "gradlew.bat").isFile())) {
-                return new BuildQuery(at, Host.GRADLE, timeoutMillis, log);
+                return new BuildQuery(dir, at, Host.GRADLE, timeoutMillis, log);
             }
         }
         File at = dir;
@@ -101,12 +197,42 @@ final class BuildQuery {
         for (; at != null && new File(at, "pom.xml").isFile(); at = at.getParentFile()) {
             reactor = at;
         }
-        return reactor == null ? null : new BuildQuery(reactor, Host.MAVEN, timeoutMillis, log);
+        return reactor == null ? null : new BuildQuery(dir, reactor, Host.MAVEN, timeoutMillis, log);
+    }
+
+    /**
+     * The project the search began in, where {@code answers} knows no such project: a build of its own, or
+     * a module this one does not hold, whose tests this build does not run. Null when it does.
+     */
+    File stranger(Answers answers) {
+        // Of either tool: a Maven project below a Gradle build is none of that build's.
+        List<String> files = List.of("pom.xml", "build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle");
+        // The root is this build's, whatever it holds.
+        for (File at = start; at != null && !same(at, root); at = at.getParentFile()) {
+            File here = at;
+            if (files.stream().anyMatch(name -> new File(here, name).isFile())) {
+                return answers.directories.stream().anyMatch(known -> same(new File(known), here)) ? null : here;
+            }
+        }
+        return null;
+    }
+
+    private static boolean same(File one, File other) {
+        try {
+            return one.getCanonicalFile().equals(other.getCanonicalFile());
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** What the server tells a user to run when its jar and the build's plugin are not one version. */
     String setupCommand() {
         return host == Host.GRADLE ? "./gradlew yoriwakeMcpSetup" : "mvn yoriwake:mcp-setup";
+    }
+
+    /** The jar's own directory in the build, which `clean` leaves alone. */
+    File directory() {
+        return lastAnswer().getParentFile();
     }
 
     /** Where a full answer goes when the one returned was cut; under a directory `clean` leaves alone. */
@@ -140,6 +266,50 @@ final class BuildQuery {
 
     /** Runs the query for {@code request} and returns what it answered; any failure is a {@link Failure}. */
     Answers run(Request request) throws Failure {
+        return run(request, List.of(), timeoutMillis);
+    }
+
+    /** What the query says of the build a {@link #safeRun} runs, which switches Maven's build cache off. */
+    Answers testTasks(long timeout) throws Failure {
+        return run(new Request(List.of(), List.of(), null, null, null), host == Host.MAVEN ? List.of(NO_BUILD_CACHE) : List.of(), timeout);
+    }
+
+    /**
+     * The command that runs the safe selection in every test task: on Gradle each task of {@code names}
+     * wherever a project has one, on Maven the whole reactor. Each leaves its answer in {@code answers}.
+     */
+    List<String> safeRun(Collection<String> names, File answers) {
+        List<String> command = new ArrayList<>(tool());
+        if (host == Host.GRADLE) {
+            command.add("--continue");
+            for (String name : names) {
+                command.add(name);
+                // Up to date or from the cache it would run nothing, and leave no answer.
+                command.add("--rerun");
+            }
+            command.add("-Pyoriwake.select");
+            command.add("-Pyoriwake.internal.runAnswers=" + answers.getAbsolutePath());
+        } else {
+            command.add("--fail-at-end");
+            command.add("verify");
+            command.add("-Dyoriwake.select");
+            command.add("-Dyoriwake.internal.runAnswers=" + answers.getAbsolutePath());
+            command.add(NO_BUILD_CACHE);
+        }
+        return command;
+    }
+
+    /** Runs {@code command} to its end; one that does not start or end is a {@link Failure}. */
+    Ended execute(List<String> command, long timeout) throws Failure {
+        Deque<String> tail = new ArrayDeque<>();
+        int exit = start(command, tail, timeout);
+        if (cancelRequested) {
+            throw new Failure("the call was cancelled");
+        }
+        return new Ended(exit, copy(tail));
+    }
+
+    private Answers run(Request request, List<String> more, long timeout) throws Failure {
         // One owner-only directory per call holds the answer, the request and the patch, and goes with it.
         File call;
         try {
@@ -147,18 +317,22 @@ final class BuildQuery {
         } catch (IOException e) {
             throw new Failure("could not create a directory for the answer: " + e);
         }
+        scratch = call;
         File out = new File(call, "answer");
         try {
             if (!out.mkdir()) {
                 throw new Failure("could not create a directory for the answer in " + call);
             }
             List<String> command = command(request, out);
+            command.addAll(more);
             Deque<String> tail = new ArrayDeque<>();
-            int exit = start(command, tail);
+            int exit = start(command, tail, timeout);
+            if (cancelRequested) {
+                throw new Failure("the call was cancelled");
+            }
             if (exit != 0) {
-                throw new Failure("the build failed (exit " + exit + ")" + (host == Host.MAVEN && missingOffline(tail)
-                        ? "; it runs offline and something it needs was never downloaded: run mvn package -DskipTests once" : "")
-                        + lastLines(tail));
+                throw new BuildFailed("the build failed (exit " + exit + ")" + (host == Host.MAVEN && missingOffline(tail)
+                        ? "; it runs offline and something it needs was never downloaded: run mvn package -DskipTests once" : ""), copy(tail));
             }
             return read(out, tail);
         } finally {
@@ -166,26 +340,28 @@ final class BuildQuery {
         }
     }
 
+    /** The build tool, told to run offline and to say no more than it must. */
+    private List<String> tool() {
+        if (host == Host.GRADLE) {
+            boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+            return List.of(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath(), "--offline", "-q", "--console=plain");
+        }
+        // Windows starts neither the shell script nor a bare name that is a batch file.
+        String suffix = System.getProperty("os.name", "").toLowerCase().contains("win") ? ".cmd" : "";
+        File wrapper = new File(root, "mvnw" + suffix);
+        return List.of(wrapper.isFile() ? wrapper.getAbsolutePath() : "mvn" + suffix, "-o", "-q", "-B");
+    }
+
     List<String> command(Request request, File out) throws Failure {
-        List<String> command = new ArrayList<>();
+        List<String> command = new ArrayList<>(tool());
         // Every value but the base goes through a file, so none reaches the command line: on Windows
         // the wrappers are batch files, and cmd.exe reads & | " ^ in any argument however it is quoted.
         boolean gradle = host == Host.GRADLE;
         File file = writeRequest(request, out, gradle ? "testTask" : "execution");
         if (gradle) {
-            boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
-            command.add(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath());
-            command.add("--offline");
-            command.add("-q");
-            command.add("--console=plain");
             command.add("yoriwakeQuery");
             command.add("--request=" + file.getAbsolutePath());
         } else {
-            File wrapper = new File(root, "mvnw");
-            command.add(wrapper.isFile() ? wrapper.getAbsolutePath() : "mvn");
-            command.add("-o");
-            command.add("-q");
-            command.add("-B");
             // The jars a selecting `mvn verify` has on a module's classpath; without them every test of a
             // module behind another one runs. Not -DskipTests, which a POM may tie JaCoCo or a profile to.
             command.add("package");
@@ -231,7 +407,7 @@ final class BuildQuery {
         return file;
     }
 
-    private int start(List<String> command, Deque<String> tail) throws Failure {
+    private int start(List<String> command, Deque<String> tail, long timeout) throws Failure {
         Process process;
         try {
             process = new ProcessBuilder(command).directory(root).redirectErrorStream(true).start();
@@ -239,6 +415,16 @@ final class BuildQuery {
             throw new Failure("could not start " + command.get(0) + ": " + e.getMessage());
         }
         running = process;
+        // Killed with its terminal or its client, this process would leave the build to run on unseen.
+        Thread end = new Thread(() -> {
+            cancel();
+            delete(scratch);
+        }, "yoriwake-build-end");
+        try {
+            Runtime.getRuntime().addShutdownHook(end);
+        } catch (IllegalStateException ending) {
+            cancel();
+        }
         try {
             if (cancelRequested) {
                 cancel();
@@ -248,9 +434,11 @@ final class BuildQuery {
             Thread drain = new Thread(() -> drain(process.getInputStream(), tail), "yoriwake-build-output");
             drain.setDaemon(true);
             drain.start();
-            if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
+            if (!process.waitFor(timeout, TimeUnit.MILLISECONDS)) {
                 cancel();
-                throw new Failure("the build did not answer within " + timeoutMillis / 1000 + " seconds and was stopped" + lastLines(tail));
+                // Ended, or whoever waits for this one's end would start beside it.
+                process.waitFor(10, TimeUnit.SECONDS);
+                throw new Failure("the build did not answer within " + timeout / 1000 + " seconds and was stopped" + lastLines(tail));
             }
             drain.join(5000);
             return process.exitValue();
@@ -262,6 +450,11 @@ final class BuildQuery {
             throw new Failure("could not talk to the build: " + e);
         } finally {
             running = null;
+            try {
+                Runtime.getRuntime().removeShutdownHook(end);
+            } catch (IllegalStateException ending) {
+                // It runs now.
+            }
         }
     }
 
@@ -288,10 +481,15 @@ final class BuildQuery {
         }
     }
 
-    private static String lastLines(Deque<String> tail) {
+    private static List<String> copy(Deque<String> tail) {
         synchronized (tail) {
-            return tail.isEmpty() ? "" : "; its last lines:\n" + String.join("\n", tail);
+            return new ArrayList<>(tail);
         }
+    }
+
+    private static String lastLines(Deque<String> tail) {
+        List<String> lines = copy(tail);
+        return lines.isEmpty() ? "" : "; its last lines:\n" + String.join("\n", lines);
     }
 
     /**
@@ -304,6 +502,8 @@ final class BuildQuery {
         List<Map<String, Object>> tasks = new ArrayList<>();
         TreeSet<String> projects = new TreeSet<>();
         TreeSet<String> answered = new TreeSet<>();
+        List<Map<String, Object>> said = new ArrayList<>();
+        List<TestTask> testTasks = new ArrayList<>();
         boolean anyProject = false;
         for (File file : written == null ? new File[0] : written) {
             if (!file.getName().startsWith("project-") || !file.getName().endsWith(".json")) {
@@ -311,6 +511,7 @@ final class BuildQuery {
             }
             anyProject = true;
             Map<String, Object> project = (Map<String, Object>) readJson(file);
+            said.add(project);
             answered.add((String) project.get("project"));
             projects.addAll((List<String>) project.get("projects"));
             for (Map.Entry<String, Object> answer : ((Map<String, Object>) project.get("answers")).entrySet()) {
@@ -318,7 +519,11 @@ final class BuildQuery {
                 if (!task.isFile()) {
                     throw new Failure("the build wrote no answer for " + answer.getKey() + lastLines(tail));
                 }
-                tasks.add((Map<String, Object>) readJson(task));
+                Map<String, Object> told = (Map<String, Object>) readJson(task);
+                tasks.add(told);
+                testTasks.add(new TestTask(answer.getKey(), (String) project.get("project"), (String) answer.getValue(),
+                        !Boolean.FALSE.equals(told.get("selectable")), names(project, "failuresIgnored").contains(answer.getKey()),
+                        names(project, "unreached").contains(answer.getKey())));
             }
         }
         if (!anyProject) {
@@ -326,7 +531,15 @@ final class BuildQuery {
         }
         projects.removeAll(answered);
         tasks.sort((a, b) -> String.valueOf(a.get("task")).compareTo(String.valueOf(b.get("task"))));
-        return new Answers(tasks, new ArrayList<>(projects));
+        Answers answers = new Answers(tasks, new ArrayList<>(projects));
+        said.forEach(answers::add);
+        answers.testTasks.addAll(testTasks);
+        answers.tellApart();
+        return answers;
+    }
+
+    private static List<?> names(Map<String, Object> project, String of) {
+        return project.get(of) instanceof List ? (List<?>) project.get(of) : List.of();
     }
 
     private static Object readJson(File file) throws Failure {
@@ -337,7 +550,11 @@ final class BuildQuery {
         }
     }
 
-    private static void delete(File dir) {
+    /** {@code dir} and all in it; nothing for null. */
+    static void delete(File dir) {
+        if (dir == null) {
+            return;
+        }
         File[] children = dir.listFiles();
         if (children != null) {
             for (File child : children) {
@@ -346,6 +563,9 @@ final class BuildQuery {
         }
         dir.delete();
     }
+
+    /** Apache's build cache would restore an execution instead of running it, and yoriwake declines beside it. */
+    private static final String NO_BUILD_CACHE = "-Dmaven.build.cache.enabled=false";
 
     /** How many of the build's last lines a failure quotes. */
     private static final int TAIL = 30;

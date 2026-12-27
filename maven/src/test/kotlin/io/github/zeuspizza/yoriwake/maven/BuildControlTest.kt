@@ -18,7 +18,7 @@ class BuildControlTest {
 
     @Test
     fun `a switch for treating failures or for the report is no change`() {
-        for (property in listOf("maven.test.failure.ignore", "surefire.rerunFailingTestsCount", "failsafe.printSummary", "trimStackTrace")) {
+        for (property in listOf("maven.test.failure.ignore", "surefire.rerunFailingTestsCount", "failsafe.printSummary", "trimStackTrace", "maven.build.cache.enabled")) {
             assertTrue(property in BUILD_CONTROL_PROPERTIES, property)
         }
     }

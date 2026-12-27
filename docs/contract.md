@@ -152,6 +152,12 @@ The bundled jar's `lookup` and its MCP tool `yoriwake_tests_for`
 `first-touch.tsv` and `coverage.tsv` directly, and write nothing. A map whose `schema-version` is
 missing or of another version, or whose files were replaced meanwhile, is named and not used.
 
+Its `done-check` has a build leave each test task's answer in a directory of its own, named by the
+property `yoriwake.internal.runAnswers` (`-P` on Gradle, `-D` on Maven): the task's `last-run.json`, or
+an object with `ran: false` and `why`: `no-test-classes`, `skipped` (by the build itself),
+`switched-off` (by a property of this run), `declined`, or `filtered` (declined, and narrowed for this
+run). `by` holds the decline's token, or the property or filter. No map holds any of it.
+
 Every field of `coverage.tsv`, `index.tsv` and `decisions.tsv` is escaped the same way: `\\`,
 `\t`, `\r` and `\n` stand for a backslash, tab, carriage return and newline. A field without them
 is written as it is.

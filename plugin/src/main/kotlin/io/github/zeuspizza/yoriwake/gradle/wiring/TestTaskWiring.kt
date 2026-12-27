@@ -86,6 +86,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.RunStatus
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
@@ -296,7 +297,17 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // For the tasks that report on this one, such as the owner's `yoriwakeAudit<Task>`: they then
             // give the refusal instead of "task not found".
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
+            val runAnswers = Settings.raw(project, RunAnswers.PROPERTY)
+            val ownPatterns = TestPatterns.of(test.filter)
+            val answerName = MapLocation.sanitize(TaskFailures.treePath(project, test.name))
             test.doFirst(YORIWAKE_ACTION) {
+                // No decode follows to say it, and a task that is skipped does not come here. An answer that
+                // cannot be left fails the task: without it the task would count as skipped.
+                runAnswers.orNull?.let { dir ->
+                    val narrowed = readFilterVerdict(test, ownPatterns).takeIf { it.ofThisRun }?.detail ?: RunStatus.DRY_RUN.takeIf { runsDry(test) }
+                    val (why, by) = if (narrowed == null) RunAnswers.Why.DECLINED to scopeOutcome.kind.token else RunAnswers.Why.FILTERED to narrowed
+                    RunAnswers.notRun(File(dir), answerName, test.path, why, by)
+                }
                 deleteLeftHandOff(mapDir)
                 // The tests run, and the last run's failures are not theirs.
                 runCatching { LastRun.fileIn(mapDir).delete() }

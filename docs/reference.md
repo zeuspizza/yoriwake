@@ -790,8 +790,8 @@ Failsafe hand the test JVM unless `promoteUserPropertiesToSystemProperties` is `
 newer). A selecting run with a `-D` the recording run did not have, or with another value, runs
 everything, naming the property: `-Dtest`, `-DskipITs` or an IDE's injected properties too. Only
 Surefire's and Failsafe's own switches for how to treat a failure (`maven.test.failure.ignore`,
-`surefire.rerunFailingTestsCount`) and what to report (`trimStackTrace`, `surefire.useFile`) are
-left out without being listed, wherever they are set, and the two directories Maven 4 hands every
+`surefire.rerunFailingTestsCount`) and what to report (`trimStackTrace`, `surefire.useFile`), and
+the switch of Apache's build cache (`maven.build.cache.enabled`), are left out without being listed, wherever they are set, and the two directories Maven 4 hands every
 test JVM (`session.rootDirectory`, `session.topDirectory`): a test that reads one itself is not
 selected for its value. A [POM edit](#build-file-edits) that sets one of these properties is no difference
 either; one that writes the switch into the plugin's `<configuration>` is. A
@@ -5228,6 +5228,56 @@ every test, on the isolated map too, so its one failure could not be missed. At 
 The query, its `query.json` and the MCP server are documented in [`llms.txt`](../llms.txt), the
 one self-contained page for coding agents. So is `yoriwake_tests_for`, which finds the recorded
 tests of a class to read, from the map and without a build; it never says which tests a change needs.
+
+### The done check
+
+`java -jar .gradle/yoriwake-mcp/yoriwake-mcp.jar done-check` (`.yoriwake/yoriwake-mcp/` on Maven; the
+MCP tool `yoriwake_done_check`) answers whether somebody who changed the code may say that the tests
+pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
+
+1. asks the build for its test tasks, as `yoriwakeQuery` does,
+2. runs the safe selection in all of them: on Gradle `--continue` with each test task's name and
+   `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline, and
+3. compares the project's files before and after that run, and reads what each task of that very run
+   [says of itself](#what-a-run-says-of-itself).
+
+`done` is true only when the build succeeded, no file changed meanwhile, and every test task yoriwake
+watches says that it passed under the safe selection or a full run, that it holds no test, or that the
+build itself skips it, as with `skipITs` in the POM. So it is false after a run in optimistic mode, with a
+filter, `-DskipTests` or `-DskipITs` in `.mvn/maven.config`, and where no test ran though there may be some.
+
+| Exit code | `done` | `ran` | Meaning |
+|---|---|---|---|
+| 0 | true | true | Every test the change needs, of what the build runs, ran, and none failed |
+| 1 | false | true | They did not, or nothing says so; `reasons` holds each reason. A build that does not compile is one |
+| 2 | false | false | It could not judge: no build or no git, another check running in this build, a jar of another version than the plugin, a run stopped after 88 minutes, a project the build around it does not hold, an unknown argument |
+
+`--json` prints the tool's `structuredContent` instead of text, and `--project <dir>` names another
+place to start from than the working directory.
+
+`statement` is the one sentence to pass on. On a yes it also names what the check does not vouch for:
+
+- a test task yoriwake declines, which ran in full: the build's exit code alone speaks for it. Where the
+  build ignores its failures (`ignoreFailures`, `testFailureIgnore`, `-fn`, or Failsafe without its
+  `verify` goal), Develocity runs or picks its tests, or a filter narrows this one run, that is a no;
+- a test task the build itself skips, and a Maven execution `mvn verify` does not come to;
+- a project without yoriwake, of which only the test tasks named as one yoriwake watches ran;
+- tests of included builds and of `buildSrc`, and Kotlin Multiplatform's test tasks for JavaScript, Native and Wasm,
+  which did not run;
+- selected tests that did not execute, tests an assumption ended, and tests a retry passed.
+
+It cannot see a test that was deleted, disabled or left out by the build's own files, tests started by
+anything but a Gradle test task, Surefire or Failsafe (Android's instrumented tests, a `JavaExec` task,
+another Maven plugin), a file edited and put back as it was during the run, one outside the git
+repository, nor what [recorded coverage does not show](#what-coverage-does-not-record).
+Untracked files under the build directories are no change to it, nor is what git ignores. Where the tests
+write another file on each run, every check is a no until git ignores it.
+
+What the build and its tests print, and the names of failed tests, stand apart in a block whose marks
+carry a token drawn for each answer, so that no test can write itself into the statement. While one check
+runs, a second in the same build starts nothing; one that is ended takes its build with it, unless it is
+killed outright (`kill -9`). The check costs a configured build for the question,
+then the selected tests; the same tree checked again runs them again.
 
 ## Properties and tasks
 

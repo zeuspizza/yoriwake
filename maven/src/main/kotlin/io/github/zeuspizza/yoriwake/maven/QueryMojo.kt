@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
 import org.apache.maven.plugin.MojoExecutionException
@@ -12,6 +13,7 @@ import org.apache.maven.plugins.annotations.Mojo
 import org.apache.maven.plugins.annotations.Parameter
 import org.apache.maven.plugins.annotations.ResolutionScope
 import org.apache.maven.project.MavenProject
+import org.codehaus.plexus.util.xml.Xpp3Dom
 import java.io.File
 import java.util.Properties
 
@@ -103,7 +105,33 @@ class QueryMojo : AbstractMojo() {
         QueryReport.writeProject(
             out, MapLocation.sanitize(moduleName(project)), moduleName(project), modules,
             answered.map { (name, file) -> name to file.name },
+            beside(root),
         )
+    }
+
+    private fun beside(root: File): QueryReport.Beside {
+        val executions = TestExecutions.of(session, listOf(project))
+        val fork = Recording.ForkEnvironment(session, root)
+        return QueryReport.Beside(
+            buildOutput = Recording.buildOutput(session, root),
+            failuresIgnored = executions.filter { passesOver(it, fork) }.map { it.name },
+            leftOut = session.allProjects.map(::moduleName) - session.projects.map(::moduleName).toSet(),
+            directories = session.allProjects.map { it.basedir },
+            root = root,
+            unreached = executions.filterNot { it.inVerify }.map { it.name },
+        )
+    }
+
+    /**
+     * Whether the build may pass though a test of [found] failed. Failsafe's tests fail it only at the
+     * `verify` goal, which may be another execution's, reading the same summary.
+     */
+    private fun passesOver(found: TestExecutions.Found, fork: Recording.ForkEnvironment): Boolean {
+        fun written(of: Any?, name: String) = (of as? Xpp3Dom)?.getChild(name)?.value?.let { fork.resolved(project, it) ?: it }
+        val ignored = (listOf(found.plugin.configuration) + found.plugin.executions.map { it.configuration }).map { written(it, "testFailureIgnore") }
+        if (session.request.reactorFailureBehavior == MavenExecutionRequest.REACTOR_FAIL_NEVER) return true
+        if ((ignored + Declines.property(project, session, "maven.test.failure.ignore")).any(ForkFailures::ignores)) return true
+        return found.failsafe && found.plugin.executions.none { "verify" in it.goals && TestExecutions.inVerify(it) && written(it.configuration, "summaryFile") == written(found.execution.configuration, "summaryFile") }
     }
 
     private fun readRequest(path: String): Properties =

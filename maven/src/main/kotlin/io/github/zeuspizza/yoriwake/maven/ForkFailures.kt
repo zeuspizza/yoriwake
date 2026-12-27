@@ -39,6 +39,9 @@ internal object ForkFailures {
     fun successMeansPassed(failsafe: Boolean, ignores: String?): Boolean =
         !failsafe && !ignores.isSet { !it.equals("false", ignoreCase = true) && it.isNotEmpty() }
 
+    /** Whether a build passes over failing tests: `testFailureIgnore` as [written], null where nobody sets it. */
+    fun ignores(written: String?): Boolean = !successMeansPassed(failsafe = false, written)
+
     /** One that names a value nobody resolved here counts as set. */
     private fun String?.isSet(set: (String) -> Boolean) = this?.trim()?.let { "\${" in it || set(it) } == true
 
