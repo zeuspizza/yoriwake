@@ -1,8 +1,13 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
+import io.github.zeuspizza.yoriwake.agent.select.LetterCase
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InlinedSources
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -454,15 +459,21 @@ internal object ChangeDetection {
         requireSingleCommit(since)
         // NUL-terminated records: git refuses a NUL in a commit message, while any other byte, a
         // separator a format could pick included, may be in one and would cut the message short.
-        val format = "--format=%H%n%B"
-        val ranged = git(listOf("log", "-z", format, "--end-of-options", "$since..HEAD"))
+        val format = "--format=%H %P%n%B"
+        // The encoding is named, as a clone's configuration can have git write another one.
+        val ranged = git(listOf("log", "-z", "--encoding=UTF-8", format, "--end-of-options", "$since..HEAD"))
             ?: return CommitScan.Failed("git log $since..HEAD could not answer")
+        // A shallow clone ends some lines of history early, and says of the commit there that it has no parents.
+        val endsEarly = ranged.split('\u0000').any { it.isNotBlank() && ' ' !in it.substringBefore('\n').trim() }
+        if (endsEarly && git(listOf("rev-parse", "--is-shallow-repository"))?.trim() == "true") {
+            return CommitScan.Failed("the clone is shallow and leaves out commits of $since..HEAD, whose messages are not known")
+        }
         val raw = ranged.ifBlank {
-            git(listOf("log", "-1", "-z", format, "--end-of-options", "HEAD"))
+            git(listOf("log", "-1", "-z", "--encoding=UTF-8", format, "--end-of-options", "HEAD"))
                 ?: return CommitScan.Failed("git log HEAD could not answer")
         }
         val commits = raw.split('\u0000').mapNotNull { record ->
-            val sha = record.substringBefore('\n').trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            val sha = record.substringBefore('\n').trim().substringBefore(' ').takeIf(String::isNotEmpty) ?: return@mapNotNull null
             val lines = record.substringAfter('\n', "").lines()
             Commit(sha, lines.firstOrNull { it.isNotBlank() }.orEmpty().trim()) to lines
         }
@@ -635,16 +646,18 @@ internal object ChangeDetection {
     }
 
     /**
-     * Every path `git status` reports, untracked files included and ignored ones not: empty for a
-     * clean tree, null when git could not answer. An untracked path [buildState] holds is left out,
-     * and so is an untracked file of Kotlin's own state, as the change set leaves it out.
+     * Every path `git status` reports, untracked files included and ignored ones not, and each edit git was
+     * told to overlook: empty for a clean tree, null when git could not answer. An untracked path [buildState]
+     * holds is left out, and so is an untracked file of Kotlin's own state, as the change set leaves it out.
      */
-    fun status(git: Runner, buildState: (String) -> Boolean = { false }): List<String>? =
+    fun status(git: Runner, buildState: (String) -> Boolean = { false }): List<String>? {
         // A changed submodule is not clean, whatever its `ignore` setting says.
-        git.run(listOf("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
-            ?.filterNot { line ->
-                line.startsWith("?? ") && line.removePrefix("?? ").let { buildState(it) || NotRead.isKotlinState(it) }
-            }
+        val said = git.run(listOf("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")) ?: return null
+        val overlooked = git.run(OVERLOOKED)?.flatMap(::overlookedIn) ?: return null
+        return said.filterNot { line ->
+            line.startsWith("?? ") && line.removePrefix("?? ").let { buildState(it) || NotRead.isKotlinState(it) }
+        } + overlooked.filterNot { it.leftOut }.map { " M ${it.path}" }
+    }
 
     fun head(git: Runner): String? =
         git.run(listOf("rev-parse", "HEAD"))?.firstOrNull()?.takeIf(String::isNotBlank)
@@ -702,13 +715,13 @@ internal object ChangeDetection {
      * [rawGit] in [workingDir] whatever repository this build was started in: git hands a hook and an alias the
      * directory and index of the worktree they run in, which would answer for every other worktree too.
      */
+    // From all of this build's variables but those: any other may say how git runs.
     internal fun rawGitIn(workingDir: File, arguments: List<String>, given: Map<String, String> = emptyMap()): String? {
-        // From this build's variables: a build tool's daemon starts a process with none named in those of the build,
-        // and with any named in those the daemon itself was started with.
-        val variables = System.getenv() + given - OF_ONE_WORKTREE
-        val output = runCatching { spawn(workingDir, arguments, variables) }.getOrDefault(FAILED)
+        val output = runCatching { spawn(workingDir, arguments, ofItsOwn(given)) }.getOrDefault(FAILED)
         return if (output == FAILED || output == TIMED_OUT) null else output
     }
+
+    private fun ofItsOwn(given: Map<String, String> = emptyMap()) = System.getenv() + given - OF_ONE_WORKTREE
 
     private val OF_ONE_WORKTREE = setOf(
         "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -722,8 +735,59 @@ internal object ChangeDetection {
 
     internal const val TIMEOUT_SECONDS = 30L
 
+    /**
+     * What git is told beside each question, so that it answers for the commits and files that are there. A
+     * clone a CI system uses again, and any developer's, keeps what an earlier build left in it, and each of
+     * these can keep a change out of git's answer: objects that `git replace` shows in place of others, a
+     * hook that says which files to look at (`core.fsmonitor`), a weaker look at a file's time and size, a
+     * diff of the current directory alone, no word of a submodule's new files, names compared without letter
+     * case where the file system tells it apart. As `-c` settings they hold in a submodule's own repository too.
+     */
+    internal fun settings(letterCase: LetterCase): List<String> = listOfNotNull(
+        "core.useReplaceRefs=false",
+        "core.fsmonitor=false",
+        "core.trustctime=true",
+        "core.checkStat=default",
+        "diff.relative=false",
+        "status.showUntrackedFiles=all",
+        "advice.graftFileDeprecated=false",
+        "core.ignoreCase=false".takeUnless { letterCase.ignored() },
+    ).flatMap { listOf("-c", it) }
+
+    /**
+     * As [settings], for the file that gives commits other parents (`.git/info/grafts`), which no setting turns
+     * off. git reads `/dev/null` as an empty file on Windows too.
+     */
+    private val NO_GRAFTS = "GIT_GRAFT_FILE" to "/dev/null"
+
+    /** Which make git read a path it is given otherwise; one given to git itself (`git --literal-pathspecs`) reaches a hook. */
+    private val PATHSPECS = setOf("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+    /**
+     * Asks for the files git was told to take as unchanged (`git update-index --assume-unchanged`,
+     * `--skip-worktree`), whose edits no answer of its names. Not answered as git would: [exec] compares each with
+     * the index and gives what [overlookedIn] reads, those of the whole repository, as a file beside the build's
+     * own directory counts too.
+     */
+    internal val OVERLOOKED = listOf("ls-files", "-v", "--stage", "-z", "--", ":/")
+
+    /**
+     * What git overlooks, relative to where [OVERLOOKED] was asked: a marked file that holds something else than the
+     * index says, or a submodule with one in it. [leftOut] is a file that is not there and marked skip-worktree, as
+     * a sparse checkout does with all it leaves out: no edit, yet gone for a test that reads it.
+     */
+    internal class Overlooked(val path: String, val leftOut: Boolean)
+
+    /** What an answer to [OVERLOOKED] holds. */
+    internal fun overlookedIn(answer: String): List<Overlooked> =
+        answer.split('\u0000').filter(String::isNotEmpty).map { Overlooked(it.substring(1), leftOut = it[0] == LEFT_OUT) }
+
+    private const val LEFT_OUT = '-'
+    private const val EDITED = '+'
+
     /** One git invocation, or a sentinel; shared so configuration and execution ask alike. */
     internal fun exec(workingDir: File, arguments: List<String>): String {
+        if (arguments == OVERLOOKED) return overlooked(workingDir)
         if ("--ignore-submodules=none" !in arguments) return spawn(workingDir, arguments)
         // The flag reaches only this repository's own `.gitmodules`: git learns whether a submodule
         // is dirty by running status inside it, where that submodule's `.gitmodules` still applies,
@@ -767,14 +831,125 @@ internal object ChangeDetection {
         return names.distinct().flatMap { listOf("-c", "submodule.$it.ignore=none") }
     }
 
-    private fun spawn(workingDir: File, arguments: List<String>, variables: Map<String, String>? = null): String {
+    private fun overlooked(workingDir: File): String {
+        val root = workingDir.absoluteFile
+        // Both the listing a map is dated by and the one a run selects on ask this, so neither has an answer then.
+        if (looksElsewhere(root, System.getenv()) { top -> generateSequence(root.canonicalFile, File::getParentFile).any { Files.isSameFile(it.toPath(), top) } }) {
+            return FAILED
+        }
+        return overlookedOf(root, System.getenv())?.joinToString("\u0000") { (if (it.leftOut) LEFT_OUT else EDITED) + it.path } ?: FAILED
+    }
+
+    /**
+     * Whether what git takes for the top of the working tree at [directory] is a place that, by [holds], is not it, as
+     * a `core.worktree` left in the clone's configuration makes it: git's answers are then of other files. git is asked
+     * only where a configuration names one, so nearly every build starts no process for it.
+     */
+    private fun looksElsewhere(directory: File, variables: Map<String, String>, holds: (Path) -> Boolean): Boolean {
+        if (!mayNameWorktree(directory)) return false
+        val said = spawn(directory, listOf("rev-parse", "--show-toplevel"), variables)
+        if (said == FAILED || said == TIMED_OUT) return true
+        return runCatching { !holds(File(said.trimEnd('\n', '\r')).toPath()) }.getOrDefault(false)
+    }
+
+    /**
+     * Whether a configuration of the repository that holds [directory] has the word: git takes a working tree's place
+     * from the repository's own files alone, no file they include and none of the user's. True when one cannot be read.
+     */
+    private fun mayNameWorktree(directory: File): Boolean = runCatching {
+        val git = generateSequence(directory) { it.parentFile }.map { File(it, ".git") }.firstOrNull(File::exists) ?: return false
+        // A linked worktree's and a submodule's is a file that names the repository.
+        val own = if (git.isDirectory) git else git.parentFile.resolve(git.readText().trim().removePrefix("gitdir:").trim())
+        val common = File(own, "commondir").takeIf(File::isFile)?.let { own.resolve(it.readText().trim()) } ?: own
+        listOf(File(common, "config"), File(own, "config.worktree")).any { it.isFile && it.readText().contains("worktree", ignoreCase = true) }
+    }.getOrDefault(true)
+
+    /** One entry of the index, as `ls-files -v --stage` prints it: `<tag> <mode> <blob> <stage>\t<path>`. */
+    private class Entry(record: String) {
+        private val fields = record.substringBefore('\t').split(' ')
+        val path = record.substringAfter('\t')
+        /** The tag is S for skip-worktree, and in lower case for assume-unchanged. */
+        val marked = fields[0] == "S" || fields[0][0].isLowerCase()
+        val skipped = fields[0].equals("S", ignoreCase = true)
+        val mode = fields[1]
+        val blob = fields[2]
+    }
+
+    /** Those of the repository checked out in [directory] and of its submodules; null when git did not answer. */
+    private fun overlookedOf(directory: File, variables: Map<String, String>): List<Overlooked>? {
+        val listed = spawn(directory, OVERLOOKED, variables)
+        if (listed == FAILED || listed == TIMED_OUT) return null
+        val entries = listed.splitToSequence('\u0000').filter(String::isNotEmpty).map(::Entry).filter { it.marked || it.mode == SUBMODULE }
+            // One this JVM cannot name on this file system cannot be there, nor be read by a test.
+            .mapNotNull { one -> runCatching { one to File(directory, one.path).toPath() }.getOrNull() }.toList()
+        val (there, gone) = entries.partition { Files.exists(it.second, LinkOption.NOFOLLOW_LINKS) }
+        val (submodules, marked) = there.partition { it.first.mode == SUBMODULE }
+        val changed = submodules.filter { (one, path) -> one.marked && Files.exists(path.resolve(".git")) || overlooksIn(path) ?: return null }.toMutableList()
+        val other = marked.filterNot { (one, path) -> sameKind(one.mode, path) && runCatching { blobOf(path, one.blob.length) }.getOrNull() == one.blob }
+        // git itself for the rest, as it may keep a file otherwise than it writes it: line endings, Git LFS.
+        val (converted, others) = other.partition { (one, path) -> sameKind(one.mode, path) && Files.isRegularFile(path) }
+        changed += others
+        converted.chunked(MOST_HASHED).forEach { some ->
+            val said = spawn(directory, listOf("hash-object", "--") + some.map { it.first.path }, variables).trim().lines()
+            changed += some.filterIndexed { i, (one, _) -> said.size != some.size || said[i] != one.blob }
+        }
+        // git reports one that is gone and carries no mark.
+        return gone.filter { it.first.marked }.map { Overlooked(it.first.path, leftOut = it.first.skipped) } +
+            changed.map { Overlooked(it.first.path, leftOut = false) }
+    }
+
+    /**
+     * Whether git overlooks anything in the submodule at [path]: a marked file, or all of it where its files stand
+     * without a repository, of which git says nothing. Null when it cannot be told.
+     */
+    private fun overlooksIn(path: Path): Boolean? {
+        val directory = path.toFile()
+        if (!Files.exists(path.resolve(".git"))) return directory.list()?.isNotEmpty() == true
+        // A hook's variables name the index of the repository it runs in, which is not this one's.
+        if (looksElsewhere(directory, ofItsOwn()) { top -> Files.isSameFile(top, path) }) return null
+        return overlookedOf(directory, ofItsOwn())?.any { !it.leftOut }
+    }
+
+    /**
+     * Whether what is at [path] is of the kind [mode] says: a link or a file, one that can be executed or not.
+     * Windows has neither, as git's own answers there.
+     */
+    private fun sameKind(mode: String, path: Path): Boolean =
+        File.separatorChar == '\\' || if (Files.isSymbolicLink(path)) mode == "120000" else mode == (if (Files.isExecutable(path)) "100755" else "100644")
+
+    /** The mode of a submodule in the index. */
+    private const val SUBMODULE = "160000"
+
+    /** Named on one command line. */
+    private const val MOST_HASHED = 50
+
+    /** The id git gives the content of [file] as it stands, by the hash whose ids have [length] digits. */
+    private fun blobOf(file: Path, length: Int): String {
+        val content = if (Files.isSymbolicLink(file)) Files.readSymbolicLink(file).toString().toByteArray() else Files.readAllBytes(file)
+        val digest = MessageDigest.getInstance(if (length == 64) "SHA-256" else "SHA-1")
+        digest.update("blob ${content.size}\u0000".toByteArray())
+        return digest.digest(content).joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * The git this build's path names. A process started with variables of its own is looked up by the path
+     * the daemon was started with, except on Windows.
+     */
+    private fun program(variables: Map<String, String>): String =
+        if (File.separatorChar == '\\') "git"
+        else variables["PATH"].orEmpty().split(File.pathSeparatorChar).filter { it.startsWith("/") }.map { File(it, "git") }
+            .firstOrNull { it.isFile && it.canExecute() }?.path ?: "git"
+
+    private fun spawn(workingDir: File, arguments: List<String>, variables: Map<String, String> = System.getenv()): String {
         val process = runCatching {
-            ProcessBuilder(listOf("git") + arguments)
+            ProcessBuilder(listOf(program(variables)) + settings(LetterCase.of(workingDir)) + arguments)
                 .directory(workingDir)
                 // stderr is discarded, not merged: git's advisory warnings (one CRLF notice per
                 // file on Windows) would otherwise read as changed paths.
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .apply { if (variables != null) environment().run { clear(); putAll(variables) } }
+                // All of this build's: with one set alone, a daemon's process would start with the others of
+                // the build the daemon itself was started for.
+                .apply { environment().run { clear(); putAll(variables - PATHSPECS + NO_GRAFTS) } }
                 .start()
         }.getOrNull() ?: return FAILED
 

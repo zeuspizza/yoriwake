@@ -54,6 +54,22 @@ guess.
   classpath](#generated-files-on-the-test-classpath). A build-directory file off the classpath,
   put there by hand or by a build step, is never seen as a change, unless
   [`buildOutputStrict`](#closing-the-known-gaps) is set.
+- **A clone that is used again.** A CI machine's clone, or a developer's, keeps what an earlier build left in
+  it, and git obeys some of that in a way that hides a change. yoriwake asks git for the commits and files that
+  are there:
+  - `git replace` and `.git/info/grafts` count for nothing: a commit is compared as it was made. A clone that
+    joins an old history with them gets a larger change at most.
+  - A file marked `--assume-unchanged` or `--skip-worktree` counts by its content, in a submodule too: an edit
+    of it is a change like any other uncommitted one. So is one a sparse checkout leaves out and the map was
+    recorded with: with a map from a full checkout, record once in the sparse one.
+  - A submodule whose files stand there without its `.git` counts as changed.
+  - `core.fsmonitor` is not asked, `core.trustctime` and `core.checkStat` are at git's defaults,
+    `status.showUntrackedFiles` is `all`, and `diff.relative` and, on a file system that tells letter case
+    apart, `core.ignoreCase` are off.
+  - Where `core.worktree` names a directory other than the build's, or a submodule's other than its own, every
+    test runs. So it does where a shallow clone leaves out a commit whose message may ask for a full run.
+
+  [Other limits](#other-limits) has what git alone knows and still decides.
 - **Changed classes.** A changed Java, Kotlin, Groovy or Scala source stands for the classes the
   build compiled from it: those of its package in its own module's output whose `SourceFile` is that
   file. A nested or local type is named as compiled (`Outer$Inner`, `Outer$1Local`), a typealias or
@@ -1968,6 +1984,14 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   an unreviewed [native library](#native-libraries) it loads makes every later test in that JVM run after any change. An exploded
   JDK build's classes are not in an image, so all of them count as yours. Both select wider, never
   narrower.
+- **Uncommitted edits git is configured not to see.** Committed changes always count. An uncommitted edit does
+  not where git itself takes the file for unchanged: a changed line ending alone under `core.autocrlf` or a
+  `text` attribute, the executable bit under `core.fileMode=false`, a link replaced by a file that names its
+  target under `core.symlinks=false`, and whatever a clean filter (`filter.<name>.clean`), `ident` or
+  `working-tree-encoding` turns into the committed content. In a submodule, a new file git ignores there is no
+  change either. A build that can write a clone's
+  configuration can also run any command there: do not let untrusted pull requests share a clone, or
+  [a map](#who-can-write-the-map-you-restore), with trusted runs.
 - **Edits that do not change bytecode.** A comment or formatting change is already served by
   Gradle's build cache, which is better than this tool for anything it covers.
 

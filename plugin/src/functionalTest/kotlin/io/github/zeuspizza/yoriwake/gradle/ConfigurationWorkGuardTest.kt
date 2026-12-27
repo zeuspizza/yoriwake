@@ -147,7 +147,7 @@ class ConfigurationWorkGuardTest {
 
         assertEquals(
             // HEAD and its reflogs, and the tree's listing: tracked changes, untracked files, tracked paths.
-            setOf("rev-parse HEAD", "rev-parse --git-path", "diff --name-only", "ls-files -z"), ordinary.gitCommands,
+            setOf("rev-parse HEAD", "rev-parse --git-path", "diff --name-only", "ls-files -z", "ls-files -v"), ordinary.gitCommands,
             "a build with no -Pyoriwake.select asked git more than where its capture starts",
         )
         assertEquals(ordinary.gitCalls, larger.gitCalls, "the capture's start was read once per Test task")
@@ -426,6 +426,7 @@ class ConfigurationWorkGuardTest {
             "diff --name-only",          // what changed since
             "ls-files --others",         // and what git has never seen, which `diff` cannot report
             "ls-files -z",               // and every untracked file, ignored ones too, for the snapshot
+            "ls-files -v",               // and the files git was told to take as unchanged, which neither names
             "rev-parse --show-toplevel", // where the repository root is, to rebase those paths
         )
     }

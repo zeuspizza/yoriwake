@@ -309,5 +309,5 @@ class FullRunRequestFunctionalTest : FunctionalTestSupport() {
 
     /** A `git` first on PATH whose `log` of commit messages fails, and that runs anything else as git. */
     private fun failingLog(dir: File): Map<String, String> =
-        withFirstOnPath(gitShim(File(dir.parentFile, "${dir.name}-bin"), failOn = listOf("%H%n%B")))
+        withFirstOnPath(gitShim(File(dir.parentFile, "${dir.name}-bin"), failOn = listOf("%H %P%n%B")))
 }

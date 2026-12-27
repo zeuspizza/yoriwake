@@ -173,9 +173,7 @@ final class TreeState {
 
     /** What git prints, or null when it fails and {@code mayFail}. */
     private static byte[] git(File directory, boolean mayFail, String... arguments) throws IOException {
-        List<String> command = new ArrayList<>(List.of("git"));
-        command.addAll(Arrays.asList(arguments));
-        Process process = new ProcessBuilder(command).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        Process process = GitCommand.in(directory, arguments).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         process.getOutputStream().close();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Thread drain = new Thread(() -> {

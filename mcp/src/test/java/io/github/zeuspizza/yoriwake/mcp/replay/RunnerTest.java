@@ -76,6 +76,19 @@ class RunnerTest {
         Runner.git(project, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message);
     }
 
+    @Test
+    void theReplayReadsTheCommitsThatAreThere(@TempDir File dir) throws IOException {
+        File project = repository(dir);
+        String first = Runner.git(project, "rev-parse", "HEAD~1").trim();
+        String last = Runner.git(project, "rev-parse", "HEAD").trim();
+        Runner.git(project, "replace", first, last);
+        Files.createDirectories(new File(project, ".git/info").toPath());
+        Files.writeString(new File(project, ".git/info/grafts").toPath(), last + "\n");
+
+        assertEquals("one", Runner.git(project, "log", "-1", "--format=%s", first).trim());
+        assertEquals(List.of(last, first), List.of(Runner.git(project, "rev-list", "--first-parent", "HEAD").trim().split("\n")));
+    }
+
     private static List<String> submoduleKeys(File project) throws IOException {
         List<String> keys = new java.util.ArrayList<>(
                 List.of(Runner.git(project, "config", "--local", "--name-only", "--get-regexp", "^submodule\\.").trim().split("\n")));

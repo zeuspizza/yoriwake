@@ -16,5 +16,8 @@ if [ ! -x "$REAL" ]; then
   echo "yoriwake-gitcount: no git to delegate to at '$REAL'; set YORIWAKE_REAL_GIT" >&2
   exit 127
 fi
-echo "$*" >> "${YORIWAKE_GIT_LOG:-/tmp/yoriwake-git.log}"
+# Without the settings yoriwake puts before every command, none of which holds a space.
+asked="$*"
+while case "$asked" in "-c "*) true;; *) false;; esac; do asked="${asked#-c * }"; done
+echo "$asked" >> "${YORIWAKE_GIT_LOG:-/tmp/yoriwake-git.log}"
 exec "$REAL" "$@"
