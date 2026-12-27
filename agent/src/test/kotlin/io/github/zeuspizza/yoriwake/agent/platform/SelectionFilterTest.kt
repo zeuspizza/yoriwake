@@ -23,7 +23,6 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder
 import org.junit.platform.launcher.core.LauncherFactory
 import org.junit.vintage.engine.VintageTestEngine
 import java.io.File
-import java.net.URLClassLoader
 import java.util.Optional
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -1177,117 +1176,6 @@ class SelectionFilterTest {
         assertTrue(noted("sub", "testOne", "testTwo", flat = false))
     }
 
-    class ExcludesOne : PostDiscoveryFilter {
-        override fun apply(test: TestDescriptor): FilterResult = FilterResult.includedIf("testOne" !in "${test.uniqueId}")
-    }
-
-    class ExcludesAll : PostDiscoveryFilter {
-        override fun apply(test: TestDescriptor): FilterResult = FilterResult.excluded("")
-    }
-
-    /** Excludes the first test each instance is asked about. */
-    class ExcludesFirst : PostDiscoveryFilter {
-        private var mine = 0
-
-        init {
-            made++
-        }
-
-        override fun apply(test: TestDescriptor): FilterResult {
-            asked++
-            return FilterResult.includedIf(mine++ > 0)
-        }
-
-        companion object {
-            var made = 0
-            var asked = 0
-        }
-    }
-
-    class CannotBeMade : PostDiscoveryFilter {
-        init {
-            error("cannot be made")
-        }
-
-        override fun apply(test: TestDescriptor): FilterResult = FilterResult.included("")
-    }
-
-    /** Runs [block] where the launcher would find [registered] beside yoriwake's own filter, which the agent's resources register. */
-    private fun <T> withRegistered(dir: File, vararg registered: Class<*>, block: () -> T): T {
-        val services = File(dir, "META-INF/services").apply { mkdirs() }
-        File(services, PostDiscoveryFilter::class.java.name).writeText(registered.joinToString("\n") { it.name })
-        val thread = Thread.currentThread()
-        val before = thread.contextClassLoader
-        return URLClassLoader(arrayOf(dir.toURI().toURL()), before).use { loader ->
-            thread.contextClassLoader = loader
-            try {
-                block()
-            } finally {
-                thread.contextClassLoader = before
-            }
-        }
-    }
-
-    @Test
-    fun `a JUnit 3 suite left out counts for the build unless a filter a library registered excludes every test in it`(@TempDir dir: File) {
-        fun noted(name: String, vararg registered: Class<*>): Boolean {
-            val runner = suiteTree(*twoTests).also { flatten(it) }
-            return withRegistered(File(dir, "$name-registered"), *registered) {
-                notesABuiltTest(File(dir, name), runner, leavesOf(runner))
-            }
-        }
-
-        assertTrue(noted("none"))
-        assertTrue(noted("one", ExcludesOne::class.java))
-        assertFalse(noted("all", ExcludesOne::class.java, ExcludesAll::class.java))
-        assertFalse(noted("broken", CannotBeMade::class.java))
-        // Yoriwake's own is registered here too, by the agent's resources.
-        val asked = withRegistered(File(dir, "registered"), ExcludesOne::class.java) { RequestFilters.registered() }
-        assertEquals(listOf<Class<*>>(ExcludesOne::class.java), asked.map { it.javaClass })
-    }
-
-    @Test
-    fun `a retry's filter and a library's together can leave a JUnit 3 suite no test, with and without class granularity`(@TempDir dir: File) {
-        fun noted(name: String, retried: String): Boolean {
-            val runner = suiteTree(*twoTests).also { flatten(it) }
-            val retry = PostDiscoveryFilter { test -> FilterResult.includedIf(retried in "${test.uniqueId}") }
-            return withRegistered(File(dir, "$name-registered"), ExcludesOne::class.java) {
-                notesABuiltTest(File(dir, name), runner, leavesOf(runner), retry)
-            }
-        }
-
-        for (whole in listOf(false, true)) {
-            if (whole) System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
-            // The library's filter leaves testOne out, the retry's testTwo.
-            assertFalse(noted("one-$whole", "testOne"), "class granularity $whole")
-            assertTrue(noted("two-$whole", "testTwo"), "class granularity $whole")
-        }
-    }
-
-    @Test
-    fun `a library's filter is made once, and asked nothing by an observing run or once a test counted`(@TempDir dir: File) {
-        fun asked(name: String, observing: Boolean): Pair<Int, Int> {
-            ExcludesFirst.made = 0
-            ExcludesFirst.asked = 0
-            val runners = List(3) { suiteTree(case to "test$it").also(::flatten) }
-            val filter = reachingOnly(File(dir, name), null, runners.flatMap(::leavesOf))
-            val request = LauncherDiscoveryRequestBuilder.request().build()
-            if (observing) System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
-            RequestFilters().launcherDiscoveryStarted(request)
-            try {
-                withRegistered(File(dir, "$name-registered"), ExcludesFirst::class.java) { runners.forEach { filter.apply(it) } }
-            } finally {
-                RequestFilters().launcherDiscoveryFinished(request)
-                System.clearProperty(AgentContract.OBSERVE_PROPERTY)
-            }
-            return ExcludesFirst.made to ExcludesFirst.asked
-        }
-
-        // The first suite's only test is excluded, the second's counts, the third's is not asked about.
-        assertEquals(1 to 2, asked("selecting", observing = false))
-        assertEquals(0 to 0, asked("observing", observing = true))
-    }
-
     @Test
     fun `a JUnit 3 suite none of whose tests runs is left out whole, each test recorded once`(@TempDir dir: File) {
         val tests = leavesOf(suiteTree(*twoTests))
@@ -1916,6 +1804,62 @@ class SelectionFilterTest {
         root.accept { filter.apply(it) }
 
         assertEquals(emptySet(), root.children)
+    }
+
+    /** Filters [root] while a library's filter, asked before this one, leaves out the ids holding `hidden`; the suites and tests left. */
+    private fun SelectionFilter.discoverWithoutHidden(root: TestDescriptor, vararg own: PostDiscoveryFilter): Set<String> {
+        val request = LauncherDiscoveryRequestBuilder.request().filters(*own).build()
+        RequestFilters().launcherDiscoveryStarted(request)
+        root.accept { descriptor ->
+            // The launcher asks no other filter once one has left the test out.
+            val out = "hidden" in "${descriptor.uniqueId}" || apply(descriptor).excluded()
+            if (!descriptor.isRoot && descriptor.children.isEmpty() && out) descriptor.removeFromHierarchy()
+        }
+        root.accept(TestDescriptor::prune)
+        RequestFilters().launcherDiscoveryFinished(request)
+        return root.descendants.filter { it.isTest || "${it.uniqueId}" in listOf(platformSuite, innerSuite) }.map { "${it.uniqueId}" }.toSet()
+    }
+
+    @Test
+    fun `a Platform Suite goes though a library's filter leaves out its last test`(@TempDir dir: File) {
+        val left = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val hidden = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:hidden()]"
+        val reached = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:reached()]"
+        val inner = "$innerSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val innerHidden = "$innerSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:hidden()]"
+        for ((index, order) in listOf(
+            arrayOf(left, hidden),
+            arrayOf(hidden, left),
+            // The inner suite goes at once, the one around it by the library's filter.
+            arrayOf(inner, hidden),
+            arrayOf(left, inner, innerHidden),
+        ).withIndex()) {
+            val tests = order.filter { "hidden" !in it }.toTypedArray()
+            assertEquals(emptySet(), selectingInSuites(File(dir, "$index"), *tests).discoverWithoutHidden(treeOf(*order)), "${order.toList()}")
+        }
+        assertEquals(setOf(platformSuite, reached), selectingInSuites(File(dir, "kept"), left, reached).discoverWithoutHidden(treeOf(left, reached, hidden)))
+    }
+
+    @Test
+    fun `a Platform Suite that only a library's filter emptied stays`(@TempDir dir: File) {
+        val hidden = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:hidden()]"
+        val beside = "[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+
+        assertEquals(setOf(platformSuite), selectingInSuites(File(dir, "alone"), beside).discoverWithoutHidden(treeOf(hidden)))
+        // As without yoriwake: the inner suite fails for finding no test, and keeps the one around it.
+        val left = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val inner = "$innerSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:hidden()]"
+        assertEquals(setOf(platformSuite, innerSuite), selectingInSuites(File(dir, "inner"), left).discoverWithoutHidden(treeOf(left, inner)))
+    }
+
+    @Test
+    fun `a Platform Suite the build's own filter and a library's empty stays`(@TempDir dir: File) {
+        val slow = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:slow()]"
+        val hidden = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:hidden()]"
+        val own = PostDiscoveryFilter { FilterResult.includedIf("slow" !in "${it.uniqueId}") }
+
+        // Recorded once and unreached, so this one leaves it out before the build's filter is asked.
+        assertEquals(setOf(platformSuite), selectingInSuites(dir, slow).discoverWithoutHidden(treeOf(slow, hidden), own))
     }
 
     /** Filters [root] while the build's own filter, asked after this one, leaves out the ids holding `slow`; the suites and tests left. */
