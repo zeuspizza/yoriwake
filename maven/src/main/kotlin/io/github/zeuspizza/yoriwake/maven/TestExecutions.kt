@@ -37,6 +37,9 @@ internal object TestExecutions {
         /** Whether it runs in its goal's own phase, named as the goal is. */
         val inOwnPhase: Boolean get() = execution.phase.let { it == null || it == goalOf(plugin) }
 
+        /** Whether `mvn verify` comes to it: not one bound to a later phase, nor to `none`, which switches it off. */
+        val inVerify: Boolean get() = inVerify(execution)
+
         /** Its map's key, as Recording keys it. */
         val key: String get() = "${project.groupId}:${project.artifactId}:${plugin.artifactId}:${execution.id}"
     }
@@ -48,6 +51,16 @@ internal object TestExecutions {
                 plugin.executions.filter { testGoal in it.goals }.map { Found(project, plugin, it, ownGoal) }
             }
         }
+
+    /** The phases `mvn verify` runs, in their order. Maven 4 hangs `before:`, `after:` and a priority on them. */
+    private val TO_VERIFY = setOf(
+        "validate", "initialize", "generate-sources", "process-sources", "generate-resources", "process-resources", "compile", "process-classes",
+        "generate-test-sources", "process-test-sources", "generate-test-resources", "process-test-resources", "test-compile", "process-test-classes",
+        "test", "prepare-package", "package", "pre-integration-test", "integration-test", "post-integration-test", "verify",
+    )
+
+    fun inVerify(execution: PluginExecution): Boolean =
+        execution.phase.let { it == null || it.substringAfter(':').substringBefore('[') in TO_VERIFY }
 
     private fun goalOf(plugin: Plugin) = TEST_PLUGINS.first { it.first == plugin.key }.second
 }

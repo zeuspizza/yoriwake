@@ -17,7 +17,7 @@ import java.util.List;
 public final class Main {
 
     /** Every entry the jar carries, in the order they are listed. */
-    static final List<Entry> ENTRIES = List.of(new VersionEntry(), new ServeEntry(), new LookupEntry(), new ReplayEntry(), new Wizard());
+    static final List<Entry> ENTRIES = List.of(new VersionEntry(), new ServeEntry(), new LookupEntry(), new DoneCheckEntry(), new ReplayEntry(), new Wizard());
 
     private Main() {
     }

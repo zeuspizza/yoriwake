@@ -35,5 +35,8 @@ internal val BUILD_CONTROL: Map<String, Set<String>> = mapOf(
     "reportTestTimestamp" to setOf("reportTestTimestamp"),
 )
 
-/** The user properties of [BUILD_CONTROL]. */
-internal val BUILD_CONTROL_PROPERTIES: Set<String> = BUILD_CONTROL.values.flatten().toSet()
+/**
+ * The user properties of [BUILD_CONTROL], and the switch of Apache's build cache, which its extension
+ * reads in Maven's own JVM and the done check sets.
+ */
+internal val BUILD_CONTROL_PROPERTIES: Set<String> = BUILD_CONTROL.values.flatten().toSet() + "maven.build.cache.enabled"

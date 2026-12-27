@@ -46,6 +46,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.oneAtATime
 import io.github.zeuspizza.yoriwake.gradle.wiring.parallelRefusalMarker
@@ -237,9 +238,13 @@ internal class Recording(
             }
             return
         }
+        val skips = isTestGoal(execution) && skipsTests(event.project, execution, execution.configuration ?: Xpp3Dom("configuration"))
         // Its tests run whether or not it is declined, here or below, and the last run's failures are not theirs.
-        if (isTestGoal(execution) && !skipsTests(event.project, execution, execution.configuration ?: Xpp3Dom("configuration"))) {
+        if (isTestGoal(execution) && !skips) {
             runCatching { LastRun.fileIn(MapLocation.forTask(home, key)).delete() }
+        }
+        if (outcome is ScopeOutcome.NotApplied && isTestGoal(execution)) {
+            if (skips) answerSkipped(event.project, execution) else answerDeclined(event.project, execution, outcome.kind.token)
         }
         // Failsafe's `verify` shares the execution, and its configuration has no argLine to wire.
         if (outcome is ScopeOutcome.NotApplied || !isTestGoal(execution)) return
@@ -276,6 +281,35 @@ internal class Recording(
         decode(event.project, execution, key, run, succeeded, event.exception)
     }
 
+    /** Where whoever started this build reads what each execution answers; null when nobody asked. */
+    private val runAnswers: File? = session.userProperties.getProperty(RunAnswers.PROPERTY)?.let(::File)
+
+    private fun answerSkipped(project: MavenProject, execution: MojoExecution) {
+        val by = RunFilter.switchedOff(session, project, execution.artifactId)
+        answerNotRun(project, execution, if (by == null) RunAnswers.Why.SKIPPED else RunAnswers.Why.SWITCHED_OFF, by)
+    }
+
+    /** Its tests run without yoriwake's hand in them, but a filter of this run narrows them all the same. */
+    private fun answerDeclined(project: MavenProject, execution: MojoExecution, kind: String) {
+        if (runAnswers == null) return
+        val configuration = execution.configuration ?: Xpp3Dom("configuration")
+        val filter = RunFilter.of(
+            session, project, execution.artifactId, namedTests(project, execution, configuration), lastFailed = runsLastFailed(project, execution, configuration),
+        )
+        // As this run has it: a profile may switch it on for a selecting run alone, which the query is not.
+        val ignored = configuration.getChild("testFailureIgnore")?.value?.trim()?.takeUnless { it.isEmpty() || it == "\${maven.test.failure.ignore}" }
+            ?.let { resolved(project, it) ?: it } ?: Declines.property(project, session, "maven.test.failure.ignore")
+        if (filter == null) answerNotRun(project, execution, RunAnswers.Why.DECLINED, kind, ForkFailures.ignores(ignored))
+        else answerNotRun(project, execution, RunAnswers.Why.FILTERED, filter)
+    }
+
+    /** One that cannot be left is missed by whoever asked, who then takes the execution for one that did not run. */
+    private fun answerNotRun(project: MavenProject, execution: MojoExecution, why: RunAnswers.Why, by: String? = null, failuresIgnored: Boolean = false) {
+        val name = nameOf(project, execution)
+        runCatching { RunAnswers.notRun(runAnswers ?: return, MapLocation.sanitize(keyOf(project, execution)), name, why, by, failuresIgnored) }
+            .onFailure { log.warn("[yoriwake] $name could not leave its answer in $runAnswers ($it)") }
+    }
+
     private fun wire(project: MavenProject, execution: MojoExecution, key: String, outcome: ScopeOutcome) {
         val name = nameOf(project, execution)
         val mapDir = MapLocation.forTask(home, key)
@@ -288,7 +322,8 @@ internal class Recording(
         val patterns = compiledScope.of(project, outcome, compiledClasses, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)
         if (!compiledHere(project)) {
             log.warn("[yoriwake] $name: ${notCompiled(project)}")
-            return
+            // Its tests run all the same, on what lies in `target`.
+            return if (skipsTests(project, execution, configuration)) answerSkipped(project, execution) else answerDeclined(project, execution, NOT_COMPILED)
         }
         // Before the configuration is touched: a wiring that fails part-way must leave no earlier run's
         // file for the test JVM to read, which then refuses and runs every test.
@@ -296,11 +331,11 @@ internal class Recording(
         ChangeSetFile.of(mapDir).delete()
         ChangeSetFile.sweep(mapDir)
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
-        if (skipsTests(project, execution, configuration)) return
+        if (skipsTests(project, execution, configuration)) return answerSkipped(project, execution)
         if (testsHere(project, session, configuration).noneCompiled()) {
             Audit.TaskFacts.recordNoTests(mapDir, true)
             log.info("[yoriwake] $name: no test classes here, so there is nothing to record")
-            return
+            return answerNotRun(project, execution, RunAnswers.Why.NO_TEST_CLASSES)
         }
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val facts = declines.facts(
@@ -319,9 +354,9 @@ internal class Recording(
         val covered = sequential && framework == Audit.TaskFacts.PLATFORM
         val recordsSequentially = covered && selection.asksRecording
         val keepsParallelism = inJvm.takeIf { covered && !selection.asksRecording }
-        declines.decline(project, facts, sequential)?.let { (_, sentence) ->
+        declines.decline(project, facts, sequential)?.let { (token, sentence) ->
             log.warn("[yoriwake] $name declined, $sentence")
-            return
+            return answerDeclined(project, execution, token)
         }
         configuration.getChild("parallel")?.value?.takeIf { framework == Audit.TaskFacts.PLATFORM && it.isNotBlank() && !it.startsWith("\${") }?.let {
             log.info("[yoriwake] $name: Surefire's parallel=$it applies to its JUnit 4.7 and TestNG providers only, and is ignored on the JUnit Platform")
@@ -693,6 +728,7 @@ internal class Recording(
                 if (said) "${if (execution.artifactId == FAILSAFE) "Failsafe" else "Surefire"} reports a failure that is no test's, or cannot tell" else null
             },
             filter = { run.filter },
+            answers = runAnswers?.let { it to run.mapDir.name },
             narrowsPlainRunners = settingsOf(project)[SettingsCatalog.narrowPlainRunners],
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
@@ -1339,6 +1375,9 @@ internal class Recording(
         const val SUREFIRE = "maven-surefire-plugin"
         const val FAILSAFE = "maven-failsafe-plugin"
         const val INTERNAL_LOADED = "yoriwake.internal.loaded"
+
+        /** What an execution of a module this session did not compile answers a done check. */
+        private const val NOT_COMPILED = "not-compiled"
 
         /** The module property the `argLine` names [ChangeSetFile.process] by. */
         private const val PROCESS_PROPERTY = "yoriwake.internal.process"

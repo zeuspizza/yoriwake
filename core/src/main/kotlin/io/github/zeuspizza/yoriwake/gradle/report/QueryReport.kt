@@ -349,16 +349,48 @@ internal object QueryReport {
         else "would run ${answer.tests.size} of ${answer.known} known tests" +
             (if (answer.incompleteReasons.isEmpty()) "" else ", and more when the tests run")
 
+    /** What a project knows of the build that no test task's answer says, for the jar's done check; lists of names. */
+    class Beside(
+        /** The directories whose untracked files are no change, from the build's root. */
+        val buildOutput: Collection<String> = emptyList(),
+        /** The test tasks whose failures do not fail the build, of projects without the plugin too. */
+        val failuresIgnored: Collection<String> = emptyList(),
+        /** The test tasks that start no JVM tests, which yoriwake has no part in. */
+        val otherTestTasks: Collection<String> = emptyList(),
+        /** The JVM test tasks no project answers for, each with what a run's answer of it is called. */
+        val unwatched: List<Pair<String, String>> = emptyList(),
+        val includedBuilds: Collection<String> = emptyList(),
+        /** The modules of the reactor this build was told to leave out. */
+        val leftOut: Collection<String> = emptyList(),
+        /** The modules only a Maven profile that is off adds to the reactor. */
+        val profileModules: Collection<String> = emptyList(),
+        /** The test executions `mvn verify` does not come to. */
+        val unreached: Collection<String> = emptyList(),
+        /** The test tasks Develocity runs or chooses the tests of, or may. */
+        val chosenElsewhere: Collection<String> = emptyList(),
+        /** Where each project of the build is. */
+        val directories: Collection<File> = emptyList(),
+        /** Where git runs, and what [buildOutput] is below. */
+        val root: File? = null,
+    )
+
     /**
      * The project file the MCP server reads to name what produced no answer: this project, every
      * project of the build, and each test task it answers for with its answer's file name, even none.
      * A project that does not apply the plugin writes none, and so is named unanswered.
      */
-    fun writeProject(outputDir: File, sanitizedProject: String, project: String, projects: List<String>, answers: List<Pair<String, String>>) {
+    fun writeProject(outputDir: File, sanitizedProject: String, project: String, projects: List<String>, answers: List<Pair<String, String>>, beside: Beside) {
         outputDir.mkdirs()
         val json = "{\n  \"version\": 1,\n  \"project\": ${Json.string(project)},\n" +
             "  \"projects\": ${Json.strings(projects)},\n  \"answers\": {" +
-            answers.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " }\n}\n"
+            answers.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " },\n  \"unwatched\": {" +
+            beside.unwatched.joinToString(",") { (task, file) -> " ${Json.string(task)}: ${Json.string(file)}" } + " }" +
+            listOf(
+                "buildOutput" to beside.buildOutput, "failuresIgnored" to beside.failuresIgnored, "otherTestTasks" to beside.otherTestTasks,
+                "includedBuilds" to beside.includedBuilds, "leftOut" to beside.leftOut, "profileModules" to beside.profileModules, "unreached" to beside.unreached, "chosenElsewhere" to beside.chosenElsewhere,
+                "directories" to beside.directories.map { it.absolutePath },
+            ).joinToString("") { (name, names) -> ",\n  \"$name\": ${Json.strings(names.sorted())}" } +
+            ",\n  \"root\": ${Json.string(beside.root?.absolutePath)}\n}\n"
         File(outputDir, "project-$sanitizedProject.json").writeText(json)
     }
 }

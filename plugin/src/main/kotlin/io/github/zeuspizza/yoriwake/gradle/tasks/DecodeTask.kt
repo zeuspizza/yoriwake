@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
+import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
@@ -17,6 +18,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.wiring.AdvisedOnce
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
@@ -196,6 +198,10 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Internal("what the test task handed the isolated one in this build; unset without a budget")
     abstract val handedOver: Property<IsolatedArguments>
 
+    /** Where whoever started the build reads what each task's run answers; unset when nobody asked. */
+    @get:Internal
+    abstract val runAnswers: Property<String>
+
     /** The settings the project already has on, which the table of settings leaves out. */
     @get:Internal
     var settingsOn: SettingsTable.On = SettingsTable.On()
@@ -303,6 +309,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 "-x ${IsolatedCompanion.nameFor(taskPath)}, which was to run some of its classes"
                     .takeIf { companionExcluded && handedOver.orNull?.has(mapDir) == true }
             },
+            // By its place in the whole build: an included build's `:test` is another than this one's.
+            answers = runAnswers.orNull?.let { File(it) to MapLocation.sanitize(treePath.getOrElse(taskPath)) },
             narrowsPlainRunners = SettingsCatalog.narrowPlainRunners.property in settingsOn.settings,
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
@@ -383,6 +391,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 val test = project.tasks.named(testName, Test::class.java).get()
                 val wired = inputs(test)
                 task.taskPath.set(test.path)
+                task.runAnswers.set(Settings.raw(project, RunAnswers.PROPERTY))
                 if (wired == null) {
                     // Attached to nothing, so this runs only if asked for by name.
                     task.enabled = false

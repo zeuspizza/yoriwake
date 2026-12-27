@@ -40,6 +40,24 @@ internal object RunFilter {
         return if (spelledOut) null else "<test>$value</test>, which a profile or a property sets"
     }
 
+    /** The switches of Surefire and Failsafe that keep every test from running, each with its property. */
+    private val SWITCHES = mapOf("skip" to "maven.test.skip", "skipTests" to "skipTests", "skipExec" to "maven.test.skip.exec", "skipITs" to "skipITs")
+
+    /**
+     * What switched every test of an execution off for this run, a property it was given: the switch's
+     * own, or one the POM puts into it. Null when the POM alone does.
+     */
+    fun switchedOff(session: MavenSession, project: MavenProject, artifactId: String): String? =
+        switchedOff({ given(session, it) }, session.userProperties::getProperty, configurationsIn(project, artifactId, profiles = true))
+
+    internal fun switchedOff(given: (String) -> String?, user: (String) -> String?, written: List<Xpp3Dom>): String? {
+        fun on(value: String?) = value != null && (value.isBlank() || value.trim().toBoolean())
+        return (SWITCHES.values.firstOrNull { on(given(it)) } ?:
+            written.flatMap { configuration -> SWITCHES.keys.flatMap { configuration.getChildren(it).asList() } }
+                .flatMap(::texts).flatMap { text -> REFERENCE.findAll(text).map { it.groupValues[1].trim() } }.firstOrNull { on(user(it)) })
+            ?.let { "-D$it" }
+    }
+
     /** Null when nothing narrows it; [named] is [namedTests]', [lastFailed] whether it may run only what failed last time. */
     fun of(session: MavenSession, project: MavenProject, artifactId: String, named: String?, lastFailed: Boolean): String? =
         of(

@@ -86,6 +86,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
+import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.RunStatus
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
@@ -207,6 +208,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        UnwatchedTests.tell(project, names)
         FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
         names.forEach { name ->
             // The denominator every per-task figure needs: `Test` tasks, not projects.
@@ -296,7 +298,12 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // For the tasks that report on this one, such as the owner's `yoriwakeAudit<Task>`: they then
             // give the refusal instead of "task not found".
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
+            val runAnswers = Settings.raw(project, RunAnswers.PROPERTY)
+            val ownPatterns = TestPatterns.of(test.filter)
+            val answerName = MapLocation.sanitize(TaskFailures.treePath(project, test.name))
             test.doFirst(YORIWAKE_ACTION) {
+                // No decode follows to say it, and a task that is skipped does not come here.
+                leaveDeclined(test, runAnswers.orNull, answerName, ownPatterns, scopeOutcome.kind.token)
                 deleteLeftHandOff(mapDir)
                 // The tests run, and the last run's failures are not theirs.
                 runCatching { LastRun.fileIn(mapDir).delete() }
@@ -309,6 +316,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                         "instrumented, and the JDK's reflection classloaders are not."
                 )
             }
+            // Once more where the tests ran: an action of the build's that runs after the one above may ignore their failures.
+            test.doLast(YORIWAKE_ACTION) { leaveDeclined(test, runAnswers.orNull, answerName, ownPatterns, scopeOutcome.kind.token) }
             return
         }
 
@@ -1586,6 +1595,14 @@ internal fun readFilterVerdict(test: Test, fromBuildScript: TestPatterns): Filte
         onPlatform = test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions,
         unfilteredDetail = "(task includes=${test.includes} excludes=${test.excludes})",
     )
+}
+
+/** Leaves in [dir], when somebody asked, that yoriwake declined [test] as [kind] says, and what of this one run its exit code does not tell. */
+internal fun leaveDeclined(test: Test, dir: String?, name: String, ownPatterns: TestPatterns, kind: String) {
+    dir ?: return
+    val narrowed = readFilterVerdict(test, ownPatterns).takeIf { it.ofThisRun }?.detail ?: RunStatus.DRY_RUN.takeIf { runsDry(test) }
+    val (why, by) = if (narrowed == null) RunAnswers.Why.DECLINED to kind else RunAnswers.Why.FILTERED to narrowed
+    RunAnswers.notRun(File(dir), name, test.path, why, by, test.ignoreFailures)
 }
 
 /** Whether [test] only pretends to run its tests: `--test-dry-run`, or the JUnit Platform's own switch. */

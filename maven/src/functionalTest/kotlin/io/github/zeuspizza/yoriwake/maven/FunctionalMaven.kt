@@ -86,21 +86,39 @@ object FunctionalMaven {
     fun run(version: String, project: File, vararg arguments: String, environment: Map<String, String> = emptyMap()): Result =
         runPlain(version, project, "-Dyoriwake.internal.mavenPreRelease=true", *arguments, environment = environment)
 
-    /** As [run], without allowing a Maven that is not released. */
-    fun runPlain(version: String, project: File, vararg arguments: String, environment: Map<String, String> = emptyMap()): Result {
-        // Outside the fixture's own path, which may hold a space that MAVEN_OPTS would split on.
-        val home = Files.createTempDirectory("maven-home").toFile()
+    // Outside the fixture's own path, which may hold a space that MAVEN_OPTS would split on.
+    private fun home() = Files.createTempDirectory("maven-home").toFile()
+
+    private fun command(version: String, home: File): List<String> {
         val settings = File(home, "settings.xml").apply { writeText(settingsXml(version)) }
         val windows = System.getProperty("os.name").startsWith("Windows")
         val mvn = File(distribution(version), if (windows) "bin/mvn.cmd" else "bin/mvn")
-        val command = listOf(
+        return listOf(
             mvn.path, "-B", "-s", settings.path, "-Dmaven.repo.local=${localRepo.path}",
             *(if (localRepoTail.isEmpty()) emptyArray() else arrayOf("-Dmaven.repo.local.tail=$localRepoTail")),
             // Surefire's default order is the file system's listing, which differs between runner
             // images; a test that ran before the changed class was loaded is what a narrowed run
             // leaves out, so the order is pinned. A test's own runOrder still wins.
-            "-Dyoriwake.version=$pluginVersion", "-Dsurefire.runOrder=alphabetical", *arguments,
+            "-Dyoriwake.version=$pluginVersion", "-Dsurefire.runOrder=alphabetical",
         )
+    }
+
+    /** Gives [project] a wrapper that runs Maven [version] as [run] does, for what starts the build's own. */
+    fun wrapper(version: String, project: File) {
+        val home = home()
+        File(project, "mvnw").apply {
+            writeText(
+                "#!/bin/sh\nexport JAVA_HOME='${System.getProperty("java.home")}' MAVEN_OPTS='-Duser.home=${home.path}' MAVEN_SKIP_RC=true\nunset MAVEN_ARGS\nexec " +
+                    (command(version, home) + "-Dyoriwake.internal.mavenPreRelease=true").joinToString(" ") { "'$it'" } + " \"$@\"\n",
+            )
+            setExecutable(true)
+        }
+    }
+
+    /** As [run], without allowing a Maven that is not released. */
+    fun runPlain(version: String, project: File, vararg arguments: String, environment: Map<String, String> = emptyMap()): Result {
+        val home = home()
+        val command = command(version, home) + arguments
         val process = ProcessBuilder(command).directory(project).redirectErrorStream(true).apply {
             environment()["JAVA_HOME"] = System.getProperty("java.home")
             environment()["MAVEN_OPTS"] = "-Duser.home=${home.path}"

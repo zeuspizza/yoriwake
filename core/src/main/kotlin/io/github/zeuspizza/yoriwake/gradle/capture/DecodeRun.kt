@@ -28,6 +28,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
@@ -136,6 +137,8 @@ internal class DecodeRun(
     private val filter: () -> String? = { null },
     /** Whether `narrowPlainRunners` is on, without which a selecting run off the JUnit Platform leaves nothing out. */
     private val narrowsPlainRunners: Boolean = false,
+    /** Where whoever started this run reads what it answers, and the name there; null when nobody asked. See [RunAnswers]. */
+    private val answers: Pair<File, String>? = null,
     /** What the build does with a failure. */
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
     /** The build tool, whose settings [SharedJvmAdvice] names. */
@@ -226,6 +229,13 @@ internal class DecodeRun(
         runCatching { Audit.TaskFacts.recordNoTests(mapDir, none) }
         val why = if (none) "has no test classes, so there is nothing to record" else "did no work; the map is left as it is"
         logger.info("[yoriwake] $taskPath $why")
+        answer { dir, name -> RunAnswers.notRun(dir, name, taskPath, if (none) RunAnswers.Why.NO_TEST_CLASSES else RunAnswers.Why.SKIPPED) }
+    }
+
+    /** One that cannot be left is missed by whoever asked, who then takes the task for one that did not run. */
+    private fun answer(leave: (File, String) -> Unit) {
+        val (dir, name) = answers ?: return
+        runCatching { leave(dir, name) }.onFailure { logger.warn("[yoriwake] $taskPath could not leave its answer in $dir ($it)") }
     }
 
     /**
@@ -335,6 +345,7 @@ internal class DecodeRun(
         // ended when the map was recorded.
         val lastRun = if (startedByThisBuild(marker)) writeLastRun(pending, filterAtExecution, beside = other != null) else null
         val outcomes = lastRun?.outcomes
+        if (lastRun != null) answer { dir, name -> RunAnswers.ran(dir, name, LastRun.fileIn(mapDir)) }
         // A run that recorded says nothing: whoever filters it knows. One asked for less than the suite may read as a pass.
         lastRun?.status?.takeIf { (asksSelection || complementing) && !it.kind.verifies }
             ?.let { logger.lifecycle("[yoriwake] $taskPath: ${it.statement}") }

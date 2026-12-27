@@ -3,8 +3,12 @@ package io.github.zeuspizza.yoriwake.gradle.tasks
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.UnwatchedTests
 import java.io.File
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
@@ -18,6 +22,8 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.UntrackedTask
 import org.gradle.api.tasks.options.Option
+import org.gradle.api.tasks.testing.AbstractTestTask
+import org.gradle.api.tasks.testing.Test
 
 /**
  * `yoriwakeQuery`: which tests a selecting run of the pending change would run, and why, for every
@@ -105,6 +111,9 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Internal("the project's test tasks, read at configuration")
     var testTasks: List<Triple<String, String, Boolean>> = emptyList()
 
+    @get:Internal("what the project files say of the build beside the answers, read at configuration")
+    lateinit var beside: QueryReport.Beside
+
     @TaskAction
     fun query() {
         val dir = askedOutputDir.orNull?.let(::File)
@@ -122,12 +131,32 @@ internal abstract class QueryTask : DefaultTask() {
         dir ?: return
         QueryReport.writeProject(
             dir, MapLocation.sanitize(projectPath), projectPath, projects,
-            asked.map { (_, path, _) -> path to "${MapLocation.sanitize(path)}.json" },
+            asked.map { (_, path, _) -> path to "${MapLocation.sanitize(path)}.json" }, beside,
         )
     }
 
     internal companion object {
         const val NAME = "yoriwakeQuery"
+
+        private fun besideOf(project: Project, testNames: List<String>): QueryReport.Beside {
+            val all = project.rootProject.allprojects
+            fun paths(of: (Project) -> Collection<String>) = all.flatMap { each -> of(each).map(each::absoluteProjectPath) }
+            return QueryReport.Beside(
+                buildOutput = projectFacts(project, BuildMemo.of(project)).buildOutput,
+                failuresIgnored = paths { each -> each.tasks.withType(Test::class.java).filter { it.ignoreFailures }.map { it.name } },
+                // By name alone: none of them is made for it.
+                otherTestTasks = paths { it.tasks.withType(AbstractTestTask::class.java).names - it.tasks.withType(Test::class.java).names },
+                unwatched = UnwatchedTests.of(project, testNames).map { (each, name) -> each.absoluteProjectPath(name) to "${UnwatchedTests.answerName(each, name)}.json" },
+                // Gradle builds `buildSrc` before the build, and names it among no included ones.
+                includedBuilds = project.gradle.includedBuilds.map { it.name } + listOf("buildSrc").filter { File(project.rootDir, it).isDirectory },
+                chosenElsewhere = paths { each ->
+                    each.tasks.withType(Test::class.java)
+                        .filter { test -> DevelocityDetection.detect { test.extensions.findByName(it) }.refusal != null }.map { it.name }
+                },
+                directories = all.map { it.projectDir },
+                root = project.rootDir,
+            )
+        }
 
         /**
          * Registers the project's query; [wired] says which of [testNames] have a `yoriwakeQuery<Task>`.
@@ -140,8 +169,9 @@ internal abstract class QueryTask : DefaultTask() {
                 task.projectPath = project.path
                 // Only projects with tests: a root project that holds none must not leave every answer open.
                 task.projects = project.rootProject.allprojects
-                    .filter { it.tasks.withType(org.gradle.api.tasks.testing.Test::class.java).isNotEmpty() }
+                    .filter { it.tasks.withType(Test::class.java).isNotEmpty() }
                     .map { it.path }.sorted()
+                task.beside = besideOf(project, testNames)
                 task.testTasks = testNames.map { name -> Triple(name, project.tasks.named(name).get().path, wired(name)) }
                 task.dependsOn(project.provider {
                     val only = task.askedTestTask.orNull

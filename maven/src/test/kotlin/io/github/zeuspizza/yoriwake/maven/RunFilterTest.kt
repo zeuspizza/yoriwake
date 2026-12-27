@@ -31,6 +31,20 @@ class RunFilterTest {
     }
 
     @Test
+    fun `an execution switched off by a property of the run is told from one the POM switches off`() {
+        fun off(given: Map<String, String>, written: String = "") =
+            RunFilter.switchedOff(given::get, given::get, listOf<Xpp3Dom>(Xpp3DomBuilder.build(StringReader("<configuration>$written</configuration>"))))
+        for (name in listOf("skipTests", "skipITs", "maven.test.skip", "maven.test.skip.exec")) {
+            assertEquals("-D$name", off(mapOf(name to "true")))
+            assertEquals("-D$name", off(mapOf(name to "")), "as Maven reads `-D$name`")
+            assertNull(off(mapOf(name to "false")), name)
+        }
+        assertEquals("-Dquick", off(mapOf("quick" to "true"), "<skipTests>\${quick}</skipTests>"))
+        assertNull(off(emptyMap(), "<skipTests>\${quick}</skipTests>"))
+        assertNull(off(emptyMap(), "<skipITs>true</skipITs>"))
+    }
+
+    @Test
     fun `a filter the POM spells with a property is the run's where the run gives that property`() {
         for (written in listOf(
             "<excludedGroups>\${tags}</excludedGroups>", "<includes><include>**/\${tags}*.java</include></includes>",

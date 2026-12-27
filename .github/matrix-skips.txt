@@ -46,3 +46,6 @@ GradleRetryFunctionalTest.a pass on Gradle's retry that fails the build, or that
 GradleRetryFunctionalTest.a plain JUnit 4 class is left out whole, and a test kept only for its class is repeated | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
 GradleRetryFunctionalTest.Develocity's retry beside Gradle's repeats a test once | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
 GradleRetryFunctionalTest.a failed test is repeated though another build of the task began before the retry | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+DoneCheckFunctionalTest.a yes when every task passed, and a no for a failure in one, a compile error and a bypass | windows/*/* | the wrapper that adds the init script is a shell script
+DoneCheckFunctionalTest.a no where only this run's ignored failures leave the build green, and where every test is in an included build | windows/*/* | the check starts the build with its shell wrapper
+DoneCheckFunctionalTest.a test task yoriwake does not watch is run all the same, and must say what became of it | windows/*/* | the check starts the build with its shell wrapper

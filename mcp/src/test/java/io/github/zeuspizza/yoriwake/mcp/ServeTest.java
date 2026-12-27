@@ -227,17 +227,20 @@ class ServeTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void onlyTheLookupIsReadOnlyAndNeitherToolTakesADirectory() {
+    void onlyTheLookupIsReadOnlyAndNoToolTakesADirectory() {
         Map<String, Object> list = result(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{" + CURRENT_META + "}}").get(0));
 
         Map<String, Object> tool = cast(((List<Object>) list.get("tools")).get(0));
         assertEquals(false, cast(tool.get("annotations")).get("readOnlyHint"));
         assertEquals(true, cast(tool.get("annotations")).get("openWorldHint"));
         Map<String, Object> lookup = cast(((List<Object>) list.get("tools")).get(1));
-        assertEquals(2, ((List<Object>) list.get("tools")).size());
+        assertEquals(3, ((List<Object>) list.get("tools")).size());
+        Map<String, Object> done = cast(((List<Object>) list.get("tools")).get(2));
+        assertEquals("yoriwake_done_check", done.get("name"));
+        assertEquals(false, cast(done.get("annotations")).get("readOnlyHint"));
         assertEquals("yoriwake_tests_for", lookup.get("name"));
         assertEquals(true, cast(lookup.get("annotations")).get("readOnlyHint"));
-        for (Map<String, Object> one : List.of(tool, lookup)) {
+        for (Map<String, Object> one : List.of(tool, lookup, done)) {
             assertFalse(cast(cast(one.get("inputSchema")).get("properties")).containsKey("project"));
             assertEquals(false, cast(one.get("inputSchema")).get("additionalProperties"));
         }

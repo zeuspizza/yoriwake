@@ -17,9 +17,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * {@code serve}: a Model Context Protocol server over stdio with two tools: one answers which tests a
- * change needs by running the build's own {@code yoriwakeQuery}, the other which recorded tests ran a
- * class by reading the maps. One JSON-RPC message per line;
+ * {@code serve}: a Model Context Protocol server over stdio with three tools: one answers which tests a
+ * change needs by running the build's own {@code yoriwakeQuery}, one which recorded tests ran a
+ * class by reading the maps, one runs the tests the change needs and says whether they pass. One JSON-RPC message per line;
  * nothing but protocol messages on stdout, the build's output and diagnostics on stderr. Ends at the
  * end of its input.
  *
@@ -36,6 +36,7 @@ final class ServeEntry implements Entry {
     static final String VERSION_META = "io.modelcontextprotocol/protocolVersion";
     static final String SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
     static final String TOOL = "yoriwake_select_tests";
+    static final String DONE_TOOL = "yoriwake_done_check";
     static final String LOOKUP_TOOL = "yoriwake_tests_for";
     static final int UNSUPPORTED_VERSION = -32022;
     static final long DEFAULT_TIMEOUT_MILLIS = 300_000;
@@ -60,7 +61,7 @@ final class ServeEntry implements Entry {
 
     @Override
     public String summary() {
-        return "Serves the MCP tools that answer which tests a change needs and which ran a class [--project <dir>].";
+        return "Serves the MCP tools that answer which tests a change needs, which ran a class, and whether they pass [--project <dir>].";
     }
 
     @Override
@@ -126,7 +127,11 @@ final class ServeEntry implements Entry {
             calls.shutdown();
             lookups.shutdown();
             try {
-                calls.awaitTermination(timeoutMillis + 10_000, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (!calls.awaitTermination(timeoutMillis + 10_000, java.util.concurrent.TimeUnit.MILLISECONDS) && build != null) {
+                    // A done check: nobody is left to hear it, and it would keep the next one out.
+                    build.cancel();
+                    calls.awaitTermination(10_000, java.util.concurrent.TimeUnit.MILLISECONDS);
+                }
                 lookups.awaitTermination(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -269,7 +274,7 @@ final class ServeEntry implements Entry {
         }
 
         private Map<String, Object> toolsList(boolean current) {
-            Map<String, Object> result = BuildQuery.map("tools", List.of(SelectTestsTool.definition(), LookupTool.definition()));
+            Map<String, Object> result = BuildQuery.map("tools", List.of(SelectTestsTool.definition(), LookupTool.definition(), DoneCheckTool.definition()));
             if (current) {
                 result.put("ttlMs", 3_600_000L);
                 result.put("cacheScope", "private");
@@ -278,6 +283,9 @@ final class ServeEntry implements Entry {
         }
 
         private Map<String, Object> call(Map<String, Object> params) {
+            if (DONE_TOOL.equals(params.get("name"))) {
+                return DoneCheckTool.call(build, arguments(params));
+            }
             if (!TOOL.equals(params.get("name"))) {
                 return SelectTestsTool.toolError("Unknown tool: " + params.get("name"), null);
             }
@@ -316,5 +324,6 @@ final class ServeEntry implements Entry {
                     + "Run the answer's runCommand to execute them; never turn the list into --tests filters, "
                     + "which miss tests the map has never seen. To find the tests of a class to read before editing it, or "
                     + "the classes a test runs, call yoriwake_tests_for: it reads the recorded map and starts no build, "
-                    + "and it never says which tests a change needs.";
+                    + "and it never says which tests a change needs. When the work is finished, call yoriwake_done_check "
+                    + "before you report that the tests pass, and relay its statement: a run of some of the tests is no pass.";
 }

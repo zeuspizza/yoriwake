@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.util.Collections
@@ -145,7 +146,10 @@ internal class YoriwakeLifecycle @Inject constructor(
         val hooks = listOfNotNull(
             agentScope.takeIf { records },
             argument.takeIf { records },
-            if (records) Recording(session, wired, facts.packages, argument).also { recordings[session.request] = it } else null,
+            // With nothing to record it still tells whoever asks that each execution was declined.
+            if (records || session.userProperties.getProperty(RunAnswers.PROPERTY) != null) {
+                Recording(session, wired, facts.packages, argument).also { recordings[session.request] = it }
+            } else null,
             trial,
         )
         if (hooks.isNotEmpty()) session.request.executionListener = ChainedListener(session.request.executionListener, hooks)
