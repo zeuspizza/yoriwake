@@ -146,6 +146,7 @@ class ReferenceTest {
         "property" to "the doctor's mark of which build wrote the map root's doctor.json, set by the plugin itself, not a user's flag",
         "marks" to "the mark the builds now running write it under, set by the plugin itself, not a user's flag",
         "LEAST_SECONDS_PROPERTY" to "lowers the table of settings' least test time for the functional suites, not a user's flag",
+        "ALWAYS_PROPERTY" to "has the functional suites run a budget's picked classes in the second task on every Gradle version, not a user's flag",
         "REPLAYED" to "set by the replay in the builds it runs, not a user's flag",
         "ROWS + path" to "what the test tasks of the running build told the table of settings, set by the plugin itself, not a user's flag",
         "HOLDERS + path" to "how many copies of the plugin share it, set by the plugin itself, not a user's flag",

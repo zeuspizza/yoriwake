@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TestHolders
+import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import java.io.File
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
@@ -26,10 +27,18 @@ import org.gradle.initialization.BuildCancellationToken
 import org.gradle.internal.service.ServiceRegistry
 import org.gradle.util.GradleVersion
 
+/** The rounds around Gradle's executer, given that and whether the build was cancelled. */
+private typealias Around = (TestExecuter<JvmTestExecutionSpec>, () -> Boolean) -> TwoRounds
+
+/** How a round starts its test JVMs. */
+internal class Jvms(val forkEvery: Long, val atOnce: Int)
+
 /**
- * Runs an isolated recording's test task in two rounds of Gradle's own executer: first the class files
- * that hold no test, in JVMs as the build set them, then each of the others in a JVM of its own. With
- * `forkEvery = 1` alone, Gradle starts a JVM for every class file, a helper or a nested one included.
+ * Runs a recording's test task in two rounds of Gradle's own executer: first the class files that need no
+ * JVM of their own, in JVMs as the build set them, then each of the others in a JVM of its own.
+ * - An isolated recording: the first round is the class files that hold no test. With `forkEvery = 1`
+ *   alone, Gradle starts a JVM for every class file, a helper or a nested one included.
+ * - A budgeted one: the second round is the classes the budget picked.
  *
  * Every class file is handed over once, whatever [ownJvm] says of it: one wrongly taken for a helper
  * runs its tests in the first round.
@@ -40,10 +49,18 @@ internal class TwoRounds(
     private val gradles: TestExecuter<JvmTestExecutionSpec>,
     /** The paths, below their class directories, of the class files that get a JVM of their own. */
     private val ownJvm: (JvmTestExecutionSpec) -> Set<String>,
-    private val restForkEvery: Long,
-    private val restForks: Int,
+    /** The first round's JVMs; null for those the task is set to. */
+    private val rest: Jvms?,
+    /** The second round's; null for those the task is set to. */
+    private val alone: Jvms?,
+    /** Whether directories of test definitions, which `forkEvery` counts as a test class each, are in the second round. */
+    private val definitionsAlone: Boolean,
     private val cancelled: () -> Boolean,
     private val logger: Logger,
+    /** What this run does where the classes cannot be split, for its line. */
+    private val undivided: String = "a test JVM for every class file, as the classes without a test could not be told apart",
+    /** Told how many seconds the second round took, once it ended, or null when the classes could not be split. */
+    private val tookAlone: (Double?) -> Unit = {},
 ) : TestExecuter<JvmTestExecutionSpec> {
 
     @Volatile
@@ -73,12 +90,14 @@ internal class TwoRounds(
         try {
             for ((index, round) in rounds.withIndex()) {
                 if (index > 0 && (stopped || cancelled())) break
+                val began = System.nanoTime()
                 try {
                     gradles.execute(round, events.processor)
                 } catch (e: Throwable) {
                     // Gradle 8 throws when a test JVM crashes, after the other classes ran: so do the next round's.
                     failure?.addSuppressed(e) ?: run { failure = e }
                 }
+                if (index > 0) tookAlone((System.nanoTime() - began) / 1e9)
             }
         } finally {
             events.end()
@@ -87,22 +106,25 @@ internal class TwoRounds(
     }
 
     private fun asBefore(spec: JvmTestExecutionSpec, processor: TestResultProcessor, why: Throwable) {
-        logger.info("[yoriwake] ${spec.path}: a test JVM for every class file, as the classes without a test could not be told apart ($why)")
+        logger.info("[yoriwake] ${spec.path}: $undivided ($why)")
+        tookAlone(null)
         gradles.execute(spec, processor)
     }
 
     private fun roundsOf(spec: JvmTestExecutionSpec): List<JvmTestExecutionSpec> {
         val own = ownJvm(spec)
         val files = spec.candidateClassFiles
-        // "Not in the other round", so that no class file can be in neither. A directory of test definitions is
-        // a test class to `forkEvery`: the second round, too, gives each a JVM.
+        // "Not in the other round", so that no class file can be in neither.
         val rest = files.matching { it.exclude(Spec<FileTreeElement> { e -> !e.isDirectory && e.relativePath.pathString in own }) }
         val alone = files.matching { it.include(Spec<FileTreeElement> { e -> e.isDirectory || e.relativePath.pathString in own }) }
         return listOf(
-            copy(spec, rest, directories = false, restForkEvery, restForks),
-            copy(spec, alone, directories = true, spec.forkEvery, spec.maxParallelForks),
+            copy(spec, rest, directories = !definitionsAlone, this.rest),
+            copy(spec, alone, directories = definitionsAlone, this.alone),
         )
     }
+
+    private fun copy(spec: JvmTestExecutionSpec, files: FileTree, directories: Boolean, jvms: Jvms?) =
+        copy(spec, files, directories, jvms?.forkEvery ?: spec.forkEvery, jvms?.atOnce ?: spec.maxParallelForks)
 
     companion object {
 
@@ -127,12 +149,50 @@ internal class TwoRounds(
         ): String? {
             // Any other framework is handed only the classes Gradle takes for tests.
             if (test.options !is JUnitPlatformOptions) return "it does not run on the JUnit Platform"
+            if (restForkEvery == 1L) return "the build itself asks for forkEvery = 1"
+            return install(test, gradleVersion) { inner, cancelled ->
+                TwoRounds(
+                    inner, { ownJvm(it, mapDir, test.logger) }, rest = Jvms(restForkEvery, restForks), alone = null, definitionsAlone = true,
+                    cancelled, test.logger,
+                )
+            }
+        }
+
+        /**
+         * Sets the two rounds on [test], which is about to execute, to run each of [picked] class files (paths
+         * below their class directories) in a JVM of its own, [atOnce] at a time, and the rest as the build set
+         * it. [took] is told how many seconds the picked ones took, or null if they ran like the rest after all. Returns null, or why the task is left as it is.
+         */
+        fun installPicked(
+            test: Test, picked: Set<String>, atOnce: Int, gradleVersion: String = GradleVersion.current().version, took: (Double?) -> Unit,
+        ): String? {
+            // Set for the time the task takes without them, which its companion gets once more.
+            // The picked classes come last, so a stop would always leave them out, also where the build passes
+            // all the same: it ignores failures, or a retry passes the failed test.
+            if (test.failFast) return "it stops at its first failure"
+            if (test.timeout.isPresent) return "the build limits how long it may take"
+            // JVMs at the same time would all listen on its one port.
+            if (test.allJvmArgs.let { IsolatedPick.withoutDebugger(it).size < it.size }) return "a debugger is among its JVM arguments"
+            return install(test, gradleVersion) { inner, cancelled ->
+                TwoRounds(
+                    inner, { spec -> picked.also { checkNoDebugger(spec) } }, rest = null, alone = Jvms(1, atOnce), definitionsAlone = false, cancelled, test.logger,
+                    undivided = "every class in shared JVMs, as the picked ones could not be set apart", took,
+                )
+            }
+        }
+
+        /** Again, as the test JVMs are about to start: the build's own actions run after the one that set the rounds. */
+        private fun checkNoDebugger(spec: JvmTestExecutionSpec) {
+            val options = spec.javaForkOptions
+            check(!options.debug && options.allJvmArgs.let { IsolatedPick.withoutDebugger(it).size == it.size }) { "a debugger is attached" }
+        }
+
+        private fun install(test: Test, gradleVersion: String, around: Around): String? {
             // Gradle then runs every class in one JVM, whatever is set, and each round would wait for a debugger.
             if (test.debug) return "Gradle runs every class in one JVM under --debug-jvm"
-            if (restForkEvery == 1L) return "the build itself asks for forkEvery = 1"
             if (!tested(gradleVersion)) return "this is not tested on Gradle $gradleVersion"
             return try {
-                set(test, restForkEvery, restForks, mapDir)
+                set(test, around)
             } catch (e: Exception) {
                 "Gradle's test executer could not be read ($e)"
             } catch (e: LinkageError) {
@@ -140,7 +200,7 @@ internal class TwoRounds(
             }
         }
 
-        private fun set(test: Test, restForkEvery: Long, restForks: Int, mapDir: File): String? {
+        private fun set(test: Test, wrapped: Around): String? {
             val own = MethodHandles.privateLookupIn(Test::class.java, MethodHandles.lookup())
                 .findSpecial(Test::class.java, "createTestExecuter", MethodType.methodType(TestExecuter::class.java), Test::class.java)
             val gradles = executer(own.invokeWithArguments(test))
@@ -150,11 +210,8 @@ internal class TwoRounds(
                 .apply { isAccessible = true }.invoke(test) as ServiceRegistry
             val token = services.get(BuildCancellationToken::class.java)
             val around = { inner: TestExecuter<JvmTestExecutionSpec> ->
-                TwoRounds(
-                    inner, { ownJvm(it, mapDir, test.logger) }, restForkEvery, restForks,
-                    // A cancelled build ends a round as a crashed JVM does.
-                    { token.isCancellationRequested || Thread.currentThread().isInterrupted }, test.logger,
-                )
+                // A cancelled build ends a round as a crashed JVM does.
+                wrapped(inner) { token.isCancellationRequested || Thread.currentThread().isInterrupted }
             }
             val setter = Test::class.java.getDeclaredMethod("setTestExecuter", TestExecuter::class.java).apply { isAccessible = true }
             // Kotlin Multiplatform's task puts its target into the test names by an executer around Gradle's

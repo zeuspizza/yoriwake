@@ -292,6 +292,17 @@ class IsolatedPickTest {
     }
 
     @Test
+    fun `the wall time of a recording whose test task ran the pick itself holds the picked classes' already`(@TempDir dir: File) {
+        val pick = IsolatedPick.Stamp(2.0, 1.0, 1.0, mapOf("dev.sample.A" to 1L), predictedExtra = 3.0, inTestTask = true)
+        val stamp = IsolatedPick.Stamp.read(File(dir, "stamp").apply { writeText(IsolatedPick.measured(pick, 9.0, 1).encode()) })!!
+        IsolatedPick.recordWall(dir, null, 20.0)
+
+        IsolatedPick.recordWall(dir, stamp, 27.0)
+
+        assertEquals(IsolatedPick.Wall(20.0, 27.0, 3.0, 9.0), IsolatedPick.Wall.read(dir))
+    }
+
+    @Test
     fun `the pick leaves the test task a class to run`() {
         val ranking = IsolatedPick.Ranking(mapOf("dev.sample.X" to 2L, "dev.sample.Y" to 1L), emptySet(), mapOf("dev.sample.X" to 1.0, "dev.sample.Y" to 1.0))
 

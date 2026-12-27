@@ -558,7 +558,7 @@ class GeneratedPackagesFunctionalTest : FunctionalTestSupport() {
         committed(dir)
         runner(dir, "test").build()
 
-        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=20x", "-Pyoriwake.isolatedCaptureForks=1").build().output
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=20x", "-Pyoriwake.isolatedCaptureForks=1", secondTask).build().output
 
         assertContains(output, "recording 1 test classes, each in its own JVM")
         assertEquals(listOf("dev.sample.*", "org.gen.*"), scopeOf(dir))

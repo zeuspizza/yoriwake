@@ -267,6 +267,8 @@ internal object IsolatedPick {
         val idleJvms: Int? = null,
         /** Whether the pick was made from scratch, at estimated costs. */
         val fromScratch: Boolean = false,
+        /** Whether the picked classes ran within the test task, whose wall time then holds [isolatedWallSeconds]. */
+        val inTestTask: Boolean = false,
         /** The stamp's format; null for one written before its picks ran one JVM per test class. */
         val version: Int? = STAMP_VERSION,
     ) {
@@ -287,6 +289,7 @@ internal object IsolatedPick {
             beyondSeconds?.let { append(Tsv.join("beyond-seconds", it.toString())).append('\n') }
             idleJvms?.let { append(Tsv.join("idle-jvms", it.toString())).append('\n') }
             if (fromScratch) append(Tsv.join("from-scratch", "1")).append('\n')
+            if (inTestTask) append(Tsv.join("in-test-task", "1")).append('\n')
             classes.forEach { (name, score) ->
                 val seconds = classSeconds[name]
                 val warm = warmSeconds[name]
@@ -329,6 +332,7 @@ internal object IsolatedPick {
                     nested = rows.filter { it[0] == "nested" && it.size >= 2 }.mapTo(HashSet()) { it[1] },
                     idleJvms = value("idle-jvms")?.toInt(),
                     fromScratch = value("from-scratch") != null,
+                    inTestTask = value("in-test-task") != null,
                     version = value("stamp-version")?.toInt(),
                 )
             }.getOrNull()
@@ -338,8 +342,9 @@ internal object IsolatedPick {
     /**
      * The wall time of a task's recordings, beside the map ([WALL_FILE]): the last fully shared
      * recording's test task ([sharedSeconds], kept while classes stay picked), and the last
-     * budgeted recording's test task and isolated task together, with the extra its pick predicted
-     * and its isolated task's own wall time, which ties the record to that recording's stamp.
+     * budgeted recording's test task, with its isolated task where that ran the pick, with the extra
+     * its pick predicted and the picked classes' own wall time, which ties the record to that
+     * recording's stamp.
      */
     data class Wall(
         val sharedSeconds: Double? = null,
@@ -373,7 +378,7 @@ internal object IsolatedPick {
     /**
      * Records the wall time of the recording that just wrote the map: [testWallSeconds], its test
      * task's, and [pick], what it ran alone and how long that took. A fully shared recording is the
-     * new shared reference; a budgeted one whose isolated task ran is the calibration's next point.
+     * new shared reference; a budgeted one whose picked classes ran is the calibration's next point.
      */
     fun recordWall(mapDir: File, pick: Stamp?, testWallSeconds: Double?) {
         testWallSeconds ?: return
@@ -382,7 +387,7 @@ internal object IsolatedPick {
             pick == null || pick.classes.isEmpty() -> old.copy(sharedSeconds = testWallSeconds)
             pick.isolatedWallSeconds != null && pick.predictedExtra != null ->
                 old.copy(
-                    budgetedSeconds = testWallSeconds + pick.isolatedWallSeconds, predictedExtra = pick.predictedExtra,
+                    budgetedSeconds = testWallSeconds + (if (pick.inTestTask) 0.0 else pick.isolatedWallSeconds), predictedExtra = pick.predictedExtra,
                     isolatedWallSeconds = pick.isolatedWallSeconds,
                 )
             else -> return
@@ -526,7 +531,7 @@ internal object IsolatedPick {
             // leave it nothing.
             val aim = maxOf(ceiling * (1 - HEADROOM), (shared + ceiling) / 2)
             // What the previous recording took: a fully shared one (an empty pick) its test task, a
-            // budgeted one both tasks, when the wall record is its own.
+            // budgeted one all it ran in either task, when the wall record is its own.
             val measured = when {
                 previous!!.classes.isEmpty() -> wall.sharedSeconds
                 previous.isolatedWallSeconds != null && wall.isolatedWallSeconds == previous.isolatedWallSeconds -> wall.budgetedSeconds

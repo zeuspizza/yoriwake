@@ -370,7 +370,7 @@ class OncePerJvmStateAttempts : BreakAttempt() {
             class $name { @Test void one() throws Exception { Thread.sleep(500); $body } }
             """,
         )
-        val budget = arrayOf("-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1")
+        val budget = arrayOf("-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1", "-Dyoriwake.internal.isolatedTask=true")
         val result = attempt(
             dir, "dev.sample.A9LaterTest", Aim.Row("reaches-change"),
             listOf(

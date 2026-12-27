@@ -294,7 +294,7 @@ class NativeTestIdsFunctionalTest : FunctionalTestSupport() {
             val root = File(dir, "case$index").apply { mkdirs() }
             recorded(root)
             changeBeta(root)
-            runner(root, "test", budget, "-x", "testYoriwakeIsolated").build()
+            runner(root, "test", budget, secondTask, "-x", "testYoriwakeIsolated").build()
             assertTrue(ids(root).size < both.size, "the recording picked no class")
 
             val output = runner(root, "test", "nativeTestCompile", *flags).build().output

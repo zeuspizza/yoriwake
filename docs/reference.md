@@ -1376,15 +1376,16 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
 - If that file cannot be written, the console says that an image made from there lacks the tests, and
   on Gradle the test task is not up to date for the next build.
 - **A budgeted recording** (`-Pyoriwake.isolatedCaptureBudget`, Gradle) in a build that makes the image
-  records every class in shared JVMs, since the classes it isolates run in a later task the image build
+  records every class in shared JVMs, since the classes it isolates can run in a later task the image build
   does not wait for.
 - **A project that turns on JUnit's `UniqueIdTrackingListener` itself**, without GraalVM's plugin, gets
   the ids of the tests that ran and no others, unless a task of the same Gradle build makes a native test
   image from them.
 - **On Maven the lists stay until `mvn clean`**, JUnit's and this one: the image can still name a test
   since renamed or removed, as it does without yoriwake.
-- **Not covered:** `nativeTest -x test` after a budgeted recording whose `testYoriwakeIsolated` did not
-  run builds the image without the classes it was to run; run `test nativeTest` instead.
+- **Not covered:** `nativeTest -x test` after a budgeted recording that left classes to
+  `testYoriwakeIsolated`, which then did not run, builds the image without them; run `test nativeTest`
+  instead.
 
 ## Kover
 
@@ -2526,17 +2527,14 @@ recording's test task is never from the build cache; a selecting run's still can
   JVMs: the classes of your project that JVM had first loaded at or before a test, less those the
   test covers itself. That counts the changes that would select the test only because of its JVM.
   The first recording of a task has no map, records shared and says so; the next one picks.
-- **It is `UP-TO-DATE` only once both parts have run.** Until the isolated part has run the classes
-  your task left to it, your task runs again, as it does under another budget. It is never from the
-  build cache: which classes it leaves out is decided as it runs. A build in which the isolated part
-  never started, as when the build script switches it off, fails; one that excludes it with `-x` passes.
+- **Your task runs again under another budget:** which classes get a JVM of their own is decided as it runs.
 - **The budget is wall clock.** The first budgeted recording, and one whose task's test classes
   changed by more than a quarter, picks from scratch: a class costs what its own JVM took when
   recorded alone, else a shared JVM's start overhead (its time less its tests') plus its tests'
   recorded time times how much slower tests ran alone than shared, measured over every class
   recorded alone under the budget (twice until a recording has measured it, so the first budgeted
   recording may run over), plus what an isolated JVM took beyond its own clock, as last measured.
-  The picked classes are shared out over the JVMs the isolated part runs at once (4, or
+  The picked classes are shared out over the JVMs that run them at once (4, or
   `-Pyoriwake.isolatedCaptureForks`, and never more than the machine's processors), each to the
   least busy, and take as long as the busiest. Classes are taken by score, each that fits within
   (n - 1) times the shared recording: its test task's wall time, recorded by every recording (its
@@ -2550,22 +2548,38 @@ recording's test task is never from the build cache; a selecting run's still can
   took, with the dropped classes' tests back in it, and the kept classes on the isolated JVMs. Two
   recordings of one pick differ by up to about 5%, so a pick settled there stays within the budget.
   The recording after a pick from scratch settles it there even when it was within the budget.
-  A test retry starts a JVM for every picked class even when nothing failed; yoriwake expects fewer of
-  these when it picks fewer classes.
   When it took 15% or more under, it adds a few classes, by score: a tenth of those picked, at
   least one, each costing what it adds to the busiest isolated JVM less its tests' time in your
   task, while it stays 10% under. In between, nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
   score it was picked with, stamped beside the map in `isolated-pick` with the budget, its cost and
   the shared recording it was picked against.
-- **The picked classes run in `<task>YoriwakeIsolated`**, a test task the plugin registers beside
-  yours and runs after it, one JVM per class, with your task's classpath, framework, JVM arguments,
-  system properties and environment. It runs only the picked classes, and of their nested classes
-  only those the map recorded tests for, whatever includes your build sets on every test task.
-  Your task leaves them out through its scan patterns, so the
-  run still records the whole task, and one map holds both: `mixed`. They have their own results
-  and reports, and your task's extensions (test retry, a JaCoCo report reading your task's data) do
-  not see them. If that task does not run, their tests are missing from the map and run on every
-  selecting build until the next recording.
+- **The picked classes run in your own test task** (since 0.14.0; before, always in a second one), after its
+  other classes, one JVM each. Their results, reports and JaCoCo coverage are your task's, and a failure
+  there is your task's failure. Of a picked class's nested classes, those the map recorded tests for get a
+  JVM too. One map holds both kinds of JVM: `mixed`.
+  - **A test retry** repeats a picked class's failed test as the build set it, in a shared JVM. If it fails
+    there too, beside another class's test, the run does not say that it may only fail alone.
+- **They share JVMs after all**, and the run says so, where TestNG runs suite files, which name the tests
+  themselves, or where the build attaches a debugger only as the task starts.
+- **In some builds they run in a second task**, `<task>YoriwakeIsolated`, which the plugin registers beside
+  yours and which runs after it, with your task's classpath, framework, JVM arguments, system properties
+  and environment. The recording's line says why. This is so:
+  - on a Gradle version other than 8.14, 9.0, 9.3 to 9.5 and 9.7 to 9.9, as running them in your task uses a
+    part of Gradle that is not public API;
+  - where another plugin runs the task's tests in a way of its own;
+  - with a debugger (`--debug-jvm`, or one among the task's JVM arguments);
+  - with `failFast`, whose stop would always leave out the classes that come last;
+  - where the task has a `timeout`: each of the two tasks then has the whole of it.
+
+  What differs there:
+  - The picked classes have their own results and reports, and your task's extensions (test retry, a JaCoCo
+    report reading your task's data) do not see them. A retry set on that task too starts a JVM for every
+    picked class even when nothing failed; yoriwake expects fewer of these when it picks fewer classes.
+  - Your task is `UP-TO-DATE` only once both parts have run. Until the second task has run the classes
+    yours left to it, yours runs again.
+  - A build in which the second task never started, as when the build script switches it off, fails; one
+    that excludes it with `-x` passes. The excluded tests are then missing from the map and run on every
+    selecting build until the next recording.
 - **Earlier measurements** on one machine, before 0.7.0, are in [the history](history.md#isolated-recording-measured-before-070).
 - **Not used:** a class-data-sharing archive to start the isolated JVMs faster. Gradle puts class
   directories first on the test classpath, and a dynamic archive refuses them.
