@@ -30,7 +30,8 @@ family, so there each family's rows are kept up to the one that reaches that fam
 rows past it are counted in `rows_past_target`.
 
 With `--isolated`, the sweep also ran a paired isolated arm: each slice measured its own rows a
-second time against a map recorded with a fresh test JVM per class, reusing their ground truth.
+second time against a map recorded with a fresh test JVM per class, reusing their ground truth; a
+row whose change broke no test was only asked there (`run.asked_only`).
 Each project's `isolated-recording.json` and `isolated-shard-<k>-of-<n>.json` become
 `<project>.isolated.json`, holding the isolated row of every row the shared file kept, and
 `sweep.json` states per project whether that arm ran and both arms' figures over the rows both
@@ -62,6 +63,7 @@ import argparse
 import json
 import os
 import re
+import statistics
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -70,7 +72,7 @@ import corpus_state  # noqa: E402
 import family_order  # noqa: E402
 import first_build  # noqa: E402
 import run  # noqa: E402
-from sweep_corpus import REDUCED_ARM  # noqa: E402
+from sweep_corpus import BENCH, REDUCED_ARM, project_limit  # noqa: E402
 
 # What every file of one project must agree on, or its rows describe different things.
 # `fixture_digest` included: two trees of one fixture are two samples, as two shape sets are.
@@ -176,18 +178,38 @@ def merge_directory(path):
     return merge_project(load("recording.json"), load("accepted.json"), shards)
 
 
+def short_lists(merged):
+    """The projects whose list ended before their own `sweep_limit`, as the last sweeps' stopping points
+    said, and that did not reach the narrowed target on it: `{name: [edits, limit]}`. Edits where a
+    miss could show may lie past that end; the next sweep gives the project its whole list again."""
+    found = {}
+    for name, data in sorted(merged.items()):
+        rows, target = data.get("mutations") or [], data.get("narrowed_target")
+        drawn = max((row.get("sweep_limit") or 0 for row in rows), default=0)
+        limit = project_limit(os.path.join(BENCH, "projects", f"{name}.toml"), drawn)
+        if target and drawn < limit and not run.narrowed_target_reached(rows, target):
+            found[name] = [drawn, limit]
+    return found
+
+
 RAN, DID_NOT_FINISH, NOT_RUN = "ran", "did-not-finish", "not run"
 
 
-def arm_figures(data, keys):
-    """One arm's figures over the rows `keys` names: how many, how many narrowed, the tests and
-    seconds of their selected arms, what recording the arm's map took, and the tests missed with
-    their order-dependent part."""
+def arm_figures(data, keys, ran=None):
+    """One arm's figures over the rows `keys` names: how many, how many narrowed, the median share of
+    the suite they selected, the tests and seconds of their selected arms, what recording the arm's
+    map took, and the tests missed with their order-dependent part.
+
+    The share is counted from each row's decision (`run.decided_share`), which a row only asked has
+    too. The tests and seconds are over `ran`, the rows both arms ran (every row when None)."""
     rows = [row for row in data.get("mutations") or [] if run.row_key(row) in keys]
-    seconds = [row.get("selected_seconds") for row in rows]
+    runs = [row for row in rows if ran is None or run.row_key(row) in ran]
+    seconds = [row.get("selected_seconds") for row in runs]
+    shares = [share for share in map(run.decided_share, rows) if share is not None]
     return {"rows": len(rows),
             "narrowed": sum(1 for row in rows if row.get("decision_outcome") == "narrowed"),
-            "tests_run": sum(row.get("selected_distinct") or 0 for row in rows),
+            "share_median": round(statistics.median(shares), 4) if shares else None,
+            "tests_run": sum(row.get("selected_distinct") or 0 for row in runs),
             # None when a row has no time: a sum over the others would read as the arm's.
             "selected_seconds": (round(sum(seconds), 1)
                                  if all(isinstance(s, (int, float)) for s in seconds) else None),
@@ -289,9 +311,11 @@ def merge_isolated(merged, recording, shards, arm="isolated"):
             "mutations": kept, "shards": count}
     paired = {run.row_key(row) for row in kept
               if row.get("status") in ("checked", "no-effect")}
+    ran = paired - {run.row_key(row) for row in kept if row.get("selected_arm_from") == "asked"}
     return data, {"status": RAN, "slices_measured": len(have), "slices": count,
-                  "paired_rows": len(paired), "shared_rows": len(shared_keys),
-                  "shared": arm_figures(merged, paired), arm: arm_figures(data, paired)}
+                  "paired_rows": len(paired), "asked_rows": len(paired) - len(ran),
+                  "shared_rows": len(shared_keys),
+                  "shared": arm_figures(merged, paired, ran), arm: arm_figures(data, paired, ran)}
 
 
 def isolated_directory(path, merged, arm="isolated"):
@@ -495,7 +519,8 @@ def check_sweep(planned, merged, arm, isolated, missing=None):
                              if data.get("first_build")},
             "recall": recall([row for data in merged.values()
                               for row in data.get("mutations") or []]),
-            "unstable": {name: tests for name, tests in flagged.items() if tests}}
+            "unstable": {name: tests for name, tests in flagged.items() if tests},
+            "short_lists": short_lists(merged)}
 
 
 def complete(directory, arm, planned, merged, missing, arms=()):

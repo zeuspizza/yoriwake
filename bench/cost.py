@@ -3,11 +3,12 @@ What a sweep will cost before it starts, and what it cost after. Neither is a st
 cap: the cost follows from the sample rules, and this only says what it is.
 
 PROJECTION, per project, from its last results file (or its qualification run when it has none):
-fixed work -- the first build and the capture, both recording, a baseline per repeat and the
-preflight -- plus each planned row at a per-row cost:
+fixed work -- the first build and the capture, both recording, the baseline with what repeats it
+still needs and the preflight -- plus each planned row at a per-row cost:
 
   timed row           the compile gate, the selected arm and the full arm
-  untimed, forced     the gate and the selected arm, which ran everything and is the ground truth
+  untimed, forced     the gate and the selected arm, which ran everything and is the ground truth;
+                      so is one that narrowed and left out nothing (`run.own_full_arm`)
   untimed, narrowed   the gate, the selected arm, and the full arm -- under `--ground-truth auto`
                       the complement instead, and under `check` the complement as well, priced at
                       what earlier rows' complements cost, else at the full arm
@@ -21,6 +22,10 @@ term of their own: a project whose earlier rows stalled is said to have, never a
 A PAIRED ISOLATED ARM (`--isolated`) is priced on top: one more recording, with a fresh test JVM
 per class, and per row the gate, the question whether the change forces a full run, and the
 selected arm where it does not. Its ground truth is the shared row's, so no full arm.
+
+EDIT BY EDIT (`edit_seconds`), for an edit the last full sweep measured: what it cost then, less the
+runs today's rules leave out. `shard.py` fills its slices with these and `chain_seconds` orders the
+projects by the longest of them.
 
 REPORT, after the sweep, from the results files it wrote: hours per family (the row's `kind`) and
 per row where a miss was possible, per project and in total, split by `ground_truth` and `timed`.
@@ -58,6 +63,13 @@ ISOLATED_RECORDING_RATIO = 1.9
 ISOLATED_RECORDING_RATIO_HIGH = 5.6
 
 
+# An edit whose build hangs is killed after this long without a sign of life (`process.run`).
+STALLED_SECONDS = 600.0
+# What a slice costs before its first edit: checkout, JDKs, cache restore and unpacking the record's
+# state, 2 to 5 minutes in sweep run 40826752236.
+SETUP_SECONDS = 300.0
+
+
 def _median(values, default):
     values = [v for v in values if isinstance(v, (int, float))]
     return statistics.median(values) if values else default
@@ -71,6 +83,62 @@ def row_cost(row):
                                                  "complement_seconds")))
 
 
+def _gate(row):
+    gate = row.get("gate_seconds")
+    return gate if isinstance(gate, (int, float)) else UNRECORDED_ROW_SECONDS
+
+
+def ran_all(row):
+    """Whether an untimed run of this edit's selected arm would be its own full arm, as far as an
+    earlier row says: it forced, or its record left out no test. That the arm ran every test of the
+    unmodified suite too is the row's own check; here it only prices."""
+    if row.get("full_arm_skipped") or row.get("decision_outcome") == "full-run":
+        return True
+    return (row.get("decision_outcome") == "narrowed" and bool(row.get("decision_rows"))
+            and row.get("decision_included") == row.get("decision_rows"))
+
+
+def edit_seconds(row, both_arms=False, paired=()):
+    """`(shared arm, paired arms)`: what this edit costs its slice today, from the last sweep's rows.
+
+    `paired` holds one `(that arm's row or None, whether the edit is only asked)` per paired arm. The
+    shared arm pays the gate, the selected arm and, unless that ran everything or with `both_arms`, the full arm. A
+    paired one pays the gate and the question, about another gate, and its selected arm unless the
+    change forces or the edit is only asked."""
+    if row.get("status") == "stalled":
+        return _gate(row) + STALLED_SECONDS, 0.0
+    selected, full = row.get("selected_seconds") or 0, row.get("full_seconds")
+    shared = _gate(row) + selected
+    if both_arms or not ran_all(row):
+        shared += selected if full is None else full
+    beside = 0.0
+    for other, asked in paired:
+        beside += 2 * _gate(other or row)
+        if not asked and (other or row).get("decision_outcome") != "full-run":
+            ran = (other or {}).get("selected_seconds")
+            beside += selected if ran is None else ran
+    return shared, beside
+
+
+def record_seconds(data, recordings=()):
+    """A record job's work: the first build, the recording and the baseline with its repeats, the
+    preflight, the compile gate of every edit it accepts, and each paired arm's recording."""
+    unit = per_row(data)
+    suite = data.get("baseline_seconds") or unit["full"]
+    capture = data.get("capture_seconds") or suite
+    built = ((data.get("first_build") or {}).get("seconds") or {}).values()
+    return (SETUP_SECONDS + (sum(built) or capture) + capture
+            + suite * baseline_runs(data.get("baseline_repeats")) + unit["selected"]
+            + unit["gate"] * len(data.get("mutations") or [])
+            + sum((arm or {}).get("capture_seconds") or 0 for arm in recordings))
+
+
+def baseline_runs(repeats):
+    """How many suite runs a record job adds to its first build and its recording, which answer for
+    the already-failing set too."""
+    return max(1, (repeats or run.DEFAULT_BASELINE_REPEATS) - 2)
+
+
 def per_row(data, forced_share_without_rows=1.0):
     """The per-row seconds the projection prices with, from a results file's answered rows."""
     rows = [r for r in data.get("mutations") or [] if r.get("status") in ANSWERED]
@@ -81,7 +149,8 @@ def per_row(data, forced_share_without_rows=1.0):
         "selected": _median([r.get("selected_seconds") for r in rows], suite),
         "full": full,
         "complement": _median([r.get("complement_seconds") for r in rows], full),
-        "forced_share": (sum(1 for r in rows if r.get("decision_outcome") != "narrowed") / len(rows)
+        "forced_share": (sum(1 for r in rows if ran_all(r) or r.get("decision_outcome") != "narrowed")
+                         / len(rows)
                          if rows else forced_share_without_rows),
         "stalled_rows": sum(1 for r in data.get("mutations") or [] if r.get("status") == "stalled"),
     }
@@ -92,10 +161,10 @@ def project(data, rows, timing_cap=None, recall_only=False, ground_truth="full",
     """One project's projected hours for a sweep of `rows` rows under these rules."""
     unit = per_row(data, forced_share_without_rows)
     suite = data.get("baseline_seconds") or unit["full"]
-    repeats = data.get("baseline_repeats") or run.DEFAULT_BASELINE_REPEATS
     # The shared arm's first build records like the capture, and takes about as long; one that
     # fails is built again, which this leaves out.
-    fixed = 2 * (data.get("capture_seconds") or suite) + suite * repeats + unit["selected"]
+    fixed = (2 * (data.get("capture_seconds") or suite)
+             + suite * baseline_runs(data.get("baseline_repeats")) + unit["selected"])
     timed = 0 if recall_only else rows if timing_cap is None else min(timing_cap, rows)
     untimed = rows - timed
     # `check` runs both the full arm and the complement on an untimed narrowed row.

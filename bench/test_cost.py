@@ -41,9 +41,13 @@ def case_the_worked_example_prices_a_timed_and_a_capped_row():
     if not 32 <= today["timed_row_minutes"] <= 36 or today["timed_rows"] != 16:
         failures += fail(f"a timed bitwarden-android row is {today['timed_row_minutes']} min, "
                          f"not about 34")
-    # Two recordings, a baseline per repeat and the preflight: 2 x 1000 + 2 x 500 + 700 s.
-    if today["fixed_hours"] != 1.03:
-        failures += fail(f"the fixed work is {today['fixed_hours']} h, not 1.03")
+    # Two recordings, one baseline and the preflight: 2 x 1000 + 500 + 700 s.
+    if today["fixed_hours"] != 0.89:
+        failures += fail(f"the fixed work is {today['fixed_hours']} h, not 0.89")
+    # The first build and the recording answer for the already-failing set beside the baseline.
+    for repeats, runs in ((None, 1), (2, 1), (3, 1), (4, 2)):
+        if cost.baseline_runs(repeats) != runs:
+            failures += fail(f"{repeats} repeats ran the suite {cost.baseline_runs(repeats)} times")
     capped = cost.project(BITWARDEN, 16, timing_cap=8, ground_truth="auto")
     if capped["timed_rows"] != 8 or not 19 <= capped["untimed_row_minutes"] <= 23:
         failures += fail(f"a bitwarden-android row past the cap is "
@@ -139,7 +143,43 @@ def case_a_paired_isolated_arm_adds_a_recording_and_no_full_arm():
     return failures
 
 
-CASES = (case_the_worked_example_prices_a_timed_and_a_capped_row,
+def case_an_edit_costs_what_it_cost_less_the_runs_left_out():
+    failures = 0
+    base = _row("narrowed", 100, 200, gate_seconds=10, decision_included=5, decision_rows=9)
+    whole = {**base, "decision_included": 9}
+    forced, once = _row("full-run", 200, 200, gate_seconds=10), {**whole, "full_seconds": None,
+                                                                 "full_arm_skipped": True}
+    arm, forced_arm = {**base, "selected_seconds": 40}, _row("full-run", 200, 200, gate_seconds=10)
+    asked_before = {**base, "selected_seconds": None, "selected_arm_from": "asked"}
+    for row, timed, paired, expected, what in (
+            (base, False, (), (310, 0), "left tests out"), (whole, False, (), (110, 0), "left none out"),
+            (whole, True, (), (310, 0), "is timed and left none out"),
+            (forced, False, (), (210, 0), "forced"), (forced, True, (), (410, 0), "is timed and forced"),
+            (once, True, (), (210, 0), "is timed and ran once before"),
+            (base, False, ((arm, False), (arm, True)), (310, 60 + 20), "is run in one arm, asked in one"),
+            (base, False, ((forced_arm, False),), (310, 20), "forces under the other map"),
+            (base, False, ((None, False),), (310, 120), "has no row of that arm"),
+            (base, False, ((asked_before, False),), (310, 120), "was only asked before"),
+            ({**base, "status": "stalled"}, False, ((arm, False),), (610, 0), "stalled")):
+        got = cost.edit_seconds(row, timed, paired)
+        if got != expected:
+            failures += fail(f"an edit that {what} is priced {got}, not {expected}")
+    return failures
+
+
+def case_a_record_job_is_priced_with_each_arm_s_recording():
+    alone = cost.record_seconds(BITWARDEN)
+    both = cost.record_seconds(BITWARDEN, ({"capture_seconds": 1500}, None, {"capture_seconds": 2500}))
+    # Setup, first build as long as the recording, the baseline, the preflight and three gates.
+    if alone != cost.SETUP_SECONDS + 1000 + 1000 + 500 + 700 + 3 * 600 or both != alone + 4000:
+        return fail(f"a record job: {alone} s alone, {both} s with two more recordings")
+    timed = cost.record_seconds({**BITWARDEN, "first_build": {"seconds": {"with": 1200, "without": 300}}})
+    return 0 if timed == alone + 500 else fail(f"a first build of 1,500 s: {timed}")
+
+
+CASES = (case_an_edit_costs_what_it_cost_less_the_runs_left_out,
+         case_a_record_job_is_priced_with_each_arm_s_recording,
+         case_the_worked_example_prices_a_timed_and_a_capped_row,
          case_follow_up_re_runs_are_in_neither_figure,
          case_the_report_splits_hours_per_family_and_per_miss_possible_row,
          case_neither_figure_reads_a_miss,

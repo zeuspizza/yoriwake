@@ -24,6 +24,12 @@ The plugin under test is built from this repository, or from wherever `YORIWAKE_
 `bench/` is refused. Run one measurement at a time on a machine doing nothing else: two at once
 measure each other.
 
+A mutation the suite cannot answer, because it hangs on it, gives no row and costs ten minutes every
+sweep. Once it was stopped as stalled in two sweeps in a row, and its thread dumps show the project's own
+code in the loop (or it hangs without yoriwake too), name it in the project file's
+`[mutation_skipped]` with the reason; the draw takes the next one in its place. A hang no one has
+explained stays in the draw: only a selecting run has met it, so the plugin may be its cause.
+
 ## What it does per mutation
 
 1. Apply one mutation to one source file.
@@ -143,6 +149,8 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   marked `outside_draw` and reported in a row of its own. `history-set-reach/` holds the test reach each
   project's candidates were classified with, so `pick` reproduces the list.
 - `config_cost.py`: what applying the plugin costs a project before it runs a test.
+- `last_sweeps.py`: fetches the last two full sweeps' results, which `sweep.yml` orders its projects,
+  cuts its slices (`shard.py`) and ends its lists by (`sweep_corpus.py --last-sweeps`).
 - `cost.py`: what a sweep will cost before it starts, and what it cost after; `--isolated` adds
   what the paired isolated arm of `sweep.yml` would.
 - `corpus_state.py`: per project, whether its recall evidence is clean, and if not, what it is.

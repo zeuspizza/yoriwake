@@ -16,8 +16,8 @@ is a one-liner:
 
 This produced the first corpus figure: 18 projects, 16 targets each, about eleven hours.
 
-The full arm runs the lighter 0.1.0 sweep: forced rows run once outside a fixed timing subset,
-each project stops drawing targets at four narrowed rows, and the isolated arm runs on single-JVM
+The full arm runs the lighter 0.1.0 sweep: rows that ran everything run once outside a fixed timing
+subset, each project stops drawing targets at four narrowed rows, and the isolated arm runs on single-JVM
 suites only. See TIMING_SUBSET below and docs/sweep-data-dictionary.md.
 
 Usage:
@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assert_recall  # noqa: E402  (narrowed_at_all lives with the gate, not in a second copy)
 import cost  # noqa: E402
 import first_build  # noqa: E402
+import last_sweeps  # noqa: E402
 import maven_build  # noqa: E402
 import run  # noqa: E402  (coverage_only: which rules coverage alone applies, defined once)
 import own_processes  # noqa: E402
@@ -308,7 +309,7 @@ def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dep
         "rows_without_a_narrowed_target": sum(
             1 for r in rows if not isinstance(r.get("narrowed_target"), int)),
         "narrowed_target_rows": sum(1 for r in rows if run.counts_toward_narrowed_target(r)),
-        # True: forced rows ran once and carry no `full_seconds`, so no time-saved figure is read
+        # True: rows that ran everything ran once and carry no `full_seconds`, so no time-saved figure is read
         # from this project. None: written before the stamp existed.
         "recall_only": data.get("recall_only"),
         # `setup-forced`: stopped before its rows could count, with the decision's reason.
@@ -520,9 +521,9 @@ NARROW_LINE_ONLY_ARM = ("mockito", "resilience4j", "opentelemetry-java")
 # between sweeps (see REDUCED_ARM on why not computed), and each stated in
 # docs/sweep-data-dictionary.md.
 #
-# 1. EVERY PROJECT BUT THESE RUNS `--recall-only`: a forced row's selected arm ran everything, so
-#    it is the ground truth and the full arm is not paid for twice. Its `full_seconds` is then
-#    absent, never invented. These six keep the second arm, for the paired time-saved figure. They
+# 1. EVERY PROJECT BUT THESE RUNS `--recall-only`: a selected arm that ran everything is the ground
+#    truth and the full arm is not paid for twice (run.own_full_arm). Its `full_seconds` is then
+#    absent, never invented. These five keep the second arm, for the paired time-saved figure. They
 #    span the corpus's suite lengths -- median full arm of the last results file, with the rows
 #    that narrowed, because a project that never narrows has no saving to time:
 #
@@ -531,12 +532,11 @@ NARROW_LINE_ONLY_ARM = ("mockito", "resilience4j", "opentelemetry-java")
 #        mockito             48 s    2,356 tests   12 of 16
 #        spring-boot         85 s    3,682 tests    8 of 13
 #        rxjava             181 s   13,921 tests   14 of 16
-#        bitwarden-android  626 s    7,341 tests    7 of 16   (Android)
 #
-#    iceberg (1,039 s) is the longer end and was left out on price: its forced rows' second arms
-#    are 17 minutes each, and bitwarden-android already covers a suite of ten minutes.
-TIMING_SUBSET = ("grpc-java", "apache-groovy", "mockito", "spring-boot", "rxjava",
-                 "bitwarden-android")
+#    iceberg (1,039 s) is the longer end and was left out on price: a second run of everything
+#    takes 17 minutes a row. So is bitwarden-android (626 s, Android), timed until 0.13: each of its
+#    eight timed rows took a slice of its own, with a warm-up run and both arms, 6.5 runner-hours.
+TIMING_SUBSET = ("grpc-java", "apache-groovy", "mockito", "spring-boot", "rxjava")
 #    FROM 0.2 EACH TIMES ITS FIRST `TIMING_CAP` ROWS ONLY, both arms paired whatever
 #    they decide; later rows run as on any other project. Re-checked
 #    on the finished 0.1 files (median of per-row selected-to-full ratios, file order):
@@ -588,6 +588,49 @@ def ground_truth_for(name, arm, requested):
     if requested == "auto" and name in ISOLATED_ALSO:
         return "check"
     return requested
+
+
+# THE SAME RULE SEEN BEFORE THE SWEEP. The rows a project measures past the point where it stops
+# counting are dropped by the merge, and shards measure them all: a list is fixed before any row is.
+def list_limit(limit, sweeps, commit, grammar, target=NARROWED_TARGET):
+    """How many targets a project's list holds: `limit`, or one more than the later of the two points
+    where its last two full sweeps stopped counting, when both did. `sweeps` are its merged files,
+    None where a sweep has none; one of another pinned `commit` or `grammar` drew another order, so it
+    says nothing of this one. It reads which rows narrowed and broke a test, as the rule does,
+    never what one missed. A list the rule no longer ends gives the project its whole limit again, and
+    the run page names the project that ended short of the target (`merge.short_lists`)."""
+    if len(sweeps) < 2 or not all(
+            data and data.get("narrowed_target") == target
+            and (data.get("commit"), data.get("grammar_digest")) == (commit, grammar)
+            and run.narrowed_target_reached(data.get("mutations") or [], target) for data in sweeps):
+        return limit
+    return min(limit, max(len(data["mutations"]) for data in sweeps) + 1)
+
+
+def chain_seconds(name, limit, sweeps_dir, seconds, factor):
+    """How long a project holds up a sweep that has every runner: its record job and its longest
+    slice, priced from the last full sweep, else from its qualification run."""
+    import shard  # noqa: PLC0415 -- it imports this module
+    recall_only, timing_cap = name not in TIMING_SUBSET, TIMING_CAP if name in TIMING_SUBSET else None
+    shared = last_sweeps.load(sweeps_dir, name)
+    if shared and shared.get("mutations"):
+        rows = shared["mutations"][:limit]
+        targets = [[None, row.get("kind"), row.get("index"), row["target"]] for row in rows]
+        # The arms the last sweep has results of; a missing one would be priced as run on every edit.
+        arms = [arm for arm in last_sweeps.ARMS if last_sweeps.load(sweeps_dir, name, arm=arm)]
+        _, (_, costs) = shard.from_last_sweeps(sweeps_dir, name, targets, arms, recall_only, timing_cap)
+        warmup = shared.get("baseline_seconds") or 0
+        # An order only: an edit too long for a job is for the record job to refuse.
+        slices = shard.plan(costs, 0.0, required=[0.0] * len(costs))
+        fixed = shard.fixed_seconds(slices, warmup, recall_only, timing_cap)
+        return cost.record_seconds(shared, [last_sweeps.load(sweeps_dir, name, arm=arm) for arm in arms]) + max(
+            sum(costs[start:end]) + extra for (start, end), extra in zip(slices, fixed))
+    if name not in seconds:
+        return float("inf")
+    # Never swept: three recordings of one qualification run each, and a full slice of its rows.
+    each = factor * seconds[name]
+    return cost.record_seconds(cost.from_qualification(each)) + 2 * each + min(
+        shard.BUDGET_SECONDS, 2 * limit * each)
 
 
 def cost_projection(names, results_dir, limits, seconds, arm, requested):
@@ -648,6 +691,12 @@ def checkout_relative(name):
     return os.path.relpath(run.checkout_dir(project), BENCH).replace(os.sep, "/")
 
 
+def pinned_commit(name):
+    """The commit a project's own file pins."""
+    with open(os.path.join(BENCH, "projects", f"{name}.toml"), "rb") as handle:
+        return tomllib.load(handle).get("commit")
+
+
 def builds_with_maven(name):
     """Whether a project's own file says Maven builds it. A file that cannot be read raises: taken
     for a Gradle project, a Maven project would drop out of its own sweep unseen."""
@@ -672,6 +721,13 @@ def argument_parser():
                         help="restrict to the projects this build tool builds")
     parser.add_argument("--print-commands", action="store_true",
                         help="print each selected project's run.py flags as JSON and sweep nothing")
+    parser.add_argument("--last-sweeps", metavar="DIR",
+                        help="with --print-commands on the full arm: the last full sweeps' results "
+                             "(last_sweeps.py fetch), which order the projects, the longest first, and "
+                             "end a list where the project stopped counting in both")
+    parser.add_argument("--factor", type=float, default=1.5,
+                        help="runner seconds per local second, for a project only the "
+                             "qualification table prices")
     parser.add_argument("--arm", choices=("full", "reduced"), default="full",
                         help="full: every qualified project, a breadth figure. reduced: the three "
                              "projects that buy the most recall evidence per hour, for "
@@ -807,6 +863,21 @@ def main(argv=None):
             raise SystemExit(f"{run.POOL_SHAPES} cannot be sharded with a timing cap, and "
                              f"{', '.join(timed)} would get one; leave them out with --skip or "
                              f"sweep them unsharded")
+        limits = {name: project_limit(os.path.join(BENCH, "projects", f"{name}.toml"), args.limit)
+                  for name in names}
+        # THE LONGEST CHAIN FIRST, since a sweep ends with it: the workflow starts so many projects at
+        # a time, in this order. The reduced arm keeps its own list and order.
+        if args.arm == "full" and args.set == run.DEFAULT_SHAPES and args.last_sweeps:
+            grammar = run.grammar_digest(shapes=args.set)
+            limits = {name: list_limit(limit, [last_sweeps.load(args.last_sweeps, name, back)
+                                               for back in range(1, last_sweeps.SWEEPS + 1)],
+                                       pinned_commit(name), grammar)
+                      for name, limit in limits.items()}
+            seconds = qualification_seconds(args.qualification)
+            chains = {name: chain_seconds(name, limits[name], args.last_sweeps, seconds, args.factor)
+                      for name in names}
+            if any(last_sweeps.load(args.last_sweeps, name) for name in names):
+                names = sorted(names, key=lambda name: -chains[name])
         # THE WORKFLOW'S PLAN, from the rules above rather than a copy of them: each project's
         # `run.py` flags, without this machine's paths, and the checkout its record job hands to
         # its slices, relative to bench/: another project's clone for a `path` project.
@@ -814,9 +885,7 @@ def main(argv=None):
             {"project": name,
              "checkout": checkout_relative(name),
              "args": shared_arm_command(name, f"bench/projects/{name}.toml",
-                                        project_limit(os.path.join(BENCH, "projects",
-                                                                   f"{name}.toml"), args.limit),
-                                        recapture=True, lighter=args.arm == "full",
+                                        limits[name], recapture=True, lighter=args.arm == "full",
                                         shapes=args.set,
                                         narrow_dependencies=args.narrow_dependencies,
                                         ground_truth=ground_truth_for(name, args.arm,

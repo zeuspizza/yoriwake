@@ -19,11 +19,14 @@
 name = "kafka"
 
 # HOW DEEP A SWEEP OF THIS PROJECT GOES, and why this number.
-# derived from this project's own observed rate of rows where a miss was possible per
-# target: four such rows divided by that ratio.
+# 21 until 0.13, derived from the rate of rows where a miss was possible per target. In that sweep every
+# such row and its 8 failures lay in the first 10 targets; the other 11 took 6.8 of its 13.9
+# runner-hours. The order is seeded, so a shorter list is the start of the longer one. In 0.12.0's sweep the
+# 18th, FixedOrderMap, broke two tests and missed both; each passed when run alone, and the same edit
+# broke nothing in 0.13.0's.
 # `sweep_corpus.py` uses it in place of its own --limit; the value that wrote each row is
 # stamped on that row, so a resumed sweep at a different depth cannot make this a lie.
-sweep_limit = 21
+sweep_limit = 10
 url = "https://github.com/apache/kafka.git"
 
 # Pinned to a full 40-character SHA. The harness clones ONCE and never re-clones, so a commit
