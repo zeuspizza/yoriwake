@@ -61,7 +61,7 @@ guess.
     joins an old history with them gets a larger change at most.
   - A file marked `--assume-unchanged` or `--skip-worktree` counts by its content, in a submodule too: an edit
     of it is a change like any other uncommitted one. So is one a sparse checkout leaves out and the map was
-    recorded with: with a map from a full checkout, record once in the sparse one.
+    recorded with: with a map from a full checkout every test runs, until you record once in the sparse one.
   - A submodule whose files stand there without its `.git` counts as changed.
   - `core.fsmonitor` is not asked, `core.trustctime` and `core.checkStat` are at git's defaults,
     `status.showUntrackedFiles` is `all`, and `diff.relative` and, on a file system that tells letter case
@@ -1918,11 +1918,12 @@ What a default setup can meet comes first. Earlier releases have these too, unle
 - **Gradle's configure on demand** (`--configure-on-demand`, or `org.gradle.configureondemand=true` in
   `gradle.properties`). Gradle then says that the build is configured only after it has listed the tasks, and
   leaves out the projects no asked task needs, so the plugin could neither see every module nor add what writes
-  the map. It declines: every run is a full run, and the audit reports `configure-on-demand`. To record or
-  select, leave the flag out, or run with `-Dorg.gradle.configureondemand=false` where the property is set. A
-  run that drops the flag alone may reuse a configuration cache entry the declined one stored, which Gradle does
-  not tell apart: pass the `-D` there too. Where Gradle's properties or options turn it on, the command a query
-  or the line after [a run of tests you named](#after-a-run-of-tests-you-named) gives you has it already.
+  the map. It declines: every run is a full run, and the audit reports `configure-on-demand`, also on
+  Gradle 8.14, where such a run once narrowed with a map recorded without it. To record or select, leave the
+  flag out, or run with `-Dorg.gradle.configureondemand=false` where the property is set. A run that drops the
+  flag alone may reuse a configuration cache entry the declined one stored, which Gradle does not tell apart:
+  pass the `-D` there too. Where Gradle's properties or options turn it on, the command a query or the line
+  after [a run of tests you named](#after-a-run-of-tests-you-named) gives you has it already.
 - **In-JVM parallelism** (JUnit Jupiter's parallel mode, TestNG `parallel` / `threadCount`).
   Interleaved tests in one JVM share one coverage agent and cannot be told apart. The task runs in
   full, nothing is captured, the map is left as it was, and the audit reports `in-jvm-parallelism`.

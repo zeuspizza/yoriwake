@@ -66,7 +66,7 @@ class LeftOutTestsFunctionalTest : FunctionalTestSupport() {
     fun `the command it names, and a query's, select in a build whose properties configure it on demand`(@TempDir root: File) {
         val dir = File(root, "project").apply { mkdirs() }
         val whole = "-Dorg.gradle.configureondemand=false"
-        build(dir, "build.gradle.kts" to minimalBuild, "gradle.properties" to "org.gradle.configureondemand=true\n", oneClass, secondClass, oneTest, secondTest, routerTest)
+        build(dir, "build.gradle.kts" to "$minimalBuild\ntasks.test { setForkEvery(1) }\n", "gradle.properties" to "org.gradle.configureondemand=true\n", oneClass, secondClass, oneTest, secondTest, routerTest)
         committed(dir)
         runner(dir, "test", whole).build()
         alpha(dir, "n + n")

@@ -39,6 +39,23 @@ class ReusedCloneFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a checkout made sparse runs every test with the map of a full one, until it records its own`(@TempDir dir: File) {
+        sample(dir, "notes/plan.txt" to "one\n")
+        committed(dir)
+        runner(dir, "test").build()
+        git(dir, "sparse-checkout", "set", "--no-cone", "/*", "!/notes/")
+        assertEquals(false, File(dir, "notes").exists())
+
+        val output = select(dir)
+        assertEquals(names.map { "dev.sample.${it}Test" }.toSet(), ranTests(dir), output)
+
+        runner(dir, "test", "--rerun").build()
+        sourceOf(dir, "Shown").writeText(source("Shown", 2))
+        val own = select(dir)
+        assertEquals(setOf("dev.sample.ShownTest"), ranTests(dir), own)
+    }
+
+    @Test
     fun `changes an earlier build's leftovers hide from git each run their tests, and no other`(@TempDir dir: File) {
         sample(dir)
         // Long before the index is written: git reads a file as new as its index again, whatever it was told.
