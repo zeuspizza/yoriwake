@@ -92,9 +92,6 @@ public class SelectionFilter implements PostDiscoveryFilter {
     private List<TestDescriptor> judgedRunner;
     private boolean judgedRunnerRuns;
 
-    /** The filters libraries registered, once a JUnit 3 suite left out needed them asked. */
-    private List<PostDiscoveryFilter> registered;
-
     /** Required by {@link java.util.ServiceLoader}: JUnit instantiates filters with no arguments. */
     public SelectionFilter() {
         this(PlatformEvents.planExecuting() || PlatformEvents.nestedInDiscovery(), PlatformEvents::place);
@@ -138,6 +135,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
         // Read first: a suite's runner is off the tree once it is left out.
         TestDescriptor parent = descriptor.getParent().orElse(null);
         FilterResult answer = answerFor(descriptor);
+        // One the build leaves out itself does not make its suite one selection emptied.
+        if (answer.excluded() && RequestFilters.keep(descriptor)) {
+            RequestFilters.narrowed(PlatformSuites.around(parent));
+        }
         // In every discovery pass, since each builds a new tree. The launcher ignores the exclusion
         // of a descriptor with children, so such a test still runs.
         if (answer.excluded() && descriptor.getChildren().isEmpty()) {
@@ -147,13 +148,12 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     /**
-     * Whether {@code descriptor} does not run: by this filter's answer, or by the build's own filters,
-     * whose exclusion JUnit applies without asking here again. Not one vintage may run all the same.
+     * Whether this filter left {@code descriptor} out. What another filter leaves out, the build's or a
+     * library's, is off the tree once each was asked: {@link RequestFilters#launcherDiscoveryFinished}.
      */
     private boolean isLeftOut(TestDescriptor descriptor) {
         FilterResult answer = judged.get(descriptor.getUniqueId().toString());
-        return answer != null && answer.excluded()
-                || RequestFilters.exclude(descriptor) && !vintageRunners.runsWhole(descriptor);
+        return answer != null && answer.excluded();
     }
 
     private FilterResult answerFor(TestDescriptor descriptor) {
@@ -734,7 +734,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
             verdicts.add(verdict);
         }
         // Asked before the runner leaves the tree: a test off it has lost the tags the class above gave it.
-        boolean theBuildRunsOne = theBuildRunsOneOf(tests);
+        // A library's filter is not: asked here, one that shares tests out by a count would lose its place.
+        boolean theBuildRunsOne = tests.stream()
+                .anyMatch(test -> RequestFilters.keep(test) || vintageRunners.runsExcluded(test));
         List<TestDescriptor> forTheImage = Collections.emptyList();
         if (nativeTestIds != null && !run.observing()) {
             forTheImage = VintageRunners.runWithoutSelection(runner, tests);
@@ -759,30 +761,6 @@ public class SelectionFilter implements PostDiscoveryFilter {
             nativeTestIds.leaveOut(forTheImage);
         }
         return true;
-    }
-
-    /**
-     * Whether the build would run one of {@code tests}, which the launcher has asked no filter about;
-     * false when that cannot be told. Asks only where the answer is used: a library's filter may keep
-     * count of what it is asked, and an observing run must run what a full one does.
-     */
-    private boolean theBuildRunsOneOf(List<TestDescriptor> tests) {
-        if (run.observing() || run.leftOutOfTheBuild()) {
-            return false;
-        }
-        if (tests.stream().anyMatch(vintageRunners::runsExcluded)) {
-            return true;
-        }
-        try {
-            if (registered == null) {
-                registered = RequestFilters.registered();
-            }
-            return tests.stream().anyMatch(test -> RequestFilters.keep(test)
-                    && registered.stream().noneMatch(filter -> filter.apply(test).excluded()));
-        } catch (Throwable unknown) {
-            // Gradle then fails the task if nothing ran, as it does for a filter that matches no test.
-            return false;
-        }
     }
 
     private static boolean removed(TestDescriptor runner) {

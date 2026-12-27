@@ -1,10 +1,11 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
 import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
-import java.util.List;
-import java.util.ServiceLoader;
-import java.util.stream.Collectors;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.launcher.LauncherDiscoveryListener;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
@@ -19,16 +20,48 @@ import org.junit.platform.launcher.PostDiscoveryFilter;
 public final class RequestFilters implements LauncherDiscoveryListener {
 
     // A stack: an engine may start a discovery of its own while it is asked for its tests.
-    private static final ThreadLocal<Deque<LauncherDiscoveryRequest>> RUNNING = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<Running>> RUNNING = ThreadLocal.withInitial(ArrayDeque::new);
 
-    @Override
-    public void launcherDiscoveryStarted(LauncherDiscoveryRequest request) {
-        RUNNING.get().push(request);
+    private static final class Running {
+        final LauncherDiscoveryRequest request;
+
+        /** The suites selection left a test out of. */
+        final Set<TestDescriptor> narrowed = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        Running(LauncherDiscoveryRequest request) {
+            this.request = request;
+        }
     }
 
     @Override
+    public void launcherDiscoveryStarted(LauncherDiscoveryRequest request) {
+        RUNNING.get().push(new Running(request));
+    }
+
+    /**
+     * Every filter has been asked by now, a library's too, and what is left on the tree runs. A suite one
+     * of those emptied after its last test was asked about here goes only now.
+     */
+    @Override
     public void launcherDiscoveryFinished(LauncherDiscoveryRequest request) {
+        Running running = RUNNING.get().peek();
         RUNNING.get().poll();
+        if (running != null) {
+            running.narrowed.forEach(suite -> PlatformSuites.removeEmptied(suite, left -> false));
+        }
+    }
+
+    /** Has {@code suites} looked at again once every filter was asked, as selection left a test out of each. */
+    static void narrowed(Collection<TestDescriptor> suites) {
+        Running running = RUNNING.get().peek();
+        if (running != null) {
+            running.narrowed.addAll(suites);
+        }
+    }
+
+    private static LauncherDiscoveryRequest request() {
+        Running running = RUNNING.get().peek();
+        return running == null ? null : running.request;
     }
 
     /**
@@ -37,7 +70,7 @@ public final class RequestFilters implements LauncherDiscoveryListener {
      * is last on the class path unless the build adds to that as the task starts.
      */
     static boolean keep(TestDescriptor test) {
-        LauncherDiscoveryRequest request = RUNNING.get().peek();
+        LauncherDiscoveryRequest request = request();
         if (request == null) {
             return false;
         }
@@ -54,27 +87,15 @@ public final class RequestFilters implements LauncherDiscoveryListener {
         }
     }
 
-    /**
-     * The filters libraries registered, as the launcher finds them. New instances, since it shares none
-     * of its own, so one that counts its calls may answer otherwise. Not yoriwake's: a second one would
-     * write a record.
-     */
-    static List<PostDiscoveryFilter> registered() {
-        return ServiceLoader.load(PostDiscoveryFilter.class).stream()
-                .filter(provider -> !provider.type().getName().equals(SelectionFilter.class.getName()))
-                .map(ServiceLoader.Provider::get)
-                .collect(Collectors.toList());
-    }
-
     /** The configuration parameter {@code name} of the discovery running on this thread, or null. */
     static String parameter(String name) {
-        LauncherDiscoveryRequest request = RUNNING.get().peek();
+        LauncherDiscoveryRequest request = request();
         return request == null ? null : request.getConfigurationParameters().get(name).orElse(null);
     }
 
     /** Whether the build leaves {@code test} out itself; false when that cannot be told. */
     static boolean exclude(TestDescriptor test) {
-        LauncherDiscoveryRequest request = RUNNING.get().peek();
+        LauncherDiscoveryRequest request = request();
         if (request == null) {
             return false;
         }

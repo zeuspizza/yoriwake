@@ -110,57 +110,113 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         }
     }
 
-    @Test
-    fun `a selecting run fails as a full one where a library's filter leaves out every test of a JUnit 3 suite`(@TempDir dir: File) {
-        // Yoriwake leaves out such a suite whole, before the launcher asks a filter about its tests.
-        // A quarantine list, say, may change between two runs.
-        val library = "src/test/java/dev/sample/Quarantine.java" to """
-            package dev.sample;
+    /**
+     * A JUnit filter a library registers, that keeps a test where the Java expression [keeps] holds. It keeps
+     * every test until the file `build/told` is there, which is then `told()`.
+     */
+    private fun libraryFilter(keeps: String, state: String = "") = arrayOf(
+        "src/test/java/dev/library/Library.java" to """
+            package dev.library;
             import java.io.File;
+            import java.nio.file.Files;
             import org.junit.platform.engine.FilterResult;
             import org.junit.platform.engine.TestDescriptor;
             import org.junit.platform.launcher.PostDiscoveryFilter;
-            public class Quarantine implements PostDiscoveryFilter {
+            public class Library implements PostDiscoveryFilter {
+                $state
+                static String told() {
+                    try {
+                        File file = new File("build/told");
+                        return file.exists() ? new String(Files.readAllBytes(file.toPath())).trim() : "";
+                    } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                }
                 @Override public FilterResult apply(TestDescriptor test) {
-                    return FilterResult.includedIf(!test.isTest() || !new File("build/quarantined").exists());
+                    return FilterResult.includedIf(!test.isTest() || told().isEmpty() || ($keeps));
                 }
             }
-        """.trimIndent()
-        val registration = "src/test/resources/META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter" to
-            "dev.sample.Quarantine\n"
-        val case = "src/test/java/dev/sample/AlphaCase.java" to """
-            package dev.sample;
-            public class AlphaCase extends junit.framework.TestCase {
-                public void testAlpha() { assertNotNull(new Alpha()); }
-            }
-        """.trimIndent()
-        val suite = "src/test/java/dev/sample/AlphaTest.java" to """
-            package dev.sample;
-            public class AlphaTest {
-                public static junit.framework.Test suite() { return new junit.framework.TestSuite(AlphaCase.class); }
-            }
-        """.trimIndent()
+        """.trimIndent(),
+        "src/test/resources/META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter" to "dev.library.Library\n",
+    )
+
+    private fun buildWithLauncher(vararg dependencies: String) = minimalBuild.replace(
+        "testRuntimeOnly(\"org.junit.platform",
+        dependencies.joinToString("") { "$it\n" } + "testImplementation(\"org.junit.platform",
+    )
+
+    @Test
+    fun `a library's filter that shares tests out over shards by a count loses none to a JUnit 3 suite left out`(@TempDir dir: File) {
         build(
-            dir, library, registration, case, suite, oneClass, secondClass,
-            "build.gradle.kts" to minimalBuild.replace(
-                "testRuntimeOnly(\"org.junit.platform",
-                "testImplementation(\"junit:junit:4.13.2\")\ntestRuntimeOnly(\"org.junit.vintage:junit-vintage-engine\")\n" +
-                    "testImplementation(\"org.junit.platform",
-            ) + "\ntasks.test { filter { includeTestsMatching(\"*Alpha*\") } }\n",
+            dir,
+            "build.gradle.kts" to buildWithLauncher(
+                "testImplementation(\"junit:junit:4.13.2\")",
+                "testRuntimeOnly(\"org.junit.vintage:junit-vintage-engine\")",
+            ) + "\ntasks.test { exclude(\"**/*Case.class\") }\n",
+            *libraryFilter("asked++ % 2 == Integer.parseInt(told())", state = "private static int asked;"),
+            "src/test/java/dev/sample/AlphaCase.java" to """
+                package dev.sample;
+                public class AlphaCase extends junit.framework.TestCase {
+                    public void testOne() { assertNotNull(new Alpha()); }
+                    public void testTwo() { assertNotNull(new Alpha()); }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/sample/AlphaTest.java" to """
+                package dev.sample;
+                public class AlphaTest {
+                    public static junit.framework.Test suite() { return new junit.framework.TestSuite(AlphaCase.class); }
+                }
+            """.trimIndent(),
+            // On vintage too, whose tests are asked about in the order of the classes.
+            "src/test/java/dev/sample/BetaTest.java" to """
+                package dev.sample;
+                public class BetaTest extends junit.framework.TestCase {
+                    public void testBeta() { assertEquals(3, new Beta().thrice(1)); }
+                }
+            """.trimIndent(),
+            oneClass, secondClass,
         )
         committed(dir)
         runner(dir, "test").build()
         changeBeta(dir)
 
-        val passed = runner(dir, "test", "-Pyoriwake.select").build().output
+        val shards = listOf(0, 1).map { shard ->
+            File(dir, "build/told").writeText("$shard")
+            File(dir, "build/test-results").deleteRecursively()
+            val output = runner(dir, "test", "-Pyoriwake.select", "--rerun-tasks").build().output
+            val alpha = decisionReasons(dir).filterKeys { "AlphaCase" in it }.values.toSet()
+            assertEquals(setOf("SKIPPED"), alpha, output)
+            ranTests(dir)
+        }
 
-        val alpha = decisionReasons(dir).filterKeys { "Alpha" in it }.values.toSet()
-        assertEquals(setOf("SKIPPED"), alpha, passed)
-        File(dir, "build/quarantined").writeText("")
-        for (kind in listOf(arrayOf("-Pyoriwake.select"), emptyArray())) {
-            val output = runner(dir, "test", "--rerun-tasks", *kind).buildAndFail().output
+        assertEquals(1, shards.count { "dev.sample.BetaTest" in it }, "$shards")
+    }
 
-            assertContains(output, "No tests found for given includes", message = kind.joinToString().ifEmpty { "a full run" })
+    @Test
+    fun `a Platform Suite whose other test a library's filter leaves out does not run, and the build passes`(@TempDir dir: File) {
+        fun member(name: String) = "src/test/java/dev/sample/$name.java" to oneTest.second.replace("AlphaTest", name)
+        val suite = "src/test/java/dev/sample/AllSuite.java" to """
+            package dev.sample;
+            import org.junit.platform.suite.api.*;
+            @Suite @SelectClasses({FirstTest.class, SecondTest.class})
+            public class AllSuite { }
+        """.trimIndent()
+        val script = buildWithLauncher("testImplementation(\"org.junit.platform:junit-platform-suite\")") +
+            "\ntasks.test { forkEvery = 1; include(\"**/AllSuite.class\", \"**/BetaTest.class\") }\n"
+        // JUnit asks about the two in one order, and only the one asked about last leaves the suite empty.
+        for (hidden in listOf("FirstTest", "SecondTest")) {
+            val sample = File(dir, hidden).apply { mkdirs() }
+            build(
+                sample, "build.gradle.kts" to script, *libraryFilter("!test.getUniqueId().toString().contains(told())"),
+                suite, member("FirstTest"), member("SecondTest"), oneClass, secondClass, secondTest,
+            )
+            committed(sample)
+            runner(sample, "test").build()
+            changeBeta(sample)
+            File(sample, "build/told").writeText(hidden)
+
+            val output = runner(sample, "test", "-Pyoriwake.select", "--rerun-tasks").build().output
+
+            val left = if (hidden == "FirstTest") "SecondTest" else "FirstTest"
+            assertEquals(setOf("SKIPPED"), decisionReasons(sample).filterKeys { left in it }.values.toSet(), output)
         }
     }
 

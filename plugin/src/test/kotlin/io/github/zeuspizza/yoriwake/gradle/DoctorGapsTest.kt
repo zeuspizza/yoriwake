@@ -425,11 +425,20 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `tasks before the tests that could not be listed are told as such, unless one process is known anyway`() {
+        val unread = facts(emptyList()).copy(tasksBeforeUnread = true)
+        assertTrue("starts a process of its own" in DoctorGaps.task(unread).notChecked.single().sentence)
+        val containers = unread.copy(scan = DoctorScan.Result(emptyList(), emptyList(), emptyList(), testcontainers = true))
+        assertEquals(SettingsCatalog.loadedClassesStrict.name, closes(containers).single().setting)
+    }
+
+    @Test
     fun `the test task's dependencies that start a process, direct or not, are its outside processes`() {
         val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(File(root, "p")).build()
         project.plugins.apply("java")
         val test = project.tasks.named("test", org.gradle.api.tasks.testing.Test::class.java).get()
-        assertEquals(emptyList(), io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test))
+        fun outside() = io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test, io.github.zeuspizza.yoriwake.gradle.facts.tasksBefore(test))
+        assertEquals(emptyList(), outside())
 
         val server = project.tasks.register("startServer", org.gradle.api.tasks.Exec::class.java)
         val app = project.tasks.register("app", org.gradle.api.tasks.JavaExec::class.java)
@@ -442,7 +451,7 @@ class DoctorGapsTest {
         assertEquals(
             listOf(":app", ":bootRun", ":composeUp", ":jibDockerBuild", ":startServer")
                 .map { ":test depends on $it, which starts a process of its own" },
-            io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test),
+            outside(),
         )
     }
 
@@ -525,6 +534,39 @@ class DoctorGapsTest {
         assertTrue(closes(facts(emptyList()).copy(hostEvidence = mapOf(token to modules))).isEmpty(), "named by no class")
         assertTrue(closes(facts(emptyList())).isEmpty(), "a single module")
         assertTrue(closes(multi.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.otherModulesStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `a task before the tests that gets another module's files late is offered otherModulesStrict`() {
+        val token = SettingsCatalog.otherModulesStrict.closes!!.token
+        val action = ":app:copied: Execute doFirst {} action, from class Build_gradle"
+        fun late(inputs: DoctorGaps.LateInputs) = facts(emptyList()).copy(
+            lateInputs = inputs, moduleDirs = mapOf("" to ":", "app" to ":app", "libs/beta" to ":beta"),
+        )
+        fun evidence(of: Doctor.TaskFacts) = DoctorGaps.task(of).evidence.getValue(token)
+        val byAction = late(DoctorGaps.LateInputs(actions = listOf(action)))
+        val byListener = late(DoctorGaps.LateInputs(modules = mapOf(":app:copied" to listOf(":beta"))))
+
+        assertEquals("yoriwake { otherModulesStrict = true }", closes(byAction).single().line)
+        assertTrue("doFirst" in evidence(byAction).sentence && action in evidence(byAction).details, "${evidence(byAction)}")
+        assertEquals(listOf(DoctorGaps.UNTOLD_ROOT), evidence(byAction).roots, "the module the action reads is not known")
+        assertTrue("whenReady" in evidence(byListener).sentence && ":app:copied may read :beta" in evidence(byListener).details, "${evidence(byListener)}")
+        assertEquals(listOf("libs/beta"), evidence(byListener).roots)
+
+        val named = facts(emptyList(), named = setOf("a")).copy(hostEvidence = mapOf(token to listOf("a")))
+        val both = evidence(named.copy(lateInputs = byListener.lateInputs, moduleDirs = byListener.moduleDirs))
+        assertEquals(listOf("a", "libs/beta"), both.roots)
+        assertTrue("a" in both.details && ":app:copied may read :beta" in both.details, "$both")
+        val unreadTasks = evidence(named.copy(lateInputs = DoctorGaps.LateInputs(unread = "no")))
+        assertTrue("a" in unreadTasks.details && unreadTasks.details.any { it.endsWith("could not be checked: no") }, "$unreadTasks")
+        val unreadClasses = byAction.copy(hostEvidence = named.hostEvidence, namedInClasses = { null })
+        assertTrue(action in evidence(unreadClasses).details, "what was found counts though the classes cannot be read")
+
+        assertTrue(closes(late(DoctorGaps.LateInputs())).isEmpty())
+        val unread = DoctorGaps.task(late(DoctorGaps.LateInputs(unread = "no")))
+        assertTrue(unread.closes.isEmpty() && unread.notChecked.size == 1, "${unread.notChecked}")
+        val strict = SettingSnapshot(mapOf(SettingsCatalog.otherModulesStrict.name to true))
+        assertTrue(closes(byAction.copy(settings = strict)).isEmpty())
     }
 
     @Test

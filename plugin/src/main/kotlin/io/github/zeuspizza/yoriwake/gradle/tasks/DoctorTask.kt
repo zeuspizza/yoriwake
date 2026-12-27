@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.LateInputs
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
@@ -153,6 +154,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var otherModules: List<String> = emptyList()
 
+    /** What a task before the tests gets to read late; absent where no other module can be left out. */
+    @get:Internal("read from the tasks the test task depends on, which this task does not run")
+    abstract val lateInputs: Property<DoctorGaps.LateInputs>
+
     /** What the build's runtime classpath normalization ignores, one line each. */
     @get:Internal
     var normalizationIgnores: List<String> = emptyList()
@@ -292,6 +297,8 @@ internal abstract class DoctorTask : DefaultTask() {
                 convertedText = { service.convertedText(resourceDirs(classpath.getOrDefault(emptyList()), rootDir, moduleDirs, moduleBuildDirs, resourceSets, resourceOutputs)) },
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
+                lateInputs = lateInputs.orNull,
+                tasksBeforeUnread = !declined && !outsideProcesses.isPresent,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
                 mapReads = { PathIgnore.recordedReads(mapDir) },
                 innerAliases = {
@@ -380,6 +387,13 @@ internal abstract class DoctorTask : DefaultTask() {
             crossProject: Boolean = true,
         ) {
             val service = DoctorBuildService.register(project, mapRoot, crossProject)
+            val buildMemo = io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo.of(project)
+            val ofBuild = {
+                LateInputs(project.gradle.taskGraph, project.rootDir) {
+                    io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(project, buildMemo).moduleDirs
+                }
+            }
+            val lateInputs = buildMemo?.value("${project.rootDir}:late-inputs", ofBuild) ?: ofBuild()
             val task = project.tasks.register(nameFor(testName), DoctorTask::class.java) { task ->
                 task.group = "verification"
                 task.description = "Reports whether yoriwake can help this test task and how to set it up, without running tests"
@@ -440,7 +454,6 @@ internal abstract class DoctorTask : DefaultTask() {
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.jvmOptions.set(project.provider { runCatching { jvmOptionsOf(test) }.getOrNull() })
-                    task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
                     task.normalization = declaredNormalization(project)
                     task.start.set(project.provider {
@@ -455,6 +468,12 @@ internal abstract class DoctorTask : DefaultTask() {
                         }.getOrNull()
                     })
                     task.otherModules = projectFacts.moduleDirs.filter { (dir, path) -> dir.isNotEmpty() && path != project.path }.keys.sorted()
+                    val looks = task.otherModules.isNotEmpty() && !settings[SettingsCatalog.otherModulesStrict]
+                    val late = lateInputs.Of(test, looks)
+                    // Asked while Gradle fills the graph, and answered with no task: this one waits for none of them.
+                    task.shouldRunAfter(java.util.concurrent.Callable { late.configure(); emptyList<Any>() })
+                    if (looks) task.lateInputs.set(project.provider { late.found ?: DoctorGaps.LateInputs(unread = "the task graph was not ready") })
+                    task.outsideProcesses.set(project.provider { late.tasks?.let { outsideProcessTasks(test, it) } })
                     task.buildDirs = projectFacts.buildDirs.values.toList()
                     task.homes = dependencyHomes(project)
                     task.moduleDirs = projectFacts.moduleDirs
@@ -547,25 +566,17 @@ internal abstract class DoctorAggregateTask : DefaultTask() {
 }
 
 /**
- * The tasks [test] depends on that start a process of their own, which may load the build's classes
+ * Those of [before], the tasks [test] depends on, that start a process of their own, which may load the build's classes
  * where no test JVM does: an `Exec` or `JavaExec` task, Spring Boot's `bootRun`, a Jib, Docker or
  * Compose task.
  */
-internal fun outsideProcessTasks(test: Test): List<String> {
-    // Every task the test task depends on, directly or not: a server is often started by a task a
-    // dependency of the test task needs.
-    val seen = linkedSetOf<org.gradle.api.Task>()
-    val queue = ArrayDeque(test.taskDependencies.getDependencies(test))
-    while (queue.isNotEmpty()) {
-        val task = queue.removeFirst()
-        if (seen.add(task)) queue += task.taskDependencies.getDependencies(task)
-    }
-    return seen.filter { task ->
+internal fun outsideProcessTasks(test: Test, before: Set<org.gradle.api.Task>): List<String> =
+    // Every one, however far behind: a server is often started by a task a dependency of the test task needs.
+    before.filter { task ->
         task is org.gradle.api.tasks.AbstractExecTask<*> || task is org.gradle.api.tasks.JavaExec ||
             task.name == "bootRun" || task.name.startsWith("jib") || task.name == "composeUp" ||
             generateSequence<Class<*>>(task.javaClass) { it.superclass }.any { "Docker" in it.simpleName || "Compose" in it.simpleName }
     }.map { "${test.path} depends on ${it.path}, which starts a process of its own" }.sorted()
-}
 
 private fun declaredNormalization(project: Project): RuntimeNormalization? =
     (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization

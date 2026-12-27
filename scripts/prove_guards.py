@@ -199,6 +199,7 @@ INLINED_SOURCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/byte
 COMPILED_NAMES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CompiledNames.kt"
 SCALA_PACKAGES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ScalaPackages.kt"
 DECISION_RECORD = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/DecisionRecord.java"
+LATE_INPUTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/LateInputs.kt"
 REQUEST_FILTERS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RequestFilters.java"
 AGENT_NATIVE_TEST_IDS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/NativeTestIds.java"
 FILTER_RULE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/FilterRule.java"
@@ -394,6 +395,7 @@ OBSERVATION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/O
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
 COMMIT_STAMPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CommitStamps.kt"
+DOCTOR_HISTORY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorHistory.kt"
 DOCTOR_GAPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorGaps.kt"
 DOCTOR_REPLAY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorReplay.kt"
 # The payback engine moved out of Audit.kt; its mutation anchors moved with it, which is the
@@ -784,7 +786,7 @@ def unit_suite():
          # the last look compares again before the test JVM starts.
          "--tests", "*StampedConstantsTest*", "--tests", "*RuntimeNormalizationTest*", "--tests", "*LastLookTest*", "--tests", "*ActionOriginTest*", "--tests", "*ModulePath*Test*",
          # What the doctor takes as evidence of a gap.
-         "--tests", "*DoctorGapsTest*",
+         "--tests", "*DoctorGapsTest*", "--tests", "*DoctorHistoryTest*", "--tests", "*LateInputsTest*",
          # Which test classes a budgeted recording runs alone, and how many the budget allows.
          "--tests", "*IsolatedPickTest*",
          # Which class files an isolated recording lets share a JVM, and what Gradle sees of its two rounds.
@@ -1554,34 +1556,14 @@ MUTATIONS = [
     ("a JUnit 3 suite the build excludes counts as one yoriwake left out", SELECTION_FILTER,
      "        if (theBuildRunsOne && !run.observing()) {", "        if (!run.observing()) {",
      agent_suite, "a JUnit 3 suite left out counts for the build unless the build excludes every test in it"),
-    ("a JUnit 3 suite a library's filter excludes counts as one yoriwake left out", SELECTION_FILTER,
-     "                    && registered.stream().noneMatch(filter -> filter.apply(test).excluded()));", "                    );",
-     functional_suite, "a selecting run fails as a full one where a library's filter leaves out every test of a JUnit 3 suite"),
-    ("yoriwake's own filter is asked as if a library had registered it", REQUEST_FILTERS,
-     "                .filter(provider -> !provider.type().getName().equals(SelectionFilter.class.getName()))\n", "",
-     agent_suite, "a JUnit 3 suite left out counts for the build unless a filter a library registered excludes every test in it"),
-    ("a library's filter that cannot be asked fails the selection", SELECTION_FILTER,
-     "for a filter that matches no test.\n            return false;", "for a filter that matches no test.\n            return true;",
-     agent_suite, "a JUnit 3 suite left out counts for the build unless a filter a library registered excludes every test in it"),
-    ("a library's filter is made anew for each JUnit 3 suite", SELECTION_FILTER,
-     "            if (registered == null) {", "            if (true) {",
-     agent_suite, "a library's filter is made once, and asked nothing by an observing run or once a test counted"),
-    ("an observing run asks a library's filter about a JUnit 3 suite", SELECTION_FILTER,
-     "        if (run.observing() || run.leftOutOfTheBuild()) {", "        if (run.leftOutOfTheBuild()) {",
-     agent_suite, "a library's filter is made once, and asked nothing by an observing run or once a test counted"),
-    ("a library's filter is asked though a test already counted", SELECTION_FILTER,
-     "        if (run.observing() || run.leftOutOfTheBuild()) {", "        if (run.observing()) {",
-     agent_suite, "a library's filter is made once, and asked nothing by an observing run or once a test counted"),
     ("a JUnit 3 test vintage runs though excluded does not count for the build", SELECTION_FILTER,
-     "        if (tests.stream().anyMatch(vintageRunners::runsExcluded)) {", "        if (false) {",
+     "RequestFilters.keep(test) || vintageRunners.runsExcluded(test)", "RequestFilters.keep(test)",
      agent_suite, "a JUnit 3 suite left out counts for the build unless the build excludes every test in it"),
-    ("a JUnit 3 suite the build's own filter excludes is asked of the libraries' alone", SELECTION_FILTER,
-     "anyMatch(test -> RequestFilters.keep(test)\n                    && registered", "anyMatch(test -> registered",
-     agent_suite, "a JUnit 3 suite left out counts for the build unless the build excludes every test in it"),
-    ("a JUnit 3 suite counts though the build's filter and a library's keep no test in common", SELECTION_FILTER,
-     "anyMatch(test -> RequestFilters.keep(test)\n                    && registered",
-     "anyMatch(RequestFilters::keep)\n                    && tests.stream().anyMatch(test -> registered",
-     agent_suite, "a retry's filter and a library's together can leave a JUnit 3 suite no test, with and without class granularity"),
+    ("a library's filter is asked about a JUnit 3 suite left out, and loses count", SELECTION_FILTER,
+     "test -> RequestFilters.keep(test) || ",
+     "test -> RequestFilters.keep(test) && java.util.ServiceLoader.load(PostDiscoveryFilter.class).stream()"
+     ".filter(each -> each.type() != SelectionFilter.class).noneMatch(each -> each.get().apply(test).excluded()) || ",
+     functional_suite, "a library's filter that shares tests out over shards by a count loses none to a JUnit 3 suite left out"),
     ("a plain JUnit 4 class left out is not told to the build", JUNIT4_SELECTION,
      "        run.noteLeftOutOfTheBuild();\n", "",
      functional_suite, "a run that leaves out every plain JUnit 4 class the build script's filter matches passes"),
@@ -6324,13 +6306,11 @@ MUTATIONS = [
      "            PlatformSuites.removeEmptied(parent, this::isLeftOut);",
      "            PlatformSuites.removeEmptied(descriptor.getParent().orElse(null), this::isLeftOut);",
      agent_suite, "a JUnit 3 suite left out takes the Platform Suite it leaves empty"),
-    ("a Platform Suite stays for a test the build's own filter leaves out, and fails the build", SELECTION_FILTER,
-     "                || RequestFilters.exclude(descriptor) && !vintageRunners.runsWhole(descriptor);",
-     "                ;",
+    ("a Platform Suite stays for a test the build's own filter leaves out, and fails the build", REQUEST_FILTERS,
+     "            running.narrowed.forEach(suite -> PlatformSuites.removeEmptied(suite, left -> false));\n", "",
      agent_suite, "a Platform Suite goes though the build's own filter leaves out its last test"),
-    ("a Platform Suite goes though vintage runs a test in it the build's own filter leaves out", SELECTION_FILTER,
-     "RequestFilters.exclude(descriptor) && !vintageRunners.runsWhole(descriptor);",
-     "RequestFilters.exclude(descriptor);",
+    ("a Platform Suite goes though vintage runs a test in it the build's own filter leaves out", REQUEST_FILTERS,
+     "PlatformSuites.removeEmptied(suite, left -> false)", "PlatformSuites.removeEmptied(suite, left -> true)",
      agent_suite, "a Platform Suite stays for a test vintage runs though the build's own filter leaves it out"),
     ("a pin on a vintage suite's class does not reach the tests it holds", QUERY_ANSWER,
      '        if (id.contains("[engine:junit-vintage]/[runner:")) {', "        if (false) {",
@@ -6424,6 +6404,44 @@ MUTATIONS = [
      "        if (answer.excluded() && descriptor.getChildren().isEmpty()) {",
      "        if (false) {",
      agent_suite, "a Platform Suite goes with the last of its tests left out"),
+    ("a Platform Suite a library's filter empties last stays and fails the build", REQUEST_FILTERS,
+     "            running.narrowed.forEach(suite -> PlatformSuites.removeEmptied(suite, left -> false));\n", "",
+     agent_suite, "a Platform Suite goes though a library's filter leaves out its last test"),
+    ("only the innermost Platform Suite is looked at once every filter was asked", PLATFORM_SUITES,
+     "                    suites.add(at);\n", "                    return Collections.singletonList(at);\n",
+     agent_suite, "a Platform Suite goes though a library's filter leaves out its last test"),
+    ("a Platform Suite goes though a library's filter alone emptied it", SELECTION_FILTER,
+     "        if (answer.excluded() && RequestFilters.keep(descriptor)) {", "        if (RequestFilters.keep(descriptor)) {",
+     agent_suite, "a Platform Suite that only a library's filter emptied stays"),
+    ("a test the build leaves out itself counts as one selection narrowed its Platform Suite by", SELECTION_FILTER,
+     "        if (answer.excluded() && RequestFilters.keep(descriptor)) {", "        if (answer.excluded()) {",
+     agent_suite, "a Platform Suite the build's own filter and a library's empty stays"),
+    # A task before the tests that gets another module's files after a run asked: the doctor says so.
+    ("a task's own action counts as one the build adds before it", LATE_INPUTS,
+     "actions.take(own.coerceAtLeast(0))", "actions.take(own + 1)",
+     unit_suite, "an action before the own one of a task before the tests is named, and no other"),
+    ("an action of Gradle's own counts as the build's", LATE_INPUTS,
+     'listOf("org.gradle.", ', "listOf(",
+     unit_suite, "an action of Gradle's own before a task's own is not named"),
+    ("an action is named though the setting would change nothing", LATE_INPUTS,
+     "if ((moduleDirs.filterKeys(String::isNotEmpty).values - reached).isEmpty())", "if (false)",
+     unit_suite, "an action is not named where the tests reach every other module"),
+    ("a listener goes unseen where another task configured the copy before the doctor", DOCTOR_TASK,
+     'val late = lateInputs.Of(test, looks)', 'val late = ofBuild().Of(test, looks)',
+     functional_suite, "a listener on a copy two modules share is told for both, and beside the tests themselves"),
+    ("a module a run reaches anyway counts as one it does not see", LATE_INPUTS,
+     "modulesOf(then.inputs.values.fold(Inputs(), Inputs::plus)) + task.project.path", "setOf(task.project.path)",
+     unit_suite, "a module some task read before is reached anyway, and so is the tests' own"),
+    ("a listener a task before the tests registers does not run in the doctor's build", LATE_INPUTS,
+     "            tasks = runCatching { tasksBefore(task, dependencies) }.getOrNull()\n",
+     "            graph.whenReady { tasks = runCatching { tasksBefore(task, dependencies) }.getOrNull() }\n",
+     functional_suite, "a copy before the tests that gets a sibling's files late is offered otherModulesStrict, by task"),
+    ("the tasks before the tests are looked up again once the graph is ready", LATE_INPUTS,
+     "before = runCatching { look.seen(checkNotNull(tasks)) }", "before = runCatching { look.seen(tasksBefore(task)) }",
+     unit_suite, "the tasks before the tests are found while the graph fills, and not looked up again"),
+    ("evidence whose place is not known counts as come up in no commit", DOCTOR_HISTORY,
+     " && DoctorGaps.UNTOLD_ROOT in roots.orEmpty()", " && false",
+     unit_suite, "evidence whose place is not known cannot tell, unless a commit changed a place that is"),
     ("a Platform Suite goes though a test in it is left", PLATFORM_SUITES,
      "                    if (holdsTest(child, leftOut)) {",
      "                    if (false) {",

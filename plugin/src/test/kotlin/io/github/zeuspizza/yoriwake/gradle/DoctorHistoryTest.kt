@@ -103,6 +103,17 @@ class DoctorHistoryTest {
     }
 
     @Test
+    fun `evidence whose place is not known cannot tell, unless a commit changed a place that is`() {
+        val untold = history(roots = listOf("other-ui", DoctorGaps.UNTOLD_ROOT))
+        assertNull(untold.cameUp)
+        assertEquals(DoctorHistory.Advice.CANNOT_TELL, untold.advice)
+        assertTrue("the build's own actions" in untold.reason, untold.reason)
+
+        val known = history(roots = listOf("web-ui", DoctorGaps.UNTOLD_ROOT))
+        assertEquals(DoctorHistory.Advice.ENABLE, known.advice)
+    }
+
+    @Test
     fun `a gap with no condition is not checked per commit and cannot tell, its cost not measured`() {
         val h = history(entry = SettingsCatalog.loadedClassesStrict, roots = null)
         assertNull(h.cameUp)

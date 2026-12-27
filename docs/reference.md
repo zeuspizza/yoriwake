@@ -1412,7 +1412,8 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
   a later one (`nativeTest -x test`).
 - A test the build itself leaves out, by a tag or a name filter, is not added. When a whole JUnit 3
   `suite()` is left out, those of its tests that JUnit runs whatever the build's filter says are added,
-  for example in a sub-suite or under a `TestSetup`.
+  for example in a sub-suite or under a `TestSetup`. A test that only a library's JUnit filter leaves
+  out of such a suite is added too.
 - If that file cannot be written, the console says that an image made from there lacks the tests, and
   on Gradle the test task is not up to date for the next build.
 - **A budgeted recording** (`-Pyoriwake.isolatedCaptureBudget`, Gradle) in a build that makes the image
@@ -1681,8 +1682,6 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   `addTestListener` and the like), and an edit of the script changes only what it writes, until
   [`doFirstEnvironmentStrict`](#closing-the-known-gaps) is set. See
   [Other limits](#other-limits), "Build output a test reads by path".
-- **Gradle: a library's JUnit filter shares the tests out over shards by a count** (new in 0.13.0), and selection
-  leaves out a JUnit 3 `suite()` class. See [The vintage engine](#the-vintage-engine).
 - **Gradle: a build edit changes what a task writes, and only tasks yoriwake does not follow stand between it
   and the test task,** such as a compilation or a jar, and a test only lists the folder, asks the file's size, or
   reads it outside the project. See [Build file edits](#build-file-edits).
@@ -2036,18 +2035,10 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   - One that adapts a JUnit 4 class (`JUnit4TestAdapter`), or holds a test that is no JUnit 3
     `TestCase`, always runs whole: JUnit reports a test an assumption aborted there as passed. So
     does a class whose runner is not `Filterable`, and, on JUnit 5.3, every such class.
-  - Where a library's own JUnit filter leaves out every test of such suites, a selecting run fails as a full
-    run does. For that, on Gradle, yoriwake asks the library's filters about the tests of a suite it leaves out,
-    in a new instance of each. A filter that decides by counting the tests it is asked about can then answer
-    otherwise (new in 0.13.0, both seen in a run):
-    - **It can leave out a test.** A filter shares the tests out over shards by a count that all its instances
-      share, such as a static field. When selection leaves out a `suite()` class, the count moves on, and a
-      test the change reaches can run in no shard. Share the tests out by their names.
-    - A selecting run can fail with `No tests found` where a full run passes, when the count is each
-      instance's own.
-
-    A third case was not seen in a run: it could pass where the library joins the class path only as the task
-    starts, after yoriwake's jar. Tried on Gradle 8.14, such a run ran every test.
+  - A library's own JUnit filter is not asked about the tests of a suite left out. So where it would have
+    left out every test the build's filter matches, a selecting run on Gradle passes, and a full run fails
+    with `No tests found`. Asking it could lose a test: one that shares the tests out over shards by a
+    count would lose its place. In 0.13.0 it was asked.
   - Left out, its `TestSetup` does not run either. A change to a class only that setup or
     `suite()` itself runs still runs it; its teardown has the limit of
     [any class's](#what-is-not-supported).
@@ -2090,10 +2081,10 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
 - `decisions.tsv` records each of its tests. It names no suite, and neither does a test report.
 - A change only `@BeforeSuite` or `@AfterSuite` code reaches runs the suite with at least the test
   class next to that code: the suite's first, or its last.
-- A `@Suite` whose other tests the build's own filters, such as its tags, leave out does not run
-  either, from JUnit Platform 1.8 on. One still fails for finding no test when all it has left never
-  gives any: an inner `@Suite` without one, a `@Disabled` parameterized or repeated test, a
-  `@TestFactory` that returns nothing. A map holds no row for those, so they are kept.
+- A `@Suite` whose other tests the build's own filters, such as its tags, or a library's JUnit filter
+  leave out does not run either, from JUnit Platform 1.8 on. One still fails for finding no test when
+  all it has left never gives any: an inner `@Suite` without one, a `@Disabled` parameterized or
+  repeated test, a `@TestFactory` that returns nothing. A map holds no row for those, so they are kept.
   `@Suite(failIfNoTests = false)` avoids that.
 
 ### Class templates inside a `@Suite`
@@ -3122,7 +3113,8 @@ The settings it suggests come in three blocks, never mixed:
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
-  class orderer; `otherModulesStrict` for another module's directory a compiled class names;
+  class orderer; `otherModulesStrict` for another module's directory a compiled class names, and on Gradle for a
+  task before the tests that gets what it reads late;
   `ideStateStrict` for a committed IDE file the map records a test reading; `lineEndingsStrict` for a
   tracked text resource this checkout holds with other line endings than git keeps;
   `javaAgentStrict` for a Java agent the test JVM starts with that is neither JaCoCo's nor reviewed;
@@ -3235,6 +3227,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `attributeReadsStrict`: a commit's paths do not show whether a test only asks after a changed file;
   - `jdkInternalsStrict`: a commit's paths do not show whether a test reaches a changed class
     through the JDK's internals.
+
+  `otherModulesStrict` offered for a `doFirst` alone is not checked either: which module that reads
+  shows only as it runs.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -3410,7 +3405,14 @@ element.
   neither load nor name it ([What is not supported](#what-is-not-supported)). So is a file a task
   before the tests reads only because its `doFirst` or a late `taskGraph.whenReady` adds it. Set, every other
   module's changed file counts as a change. The doctor offers it when a compiled class of the task
-  names another module's directory.
+  names another module's directory. On Gradle also where a task the test task depends on gets what it reads late:
+  - in a `doFirst`, whatever that does: the finding names it, and one that reads no other module needs no
+    setting. Not one of Gradle, Kotlin, Android, Spring Boot or Error Prone, and none of a task that has only
+    `doFirst` and `doLast` actions: declare what such a task reads.
+  - in a `taskGraph.whenReady`, unless that acts only where the task runs (`hasTask`): the doctor runs none.
+
+  A task that runs before the tests by order alone (`mustRunAfter`), or one of an included build, is not
+  looked at.
 - `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`
   file, is no change, so a test that reads one (a shared code style, a run configuration) is
   skipped when only it changed ([When it refuses to select](#when-it-refuses-to-select)). Set, a

@@ -27,10 +27,19 @@ internal object ActionOrigin {
         // One unnamed `doFirst` is trusted by count alone, as JaCoCo's, so the one past the count can be
         // JaCoCo's while the build's was taken for it.
         val action = candidates.firstOrNull { !isJacocoAction(it) } ?: candidates.firstOrNull() ?: return name
-        return origin(action, rootDir)?.let { "$name, from $it" } ?: name
+        return of(action, rootDir)
     }
 
-    private fun isJacocoAction(action: Any): Boolean = code(action)?.javaClass?.name?.startsWith(JACOCO_PLUGIN) == true
+    /** [action]'s name, with what added it when Gradle tells and the name is one it gives any action. */
+    fun of(action: Any, rootDir: File): String {
+        val name = (action as? Describable)?.displayName ?: NAMELESS_ACTION
+        return if (name !in UNNAMED) name else origin(action, rootDir)?.let { "$name, from $it" } ?: name
+    }
+
+    /** The name of the class that holds [action]'s code; null when it cannot be read. */
+    fun codeOf(action: Any): String? = code(action)?.javaClass?.name
+
+    private fun isJacocoAction(action: Any): Boolean = codeOf(action)?.startsWith(JACOCO_PLUGIN) == true
 
     /** `build file '...'`, `plugin '...'` or `class ...`; null when nothing can be read. */
     private fun origin(action: Any, rootDir: File): String? =

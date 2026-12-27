@@ -404,6 +404,96 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a copy before the tests that gets a sibling's files late is offered otherModulesStrict, by task`(@TempDir dir: File) {
+        val action = "from(\"../LICENSE\")\ndoFirst { (this as Copy).from(\"../beta/src/main/java\") }"
+        val listener = "from(\"..\")\ninclude(\"LICENSE\")\ngradle.taskGraph.whenReady { include(\"beta/src/**\") }"
+        val named = ":app:copied: Execute doFirst {} action, from class Build_gradle"
+        // On the test class path the copy runs before the doctor does.
+        for ((index, shape) in listOf(
+            Triple(action, "", named), Triple(action, "classpath += files(copied)", named),
+            Triple(listener, "", ":app:copied may read :beta"), Triple("from(\"../LICENSE\")", "", null),
+        ).withIndex()) {
+            val (copy, test, told) = shape
+            val sample = File(dir, "$index").apply { mkdirs() }
+            build(
+                sample, "settings.gradle.kts" to "include(\"app\", \"beta\")\n", "LICENSE" to "free\n",
+                "beta/build.gradle.kts" to "plugins { java }\n",
+                "beta/src/main/java/dev/beta/Kit.java" to "package dev.beta;\nclass Kit { }\n",
+                "app/build.gradle.kts" to zonedBuild + "\nval copied = tasks.register<Copy>(\"copied\") {\n" +
+                    "into(layout.buildDirectory.dir(\"copied\"))\n$copy\n}\ntasks.test { dependsOn(copied); $test }\n",
+                "app/" + oneClass.first to oneClass.second, "app/" + oneTest.first to oneTest.second,
+            )
+            committed(sample)
+            for (cache in listOf("--configuration-cache", "--no-configuration-cache")) {
+                val run = runner(sample, ":app:yoriwakeDoctor")
+                val output = run.withArguments(run.arguments.map { if (it == "--configuration-cache") cache else it }).build().output
+
+                assertEquals(told != null, "otherModulesStrict = true" in output, "$cache\n$copy\n$output")
+                told?.let { assertContains(output, it) }
+                assertEquals(copy == listener, ":app:copied may read" in output, "$cache\n$copy\n$output")
+                assertEquals(test.isNotEmpty(), "> Task :app:copied" in output, output)
+                File(sample, "app/build").deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun `a listener on a copy two modules share is told for both, and beside the tests themselves`(@TempDir dir: File) {
+        val sharing = zonedBuild + "\ntasks.test { dependsOn(\":copied\") }\n"
+        build(
+            dir, "settings.gradle.kts" to "include(\"a\", \"b\", \"beta\")\n", "LICENSE" to "free\n",
+            "build.gradle.kts" to "plugins { base }\ntasks.register<Copy>(\"copied\") {\n    from(\".\")\n    include(\"LICENSE\")\n" +
+                "    into(layout.buildDirectory.dir(\"copied\"))\n    gradle.taskGraph.whenReady { include(\"beta/src/**\") }\n}\n",
+            "a/build.gradle.kts" to sharing, "b/build.gradle.kts" to sharing, "beta/build.gradle.kts" to "plugins { java }\n",
+            "beta/src/main/java/dev/beta/Kit.java" to "package dev.beta;\nclass Kit { }\n",
+            "a/" + oneClass.first to oneClass.second, "a/" + oneTest.first to oneTest.second,
+            "b/" + oneClass.first to oneClass.second, "b/" + oneTest.first to oneTest.second,
+        )
+        committed(dir)
+
+        // Asked for first, the tests have the copy configured before any doctor task is.
+        for ((cache, arguments) in listOf(
+            "--configuration-cache" to arrayOf("yoriwakeDoctor"),
+            "--configuration-cache" to arrayOf("test", "yoriwakeDoctor"),
+            "--no-configuration-cache" to arrayOf("test", "yoriwakeDoctor", "--parallel"),
+        )) {
+            val run = runner(dir, *arguments)
+            run.withArguments(run.arguments.map { if (it == "--configuration-cache") cache else it }).build()
+
+            val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
+            // Patterns below the root may name a file of any module there.
+            assertContains(root, "\":copied may read :b, :beta\"")
+            assertContains(root, "\":copied may read :a, :beta\"")
+        }
+    }
+
+    /** Both the wait of a doctor that looks a task up as it runs and the test would else last for ever. */
+    private val bounded = "\nallprojects { tasks.configureEach { timeout.set(java.time.Duration.ofMinutes(2)) } }\n"
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10, unit = java.util.concurrent.TimeUnit.MINUTES, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `the doctor does not wait for a task of another project or build the tests depend on`(@TempDir dir: File) {
+        build(
+            dir, "settings.gradle.kts" to "includeBuild(\"kit\")\ninclude(\"app\", \"beta\")\n",
+            "kit/settings.gradle.kts" to "include(\"lib\")\n",
+            "kit/lib/build.gradle.kts" to "tasks.register<Exec>(\"serve\") { commandLine(\"true\") }\n",
+            "build.gradle.kts" to "plugins { base }$bounded",
+            "beta/build.gradle.kts" to "plugins { java }\ntasks.register<Exec>(\"serve\") { commandLine(\"true\") }\n",
+            "app/build.gradle.kts" to zonedBuild +
+                "\ntasks.test { dependsOn(\":beta:serve\", gradle.includedBuild(\"kit\").task(\":lib:serve\")) }\n",
+            "app/" + oneClass.first to oneClass.second, "app/" + oneTest.first to oneTest.second,
+        )
+        committed(dir)
+
+        for (cache in listOf("--no-configuration-cache", "--configuration-cache")) {
+            val run = runner(dir, ":app:yoriwakeDoctor")
+            val output = run.withArguments(run.arguments.map { if (it == "--configuration-cache") cache else it }).build().output
+
+            assertContains(output, ":app:test depends on :beta:serve, which starts a process of its own", message = cache)
+        }
+    }
+
+    @Test
     fun `the root doctor json lists every project's gap, whichever ran first`(@TempDir dir: File) {
         build(
             dir,
