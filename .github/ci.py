@@ -210,6 +210,7 @@ CI_DOCS = {"README.md", "SECURITY.md"}
 DOC_TEST_CLASSES = {
     ":plugin:test": ("ReferenceTest", "SettingsCatalogTest", "PublishedTokensTest", "LastRunTest"),
     ":agent:test": ("AgentContractTest",),
+    ":mcp:test": ("IntegrationsTest",),
 }
 DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree",
                   "case_the_coverage_badge_states_the_gates_minimums")

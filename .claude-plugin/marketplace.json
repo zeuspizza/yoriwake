@@ -1,0 +1,12 @@
+{
+  "name": "yoriwake",
+  "description": "Run only the tests your change can affect, on Gradle and Maven",
+  "owner": { "name": "yoriwake", "url": "https://github.com/zeuspizza/yoriwake" },
+  "plugins": [
+    {
+      "name": "yoriwake",
+      "source": "./integrations/agent-plugin",
+      "description": "Which tests an edit needs, and a check before the work is called done"
+    }
+  ]
+}

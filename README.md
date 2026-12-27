@@ -266,8 +266,8 @@ selection.
 
 It is meant for:
 
-- the edit-test loop, a developer's or an AI agent's, on a suite that takes more than a couple of
-  minutes;
+- the edit-test loop, a developer's or [an AI agent's](integrations/README.md), on a suite that takes
+  more than a couple of minutes;
 - pull-request CI, with the full suite still running after merge, nightly or before a release.
 
 It is not a better version of Develocity Predictive Test Selection, a commercial service that learns

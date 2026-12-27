@@ -103,6 +103,35 @@ class DoneCheckFunctionalTest : ReplayFunctionalTestSupport() {
         assertContains(bypass, "did not run everything the change needs: bypass (optimistic)")
     }
 
+    /** What the plugin for a coding agent asks as the agent stops, on a build whose check really ran. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "the wrapper that adds the init script is a shell script")
+    fun `an agent that stops is sent back for an edit no check has seen, and for no other`(@TempDir dir: File) {
+        val repo = checkout(dir)
+        fun hook(event: String): String {
+            val command = listOf(
+                File(System.getProperty("java.home"), "bin/java").path, "-jar", ".gradle/yoriwake-mcp/yoriwake-mcp.jar",
+                "hook", event, "--jar", File(repo, ".gradle/yoriwake-mcp/yoriwake-mcp.jar").path, "--project", repo.path, "--data", File(dir, "data").path,
+            )
+            val process = ProcessBuilder(command).directory(repo).redirectErrorStream(true).start()
+            process.outputStream.use { it.write("{\"session_id\":\"s\",\"prompt_id\":\"p\"}".toByteArray()) }
+            return process.inputStream.readBytes().decodeToString().also { assertEquals(0, process.waitFor(), it) }
+        }
+        assertEquals("", hook("session-start"))
+        assertEquals("", hook("stop"))
+
+        lib(repo, "2 - 1")
+        assertContains(hook("stop"), "\"decision\":\"block\"")
+        assertContains(hook("stop"), "stopped without a done check")
+        assertEquals(0, check(repo).first)
+        assertEquals("", hook("stop"))
+
+        lib(repo, "2")
+        assertContains(hook("stop"), "\"decision\":\"block\"")
+        assertEquals(1, check(repo).first)
+        assertEquals("", hook("stop"), "it was told what failed")
+    }
+
     /** The query runs without what the run is given, and a build script may ask for just that. */
     @Test
     @DisabledOnOs(OS.WINDOWS, disabledReason = "the check starts the build with its shell wrapper")

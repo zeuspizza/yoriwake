@@ -1,0 +1,6 @@
+# .codex/config.toml at the build's root. On Maven the jar is in .yoriwake/yoriwake-mcp/.
+[mcp_servers.yoriwake]
+command = "java"
+args = ["-jar", ".gradle/yoriwake-mcp/yoriwake-mcp.jar", "serve"]
+# A done check runs the tests the change needs; Codex ends a call after 60 seconds otherwise.
+tool_timeout_sec = 5400

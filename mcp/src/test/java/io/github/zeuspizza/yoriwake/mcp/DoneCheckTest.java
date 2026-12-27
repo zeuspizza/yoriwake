@@ -57,6 +57,7 @@ class DoneCheckTest {
                 "if [ -n \"$req\" ]; then",
                 "  printf '%s\\n' \"$@\" > \"$here/args-query\"",
                 "  cp \"$here\"/canned/* \"$(sed -n 's/^outputDir=//p' \"$req\")\"/",
+                "  if [ -f \"$here/edited-while-asked\" ]; then echo x >> \"$here/edited-while-asked\"; fi",
                 "  if [ -f \"$here/does-not-compile\" ]; then echo 'A.java:1: error'; exit 1; fi",
                 "else",
                 "  printf '%s\\n' \"$@\" > \"$here/args-run\"",
@@ -482,5 +483,50 @@ class DoneCheckTest {
         BuildQuery.Failure failure = org.junit.jupiter.api.Assertions.assertThrows(BuildQuery.Failure.class,
                 () -> build.execute(build.safeRun(List.of("test"), temp), 500));
         assertTrue(failure.getMessage().contains("did not answer within"), failure.getMessage());
+    }
+
+    /** What the check left for whoever asks later whether one ran on these files. */
+    private Map<String, Object> record() {
+        return StoredTree.readFile(new File(root, ".gradle/yoriwake-mcp/last-done-check.json"));
+    }
+
+    private void assertRecord(boolean done, boolean moved) throws IOException {
+        Map<String, Object> record = record();
+        assertNotNull(record);
+        assertEquals(done, record.get("done"));
+        assertEquals(moved, record.get("moved"));
+        StoredTree tree = StoredTree.read(record.get("tree"));
+        assertEquals(tree.fingerprint, tree.now().fingerprint);
+    }
+
+    @Test
+    void aCheckThatCouldJudgeLeavesTheFilesItRanOn() throws IOException {
+        asked(",\"buildOutput\":[\"out\"]", ":test");
+        ran(":test", PASSED);
+        assertYes();
+        assertRecord(true, false);
+        String passedOn = Json.write(record());
+
+        // One that could not judge is no check, and leaves the one before it.
+        SelectTestsTool.versionForTests = "9";
+        assertEquals(2, check().exitCode());
+        assertEquals(passedOn, Json.write(record()));
+        SelectTestsTool.versionForTests = "1.2.3";
+
+        ran(":test", status("safe-selection", false, 0));
+        assertEquals(1, check().exitCode());
+        assertRecord(false, false);
+
+        write("edits", "");
+        assertEquals(1, check().exitCode());
+        assertRecord(false, true);
+
+        write("does-not-compile", "");
+        assertEquals(1, check().exitCode());
+        assertRecord(false, false);
+        assertTrue(Json.write(record()).contains("\"buildOutput\":[\"out\"]"), "what the last answer named is kept");
+        write("edited-while-asked", "");
+        assertEquals(1, check().exitCode());
+        assertRecord(false, true);
     }
 }

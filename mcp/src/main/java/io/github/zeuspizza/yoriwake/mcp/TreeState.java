@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -45,6 +46,15 @@ final class TreeState {
      * whose untracked files are no change, whether git ignores them or not.
      */
     static TreeState of(File root, Collection<String> buildOutput) throws IOException {
+        return of(root, buildOutput, null);
+    }
+
+    /**
+     * The files against {@code commit} instead of the one checked out, so that two states told against one
+     * commit are the same exactly when the files are, whatever was committed between. Null when git no longer
+     * has that commit.
+     */
+    static TreeState of(File root, Collection<String> buildOutput, String commit) throws IOException {
         File top = new File(line(root, "rev-parse", "--show-toplevel"));
         // Where the build is in it: `service/`, or nothing at the top.
         String prefix = line(root, "rev-parse", "--show-prefix");
@@ -52,23 +62,46 @@ final class TreeState {
         for (String directory : buildOutput) {
             output.add(prefix + directory + "/");
         }
-        return read(top, output);
+        return read(top, output, commit);
     }
 
-    private static TreeState read(File top, List<String> output) throws IOException {
-        // None yet in a repository without a commit, where every file is untracked or added.
-        byte[] head = git(top, true, "rev-parse", "--verify", "--quiet", "HEAD");
-        String commit = head == null ? "" : new String(head, StandardCharsets.UTF_8).trim();
-        TreeSet<String> paths = new TreeSet<>(commit.isEmpty() ? names(top, "ls-files", "-z")
-                : names(top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "HEAD"));
-        for (String tagged : names(top, "ls-files", "-v", "-z")) {
+    private static TreeState read(File top, List<String> output, String against) throws IOException {
+        // git writes what it learnt of the files back into its index, under a lock that a user's own command
+        // would run into, and that stays when git is stopped. So it gets a copy, with the time that says which
+        // files it must look at again.
+        File index = new File(line(top, "rev-parse", "--git-path", "index"));
+        Path original = index.isAbsolute() ? index.toPath() : new File(top, index.getPath()).toPath();
+        Path copy = Files.createTempDirectory("yoriwake-index").resolve("index");
+        try {
+            if (Files.isRegularFile(original)) {
+                Files.copy(original, copy, StandardCopyOption.COPY_ATTRIBUTES);
+            }
+            return read(top, output, against, copy.toFile());
+        } finally {
+            BuildQuery.delete(copy.getParent().toFile());
+        }
+    }
+
+    private static TreeState read(File top, List<String> output, String against, File index) throws IOException {
+        String commit = against;
+        if (commit == null) {
+            // None yet in a repository without a commit, where every file is untracked or added.
+            byte[] head = git(top, true, "rev-parse", "--verify", "--quiet", "HEAD");
+            commit = head == null ? "" : new String(head, StandardCharsets.UTF_8).trim();
+        } else if (!commit.isEmpty() && (!commit.matches("[0-9a-f]+") || git(top, true, "cat-file", "-e", commit + "^{commit}") == null)) {
+            return null;
+        }
+        TreeSet<String> paths = new TreeSet<>(commit.isEmpty() ? names(top, index, "ls-files", "-z")
+                : names(top, index, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", commit, "--"));
+        for (String tagged : names(top, index, "ls-files", "-v", "-z")) {
             // Files git was told to take as unchanged, or to leave out of the checkout: its diff names neither.
             if (Character.isLowerCase(tagged.charAt(0)) || tagged.charAt(0) == 'S') {
                 paths.add(tagged.substring(2));
             }
         }
-        for (String path : names(top, "ls-files", "-z", "--others", "--exclude-standard")) {
-            if (Arrays.stream(path.split("/")).noneMatch(OWN_STATE::contains) && output.stream().noneMatch(path::startsWith)) {
+        for (String path : names(top, index, "ls-files", "-z", "--others", "--exclude-standard")) {
+            if (Arrays.stream(path.split("/")).noneMatch(OWN_STATE::contains) && output.stream().noneMatch(path::startsWith)
+                    && !isWorktree(top, new File(top, path))) {
                 paths.add(path);
             }
         }
@@ -77,6 +110,30 @@ final class TreeState {
             digests.put(path, digest(new File(top, path)));
         }
         return new TreeState(commit, digests);
+    }
+
+    /**
+     * Another worktree of this same repository, as agents make them inside the first one: a checkout for
+     * somebody else's work. One of another repository is a part of this project, as any directory.
+     */
+    private static boolean isWorktree(File top, File directory) throws IOException {
+        return new File(directory, ".git").isFile() && commonDirectory(directory).equals(commonDirectory(top));
+    }
+
+    private static File commonDirectory(File directory) throws IOException {
+        File common = new File(line(directory, "rev-parse", "--git-common-dir"));
+        return (common.isAbsolute() ? common : new File(directory, common.getPath())).getCanonicalFile();
+    }
+
+    String commit() {
+        return commit;
+    }
+
+    /** One value for all the files that differ from the commit, by path and content. */
+    String fingerprint() {
+        StringBuilder all = new StringBuilder();
+        digests.forEach((path, digest) -> all.append(path).append('\0').append(digest).append('\0'));
+        return hex(sha256().digest(all.toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     /** The paths that are not the same in {@code other}; {@code HEAD} among them when the commit is not. */
@@ -134,26 +191,36 @@ final class TreeState {
             if (!new File(file, ".git").exists()) {
                 return "directory";
             }
-            TreeState inside = read(file, List.of());
+            TreeState inside = read(file, List.of(), null);
             return inside.commit + inside.digests;
         }
         if (!Files.isRegularFile(path)) {
             return "none";
         }
         try (InputStream in = Files.newInputStream(path)) {
-            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            MessageDigest sha = sha256();
             byte[] buffer = new byte[1 << 16];
             for (int read = in.read(buffer); read >= 0; read = in.read(buffer)) {
                 sha.update(buffer, 0, read);
             }
-            StringBuilder hex = new StringBuilder(Files.isExecutable(path) ? "x" : "-");
-            for (byte b : sha.digest()) {
-                hex.append(String.format("%02x", b));
-            }
-            return hex.toString();
+            return (Files.isExecutable(path) ? "x" : "-") + hex(sha.digest());
+        }
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder hex = new StringBuilder();
+        for (byte b : bytes) {
+            hex.append(String.format("%02x", b));
+        }
+        return hex.toString();
     }
 
     private static String line(File directory, String... command) throws IOException {
@@ -161,9 +228,9 @@ final class TreeState {
         return new String(git(directory, false, command), StandardCharsets.UTF_8).replaceFirst("\\r?\\n$", "");
     }
 
-    private static List<String> names(File directory, String... command) throws IOException {
+    private static List<String> names(File directory, File index, String... command) throws IOException {
         List<String> names = new ArrayList<>();
-        for (String name : new String(git(directory, false, command), StandardCharsets.UTF_8).split("\0")) {
+        for (String name : new String(git(directory, index, false, command), StandardCharsets.UTF_8).split("\0")) {
             if (!name.isEmpty()) {
                 names.add(name);
             }
@@ -173,9 +240,19 @@ final class TreeState {
 
     /** What git prints, or null when it fails and {@code mayFail}. */
     private static byte[] git(File directory, boolean mayFail, String... arguments) throws IOException {
+        return git(directory, null, mayFail, arguments);
+    }
+
+    private static byte[] git(File directory, File index, boolean mayFail, String... arguments) throws IOException {
         List<String> command = new ArrayList<>(List.of("git"));
         command.addAll(Arrays.asList(arguments));
-        Process process = new ProcessBuilder(command).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        ProcessBuilder builder = new ProcessBuilder(command).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
+        // For the git this one starts in each submodule.
+        builder.environment().put("GIT_OPTIONAL_LOCKS", "0");
+        if (index != null) {
+            builder.environment().put("GIT_INDEX_FILE", index.getPath());
+        }
+        Process process = builder.start();
         process.getOutputStream().close();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Thread drain = new Thread(() -> {
