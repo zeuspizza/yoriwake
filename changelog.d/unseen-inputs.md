@@ -4,3 +4,4 @@
   recorded while such a file could not be read runs every test until it is recorded again.
 - Gradle, `doFirstEnvironmentStrict`: a build edit runs every test of a task that has a listener of its own (`beforeSuite`,
   `addTestListener`), and the doctor names it. Map: left alone.
+- macOS: a test that only asks whether `straße.md` exists runs when you add `STRASSE.md`. Map: left alone.

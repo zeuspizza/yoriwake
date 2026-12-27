@@ -1633,11 +1633,10 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
 - **A name in another letter case than git's, where the file system ignores case** (macOS, Windows), when
   it is a path or class written as text in a resource or a file a test reads: it is not found. Write it as
-  git does, or pin the tests with `alwaysRun`. The same where a test only
-  asks whether `straße.md` exists and you add `STRASSE.md`, which macOS takes for the same file; a test that
-  reads it runs.
+  git does, or pin the tests with `alwaysRun`.
 - **Gradle: a listener in the build script writes a file that a test reads** (`beforeSuite`, `beforeTest`,
-  `addTestListener` and the like), and an edit of the script changes only what it writes. See
+  `addTestListener` and the like), and an edit of the script changes only what it writes, until
+  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) is set. See
   [Other limits](#other-limits), "Build output a test reads by path".
 - **Gradle: a library's JUnit filter shares the tests out over shards by a count** (new in 0.13.0), and selection
   leaves out a JUnit 3 `suite()` class. See [The vintage engine](#the-vintage-engine).
