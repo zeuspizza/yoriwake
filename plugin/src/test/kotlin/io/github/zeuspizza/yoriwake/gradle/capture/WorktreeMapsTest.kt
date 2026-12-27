@@ -427,12 +427,14 @@ class WorktreeMapsTest {
 
     @Test
     fun `worktrees git writes files in by other rules share no map`() {
+        // The system config of the machine may set core.autocrlf (Git for Windows does), so the repository sets it.
+        git(main, "config", "core.autocrlf", "false")
         recorded(main)
         val host = Host(worktree("y"))
         git(main, "config", "extensions.worktreeConfig", "true")
-        for ((name, value) in listOf("core.autocrlf" to "input", "core.eol" to "crlf")) {
+        for ((name, value, was) in listOf(Triple("core.autocrlf", "input", "false"), Triple("core.eol", "crlf", ""))) {
             git(host.rootDir, "config", "--worktree", name, value)
-            refused(Result.CHECKOUT_DIFFERS, "$name is '' in", host)
+            refused(Result.CHECKOUT_DIFFERS, "$name is '$was' in", host)
             git(host.rootDir, "config", "--worktree", "--unset", name)
         }
         assumeTrue(File.separatorChar == '/')
