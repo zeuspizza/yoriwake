@@ -5232,6 +5232,8 @@ every test, on the isolated map too, so its one failure could not be missed. At 
 The query, its `query.json` and the MCP server are documented in [`llms.txt`](../llms.txt), the
 one self-contained page for coding agents. So is `yoriwake_tests_for`, which finds the recorded
 tests of a class to read, from the map and without a build; it never says which tests a change needs.
+[Integrations](../integrations/README.md) holds a plugin and recipes that bring these tools, and the rules
+for using them, to the agents most in use.
 
 ### The done check
 
@@ -5279,7 +5281,7 @@ It cannot see a test that was deleted, disabled or left out by the build's own f
 anything but a Gradle test task, Surefire or Failsafe (Android's instrumented tests, a `JavaExec` task,
 another Maven plugin), an execution of a Maven profile that is off, a build in the same
 repository that this one does not include, a file edited and put back as it was during the run, one
-outside the git repository, nor what [recorded coverage does not show](#what-coverage-does-not-record).
+outside the git repository or in another worktree of it, nor what [recorded coverage does not show](#what-coverage-does-not-record).
 Untracked files under the build directories are no change to it, nor is what git ignores. Where the tests
 write another file on each run, every check is a no until git ignores it.
 
@@ -5288,6 +5290,12 @@ carry a token drawn for each answer, so that no test can write itself into the s
 runs, a second in the same build starts nothing; one that is ended takes its build with it, unless it is
 killed outright (`kill -9`). The check costs a configured build for the question,
 then the selected tests; the same tree checked again runs them again.
+
+A check that could judge, with a yes or a no, leaves `last-done-check.json` beside the jar: the commit, a
+digest of the files as its run left them, `done`, and `moved` where files changed under it. The
+[integrations](../integrations/README.md)' opt-in stop hook compares the files with it, so that an agent does
+not stop on an edit that no check has seen. The file is no proof of a pass: nothing reads `done` from it, and
+anybody can write it.
 
 ## Properties and tasks
 

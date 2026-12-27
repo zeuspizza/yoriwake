@@ -40,7 +40,13 @@ tasks.jar {
     }
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // IntegrationsTest reads what the coding agents get, and the rules they are copies of.
+    inputs.files(rootProject.file("llms.txt"), rootProject.file("integrations"), rootProject.file(".claude-plugin"))
+        .withPropertyName("integrations")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
 
 // `java -jar` takes nothing but this jar, so a class it needs from elsewhere fails only when the
 // entry that needs it runs: the jar must carry its own classes and nothing else.

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "yoriwake": {
+      "type": "stdio",
+      "command": "java",
+      "args": ["-jar", "${workspaceFolder}/.gradle/yoriwake-mcp/yoriwake-mcp.jar", "serve", "--project", "${workspaceFolder}"]
+    }
+  }
+}

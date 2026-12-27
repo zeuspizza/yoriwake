@@ -1,6 +1,10 @@
 package io.github.zeuspizza.yoriwake.mcp;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -127,5 +131,126 @@ class TreeStateTest {
     @Test
     void outsideARepositoryThereIsNoState() {
         assertThrows(IOException.class, () -> TreeState.of(new File("/"), List.of()));
+    }
+
+    @Test
+    void anotherWorktreeInsideTheRepositoryIsNoneOfItsFiles() throws IOException {
+        assertEquals(Set.of(), movedBy(() -> {
+            git(top, "worktree", "add", "-q", "trees/one");
+            write("trees/one/src/A.java", "a2");
+        }));
+        // One of another repository may well be a part of the build.
+        File other = new File(top, "ignored/other");
+        assertTrue(other.mkdirs());
+        Files.writeString(new File(other, "x").toPath(), "x");
+        git(other, "init", "-q");
+        git(other, "add", ".");
+        git(other, "commit", "-q", "-m", "base");
+        git(other, "worktree", "add", "-q", "../../library");
+        assertEquals(Set.of("library/"), movedBy(() -> write("library/x", "x2")));
+    }
+
+    /** {@code edit} changes {@code path}, which must show in the same run, and after a commit, and be gone when undone. */
+    private void assertShows(String path, IoAction edit, IoAction undo) throws IOException {
+        TreeState before = TreeState.of(top, List.of());
+        assertEquals(Set.of(), TreeState.of(top, List.of()).movedSince(before));
+        edit.run();
+        assertEquals(Set.of(path), TreeState.of(top, List.of()).movedSince(before));
+        assertNotEquals(before.fingerprint(), TreeState.of(top, List.of(), before.commit()).fingerprint());
+        undo.run();
+        assertEquals(before.fingerprint(), TreeState.of(top, List.of(), before.commit()).fingerprint());
+    }
+
+    @Test
+    void anEditShowsThroughEveryKindOfIndex() throws IOException {
+        IoAction edit = () -> write("src/A.java", "a2");
+        IoAction undo = () -> write("src/A.java", "a");
+
+        // Named in the index alone, without its content.
+        write("src/Later.java", "l");
+        git(top, "add", "--intent-to-add", "src/Later.java");
+        assertShows("src/Later.java", () -> write("src/Later.java", "l2"), () -> write("src/Later.java", "l"));
+        assertShows("src/A.java", edit, undo);
+
+        // Most of it in a second file, beside the first and not beside its copy.
+        git(top, "update-index", "--split-index");
+        git(top, "add", "src/Later.java");
+        assertTrue(new File(top, ".git").list((directory, name) -> name.startsWith("sharedindex.")).length > 0);
+        assertShows("src/A.java", edit, undo);
+        assertShows("src/Later.java", () -> write("src/Later.java", "l2"), () -> write("src/Later.java", "l"));
+        git(top, "update-index", "--no-split-index");
+        git(top, "commit", "-q", "-m", "later");
+
+        git(top, "update-index", "--skip-worktree", "src/A.java");
+        assertShows("src/A.java", edit, undo);
+        git(top, "update-index", "--no-skip-worktree", "src/A.java");
+    }
+
+    @Test
+    void whatASparseCheckoutLeavesOutShowsWhenItComesUp() throws IOException {
+        write("docs/one.txt", "1");
+        git(top, "add", ".");
+        git(top, "commit", "-q", "-m", "docs");
+        git(top, "sparse-checkout", "set", "--cone", "--sparse-index", "src");
+        assertFalse(new File(top, "docs/one.txt").exists());
+        assertShows("src/A.java", () -> write("src/A.java", "a2"), () -> write("src/A.java", "a"));
+        assertShows("docs/one.txt", () -> write("docs/one.txt", "other"), () -> assertTrue(new File(top, "docs/one.txt").delete()));
+    }
+
+    @Test
+    void anEditOfTheSameLengthInTheSameInstantShows() throws IOException {
+        // Its size and time are those git keeps, so only the index's own time tells it to read the file.
+        // Not the time of its last change of any kind, which no test can set back.
+        git(top, "config", "core.trustctime", "false");
+        write("src/A.java", "z");
+        git(top, "add", ".");
+        File index = new File(top, ".git/index");
+        long time = index.lastModified();
+        assertTrue(new File(top, "src/A.java").setLastModified(time));
+        git(top, "update-index", "--refresh");
+        git(top, "commit", "-q", "-m", "z");
+        time = new File(top, "src/A.java").lastModified();
+        TreeState before = TreeState.of(top, List.of());
+        write("src/A.java", "y");
+        assertTrue(new File(top, "src/A.java").setLastModified(time));
+        assertTrue(index.setLastModified(time));
+        assertEquals(Set.of("src/A.java"), TreeState.of(top, List.of()).movedSince(before));
+    }
+
+    @Test
+    void theRepositorysOwnIndexIsLeftAlone() throws IOException {
+        File index = new File(top, ".git/index");
+        // Only touched, so git must read it to see that it is the same.
+        assertTrue(new File(top, "src/A.java").setLastModified(System.currentTimeMillis() - 86_400_000));
+        byte[] before = Files.readAllBytes(index.toPath());
+        assertEquals(Set.of(), movedBy(() -> { }));
+        assertArrayEquals(before, Files.readAllBytes(index.toPath()));
+    }
+
+    @Test
+    void toldAgainstOneCommitTheFilesAreTheSameWhateverWasCommitted() throws IOException {
+        write("src/A.java", "a2");
+        write("src/New.java", "n");
+        assertTrue(new File(top, "src/B.java").delete());
+        TreeState before = TreeState.of(top, List.of());
+        git(top, "add", ".");
+        git(top, "commit", "-q", "-m", "next");
+        assertEquals(before.fingerprint(), TreeState.of(top, List.of(), before.commit()).fingerprint());
+        write("src/B.java", "b");
+        assertNotEquals(before.fingerprint(), TreeState.of(top, List.of(), before.commit()).fingerprint());
+        assertNull(TreeState.of(top, List.of(), "ab".repeat(20)));
+        assertNull(TreeState.of(top, List.of(), "--output=x"));
+    }
+
+    @Test
+    void aRepositoryWithoutACommitIsToldTheSameAfterItsFirst() throws IOException {
+        File fresh = new File(top, "ignored/fresh");
+        assertTrue(fresh.mkdirs());
+        Files.writeString(new File(fresh, "x").toPath(), "x");
+        git(fresh, "init", "-q");
+        TreeState before = TreeState.of(fresh, List.of());
+        git(fresh, "add", ".");
+        git(fresh, "commit", "-q", "-m", "first");
+        assertEquals(before.fingerprint(), TreeState.of(fresh, List.of(), before.commit()).fingerprint());
     }
 }
