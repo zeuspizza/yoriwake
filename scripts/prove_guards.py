@@ -4216,7 +4216,7 @@ MUTATIONS = [
     ("the picked classes share the build's JVMs within the test task", TWO_ROUNDS,
      "alone = Jvms(1, atOnce)",
      "alone = null",
-     functional_suite, "the test task runs the picked class itself, in a JVM of its own, and no other task does"),
+     functional_suite, "a reused configuration cache entry runs the pick within the test task again"),
     ("a debugger's one port is opened by several picked classes at a time", TWO_ROUNDS,
      '            if (test.allJvmArgs.let { IsolatedPick.withoutDebugger(it).size < it.size }) return "a debugger is among its JVM arguments"\n',
      "",
