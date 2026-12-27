@@ -19,6 +19,7 @@ class EarlierFailuresTest {
     lateinit var dir: File
 
     private val outcomes get() = File(dir, "raw/outcomes")
+    private val lists get() = File(dir, "failures-build-1")
     private val journals = mutableListOf<OutcomeJournal>()
     private var before: OutcomeJournal? = null
 
@@ -117,6 +118,14 @@ class EarlierFailuresTest {
     }
 
     @Test
+    fun `what another build of the task clears as it starts holds no list of failures`() {
+        journal().apply { ran(a, "FAILED") }.apply(OutcomeJournal::exit).close()
+        assertTrue(File(dir, "raw").deleteRecursively())
+
+        assertTrue(earlier().covers(a))
+    }
+
+    @Test
     fun `this test JVM's own failures are not earlier ones`() {
         OutcomeJournal.use(journal("7-8").apply { ran(a, "FAILED") })
         journal("7-81").ran(b, "FAILED")
@@ -134,7 +143,7 @@ class EarlierFailuresTest {
 
     @Test
     fun `a failure that could not be written at first is written once it can be`() {
-        val blocked = File(outcomes, "1-2.failures").apply { mkdirs() }
+        val blocked = File(lists, "1-2.failures").apply { mkdirs() }
         val journal = journal()
         journal.ran(a, "FAILED")
         blocked.delete()
@@ -147,27 +156,28 @@ class EarlierFailuresTest {
 
     @Test
     fun `failures that cannot be written to the end cover every test`() {
-        File(outcomes, "1-2.failures/x").mkdirs()
+        File(lists, "1-2.failures/x").mkdirs()
         val journal = journal()
         journal.ran(a, "FAILED")
         journal.exit()
 
         // Told by its name, whether or not a later test JVM can read what is in it.
-        assertTrue(File(outcomes, "1-2.failures.lost").exists(), outcomes.list()!!.toList().toString())
+        assertTrue(File(lists, "1-2.failures.lost").exists(), lists.list()!!.toList().toString())
         assertNotNull(earlier().unknown())
         assertTrue(earlier().covers(b))
     }
 
     @Test
-    fun `a failure after a write that ended half way is not taken for another build's`() {
+    fun `a line that a write left half done never hides a failure`() {
         val journal = journal()
-        // Half of the build's name, then a write that failed.
-        File(outcomes, "1-2.failures").writeText("bui")
-        OutcomeJournal::class.java.getDeclaredField("torn").apply { isAccessible = true }.set(journal, true)
-        journal.ran(a, "FAILED")
-        journal.exit()
+        val list = File(lists, "1-2.failures")
+        for (half in listOf("bui", "build-1", "build-1\t", "build-1\t[engine:jun")) {
+            list.writeText(half)
+            assertNotNull(earlier().unknown(), "$half, and then the test JVM was killed")
 
-        assertTrue(earlier().covers(a))
+            journal.ran(a, "FAILED")
+            assertTrue(earlier().covers(a), half)
+        }
     }
 
     @Test
@@ -176,19 +186,18 @@ class EarlierFailuresTest {
         journal.ran(a, "FAILED")
 
         assertTrue(earlier().covers(a), "listed as it happens, not as the test JVM ends")
-        assertTrue(File(outcomes, "3-4.failures").let { list -> journal("3-4"); list.isFile })
+        assertTrue(File(lists, "3-4.failures").let { list -> journal("3-4"); list.isFile })
         assertFalse(earlier().covers(b), "an empty list covers nothing")
     }
 
     @Test
     fun `a list cut short, a lost journal and one that cannot be read cover every test`() {
         for ((name, make) in mapOf<String, (File) -> Unit>(
-            "1-2.failures" to { it.writeText("build-1") },
-            "1-3.journal.lost" to { it.writeText("") },
-            "1-4.failures" to { it.mkdirs() },
+            "failures-build-1/1-2.failures" to { it.writeText("build-1") },
+            "raw/outcomes/1-3.journal.lost" to { it.writeText("") },
+            "failures-build-1/1-4.failures" to { it.mkdirs() },
         )) {
-            outcomes.mkdirs()
-            val file = File(outcomes, name).also(make)
+            val file = File(dir, name).also { it.parentFile.mkdirs() }.also(make)
             assertTrue(earlier().covers(b), name)
             file.deleteRecursively()
         }
@@ -196,11 +205,17 @@ class EarlierFailuresTest {
     }
 
     @Test
-    fun `a test JVM that cannot write its own journal knows of no earlier one's failures`() {
-        File(dir, "raw").writeText("a file where the directory should be")
-        OutcomeJournal.use(journal())
+    fun `a test JVM that cannot write its own journal or list knows of no earlier one's failures`() {
+        for (blocked in listOf("raw", "failures-build-1")) {
+            val file = File(dir, blocked).apply { deleteRecursively() }
+            file.writeText("a file where the directory should be")
+            OutcomeJournal.use(journal())
 
-        assertTrue(earlier().covers(a))
+            assertTrue(earlier().covers(a), blocked)
+            OutcomeJournal.use(null)
+            journals.forEach(OutcomeJournal::close)
+            file.delete()
+        }
     }
 
     @Test

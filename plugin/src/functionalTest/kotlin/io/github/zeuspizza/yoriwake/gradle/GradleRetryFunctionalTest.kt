@@ -1,12 +1,14 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.gradle.report.Json
+import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
@@ -139,6 +141,59 @@ class GradleRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
         assertEquals("DEPENDED_ON", decisionReasons(dir).entries.single { "init()" in it.key }.value, output)
         assertEquals(2, runs(output, "init"), output)
+    }
+
+    /** Holds a build given `-Pheld=<name>` once its first test JVM has ended, before a retry's. */
+    private fun holding(signals: File) = """
+        if (providers.gradleProperty("beside").isPresent) {
+            binaryResultsDirectory.set(layout.buildDirectory.dir("beside/binary"))
+            reports.junitXml.outputLocation.set(layout.buildDirectory.dir("beside/xml"))
+            reports.html.outputLocation.set(layout.buildDirectory.dir("beside/html"))
+        }
+        providers.gradleProperty("held").orNull?.let { held ->
+            addTestListener(object : TestListener {
+                private var done = false
+                override fun beforeSuite(suite: TestDescriptor) {}
+                override fun beforeTest(test: TestDescriptor) {}
+                override fun afterTest(test: TestDescriptor, result: TestResult) {}
+                override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+                    if (done || !suite.name.startsWith("Gradle Test Executor")) return
+                    done = true
+                    val signals = File("${signals.invariantSeparatorsPath}")
+                    File(signals, held + "-reached").writeText("")
+                    val until = System.nanoTime() + 300_000_000_000
+                    while (!File(signals, held + "-go").exists()) { check(System.nanoTime() < until) { "never released" }; Thread.sleep(50) }
+                }
+            })
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a failed test is repeated though another build of the task began before the retry`(@TempDir dir: File, @TempDir signals: File) {
+        recorded(dir, Framework.TESTNG_ENGINE, dependent, more = holding(signals))
+        changeBeta(dir)
+        arm(dir, "init.always")
+        val builds = mutableListOf<CompletableFuture<BuildResult>>()
+        fun started(name: String, vararg more: String) {
+            val build = CompletableFuture.supplyAsync { on(dir, "test", *select, "-Pheld=$name", *more).buildAndFail() }.also(builds::add)
+            while (!File(signals, "$name-reached").exists()) {
+                check(!build.isDone) { "the build ended before it was held: ${build.get().output}" }
+                Thread.sleep(50)
+            }
+        }
+        try {
+            started("one")
+            started("two", "-Pbeside")
+            File(signals, "one-go").writeText("")
+            val output = builds.first().get().output
+
+            assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+            assertEquals(2, runs(output, "init"), output)
+        } finally {
+            // Both end before their directories go.
+            listOf("one", "two").forEach { File(signals, "$it-go").writeText("") }
+            builds.forEach { build -> build.handle { _, _ -> }.join() }
+        }
     }
 
     @Test

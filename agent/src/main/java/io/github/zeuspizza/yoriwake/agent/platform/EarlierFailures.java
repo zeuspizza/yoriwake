@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.NavigableSet;
@@ -34,45 +35,62 @@ public final class EarlierFailures {
             return new EarlierFailures(ids, null);
         }
         if (OutcomeJournal.unwritable()) {
-            return new EarlierFailures(ids, "this test JVM's journal cannot be written");
+            return new EarlierFailures(ids, "this test JVM can write no journal or no list of its failures");
         }
         try {
-            File directory = new File(new File(mapDir, AgentContract.RAW_DIR), AgentContract.OUTCOMES_DIR);
-            String[] names = directory.list();
-            if (names == null) {
-                return new EarlierFailures(ids, directory.exists() ? directory + " cannot be listed" : null);
-            }
+            // A test JVM that could not even mark its list as lost marked its journal so.
+            String lost = lostIn(new File(new File(mapDir, AgentContract.RAW_DIR), AgentContract.OUTCOMES_DIR));
             String build = HostBuild.current().property(AgentContract.BUILD_PROPERTY);
-            for (String name : names) {
-                if (OutcomeJournal.isOwn(name)) {
+            File directory = OutcomeJournal.failuresOf(mapDir, build);
+            if (lost == null) {
+                lost = lostIn(directory);
+            }
+            if (lost != null) {
+                return new EarlierFailures(ids, lost);
+            }
+            for (String name : names(directory)) {
+                if (OutcomeJournal.isOwn(name) || !name.endsWith(AgentContract.FAILURES_SUFFIX)) {
                     continue;
                 }
-                if (name.endsWith(AgentContract.JOURNAL_LOST_SUFFIX)) {
-                    return new EarlierFailures(ids, name + " may lack a failure");
-                }
-                if (!name.endsWith(AgentContract.FAILURES_SUFFIX)) {
-                    continue;
-                }
-                // One that ran no failing test yet, or ended without an orderly exit.
                 String text = new String(Files.readAllBytes(new File(directory, name).toPath()), StandardCharsets.UTF_8);
+                // One that ran no failing test yet, or ended without an orderly exit.
                 if (text.isEmpty()) {
                     continue;
                 }
+                if (!text.endsWith("\n")) {
+                    return new EarlierFailures(ids, name + " was cut short");
+                }
                 for (String line : text.split("\n")) {
                     String[] fields = Tsv.split(line);
+                    // A write that ended half way, and the next one behind it, make one line of three.
                     if (fields.length != 2) {
                         return new EarlierFailures(ids, name + " was cut short");
                     }
-                    // Another build running this task at once has failures of its own.
-                    if (fields[0].equals(build == null ? "" : build)) {
-                        ids.add(fields[1]);
-                    }
+                    ids.add(fields[1]);
                 }
             }
             return new EarlierFailures(ids, null);
         } catch (Throwable unreadable) {
             return new EarlierFailures(ids, "what failed earlier in this run cannot be read (" + unreadable + ")");
         }
+    }
+
+    /** The files in {@code directory}, none where there is no such directory; throws where they cannot be told. */
+    private static String[] names(File directory) throws IOException {
+        String[] names = directory.list();
+        if (names == null && directory.exists()) {
+            throw new IOException(directory + " cannot be listed");
+        }
+        return names == null ? new String[0] : names;
+    }
+
+    private static String lostIn(File directory) throws IOException {
+        for (String name : names(directory)) {
+            if (name.endsWith(AgentContract.JOURNAL_LOST_SUFFIX) && !OutcomeJournal.isOwn(name)) {
+                return name + " may lack a failure";
+            }
+        }
+        return null;
     }
 
     /** Why no test may be left out, or null when that is known test by test. */

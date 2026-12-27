@@ -45,3 +45,4 @@ GradleRetryFunctionalTest.the plugin's block is Gradle's own, and a pass on retr
 GradleRetryFunctionalTest.a pass on Gradle's retry that fails the build, or that a filter leaves in doubt, is not marked | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
 GradleRetryFunctionalTest.a plain JUnit 4 class is left out whole, and a test kept only for its class is repeated | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
 GradleRetryFunctionalTest.Develocity's retry beside Gradle's repeats a test once | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once
+GradleRetryFunctionalTest.a failed test is repeated though another build of the task began before the retry | */9.8.0/* | drives a Gradle of its own that has a retry, so the 8.14 cells run it once

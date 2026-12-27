@@ -40,8 +40,6 @@ public final class OutcomeJournal {
     private final List<String> unwritten = new ArrayList<>();
     /** Whether a failure is not even in {@link #unwritten}. */
     private boolean missed;
-    /** Whether a write to {@link #failures} may have ended half way. */
-    private boolean torn;
     private final String build;
     private final Map<String, Integer> numbers = new HashMap<>();
     private int last;
@@ -59,30 +57,37 @@ public final class OutcomeJournal {
 
     OutcomeJournal(File file) {
         this.file = file;
-        this.failures = failuresBeside(file);
+        HostBuild host = HostBuild.current();
+        String build = host.property(AgentContract.BUILD_PROPERTY);
+        this.build = build == null ? "" : build;
+        this.failures = listFor(file, build);
         try {
             Files.createDirectories(file.getParentFile().toPath());
             out = new FileOutputStream(file, true);
         } catch (IOException | RuntimeException e) {
             lost(e);
         }
-        HostBuild host = HostBuild.current();
         if (host.property(AgentContract.REFUSED_PROPERTY) == null) {
             // Read before any test runs, which may replace the system properties.
             String entries = host.property(AgentContract.DEPENDS_ON_TESTS_PROPERTY);
             declared = entries == null ? "" : entries;
         }
-        String build = host.property(AgentContract.BUILD_PROPERTY);
-        this.build = build == null ? "" : build;
         write(AgentContract.JOURNAL_JVM, String.valueOf(System.currentTimeMillis()), this.build);
         openFailures();
     }
 
-    private static File failuresBeside(File journal) {
+    /** Where the test JVMs of {@code build}'s run list what failed. */
+    static File failuresOf(File mapDir, String build) {
+        return new File(mapDir, AgentContract.FAILURES_DIR + "-" + (build == null ? "" : build));
+    }
+
+    private static File listFor(File journal, String build) {
         String name = journal.getName();
         int suffix = name.lastIndexOf(AgentContract.JOURNAL_SUFFIX);
         String jvm = suffix < 0 ? name : name.substring(0, suffix);
-        return new File(journal.getParentFile(), jvm + AgentContract.FAILURES_SUFFIX);
+        // Up from <map>/raw/outcomes/<journal>.
+        File mapDir = journal.getParentFile().getParentFile().getParentFile();
+        return new File(failuresOf(mapDir, build), jvm + AgentContract.FAILURES_SUFFIX);
     }
 
     /** Opens this JVM's journal, and has its shutdown close it. Called once, by the agent's premain. */
@@ -230,7 +235,8 @@ public final class OutcomeJournal {
     }
 
     /**
-     * Whether this test JVM cannot write its journal, as one before it then could not say what failed in it.
+     * Whether this test JVM cannot write its journal or its list of failures, as one before it then could
+     * not say what failed in it.
      */
     static boolean unwritable() {
         OutcomeJournal journal = current;
@@ -510,6 +516,7 @@ public final class OutcomeJournal {
     private boolean openFailures() {
         if (failuresOut == null) {
             try {
+                Files.createDirectories(failures.getParentFile().toPath());
                 failuresOut = new FileOutputStream(failures, true);
             } catch (Throwable e) {
                 return false;
@@ -523,8 +530,7 @@ public final class OutcomeJournal {
             return false;
         }
         try {
-            // Apart from what an earlier write may have left half done, which then reads as cut short.
-            StringBuilder lines = new StringBuilder(torn ? "\n" : "");
+            StringBuilder lines = new StringBuilder();
             for (String id : unwritten) {
                 lines.append(Tsv.join(build, id)).append('\n');
             }
@@ -533,7 +539,6 @@ public final class OutcomeJournal {
             return true;
         } catch (Throwable e) {
             // Out of memory or a full disk: tried again, last as the JVM ends.
-            torn = true;
             return false;
         }
     }
@@ -587,7 +592,7 @@ public final class OutcomeJournal {
     }
 
     synchronized boolean isLost() {
-        return out == null;
+        return out == null || !openFailures();
     }
 
     /** Gives the file up, which Windows lets nobody delete while it is open. A test JVM's own stays open until the JVM ends. */

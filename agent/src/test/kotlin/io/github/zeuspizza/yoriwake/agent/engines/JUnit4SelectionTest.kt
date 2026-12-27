@@ -158,14 +158,14 @@ class JUnit4SelectionTest {
      * [covered], each test's class. [failed] are the ids that failed in an earlier test JVM of the run.
      */
     private fun leavesOut(dir: File, runner: org.junit.runner.Runner, covered: Map<String, String>, vararg failed: String): Boolean {
-        dir.resolve("raw/outcomes").mkdirs()
+        dir.resolve("failures-").mkdirs()
         dir.resolve("coverage.tsv").writeText(
             (covered + ("[engine:junit4]/[class:Alpha]/[method:a]" to "com.acme.A"))
                 .map { (id, type) -> "SUCCESSFUL\t1000000\t$type\t$id\n" }.joinToString(""),
         )
         writeSoloOrder(dir)
         dir.resolve("schema-version").writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
-        dir.resolve("raw/outcomes/1-2.failures").run { if (failed.isNotEmpty()) writeText(failed.joinToString("") { "\t$it\n" }) }
+        dir.resolve("failures-/1-2.failures").run { if (failed.isNotEmpty()) writeText(failed.joinToString("") { "\t$it\n" }) }
         val set = mapOf(
             AgentContract.MAP_DIR_PROPERTY to dir.absolutePath, AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.A",
             AgentContract.SELECT_PROPERTY to "true",

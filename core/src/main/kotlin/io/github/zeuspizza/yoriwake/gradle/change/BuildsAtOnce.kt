@@ -22,6 +22,8 @@ internal object BuildsAtOnce {
     fun begin(mapDir: File) {
         mapDir.mkdirs()
         ChangeSetFile.overlapped(mapDir).delete()
+        // Made here, so that on a disk that fills up later a test JVM needs no more than a new name in it.
+        ChangeSetFile.failures(mapDir).run { deleteRecursively(); mkdirs() }
         val own = ChangeSetFile.running(mapDir)
         own.writeText(BEGUN)
         // For a build that is killed: its machine may be a container, whose processes no other can look up.
@@ -63,6 +65,7 @@ internal object BuildsAtOnce {
     fun end(mapDir: File) {
         ChangeSetFile.running(mapDir).delete()
         ChangeSetFile.overlapped(mapDir).delete()
+        ChangeSetFile.failures(mapDir).deleteRecursively()
     }
 
     private const val BEGUN = "begun"

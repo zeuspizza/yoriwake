@@ -1867,6 +1867,8 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   Gradle 9 itself can fail in such a build, whatever yoriwake does: both builds write their test
   results to `build/test-results/test`, and the test task then ends with a `java.io.EOFException`,
   even where its tests passed. Run it again alone.
+  Each build keeps its own list of what failed, so a [test retry](#retrying-failed-tests) repeats every
+  failed test though another build begins before it.
 - **A working directory the complement stamp does not see.** The record's stamp does not include
   the test task's `workingDir`, so a [complement run](#running-what-a-selection-skipped) whose task
   differs from the selecting run's only there uses its record, unless
