@@ -141,6 +141,23 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an untracked file of a module the task does not run with is not said to force it, and does not`(@TempDir dir: File) {
+        committed(
+            dir, "settings.gradle.kts" to "rootProject.name = \"two\"\ninclude(\"other\")\n", "build.gradle.kts" to minimalBuild, oneClass, oneTest,
+            "other/build.gradle.kts" to "plugins { java }\n",
+        )
+        runner(dir, "test").build()
+        File(dir, "other/readings.txt").writeText("read by no one\n")
+
+        val doctor = runner(dir, "yoriwakeDoctorTest").build().output
+        assertContains(doctor, "other/readings.txt is untracked or ignored and in a module :test does not run with: no change for it, unless")
+        assertFalse("other/readings.txt is untracked or ignored and counts" in doctor, doctor)
+        File(dir, "build/test-results").deleteRecursively()
+        val selecting = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        assertEquals(emptySet(), ranTests(dir), selecting)
+    }
+
+    @Test
     fun `a GitHub workflow that runs Gradle and caches no map is named, with the cache step recommended`(@TempDir dir: File) {
         committed(
             dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest,

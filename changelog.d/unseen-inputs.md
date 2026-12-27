@@ -7,3 +7,4 @@
 - macOS: a test that only asks whether `straße.md` exists runs when you add `STRASSE.md`. Map: left alone.
 - Maven: a build that sets `jacoco.exclClassLoaders` as a property is told that it has no effect and what to set, and a declined
   Failsafe keeps its own JaCoCo scope beside Surefire's. Map: left alone.
+- The doctor no longer says that an untracked file of a module the test task does not run with runs every test. Map: left alone.
