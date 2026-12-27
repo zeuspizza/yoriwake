@@ -393,6 +393,7 @@ AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
+TASK_LOOKUPS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TaskLookups.kt"
 GIT_COMMAND = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/GitCommand.java"
 TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TrialWiring.kt"
 TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
@@ -798,8 +799,8 @@ def unit_suite():
          "--tests", "*StampedConstantsTest*", "--tests", "*RuntimeNormalizationTest*", "--tests", "*LastLookTest*", "--tests", "*ActionOriginTest*", "--tests", "*ModulePath*Test*",
          # What the doctor takes as evidence of a gap.
          "--tests", "*DoctorGapsTest*", "--tests", "*DoctorHistoryTest*", "--tests", "*LateInputsTest*",
-         # What an earlier build left in the clone.
-         "--tests", "*ReusedCloneTest*",
+         # What tasks say of each other, and what an earlier build left in the clone.
+         "--tests", "*TaskLookupsTest*", "--tests", "*ReusedCloneTest*",
          # Which test classes a budgeted recording runs alone, and how many the budget allows.
          "--tests", "*IsolatedPickTest*",
          # Which class files an isolated recording lets share a JVM, and what Gradle sees of its two rounds.
@@ -2397,6 +2398,15 @@ MUTATIONS = [
     ("a build configured on demand has no done check", MCP_BUILD_QUERY,
      '"--offline", "-q", "--console=plain",\n                    WHOLE_BUILD);', '"--offline", "-q", "--console=plain");',
      functional_suite, "a build whose properties configure it on demand has a done check all the same"),
+    ("what a task runs after is looked up once the graph is ready alone, which Gradle 9 refuses", TASK_LOOKUPS,
+     "fun order(task: Task): Order = orders[task] ?: lookUp(task)", "fun order(task: Task): Order = lookUp(task)",
+     functional_suite, "an unrelated module's edit runs no test of a task that runs after that module's tests or is finalized elsewhere"),
+    ("no task tells what it runs after while Gradle fills the graph", TEST_TASK_WIRING,
+     "        if (judgesChanges(settings)) TaskLookups.of(project).follow(project.rootProject)\n", "",
+     functional_suite, "an unrelated module's edit runs no test of a task that runs after that module's tests or is finalized elsewhere"),
+    ("a query looks up what the test task needs once the graph is ready alone, which Gradle 9 refuses", EXPLAIN_TASK,
+     "                TaskLookups.of(project).before(test, reporter = task)\n", "",
+     functional_suite, "a query leaves out the tests of a task that needs another module's by its path, as the run does"),
     ("the Isolated Projects decline stops firing", YORIWAKE_PLUGIN,
      "        if (declineIsolatedProjects(project, extension)) {\n            return\n        }\n",
      "", functional_suite, "Isolated Projects gets a named decline"),
@@ -4628,7 +4638,7 @@ MUTATIONS = [
     ("a copy that finalizes a task is not taken to run after it", CLASSPATH_FACTS,
      " + finalizers[task].orEmpty()", "",
      functional_suite, "a sibling's file that a task of the same build makes before a copy takes it runs the tests that read the copy"),
-    ("a task a copy should only run after brings no module", CLASSPATH_FACTS,
+    ("a task a copy should only run after brings no module", TASK_LOOKUPS,
      " + task.shouldRunAfter.getDependencies(task)", "",
      functional_suite, "a sibling's file that a task of the same build makes before a copy takes it runs the tests that read the copy"),
     ("a task the tests only run after to read its output brings no module", CLASSPATH_FACTS,

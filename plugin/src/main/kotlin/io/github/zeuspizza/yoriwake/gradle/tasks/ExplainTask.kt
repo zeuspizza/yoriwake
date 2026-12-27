@@ -40,6 +40,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.defaultBase
 import io.github.zeuspizza.yoriwake.gradle.change.outsideRoot
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
+import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
@@ -1099,6 +1100,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 // resolution.
                 val facts = classpathFacts(project, test, changedPaths = null)
                 task.facts = facts
+                TaskLookups.of(project).before(test, reporter = task)
                 val outputs = dependencyOutputs(project, test)
                 val rootDir = project.rootDir
                 task.dependencies = DependencyFacts(

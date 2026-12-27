@@ -44,6 +44,7 @@ internal class ProjectFacts(
     /** The directories of the builds this one includes, at any depth, repository-relative. */
     private val includedBuildDirs: () -> List<String> = { emptyList() },
     private val rootDir: File,
+    private val lookups: TaskLookups,
     private val readingTree: () -> Unit = {},
 ) {
     /** Without the root's own, which every file lies in. */
@@ -52,7 +53,7 @@ internal class ProjectFacts(
     }
 
     /** The [dependencyClosure] of every test task, told together. */
-    val closures: DependencyClosures by lazy { DependencyClosures(moduleDirectories) }
+    val closures: DependencyClosures by lazy { DependencyClosures(moduleDirectories, lookups) }
 
     /** [allSourceDirs], and [buildDirs] with [buildOutput], by their paths from the root: told once per build, as every test task asks for them. */
     val sourceDirPaths: List<String> by lazy { ForcingPaths.sourceDirs(rootDir, allSourceDirs) }
@@ -146,7 +147,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
             }
         }
         ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported,
-            { (buildLogicDirs(project) + includedBuildDirs(project).orEmpty()).distinct() }, project.rootDir,
+            { (buildLogicDirs(project) + includedBuildDirs(project).orEmpty()).distinct() }, project.rootDir, TaskLookups.of(project),
         ) {
             memo?.count(YoriwakePlugin.INPUT_TREES_COUNTER)
         }
