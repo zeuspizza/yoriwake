@@ -1738,7 +1738,7 @@ MUTATIONS = [
      unit_suite, "what could not be judged is said beside whatever link was found"),
     ("the run's failures are read against the map after it was rewritten", DECODE_RUN,
      "            decodeRun()\n        } finally {",
-     "            decodeRun()\n            writeLastRun(null)\n        } finally {",
+     "            decodeRun()\n            writeLastRun(null, null, beside = false)\n        } finally {",
      functional_suite, "a selecting run links each failure, and the recording runs after it say how each ended before"),
     ("a run takes the daemon's last change set for its own", TEST_TASK_WIRING,
      "            runCatching { ChangeSetFile.of(mapDir).delete() }\n",
