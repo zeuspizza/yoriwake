@@ -2,7 +2,7 @@
 # classes of a single module, run by a Failsafe execution with no id of its own (Maven's
 # `default`) and with JUnit Jupiter's parallel execution switched on in the Failsafe
 # configuration. They read the packaged jar, so the arm goes through `package`. No JaCoCo of its
-# own, so the harness stages `prepare-agent-integration`.
+# own and none staged (`stage_jacoco`): the plugin's own agent records it.
 name = "jsoup"
 url = "https://github.com/jhy/jsoup.git"
 commit = "d90d57521d931db7bf7ee464a4c0a1a9293db088"
@@ -10,6 +10,8 @@ build = "maven"
 module = ""
 test_plugin = "failsafe"
 execution = "default"
+# As a user without JaCoCo builds it: the plugin adds its agent while a recorded execution runs.
+stage_jacoco = false
 
 # HOW DEEP A SWEEP OF THIS PROJECT GOES, and why this number: one local `--limit 2` run priced
 # nothing. Both rows ran every test, the first because the test classes read as changed with no

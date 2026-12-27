@@ -63,6 +63,9 @@ ISOLATED_CAPTURE_FLAG = "-Pyoriwake.isolatedCapture"
 # The public flag the budget arm records with; Settings.ISOLATED_CAPTURE_BUDGET, pinned by
 # test_module_contract.py.
 ISOLATED_CAPTURE_BUDGET_FLAG = "-Pyoriwake.isolatedCaptureBudget"
+# How many JVMs the budget arm's picked classes run in at once: the build's own number, read from
+# the shared recording; Settings.ISOLATED_CAPTURE_FORKS, pinned by test_module_contract.py.
+ISOLATED_CAPTURE_FORKS_FLAG = "-Pyoriwake.isolatedCaptureForks"
 # The plugin's record of the classes a budgeted recording ran in their own JVM, in the map
 # directory (IsolatedPick.STAMP_FILE): one `class` line per picked class.
 ISOLATED_PICK_FILE = "isolated-pick"
@@ -425,6 +428,14 @@ def staging_changed(stored, project):
     That silently left duckduckgo-android resumable against its own pre-staging rows.
     """
     return list(stored.get("staged_sources") or []) != sorted(sources_to_drop(project))
+
+
+def staged_jacoco_changed(stored, project):
+    """Were the stored rows measured with a JaCoCo that staging added and this project file no longer
+    wants (`stage_jacoco = false`)? The other way round cannot be told: a file that names none may be of
+    a project whose POM declares its own."""
+    return not project.get("stage_jacoco", True) and any(
+        item.startswith("jacoco ") for item in stored.get("staged_pom") or [])
 
 
 def flags_changed(stored, project):
@@ -1642,10 +1653,51 @@ def budget_recordings_refusal(args):
     return None
 
 
-def capture_pick(map_dir, capture_seconds):
+def _task_lines(log_path, task_path):
+    """The plugin's log lines about one task, without their `[yoriwake] <task>` opener. The wording
+    the two readers below rely on is pinned by test_module_contract.py."""
+    opener = f"[yoriwake] :{task_path.lstrip(':')}"
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            return [line.rstrip("\n")[len(opener):] for line in handle if line.startswith(opener)]
+    except OSError:
+        return []
+
+
+def recorded_forks(log_path, task_path):
+    """The task's `maxParallelForks` as its test JVMs started, from the plugin's line about it in a
+    recording's log (`[yoriwake] :a:test map=... forks=2 unfiltered=...`), or None without one."""
+    found = [re.search(r" forks=(\d+) unfiltered=", line) for line in _task_lines(log_path, task_path)
+             if line.startswith(" map=")]
+    found = [int(match.group(1)) for match in found if match]
+    return found[-1] if found else None
+
+
+def isolated_at_once(log_path, task_path):
+    """How many of the picked classes' JVMs a budgeted recording allowed at once, as its log says of the
+    test task or of the task beside it that ran them; None where no class was picked. Gradle's own
+    worker limit may have run fewer."""
+    found = [re.match(r"(?:YoriwakeIsolated)?: recording \d+ test classes.*, up to (\d+) at a time", line)
+             for line in _task_lines(log_path, task_path)]
+    found = [int(match.group(1)) for match in found if match]
+    return found[-1] if found else None
+
+
+def budget_forks(shared_log, task_path):
+    """`(stamps, arguments, refusal)` of a budgeted recording's fork count: the build's own, as the
+    shared recording ran, which is what a build that takes the budget without naming a count would be
+    given. Without one in the log it is refused, not left to the setting's default of 4."""
+    count = recorded_forks(shared_log, task_path)
+    if count is None:
+        return {}, [], (f"the budget recording runs its picked classes in the build's own number of "
+                        f"JVMs, and {os.path.relpath(shared_log, ROOT)} does not say {task_path}'s")
+    return {"capture_max_parallel_forks": count}, [f"{ISOLATED_CAPTURE_FORKS_FLAG}={count}"], None
+
+
+def capture_pick(map_dir, capture_seconds, at_once=None):
     """One budgeted recording, as `capture_picks` keeps it: the classes the map's pick names, the
     pick stamp's isolated wall seconds and predicted extra (which tie it to this recording), whether
-    the test task ran the picked classes itself, the
+    the test task ran the picked classes itself, how many of their JVMs ran at once, the
     recording-wall record's figures as it stands after it, and the whole invocation's seconds."""
     def rows(name):
         try:
@@ -1666,6 +1718,7 @@ def capture_pick(map_dir, capture_seconds):
             "isolated_wall_seconds": number(stamp, "isolated-wall-seconds"),
             "predicted_extra": number(stamp, "predicted-extra"),
             "in_test_task": number(stamp, "in-test-task") is not None,
+            "isolated_forks": at_once,
             "shared_wall_seconds": number(wall, "shared-wall-seconds"),
             "budgeted_wall_seconds": number(wall, "budgeted-wall-seconds"),
             "wall_isolated_seconds": number(wall, "isolated-wall-seconds"),
@@ -5389,7 +5442,8 @@ def argument_parser():
     # with none it records shared, which would repeat the shared arm under another name.
     parser.add_argument("--isolated-budget", metavar="NX", type=budget_value,
                         help="record with -Pyoriwake.isolatedCaptureBudget=NX over the shared "
-                             "arm's map; writes results/<project>.budget.json")
+                             "arm's map, the picked classes in as many JVMs at once as the build's "
+                             "own maxParallelForks; writes results/<project>.budget.json")
     # THE PICK'S STEADY STATE. The first budgeted recording picks from scratch and may overshoot;
     # the ones after it keep its classes (the sticky pick), which is what a CI recording runs in.
     # Recorded in a row on one commit, each pick kept in `capture_picks`; rows, if any, on the last.
@@ -5686,6 +5740,9 @@ def main():
             print(f"results were measured with staged sources "
                   f"{list(stored.get('staged_sources') or [])}, not "
                   f"{sorted(sources_to_drop(project))}; starting fresh", flush=True)
+        elif staged_jacoco_changed(stored, project):
+            print("results were measured with a staged JaCoCo, which the project file no longer wants; "
+                  "starting fresh", flush=True)
         elif flags_changed(stored, project):
             print(f"results were measured under flags {list(stored.get('flags') or [])}, not "
                   f"{list(project.get('flags') or [])}; starting fresh", flush=True)
@@ -5901,6 +5958,7 @@ def main():
     # THE BUDGET RECORDING STARTS FROM THE SHARED ARM'S MAP, this run's own, and keeps it: the
     # plugin's pick reads it, and a recording over no map records shared.
     over_shared = bool(args.isolated_budget and args.capture_only)
+    forks_args = []
     if over_shared:
         fits, why = (sweep_data.stamp_fits(map_dir, sweep_data.capture_stamp(
             "shared", plugin_commit(), project["commit"])) if map_dir else (False, "there is none"))
@@ -5908,6 +5966,14 @@ def main():
             print(f"REFUSING: the budget recording starts from the shared arm's map, and {why}",
                   flush=True)
             return 1
+        shared_log = os.path.join(results_location(
+            results_root, os.path.join(HERE, "logs"), project["name"], args.shapes,
+            control=args.control)[1], "capture.log")
+        stamps, forks_args, refusal = budget_forks(shared_log, task_path)
+        if refusal:
+            print(f"REFUSING: {refusal}", flush=True)
+            return 1
+        RUN_STAMPS.update(stamps)
     elif not fits and not args.recapture:
         print(f"  {why}; re-capturing", flush=True)
         args.recapture = True
@@ -6026,7 +6092,8 @@ def main():
                           f"{isolated_forks(args.isolated_forks, project)}"]
                          if args.isolated_capture else [])
         if args.isolated_budget:
-            isolated_args = [f"{ISOLATED_CAPTURE_BUDGET_FLAG}={args.isolated_budget}"]
+            isolated_args = [f"{ISOLATED_CAPTURE_BUDGET_FLAG}={args.isolated_budget}",
+                             *forks_args]
         recordings = args.budget_recordings
         capture_picks = []
         budget_bar = progress.Progress(recordings, "budget recordings", project["name"], every=0)
@@ -6057,7 +6124,8 @@ def main():
                 print("capture never reached the tests; aborting", flush=True)
                 return 1
             if args.isolated_budget:
-                capture_picks.append(capture_pick(seams.find_map(), capture_seconds))
+                capture_picks.append(capture_pick(seams.find_map(), capture_seconds,
+                                                  isolated_at_once(capture_log, task_path)))
                 if recordings > 1:
                     entry = capture_picks[-1]
                     print(f"  budget recording {recording} of {recordings}: "

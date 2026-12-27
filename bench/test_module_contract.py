@@ -259,6 +259,23 @@ def case_the_u31_names_the_harness_reads_are_the_ones_the_product_writes():
             != run.ISOLATED_CAPTURE_BUDGET_FLAG:
         failures += fail("SettingNames.ISOLATED_CAPTURE_BUDGET is "
                          f"{_kotlin_constant(names, 'ISOLATED_CAPTURE_BUDGET')!r}")
+    if "-P" + (_kotlin_constant(names, "ISOLATED_CAPTURE_FORKS") or "") \
+            != run.ISOLATED_CAPTURE_FORKS_FLAG:
+        failures += fail("SettingNames.ISOLATED_CAPTURE_FORKS is "
+                         f"{_kotlin_constant(names, 'ISOLATED_CAPTURE_FORKS')!r}")
+    # The lines `run.recorded_forks` and `run.isolated_at_once` read the two counts from.
+    wiring = _read(os.path.join(PLUGIN, "wiring", "TestTaskWiring.kt"))
+    companion = _read(os.path.join(PLUGIN, "wiring", "IsolatedCompanion.kt"))
+    # Literals joined over several source lines are read as the one line they print.
+    for where, text, line in (
+            ("TestTaskWiring", wiring, '"[yoriwake] ${test.path} map='),
+            ("TestTaskWiring", wiring, " forks=${test.maxParallelForks} unfiltered="),
+            ("TestTaskWiring", wiring, "[yoriwake] ${test.path}: recording ${pick.classes.size} test classes in "
+                                       "their own JVM ($flag), up to $parallel at a time"),
+            ("IsolatedCompanion", companion, "[yoriwake] ${task.path}: recording ${pick.classes.size} test classes, "
+                                             "each in its own JVM, up to $parallel at a time")):
+        if line not in re.sub(r'"\s*\+\s*"', "", text):
+            failures += fail(f"{where} no longer prints {line!r}, which run.py reads a fork count from")
     pick = _read(os.path.join(CORE, "capture", "IsolatedPick.kt"))
     if _kotlin_constant(pick, "STAMP_FILE") != run.ISOLATED_PICK_FILE:
         failures += fail(f"IsolatedPick.STAMP_FILE is {_kotlin_constant(pick, 'STAMP_FILE')!r}")

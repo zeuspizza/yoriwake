@@ -843,7 +843,8 @@ def stage(checkout, project):
     The root POM's own `build/plugins` declaration of the plugin is re-pointed to the harness's
     version; one anywhere else (a module, a profile, plugin management only) refuses, naming it,
     rather than adding a second. A JaCoCo agent goal is added only where no POM declares one, and
-    into the root POM's own JaCoCo declaration when it has one.
+    into the root POM's own JaCoCo declaration when it has one; a project file's
+    `stage_jacoco = false` adds none, so the plugin's own agent records it, as in a user's build.
     `target/` is added to `.gitignore` when git does not already ignore it: the plugin counts an
     untracked file by content, so the arms' own output would force every row.
     """
@@ -885,7 +886,8 @@ def stage(checkout, project):
             _append(pom.ensure(plugin, "configuration", 4),
                     pom.element(name, children=[pom.element("path", e) for e in entries]), 5)
             staged.append(f"{name} {len(entries)}")
-    if not any(execution.agent_goal in other.agent_goals() for other in poms):
+    if project.get("stage_jacoco", True) \
+            and not any(execution.agent_goal in other.agent_goals() for other in poms):
         build = build if build is not None else _append(pom.root, pom.element("build"), 1)
         agent = pom.element("execution", children=[
             pom.element("id", STAGED_JACOCO_EXECUTION),
