@@ -148,6 +148,21 @@ class DependencyRuleTest {
     }
 
     @Test
+    fun `a line of the catalog the clone's own attributes leave out of a diff still counts`() {
+        recordInMap(record(jsonOld, math))
+        bumpJson()
+        write("gradle/libs.versions.toml", File(root, "gradle/libs.versions.toml").readText() + "\n[metadata]\nhidden = \"1\"\n")
+        val shown = assertIs<DependencyRule.Verdict.Unaccepted>(decide(listOf("gradle/libs.versions.toml"), record(jsonNew, math)))
+        write(".git/info/attributes", "*.toml diff=short\n")
+        git("config", "diff.short.textconv", "grep -v -e hidden -e metadata")
+
+        assertEquals(shown, decide(listOf("gradle/libs.versions.toml"), record(jsonNew, math)))
+        // As a file of no text, of which a diff gives no line.
+        write(".git/info/attributes", "*.toml -diff\n")
+        assertEquals(shown, decide(listOf("gradle/libs.versions.toml"), record(jsonNew, math)))
+    }
+
+    @Test
     fun `a change set without a build file is none of this rule's`() {
         assertEquals(Verdict.NotApplicable, decide(listOf("app/src/main/java/A.java"), null))
     }

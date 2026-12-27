@@ -329,7 +329,7 @@ flowchart LR
 - **TestNG and JUnit 4.** Plain TestNG is recorded but always runs in full; TestNG in-JVM
   parallelism is declined. Plain JUnit 4 narrows by whole class with `narrowPlainRunners`, or by
   test through the vintage engine.
-- **Not supported:** Gradle Isolated Projects and Gradle below 8.14.
+- **Not supported:** Gradle Isolated Projects, configure on demand, and Gradle below 8.14.
 - **Per operating system.** Linux, macOS and Windows are supported, a map is per OS, and
   [on Windows](docs/reference.md#windows) paths over 260 characters need `core.longpaths`.
 

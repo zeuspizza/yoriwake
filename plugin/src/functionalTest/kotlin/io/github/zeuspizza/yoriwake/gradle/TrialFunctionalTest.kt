@@ -439,4 +439,14 @@ class TrialFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "Isolated Projects is enabled")
         assertContains(output, "The trial needs the same reads, so it cannot run either.")
     }
+
+    @Test
+    fun `in a build configured on demand the trial fails with the reason`(@TempDir dir: File) {
+        val repo = project(dir, "alpha" to module(oneClass, oneTest), "beta" to module(secondClass, secondTest))
+
+        val output = runner(repo, *trialArgs(dir), "--configure-on-demand").buildAndFail().output
+
+        assertContains(output, "The trial cannot run here: the build is configured on demand")
+        assertContains(output, "-Dorg.gradle.configureondemand=false")
+    }
 }

@@ -28,10 +28,13 @@ class GitShim
             else if (key == "fail") fail.Add(value);
             else if (key == "failcommand") failCommand.Add(value);
         }
-        string joined = string.Join(" ", args);
+        // The settings yoriwake puts before every command are neither logged nor compared.
+        int asked = 0;
+        while (asked + 1 < args.Length && args[asked] == "-c") asked += 2;
+        string joined = string.Join(" ", args, asked, args.Length - asked);
         if (log != null) Append(log, joined + "\n");
         foreach (string each in fail) if (joined.Contains(each)) return 128;
-        if (args.Length > 0 && failCommand.Contains(args[0])) return 128;
+        if (args.Length > asked && failCommand.Contains(args[asked])) return 128;
 
         var quoted = new StringBuilder();
         foreach (string arg in args) quoted.Append(quoted.Length == 0 ? "" : " ").Append(Quote(arg));

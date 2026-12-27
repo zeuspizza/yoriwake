@@ -63,6 +63,9 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         if (declineIsolatedProjects(project, extension)) {
             return
         }
+        if (declineConfigureOnDemand(project, extension)) {
+            return
+        }
         // Here, before a build script adds its own `doFirst` actions: `doFirst` prepends, so this one
         // runs after them, right before the test JVM starts. Moved after any added earlier once every
         // build script has run. See LastLook.
@@ -199,11 +202,41 @@ public abstract class YoriwakePlugin : Plugin<Project> {
                 "full run, and your build is otherwise untouched. `yoriwakeAudit<Task>` reports this as " +
                 "`isolated-projects`."
         )
-        val refusal = ScopeOutcome.NotApplied(
+        registerDeclined(project, ScopeOutcome.NotApplied(
             "Isolated Projects is enabled and this plugin's scope derivation is a " +
                 "cross-project read, which it forbids",
             ScopeOutcome.NotApplied.Kind.ISOLATED_PROJECTS,
-        )
+        ))
+    }
+
+    /**
+     * Declines the whole plugin, by name, when the build is configured on demand.
+     *
+     * Every test task is wired once the whole build is configured. Under the flag Gradle says so only after
+     * it has resolved what the asked tasks depend on, and leaves the projects none of them needs unconfigured:
+     * the map would never be written, as the task that writes it comes too late to run, and Gradle 9 fails the
+     * build, as the agent's configuration may no longer change.
+     */
+    private fun declineConfigureOnDemand(project: Project, extension: YoriwakeExtension): Boolean {
+        if (!isConfiguredOnDemand(project)) return false
+        Settings.keyOnDemand(project)
+        project.afterEvaluate {
+            if (isDisabled(extension)) return@afterEvaluate
+            project.logger.warn(
+                "[yoriwake] ${project.path} declined, ${ScopeOutcome.NotApplied.Kind.CONFIGURE_ON_DEMAND.token}: $ON_DEMAND. " +
+                    "Nothing is captured or selected, every run is a full run, and your build is otherwise untouched."
+            )
+            registerDeclined(project, ScopeOutcome.NotApplied(
+                ON_DEMAND, ScopeOutcome.NotApplied.Kind.CONFIGURE_ON_DEMAND,
+                remedy = "leave out --configure-on-demand, or run with -D$ON_DEMAND_PROPERTY=false where gradle.properties sets it, " +
+                    "for the runs that should record or select. Or accept full runs.",
+            ))
+        }
+        return true
+    }
+
+    /** The two diagnostic tasks of each test task of [project], which answer with [refusal], and read no other project. */
+    private fun registerDeclined(project: Project, refusal: ScopeOutcome.NotApplied) {
         project.tasks.withType(Test::class.java).names.toList().forEach { name ->
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
@@ -337,6 +370,14 @@ public abstract class YoriwakePlugin : Plugin<Project> {
 
         /** Where `yoriwakeExplain` writes the decision for a machine to read. */
         internal const val EXPLANATION_FILE = io.github.zeuspizza.yoriwake.gradle.report.EXPLANATION_FILE
+
+        /** Whether Gradle configures only the projects the asked tasks need (`--configure-on-demand`, or its property). */
+        internal fun isConfiguredOnDemand(project: Project): Boolean = project.gradle.startParameter.isConfigureOnDemand
+
+        /** Why the plugin declines such a build, and what to do about it. */
+        internal const val ON_DEMAND = "the build is configured on demand (--configure-on-demand, or " +
+            "$ON_DEMAND_PROPERTY=true in gradle.properties), and predictive test selection has to see the whole " +
+            "build configured before its tasks are listed; run with -D$ON_DEMAND_PROPERTY=false to record and select"
 
         /** The oldest Gradle the plugin runs on; below it the plugin declines. */
         internal const val MINIMUM_GRADLE = "8.14"

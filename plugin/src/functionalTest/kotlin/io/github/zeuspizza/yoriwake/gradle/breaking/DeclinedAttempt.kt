@@ -23,6 +23,7 @@ abstract class DeclinedAttempt : BreakAttempt() {
         "in-jvm-parallelism" to "in-jvm-parallelism",
         "gradle-too-old" to "gradle-too-old",
         "isolated-projects" to "isolated-projects",
+        "configure-on-demand" to "configure-on-demand",
         "no-host-plugin" to "no-host-plugin",
         "kotlin-multiplatform" to "Kotlin Multiplatform module with no JVM target",
         "jacoco-disabled" to "jacoco extension and it is DISABLED",

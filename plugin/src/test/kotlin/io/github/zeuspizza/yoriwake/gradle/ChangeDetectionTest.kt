@@ -244,7 +244,7 @@ class ChangeDetectionTest {
         val git = ChangeDetection.Runner { arguments ->
             when (arguments.first()) {
                 "status" -> listOf("?? .mvn/state", " M .mvn/tracked", "?? notes.txt")
-                "ls-files" -> listOf(".mvn/state", "notes.txt")
+                "ls-files" -> emptyList()
                 else -> null
             }
         }
@@ -256,7 +256,7 @@ class ChangeDetectionTest {
 
     @Test
     fun `an untracked Kotlin session file leaves the tree clean, a tracked file under kotlin state does not`() {
-        val status = { lines: List<String> -> ChangeDetection.Runner { if (it.first() == "status") lines else null } }
+        val status = { lines: List<String> -> ChangeDetection.Runner { if (it.first() == "status") lines else emptyList() } }
 
         assertEquals(emptyList(), ChangeDetection.status(status(listOf("?? .kotlin/sessions/kotlin-compiler-1.salive"))))
         assertEquals(emptyList(), ChangeDetection.status(status(listOf("?? app/.kotlin/sessions/kotlin-compiler-2.salive"))))

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import io.github.zeuspizza.yoriwake.gradle.judgesChanges
 import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ALWAYS_RUN_PROPERTY
@@ -76,6 +77,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.cachedRawGit
 import io.github.zeuspizza.yoriwake.gradle.change.configuredListing
 import io.github.zeuspizza.yoriwake.gradle.change.head
 import io.github.zeuspizza.yoriwake.gradle.change.validated
+import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
@@ -205,6 +207,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         settings.counters?.let { path ->
             project.gradle.taskGraph.whenReady { buildMemo?.writeCountsTo(File(path)) }
         }
+
+        // Here, as no container may be configured any more once a task is being realised.
+        if (judgesChanges(settings)) TaskLookups.of(project).follow(project.rootProject)
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
@@ -2064,6 +2069,7 @@ internal fun isDevelocityAction(type: Class<*>): Boolean {
 internal fun dependencyOutputs(project: Project, test: Test, failure: Property<String>? = null): Provider<Set<File>> {
     val outputs = project.objects.setProperty(File::class.java)
     outputs.set(null as Iterable<File>?)
+    val lookups = TaskLookups.of(project)
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
             // A classpath that cannot be listed before a task it depends on ran: the tasks of this
@@ -2071,11 +2077,11 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
             // transform, which is not started here ([earlyFiles]), so that output is still compared.
             val owned = earlyFiles(test.classpath + test.testClassesDirs)?.files?.let(::PathTree)
             val producers = if (owned != null) emptySet() else
+                // One named by its path in another project cannot be told here on Gradle 9: the outputs are then
+                // unknown, which only widens.
                 (test.classpath.buildDependencies.getDependencies(test) + test.testClassesDirs.buildDependencies.getDependencies(test))
                     .filter { it.project == test.project }.toSet()
-            val dependencies = { task: org.gradle.api.Task ->
-                if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)
-            }
+            val dependencies = { task: org.gradle.api.Task -> lookups.dependencies(task, graph) }
             val outputsOf = mutableMapOf<org.gradle.api.Task, List<File>>()
             val filesOf = { task: org.gradle.api.Task ->
                 outputsOf.getOrPut(task) {

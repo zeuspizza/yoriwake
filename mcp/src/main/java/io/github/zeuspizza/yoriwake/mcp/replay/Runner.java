@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.mcp.replay;
 
+import io.github.zeuspizza.yoriwake.mcp.GitCommand;
 import io.github.zeuspizza.yoriwake.mcp.Json;
 import io.github.zeuspizza.yoriwake.mcp.MapFiles;
 import java.io.File;
@@ -1043,10 +1044,7 @@ final class Runner {
     }
 
     static String git(File dir, String... args) throws IOException {
-        List<String> command = new ArrayList<>();
-        command.add("git");
-        command.addAll(List.of(args));
-        Process process = new ProcessBuilder(command).directory(dir).redirectErrorStream(true).start();
+        Process process = GitCommand.in(dir, args).redirectErrorStream(true).start();
         process.getOutputStream().close();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         try {

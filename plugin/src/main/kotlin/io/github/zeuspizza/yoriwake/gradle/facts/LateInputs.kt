@@ -16,7 +16,13 @@ import java.io.File
  * own, before Gradle configures the tasks it was asked for: one of those may register a listener. The second
  * comes behind the listeners of every task before the tests.
  */
-internal class LateInputs(private val graph: TaskExecutionGraph, private val rootDir: File, moduleDirs: () -> Map<String, String>) {
+internal class LateInputs(
+    private val graph: TaskExecutionGraph,
+    private val rootDir: File,
+    /** What each task before the tests depends on, kept for whoever asks once the graph is ready. */
+    private val dependencies: MutableMap<Task, Set<Task>> = mutableMapOf(),
+    moduleDirs: () -> Map<String, String>,
+) {
 
     private val moduleDirs by lazy(moduleDirs)
 
@@ -102,8 +108,6 @@ internal class LateInputs(private val graph: TaskExecutionGraph, private val roo
             },
         )
     }
-
-    private val dependencies = mutableMapOf<Task, Set<Task>>()
 
     /** Those whose doctor task is in the graph: in any other build there is nothing to look for. */
     private val waiting = mutableListOf<Of>()

@@ -144,6 +144,7 @@ class ReferenceTest {
         "\"user.name\"" to "a fact of the place a map was recorded in, compared before it is copied to another worktree",
         "\"java.home\"" to "the Java a forked entry jar runs on: the daemon's own",
         "\"org.gradle.project.\$MODE\"" to "Gradle's own spelling of -Pyoriwake.mode, read only to key the configuration cache",
+        "ON_DEMAND_PROPERTY" to "Gradle's own switch for configure on demand, read only to key the configuration cache",
         "property" to "the doctor's mark of which build wrote the map root's doctor.json, set by the plugin itself, not a user's flag",
         "marks" to "the mark the builds now running write it under, set by the plugin itself, not a user's flag",
         "LEAST_SECONDS_PROPERTY" to "lowers the table of settings' least test time for the functional suites, not a user's flag",

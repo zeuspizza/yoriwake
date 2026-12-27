@@ -120,6 +120,7 @@ internal object Audit {
         SCOPE_NOT_APPLIED("scope-not-applied", declined = true),
         NO_HOST_PLUGIN(ScopeOutcome.NotApplied.Kind.NO_HOST_PLUGIN.token, declined = true),
         ISOLATED_PROJECTS(ScopeOutcome.NotApplied.Kind.ISOLATED_PROJECTS.token, declined = true),
+        CONFIGURE_ON_DEMAND(ScopeOutcome.NotApplied.Kind.CONFIGURE_ON_DEMAND.token, declined = true),
         GRADLE_TOO_OLD(ScopeOutcome.NotApplied.Kind.GRADLE_TOO_OLD.token, declined = true),
         JACOCO_DISABLED(ScopeOutcome.NotApplied.Kind.JACOCO_DISABLED.token, declined = true),
         KOTLIN_MULTIPLATFORM(ScopeOutcome.NotApplied.Kind.KOTLIN_MULTIPLATFORM.token, declined = true),

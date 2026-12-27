@@ -335,6 +335,7 @@ internal fun Audit.blockers(
                 when (refusal.kind) {
                     ScopeOutcome.NotApplied.Kind.NO_HOST_PLUGIN -> Audit.BlockerKind.NO_HOST_PLUGIN
                     ScopeOutcome.NotApplied.Kind.ISOLATED_PROJECTS -> Audit.BlockerKind.ISOLATED_PROJECTS
+                    ScopeOutcome.NotApplied.Kind.CONFIGURE_ON_DEMAND -> Audit.BlockerKind.CONFIGURE_ON_DEMAND
                     ScopeOutcome.NotApplied.Kind.GRADLE_TOO_OLD -> Audit.BlockerKind.GRADLE_TOO_OLD
                     ScopeOutcome.NotApplied.Kind.JACOCO_DISABLED -> Audit.BlockerKind.JACOCO_DISABLED
                     ScopeOutcome.NotApplied.Kind.KOTLIN_MULTIPLATFORM -> Audit.BlockerKind.KOTLIN_MULTIPLATFORM
@@ -375,6 +376,8 @@ internal fun Audit.blockers(
                             "the scope depend on evaluation order, which is the defect that " +
                             "derivation was moved to `projectsEvaluated` to fix. Turn the " +
                             "feature off for a build that should select, or accept full runs."
+                    ScopeOutcome.NotApplied.Kind.CONFIGURE_ON_DEMAND ->
+                        "turn configure on demand off for the runs that should record or select, or accept full runs."
                     ScopeOutcome.NotApplied.Kind.GRADLE_TOO_OLD ->
                         "upgrade Gradle to 8.14 or newer. Below it, API this plugin reads is " +
                             "missing, and reading around the gap could skip a test that should " +

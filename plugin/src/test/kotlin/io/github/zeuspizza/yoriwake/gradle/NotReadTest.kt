@@ -41,7 +41,7 @@ class NotReadTest {
         val untracked = listOf(".idea/workspace.xml", "app/.vscode/x.json", "app/app.iml", "kept.txt")
             .joinToString("\u0000", postfix = "\u0000")
         val listed = WorkingTree.listing(root, emptyList()) { arguments ->
-            if (arguments.first() == "diff") "" else untracked
+            if ("--others" !in arguments) "" else untracked
         }
 
         assertEquals(listOf("kept.txt"), listed)
