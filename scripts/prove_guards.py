@@ -12254,8 +12254,11 @@ MUTATIONS = [
      maven_unit_suite, "other includes, the excludes and an agent without any are left alone"),
     # `report` and `check` read it as file patterns that match no class: an empty report, and a rule that passes unseen.
     ("the scope of JaCoCo's agent reaches the goals that share its execution", MAVEN_AGENT_SCOPE,
-     " || execution.goal !in AGENT_GOALS) return",
-     ") return",
+     " || execution.goal !in AGENT_GOALS) return\n"
+     "        val scope = scopes[keyOf(event.project, execution.executionId)] ?: return\n"
+     "        if (execution.goal !in scope.goals) return\n",
+     ") return\n"
+     "        val scope = scopes[keyOf(event.project, execution.executionId)] ?: return\n",
      maven_suite, "report and check in one execution with prepare-agent read what they read without the plugin"),
     ("an agent the lifecycle did not scope is scoped as it starts", MAVEN_AGENT_SCOPE,
      "scopes[keyOf(event.project, execution.executionId)] ?: return",
