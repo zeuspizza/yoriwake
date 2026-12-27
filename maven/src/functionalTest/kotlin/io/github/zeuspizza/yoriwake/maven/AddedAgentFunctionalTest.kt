@@ -129,9 +129,8 @@ class AddedAgentFunctionalTest : SelectionFunctionalFixture() {
         val jar = FunctionalMaven.resolved("org/jacoco/org.jacoco.agent/0.8.12/org.jacoco.agent-0.8.12-runtime.jar").invariantSeparatorsPath
         val agent = "-javaagent:$jar=destfile=target/own.exec"
         val named = withoutJacoco(File(dir, "named").apply { mkdirs() }) {
-            // As `@{...}`, which Surefire resolves: Maven puts a `${...}` property's value into the POM as it reads it.
-            configure(it, surefire, "<configuration><argLine>@{coverage}</argLine></configuration>")
-            intoPom(it, "lib", "<properties><coverage>$agent</coverage></properties>")
+            // The property Surefire takes without an `<argLine>`, and the one an added agent would come in too.
+            intoPom(it, "lib", "<properties><argLine>$agent</argLine></properties>")
         }
         declined(run(named, "verify", "-pl", "lib"))
         assertEquals(1, jacocoAgents(named))
