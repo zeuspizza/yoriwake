@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import io.github.zeuspizza.yoriwake.mcp.MapFiles;
 import java.io.File;
 import java.io.OutputStream;
 import java.io.PrintStream;

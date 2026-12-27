@@ -432,6 +432,9 @@ QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
+MCP_LOOKUP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/Lookup.java"
+MCP_SERVE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/ServeEntry.java"
+MCP_MAP_FILES = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/MapFiles.java"
 MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTestsTool.java"
 REPLAY_MAVEN_BUILD = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/MavenBuild.java"
 REPLAY_CLASSIFY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Classify.java"
@@ -721,7 +724,7 @@ def unit_suite():
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
-         "--tests", "*QueryReportTest*",
+         "--tests", "*QueryReportTest*", "--tests", "*McpMapFormatTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -11631,6 +11634,44 @@ MUTATIONS = [
      "        if (value.isEmpty() || value.startsWith(\"-\") || value.indexOf('\\n') >= 0",
      "        if (value.isEmpty() || value.indexOf('\\n') >= 0",
      mcp_unit_suite, "aValueThatCouldBeASwitchNeverStartsTheBuild"),
+    # The lookup: a map that is torn or of another format is never shown as if whole, and no answer
+    # reads as "no test depends on it" when the map cannot say so.
+    ("the lookup reads a map while it is replaced", MCP_LOOKUP,
+     "                if (!before.equals(stamp())) {\n",
+     "                if (false) {\n",
+     mcp_unit_suite, "aMapWrittenAnewWhileItIsReadIsNotUsed"),
+    ("the lookup reads a map of another format", MCP_LOOKUP,
+     "                if (!version.equals(Integer.toString(MapFiles.SCHEMA_VERSION))) {\n",
+     "                if (false) {\n",
+     mcp_unit_suite, "aMapThatCannotBeUsedShowsNothingOfItself"),
+    ("the lookup calls a class unseen where class loads are unknown", MCP_LOOKUP,
+     "        if (map.unobserved) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aClassIsNeverCalledUnseenWhereAJvmsLoadsAreUnknown"),
+    ("the lookup drops a class only a set-up ran", MCP_LOOKUP,
+     "        if (ran == 0 && setUpOf.isEmpty() && !atJvmStart) {\n",
+     "        if (ran == 0) {\n",
+     mcp_unit_suite, "aClassOnlyTheSetUpRanNamesItsTestClasses"),
+    ("the lookup counts a class without a word on its nested ones", MCP_LOOKUP,
+     "        if (insideOnly > 0) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aClassNamesItsNestedAndFileLevelOnesThatAreNotCounted"),
+    ("the lookup lists what a failed test ran as if whole", MCP_LOOKUP,
+     "        if (!ran.unsure.isEmpty()) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aTestThatDidNotPassSaysItsListMayBeShort"),
+    ("the lookup reads files outside the build", MCP_LOOKUP,
+     "            if (!real.startsWith(build.root.toPath().toRealPath())) {\n",
+     "            if (false) {\n",
+     mcp_unit_suite, "aMapThatLeadsOutOfTheBuildIsNotRead"),
+    ("a lookup waits behind a running select call", MCP_SERVE,
+     "                        lookups.submit(() -> lookup(id, params, current));\n",
+     "                        calls.submit(() -> lookup(id, params, current));\n",
+     mcp_unit_suite, "aLookupIsAnsweredWhileASelectCallRunsWhichCanStillBeCancelled"),
+    ("the bundled jar reads another map format than the plugin writes", MCP_MAP_FILES,
+     "    public static final int SCHEMA_VERSION = 7;\n",
+     "    public static final int SCHEMA_VERSION = 6;\n",
+     unit_suite, "the bundled jar reads the map this plugin writes"),
     # The replay: a failure is a miss only when the commit caused it, nothing it cannot settle reads
     # as caught, no task a guest's own selection shapes is judged, and no stale map judges a commit.
     ("the replay judges a task the plugin declined", REPLAY_STEP,

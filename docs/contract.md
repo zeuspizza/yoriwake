@@ -146,6 +146,11 @@ UTF-8, one entry per line unless stated.
 
 The plugin keeps other files here for its own use. They are not part of the contract.
 
+The bundled jar's `lookup` and its MCP tool `yoriwake_tests_for`
+([For coding agents](../llms.txt)) read `schema-version`, `capture-commit`, `scope`, `loaded.txt`,
+`first-touch.tsv` and `coverage.tsv` directly, and write nothing. A map whose `schema-version` is
+missing or of another version, or whose files were replaced meanwhile, is named and not used.
+
 Every field of `coverage.tsv`, `index.tsv` and `decisions.tsv` is escaped the same way: `\\`,
 `\t`, `\r` and `\n` stand for a backslash, tab, carriage return and newline. A field without them
 is written as it is.

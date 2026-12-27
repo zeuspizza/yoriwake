@@ -4955,7 +4955,8 @@ every test, on the isolated map too, so its one failure could not be missed. At 
 ## For coding agents
 
 The query, its `query.json` and the MCP server are documented in [`llms.txt`](../llms.txt), the
-one self-contained page for coding agents.
+one self-contained page for coding agents. So is `yoriwake_tests_for`, which finds the recorded
+tests of a class to read, from the map and without a build; it never says which tests a change needs.
 
 ## Properties and tasks
 
