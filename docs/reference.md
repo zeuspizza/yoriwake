@@ -151,6 +151,31 @@ guess.
 - **Isolation.** The agent's only dependency is ASM, shaded into
   `io.github.zeuspizza.yoriwake.shaded.asm`, so nothing it carries collides with your classpath.
 
+### Continuous builds
+
+`./gradlew -t test -Pyoriwake.select` runs, after each save, the tests a selecting run started by hand at
+that moment would run. Gradle configures the build again for each cycle, or loads the configuration
+cache entry a new build would load, so a later cycle keeps nothing of an earlier one: not its change set,
+not a refusal, not a filter.
+
+- **A cycle counts every change a run by hand would count,** not the last save alone: what differs from
+  the [base](#giving-selection-a-base), and what moved since the map was recorded. The tests an edit
+  reaches run in each cycle for as long as the edit differs from the base, so a test you broke keeps
+  running while you edit something else. Add `-Pyoriwake.base=HEAD` to count your commits only as far as
+  the map does not hold them yet.
+- **Only an input of a task the build runs starts a cycle.** That is Gradle's rule: saving a file no task
+  declares, such as a build script or a fixture a test opens by its path, runs nothing. The next cycle,
+  whatever starts it, counts that file as a run by hand would. Declare a fixture (`inputs.file(...)` on the
+  test task) to have a save of it start one.
+- **An input saved while a cycle runs** starts another when it ends. Saved before the running cycle's tests
+  start, a file that was no change until then also makes that cycle run every test (`change-set-stale`).
+- **The first session after yoriwake is added or updated** can run a second cycle on its own: yoriwake
+  unpacks its agent into `.gradle`, and Gradle takes the new file for an edit. It leaves out nothing.
+
+Maven has no continuous build. A file watcher that starts a new `mvn test -Dyoriwake.select` on each save
+selects the same way. Have it leave out `target/` and `.yoriwake/`, which every run writes, and start
+another run for a file saved while one is going.
+
 ## What it prints
 
 Every line carries the `[yoriwake]` prefix.

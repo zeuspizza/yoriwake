@@ -41,7 +41,8 @@
    "io.github.zeuspizza.yoriwake.maven.SettingsTableFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.SeveralPlansFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 3,
-   "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 2
+   "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.maven.WatchLoopFunctionalTest": 2
   }
  },
  "plugin/linux/functionalTest": {
@@ -65,6 +66,7 @@
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheAfterEditFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationWorkGuardTest": 1,
+   "io.github.zeuspizza.yoriwake.gradle.ContinuousBuildFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.DecisionRulesFunctionalTest": 6,
    "io.github.zeuspizza.yoriwake.gradle.DeclaredDependenciesFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.DeclineFunctionalTest": 2,
@@ -164,6 +166,7 @@
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheAfterEditFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationWorkGuardTest": 1,
+   "io.github.zeuspizza.yoriwake.gradle.ContinuousBuildFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.DecisionRulesFunctionalTest": 6,
    "io.github.zeuspizza.yoriwake.gradle.DeclaredDependenciesFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.gradle.DeclineFunctionalTest": 3,
