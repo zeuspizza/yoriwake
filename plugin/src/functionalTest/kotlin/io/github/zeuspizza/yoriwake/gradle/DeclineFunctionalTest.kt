@@ -218,6 +218,49 @@ class DeclineFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a build configured on demand gets a named decline and an audit, and its tests run`(@TempDir dir: File) {
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"multi\"\ninclude(\"alpha\", \"beta\")\n", "build.gradle.kts" to "",
+            ".gitignore" to "build/\n.gradle/\n",
+            *listOf("alpha", "beta").flatMap {
+                listOf("$it/build.gradle.kts" to minimalBuild, "$it/${oneClass.first}" to oneClass.second, "$it/${oneTest.first}" to oneTest.second)
+            }.toTypedArray(),
+        )
+        git(dir, "init")
+        commit(dir, "base")
+        val reason = "[yoriwake] :alpha declined, configure-on-demand: the build is configured on demand (--configure-on-demand, " +
+            "or org.gradle.configureondemand=true in gradle.properties)"
+
+        // By the flag, by the property, and under --parallel, which reads projects otherwise.
+        val flagged = runner(dir, ":alpha:test", "--configure-on-demand").build()
+        assertEquals(TaskOutcome.SUCCESS, flagged.task(":alpha:test")?.outcome)
+        assertContains(flagged.output, reason)
+        assertContains(flagged.output, "run with -Dorg.gradle.configureondemand=false")
+        File(dir, "gradle.properties").writeText("org.gradle.configureondemand=true\n")
+        commit(dir, "on demand")
+        File(dir, "alpha/${oneClass.first}").appendText("// edited\n")
+        assertContains(runner(dir, ":alpha:test").build().output, "declined, configure-on-demand")
+        listOf("alpha", "beta").forEach { File(dir, "$it/build/test-results").deleteRecursively() }
+        val selecting = runner(dir, "test", "--parallel", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+        assertContains(selecting.output, reason)
+        listOf("alpha", "beta").forEach { assertEquals(setOf("dev.sample.AlphaTest"), ranTests(File(dir, it)), selecting.output) }
+
+        val audit = runner(dir, ":alpha:yoriwakeAuditTest", ":alpha:yoriwakeDoctorTest").build().output
+        assertContains(audit, "configure-on-demand")
+        assertContains(audit, "Running `test` again changes nothing")
+        assertContains(
+            File(dir, ".gradle/yoriwake").listFiles()!!.map { File(it, "audit.json") }.single(File::isFile).readText(),
+            """"token": "configure-on-demand"""",
+        )
+
+        // Turned off as the line says, where the configuration cache still holds what was declined.
+        val whole = runner(dir, ":alpha:test", "-Dorg.gradle.configureondemand=false").build().output
+        assertContains(whole, "[yoriwake] :alpha:test map updated")
+        assertFalse("declined" in whole, whole)
+        assertFalse("declined" in runner(dir, ":alpha:test", "-Pyoriwake.disabled").build().output)
+    }
+
+    @Test
     fun `a build that applies java from its own afterEvaluate is configured, not declined forever`(
         @TempDir dir: File,
     ) {

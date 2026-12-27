@@ -41,6 +41,9 @@ internal sealed class ScopeOutcome(val detail: String) {
             /** Isolated Projects is enabled, which forbids every cross-project read this needs. */
             ISOLATED_PROJECTS("isolated-projects"),
 
+            /** Gradle configures only the projects the asked tasks need, and says too late that it has. */
+            CONFIGURE_ON_DEMAND("configure-on-demand"),
+
             /** The running Gradle is older than the oldest this plugin supports. */
             GRADLE_TOO_OLD("gradle-too-old"),
 

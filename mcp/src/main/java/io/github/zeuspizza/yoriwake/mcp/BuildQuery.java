@@ -349,11 +349,15 @@ final class BuildQuery {
         }
     }
 
+    static final String WHOLE_BUILD = "-Dorg.gradle.configureondemand=false";
+
     /** The build tool, told to run offline and to say no more than it must. */
     private List<String> tool() {
         if (host == Host.GRADLE) {
             boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
-            return List.of(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath(), "--offline", "-q", "--console=plain");
+            // yoriwake declines a build configured on demand, so the query would not be there to ask.
+            return List.of(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath(), "--offline", "-q", "--console=plain",
+                    WHOLE_BUILD);
         }
         // Windows starts neither the shell script nor a bare name that is a batch file.
         String suffix = System.getProperty("os.name", "").toLowerCase().contains("win") ? ".cmd" : "";

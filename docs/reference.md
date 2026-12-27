@@ -1914,6 +1914,13 @@ What a default setup can meet comes first. Earlier releases have these too, unle
 - **Gradle Isolated Projects.** The instrumentation scope is derived by reading every project in the
   build, which Isolated Projects forbids. The plugin detects it and declines: every run is a full
   run, and the audit reports `isolated-projects`.
+- **Gradle's configure on demand** (`--configure-on-demand`, or `org.gradle.configureondemand=true` in
+  `gradle.properties`). Gradle then says that the build is configured only after it has listed the tasks, and
+  leaves out the projects no asked task needs, so the plugin could neither see every module nor add what writes
+  the map. It declines: every run is a full run, and the audit reports `configure-on-demand`. To record or
+  select, leave the flag out, or run with `-Dorg.gradle.configureondemand=false` where the property is set. A
+  run that drops the flag alone may reuse a configuration cache entry the declined one stored, which Gradle does
+  not tell apart: pass the `-D` there too.
 - **In-JVM parallelism** (JUnit Jupiter's parallel mode, TestNG `parallel` / `threadCount`).
   Interleaved tests in one JVM share one coverage agent and cannot be told apart. The task runs in
   full, nothing is captured, the map is left as it was, and the audit reports `in-jvm-parallelism`.
@@ -2909,6 +2916,8 @@ A second trial runs every test again and records again. A failing test does not 
   unverified artifact for that run; that is your choice to make, and the trial never passes it.
 - **Isolated Projects.** `yoriwakeTrial` fails saying so: everything the plugin needs to see the
   whole build is a cross-project read Isolated Projects forbids.
+- **Configure on demand.** `yoriwakeTrial` fails saying so: add `-Dorg.gradle.configureondemand=false`, and
+  leave out `--configure-on-demand`.
 - **A build that applies yoriwake itself.** The script leaves each project that applies the plugin
   to the build's own copy, whatever its release, and applies its own only to the others.
 
@@ -5266,7 +5275,8 @@ pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
 1. asks the build for its test tasks, as `yoriwakeQuery` does,
 2. runs the safe selection in all of them, and in full the JVM test tasks yoriwake does not watch (of a
    project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
-   with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline, and
+   with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline,
+   on Gradle with configure on demand off, under which yoriwake declines (steps 1 and 2 alike), and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 
