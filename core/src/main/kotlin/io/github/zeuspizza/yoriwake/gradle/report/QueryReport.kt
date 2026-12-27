@@ -212,12 +212,14 @@ internal object QueryReport {
                 if (truncated) add("the list is cut at $limit tests")
             }
 
-        fun toJson(): String = buildString {
+        /** [filter] is what narrows the run beside the build's own definition of the task, or null. */
+        fun toJson(filter: String? = null): String = buildString {
             val everything = fullRun || !selectable
             append("{\n")
             field("version", "1")
             field("pluginVersion", Json.string(pluginVersion))
             field("task", Json.string(task))
+            field("status", RunStatus.ofQuery(this@Answer, filter).toJson())
             field("base", Json.string(base))
             field("mapCommit", Json.string(mapCommit))
             field("mode", Json.string(mode))
@@ -275,10 +277,10 @@ internal object QueryReport {
         if (outputDir == null) File(mapDir, FILE) else File(outputDir, "$sanitizedTask.json")
 
     /** Writes [answer] whole, so a reader never sees half of it. */
-    fun write(file: File, answer: Answer) {
+    fun write(file: File, answer: Answer, filter: String? = null) {
         file.parentFile.mkdirs()
         val partial = File(file.parentFile, file.name + ".part")
-        partial.writeText(answer.toJson())
+        partial.writeText(answer.toJson(filter))
         java.nio.file.Files.move(partial.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 

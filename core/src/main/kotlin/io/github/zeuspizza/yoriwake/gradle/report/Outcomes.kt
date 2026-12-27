@@ -28,6 +28,12 @@ internal class Outcomes(
     val declared: String?,
     /** The ids of the tests that ran. */
     val tests: Set<String>,
+    /** Every id that started, and each above one. */
+    val started: Set<String>,
+    /** The test JVMs that ran tests on the JUnit Platform, as their journals and decision records are named. */
+    val jvms: Set<String>,
+    /** Those that ran tests on a plain runner. */
+    val plainJvms: Set<String>,
 ) {
     class Failure(
         val id: String,
@@ -200,7 +206,18 @@ internal class Outcomes(
                 .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
             return Outcomes(listed, count(byId, listed), incomplete, journals.isNotEmpty(), anyRun = ran.isNotEmpty(), plainFailures,
                 declared = ran.map { if (it.runner.isEmpty()) null else it.declared }.distinct().singleOrNull(),
-                tests = byId.filterValues { it.last().test }.keys)
+                tests = byId.filterValues { it.last().test }.keys, started = withParents(byId.keys),
+                jvms = jvmsOf(ran.filter { it.runner.isEmpty() }), plainJvms = jvmsOf(ran.filter { it.runner.isNotEmpty() }))
+        }
+
+        private fun jvmsOf(journals: List<Journal>) = journals.mapTo(HashSet()) { nameOf(it.name).removeSuffix(AgentContract.JOURNAL_SUFFIX) }
+
+        private fun withParents(ids: Set<String>): Set<String> = ids.toHashSet().apply {
+            for (id in ids) {
+                var slash = id.lastIndexOf('/')
+                // One that is there has its own parents there.
+                while (slash > 0 && add(id.substring(0, slash))) slash = id.lastIndexOf('/', slash - 1)
+            }
         }
 
         private fun parse(file: File): Journal {

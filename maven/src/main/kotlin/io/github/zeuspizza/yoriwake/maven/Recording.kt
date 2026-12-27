@@ -100,6 +100,8 @@ internal class Recording(
     private class Run(
         val mapDir: File,
         val undatedReason: String?,
+        /** What narrows this one run beside what the POM says of the execution; see [RunFilter]. */
+        val filter: String?,
         val classpath: List<File>,
         val reports: File,
         val isolated: Boolean,
@@ -509,7 +511,9 @@ internal class Recording(
             configuration.getChild(name)?.value?.trim()?.takeUnless { it.isEmpty() || it == "\${$property}" }?.let { resolved(project, it) ?: it }
                 ?: Declines.property(project, session, property)
         running[key] = Run(
-            mapDir, undated, classpath, reports, isolated && kind != RunPlan.Kind.SELECT, kind, patterns,
+            mapDir, undated,
+            RunFilter.of(session, project, execution.artifactId, named, lastFailed = runsOnlyLastFailed(project, execution, configuration, knownReports)),
+            classpath, reports, isolated && kind != RunPlan.Kind.SELECT, kind, patterns,
             InstrumentationScope.ownedPackages(reactorPackages, compiledClasses.packages), scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
             hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
             reportsNow(project, session, configuration, knownReports),
@@ -688,6 +692,8 @@ internal class Recording(
                 else run.hidesATimeout
                 if (said) "${if (execution.artifactId == FAILSAFE) "Failsafe" else "Surefire"} reports a failure that is no test's, or cannot tell" else null
             },
+            filter = { run.filter },
+            narrowsPlainRunners = settingsOf(project)[SettingsCatalog.narrowPlainRunners],
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
             firstToAdvise = { AdvisedOnce.first(session) },
@@ -827,19 +833,8 @@ internal class Recording(
      * execution's own scope, as its `<includes>` are: every run of it runs those tests, so it records
      * and selects within them.
      */
-    private fun namedTests(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): String? {
-        val name = if (execution.artifactId == FAILSAFE) "it.test" else "test"
-        (session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name))?.let { return "-D$name=$it" }
-        val pinned = resolved(project, configuration.getChild("test")?.value)?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val spelledOut = generateSequence(project) { it.parent }.mapNotNull { it.originalModel }.any { pom ->
-            pom.properties.getProperty(name)?.trim() == pinned ||
-                (pom.build?.plugins.orEmpty() + pom.build?.pluginManagement?.plugins.orEmpty())
-                    .filter { it.artifactId == execution.artifactId }
-                    .flatMap { plugin -> listOf(plugin.configuration) + plugin.executions.map { it.configuration } }
-                    .any { (it as? Xpp3Dom)?.getChild("test")?.value?.trim() == pinned }
-        }
-        return if (spelledOut) null else "<test>$pinned</test>, which a profile or a property sets"
-    }
+    private fun namedTests(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): String? =
+        RunFilter.namedTests(session, project, execution.artifactId, resolved(project, configuration.getChild("test")?.value))
 
     /**
      * Why this execution cannot date the map, or null when it can: tests named in a file narrow the run, as running only the last failures does, and stopping after a

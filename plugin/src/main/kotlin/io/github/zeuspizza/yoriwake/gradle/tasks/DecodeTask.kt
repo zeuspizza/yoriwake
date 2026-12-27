@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
@@ -298,6 +299,11 @@ internal abstract class DecodeTask : DefaultTask() {
                 if (leftOut()) "${IsolatedCompanion.nameFor(taskPath)} did not run"
                 else if (overTests) null else "Gradle reports a failure that is no test's"
             },
+            filter = {
+                "-x ${IsolatedCompanion.nameFor(taskPath)}, which was to run some of its classes"
+                    .takeIf { companionExcluded && handedOver.orNull?.has(mapDir) == true }
+            },
+            narrowsPlainRunners = SettingsCatalog.narrowPlainRunners.property in settingsOn.settings,
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
                 retries = retries.getOrElse(false), failsOnRetryPass = failsOnRetryPass.getOrElse(false),

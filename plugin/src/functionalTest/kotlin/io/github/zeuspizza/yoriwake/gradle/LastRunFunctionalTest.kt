@@ -152,6 +152,63 @@ class LastRunFunctionalTest : FunctionalTestSupport() {
         assertNotEquals(first["mapDigest"], second["mapDigest"])
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun status(dir: File) = lastRun(dir)["status"] as Map<String, Any?>
+
+    @Test
+    fun `a run says what kind it was and what it left out, and only a safe one passes`(@TempDir dir: File) {
+        recorded(dir)
+        assertEquals(listOf("full-run", true), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+
+        // Alpha still doubles, so its tests run and pass.
+        alphaReturns(dir, "n + n")
+        val safe = runner(dir, "test", *select).build()
+        val rows = File(mapDir(dir), "decisions.tsv").readLines()
+        assertEquals(listOf("safe-selection", true), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+        @Suppress("UNCHECKED_CAST")
+        val notRun = status(dir)["notRun"] as Map<String, Any?>
+        assertEquals(listOf<Any?>(rows.count { "\texcluded\t" in it }.toDouble(), 0.0), listOf("count", "notExecuted").map(notRun::get), status(dir).toString())
+        assertContains(safe.output, "tests discovered:")
+        assertFalse("Safe selection" in safe.output, "the tally says it")
+
+        val optimistic = runner(dir, "test", *select, "-Pyoriwake.mode=optimistic", "--rerun").build()
+        assertEquals(listOf("bypass", "optimistic", false), listOf("kind", "bypass", "taskPassed").map(status(dir)::get), status(dir).toString())
+        assertContains(optimistic.output, "[yoriwake] :test: BYPASS (optimistic):")
+
+        val named = runner(dir, "test", *select, "--tests", "*BetaTest").build()
+        assertEquals(listOf("filtered", "--tests [*BetaTest]", false), listOf("kind", "filter", "taskPassed").map(status(dir)::get), status(dir).toString())
+        assertContains(named.output, "This does not verify the change.")
+
+        val recording = runner(dir, "test", "--tests", "*BetaTest", "--rerun").build()
+        assertEquals("filtered", status(dir)["kind"])
+        assertFalse("Filtered run" in recording.output, "nobody asked for less than what they named")
+
+        // Named first by what keeps the map undated, `--fail-fast`, which leaves nothing out by itself.
+        runner(dir, "test", "--fail-fast", "--rerun").build()
+        assertEquals(listOf("full-run", true), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+        runner(dir, "test", "--fail-fast", "--tests", "*BetaTest", "--rerun").build()
+        assertEquals("filtered", status(dir)["kind"])
+
+        runner(dir, "test", "--test-dry-run", "--rerun").build()
+        assertEquals(listOf("filtered", false), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+
+        // JUnit's own switch, which Gradle does not know of.
+        File(dir, "build.gradle.kts").appendText("\ntasks.test { systemProperty(\"junit.platform.execution.dryRun.enabled\", \"true\") }\n")
+        runner(dir, "test").build()
+        assertEquals(listOf("filtered", false), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+    }
+
+    /** The task as its build defines it, though a test is left out on every run. */
+    @Test
+    fun `a filter the build script sets makes no filtered run, and failures the build ignores no passed one`(@TempDir dir: File) {
+        recorded(dir, scripted.replace("useJUnitPlatform()", "useJUnitPlatform()\n    filter { excludeTestsMatching(\"*BetaTest\") }\n    ignoreFailures = true"))
+        assertEquals(listOf("full-run", true), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+
+        alphaReturns(dir, "7")
+        runner(dir, "test", *select).build()
+        assertEquals(listOf("safe-selection", false), listOf("kind", "taskPassed").map(status(dir)::get), status(dir).toString())
+    }
+
     @Test
     fun `a class whose set-up fails is one container, linked by what its tests ran`(@TempDir dir: File) {
         recorded(dir)

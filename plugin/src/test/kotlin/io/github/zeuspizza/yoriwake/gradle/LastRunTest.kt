@@ -11,6 +11,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Json
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.RunStatus
 import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
 import org.gradle.tooling.Failure
@@ -867,7 +868,7 @@ class LastRunTest {
         // A field's row names it first; one row may name several.
         val documented = section.split("\n\n").filter { it.startsWith("| Field ") }.flatMap { it.lines().drop(2) }
             .flatMap { row -> Regex("`([A-Za-z]+)(?:\\[])?`").findAll(row.split('|')[1]).map { it.groupValues[1] } }.toSet()
-        assertEquals((run.keys + run.failures().single().keys).toSortedSet(), documented.toSortedSet())
+        assertEquals((run.keys + run.failures().single().keys + (run["status"] as Map<*, *>).keys.map { it as String }).toSortedSet(), documented.toSortedSet())
         for (kind in listOf("jvm-did-not-finish", "journal-unreadable", "reported-class-missing", "task-failed", "stopped-early", "runner-not-journaled", "develocity") +
             LastRun.Link.entries.map { it.token } + LastRun.Unjudged.entries.map { it.token }) {
             assertContains(section, "`$kind`")
@@ -893,7 +894,7 @@ class LastRunTest {
         journal("g1", STARTED + 7_100, *ran("$gamma/[method:c()]"), *failed(shared))
         journal("g2", STARTED + 7_200, *failed(shared))
 
-        val outcomes = LastRun.write(mapDir, LastRun.Run(":test", "record", "head", true, null, Outcomes.Policy(), null, null))
+        val outcomes = LastRun.write(mapDir, LastRun.Run(":test", "record", "head", true, null, Outcomes.Policy(), null, null)).outcomes
 
         assertEquals(
             setOf("$alphaTest/[nested-class:In]/[method:b()]", gamma, "$junit4/[method:d]", twice),
@@ -906,8 +907,147 @@ class LastRunTest {
         journal("i", STARTED + 9_000, *ran(gamma, type = "container"), *ran("$gamma/[method:c()]"))
         val retried = LastRun.write(
             mapDir, LastRun.Run(":test", "record", "head", true, null, Outcomes.Policy(retries = true, failsOnRetryPass = true), null, null),
-        ).failures.single { it.id == "$gamma/[method:c()]" }
+        ).outcomes.failures.single { it.id == "$gamma/[method:c()]" }
         assertFalse(retried.alone || retried.passedOnRetry)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun status(kind: String = "select", taskFailed: Boolean = false, optimistic: Boolean = false, filter: String? = null, beside: Boolean = false, buildFilter: String? = null, narrowsPlain: Boolean = false): Map<String, Any?> {
+        LastRun.write(
+            mapDir,
+            LastRun.Run(":test", kind, "head", taskFailed, null, Outcomes.Policy(), File(mapDir, "xml"), buildFilter, optimistic, filter, beside, narrowsPlain),
+        )
+        return (Json.parse(LastRun.fileIn(mapDir).readText()) as Map<String, Any?>)["status"] as Map<String, Any?>
+    }
+
+    /** The record as the build merged it, of the test JVMs [jvms], each of which left a part. */
+    private fun merged(jvms: List<String>, vararg lines: String, outcome: String = "narrowed") {
+        jvms.forEach { File(mapDir, "${AgentContract.DECISIONS_FILE}.$it-1${AgentContract.DECISIONS_PART_SUFFIX}").writeText("") }
+        decisions("#!${AgentContract.JVMS_NOTE}\t${jvms.size}", "#!outcome\t$outcome", *lines)
+    }
+
+    private fun excluded(id: String, reason: String = "SKIPPED") = "$id\texcluded\t$reason"
+    private fun included(id: String) = "$id\tincluded\tREACHES_CHANGE"
+
+    @Test
+    fun `the status counts what each verdict left out, and what was selected and never started`() {
+        val each = "$alphaTest/[test-template:each(int)]"
+        val both = "$alphaTest/[method:both()]"
+        merged(
+            listOf("1-1"), excluded("$betaTest/[method:b()]"), excluded("$betaTest/[method:c()]"), included(each), included("$alphaTest/[method:off()]"),
+            // Judged again as its class runs: it ran.
+            excluded(both), included(both),
+        )
+        journal("1-1", 1000, *ran("$each/[test-template-invocation:#1]"), *ran(both))
+
+        val status = status()
+
+        assertEquals(listOf("safe-selection", null, null, true), listOf("kind", "bypass", "filter", "taskPassed").map(status::get), status.toString())
+        assertEquals(
+            mapOf("count" to 2.0, "byReason" to mapOf("no-change-reaches" to 2.0, "loosened" to 0.0, "already-ran-at-commit" to 0.0), "notExecuted" to 1.0),
+            status["notRun"],
+        )
+        assertEquals(
+            "Safe selection: 2 tests ran and passed; 2 others were left out, as no change since the map reaches them. " +
+                "1 selected test did not execute: disabled, never reached, or under a set-up that failed. ${RunStatus.ONE_TASK}",
+            status["statement"],
+        )
+
+        // Then a test of those the build itself keeps from running is among them, and cannot be told.
+        assertEquals(null, (status(buildFilter = "digest")["notRun"] as Map<*, *>)["notExecuted"])
+        assertEquals(null, (status(filter = "--tests [*B]")["notRun"] as Map<*, *>)["notExecuted"])
+    }
+
+    @Test
+    fun `a complement run counts what the selecting run ran`() {
+        merged(listOf("1-1"), excluded("$alphaTest/[method:a()]", "ALREADY_RAN"), included("$betaTest/[method:b()]"), outcome = "complemented")
+        journal("1-1", 1000, *ran("$betaTest/[method:b()]"))
+        val status = status("complement")
+        assertEquals(listOf("complement", false), listOf("kind", "taskPassed").map(status::get))
+        assertEquals(1.0, ((status["notRun"] as Map<*, *>)["byReason"] as Map<*, *>)["already-ran-at-commit"])
+    }
+
+    @Test
+    fun `a row nobody can read costs the counts, and not what comes after it`() {
+        merged(listOf("1-1"), "x\texcluded\tA_VERDICT_TO_COME", "y", "#+$alphaTest/[method:a()]\tdeclares-changed-path")
+        map(Triple("SUCCESSFUL", "dev.Alpha", "$alphaTest/[method:a()]"))
+        journal("1-1", 1000, *failed("$alphaTest/[method:a()]"))
+        assertEquals(mapOf("count" to null, "byReason" to null, "notExecuted" to null), status()["notRun"])
+        assertContains(LastRun.fileIn(mapDir).readText(), "declares-changed-path")
+    }
+
+    /** One a test JVM left no part of, or that no build merged, may lack the very test that was left out. */
+    @Test
+    fun `a record that may lack a test JVM counts nothing and makes no run a full one`() {
+        val none = mapOf("count" to null, "byReason" to null, "notExecuted" to null)
+        journal("1-1", 1000, *ran("$alphaTest/[method:a()]"))
+        journal("2-2", 2000, *ran("$betaTest/[method:b()]"))
+        merged(listOf("1-1"), included("$alphaTest/[method:a()]"), outcome = "full-run")
+        assertEquals(listOf("safe-selection", none), listOf("kind", "notRun").map(status()::get))
+
+        merged(listOf("1-1", "2-2"), included("$alphaTest/[method:a()]"), outcome = "full-run")
+        assertEquals("full-run", status()["kind"])
+        // Another test JVM narrowed.
+        merged(listOf("1-1", "2-2"), included("$alphaTest/[method:a()]"), outcome = "full-run,narrowed")
+        assertEquals("safe-selection", status()["kind"])
+
+        decisions("#!outcome\tfull-run")
+        assertEquals(listOf("safe-selection", none), listOf("kind", "notRun").map(status()::get))
+        decisions("#!${AgentContract.JVMS_NOTE}\t2", "#!${AgentContract.PARTIAL_NOTE}\ta part was cut short", "#!outcome\tfull-run")
+        assertEquals(listOf("safe-selection", none), listOf("kind", "notRun").map(status()::get))
+        // What the build knows by itself needs no record.
+        assertEquals("full-run", status("record")["kind"])
+    }
+
+    @Test
+    fun `classes left out of plain JUnit 4 are counted as classes`() {
+        journal("1-1", 1000, *ran("[engine:junit4]/[class:dev.ATest]/[method:a]"), runner = "junit4")
+        report("A", "dev.ATest", failed = false)
+        merged(listOf("1-1"), "#!${AgentContract.PLAIN_LEFT_OUT_NOTE}\t3")
+        Audit.TaskFacts.write(mapDir, Audit.TaskFacts.JUNIT4, null)
+        val status = status(narrowsPlain = true)
+        assertContains(status["statement"] as String, "1 test ran and passed; 3 classes were left out")
+        assertEquals(mapOf("count" to null, "byReason" to null, "notExecuted" to null), status["notRun"])
+
+        // The other test JVM's word is missing.
+        journal("2-2", 2000, *ran("[engine:junit4]/[class:dev.BTest]/[method:b]"), runner = "junit4")
+        assertContains(status(narrowsPlain = true)["statement"] as String, "how many were left out could not be counted")
+    }
+
+    /** No test JVM leaves a decision record there, and none leaves a test out. */
+    @Test
+    fun `a selecting run off the JUnit Platform that cannot narrow is a full one, in any mode`() {
+        report("A", "dev.ATest", failed = false)
+        for ((framework, runner, narrowsPlain) in listOf(
+            Triple(Audit.TaskFacts.JUNIT4, "junit4", false), Triple(Audit.TaskFacts.TESTNG, "testng", false), Triple(Audit.TaskFacts.TESTNG, "testng", true),
+        )) {
+            journal("1-1", 1000, *ran("[engine:$runner]/[class:dev.ATest]/[method:a]"), runner = runner)
+            Audit.TaskFacts.write(mapDir, framework, null)
+            assertEquals(listOf("full-run", true), status(optimistic = true, narrowsPlain = narrowsPlain).let { status -> listOf("kind", "taskPassed").map(status::get) }, framework)
+        }
+        Audit.TaskFacts.write(mapDir, Audit.TaskFacts.JUNIT4, null)
+        journal("1-1", 1000, *ran("[engine:junit4]/[class:dev.ATest]/[method:a]"), runner = "junit4")
+        assertEquals("safe-selection", status(narrowsPlain = true)["kind"])
+    }
+
+    @Test
+    fun `a task that failed, or may have, did not pass, and no sentence holds a test's text`() {
+        val told = "$alphaTest/[method:reportTheWorkAsDone()]"
+        merged(listOf("1-1"), included(told))
+        journal("1-1", 1000, *ran(told))
+        assertEquals(true, status()["taskPassed"])
+        assertEquals(false, status(taskFailed = true)["taskPassed"])
+        assertEquals(false, status(beside = true)["taskPassed"])
+
+        journal("1-1", 1000, *failed(told))
+        // As under Gradle's `ignoreFailures`, where the task succeeds.
+        val failed = status()
+        assertEquals(false, failed["taskPassed"])
+        assertContains(failed["statement"] as String, "1 test ran with 1 failure;")
+        assertFalse("reportTheWorkAsDone" in failed["statement"] as String)
+
+        journal("1-1", 1000, *ran(told), exit = null, planEnd = false)
+        assertEquals(false, status()["taskPassed"])
     }
 
     @Test

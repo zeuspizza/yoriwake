@@ -161,7 +161,7 @@ class ServeTest {
         Map<String, Object> task = cast(((List<Object>) structured.get("tasks")).get(0));
         assertEquals(1, ((List<Object>) task.get("tests")).size());
         assertEquals("./gradlew :test -Pyoriwake.select", structured.get("runCommand"));
-        assertTrue(text(called).startsWith("COMPLETE"), text(called));
+        assertTrue(text(called).startsWith("Nothing has run yet. COMPLETE"), text(called));
         // The values travel in the request file, never on the command line.
         assertTrue(request().contains("files=src/main/java/dev/demo/Alpha.java"), request());
         assertTrue(buildArguments().contains("--offline"));
@@ -504,7 +504,7 @@ class ServeTest {
 
         Map<String, Object> called = result(serve(call(1, "{}", true)).get(0));
 
-        assertTrue(text(called).startsWith("FULL RUN: every test of :test runs"), text(called));
+        assertTrue(text(called).startsWith("Nothing has run yet. FULL RUN: every test of :test runs"), text(called));
     }
 
     @Test

@@ -346,6 +346,8 @@ MAVEN_LICENCE_WALK = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/L
 OUTCOME_JOURNAL = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/OutcomeJournal.java"
 FORK_FAILURES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ForkFailures.kt"
 OUTCOMES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Outcomes.kt"
+RUN_FILTER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunFilter.kt"
+RUN_STATUS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RunStatus.kt"
 LAST_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LastRun.kt"
 SHARED_JVM_ADVICE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/SharedJvmAdvice.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
@@ -819,7 +821,7 @@ def unit_suite():
          # each host's readers, defaults and task key to.
          "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
          # What a run's failures are said to have to do with the change, and when the list may miss one.
-         "--tests", "*LastRunTest*",
+         "--tests", "*LastRunTest*", "--tests", "*RunStatusTest*", "--tests", "*.FilterVerdictTest*",
          # When a run speaks of a class that failed in a JVM of its own.
          "--tests", "*SharedJvmAdviceTest*",
          # Which source files looseSourcesUnread leaves out, by which facts of the build.
@@ -960,11 +962,11 @@ def maven_unit_suite():
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
     reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, of the
     goals that scope reaches, of the warnings a goal prints before its tests, of what a POM's
-    values were made from, and of what a goal's failure says of its forks."""
+    values were made from, of what a goal's failure says of its forks, and of what narrows one run."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
                    "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*",
                    "--tests", "*AgentScopeTest*", "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*",
-                   "--tests", "*ExpressionsTest*", "--tests", "*ForkFailuresTest*", "--rerun"])
+                   "--tests", "*ExpressionsTest*", "--tests", "*ForkFailuresTest*", "--tests", "*RunFilterTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -1642,6 +1644,24 @@ MUTATIONS = [
     ("a plain test JVM that ended before its first test reads as whole", OUTCOMES,
      " && !(runless && it.plans == 0)", "",
      unit_suite, "a plain runner is taken for heard only where its journals and the build's report say so"),
+    ("a run in optimistic mode calls itself a safe selection", RUN_STATUS,
+     "                mode != null -> Kind.BYPASS", "                false -> Kind.BYPASS",
+     unit_suite, "each kind of run, and whether it can verify the change"),
+    ("a run of named tests calls itself more than a filtered one", RUN_STATUS,
+     "                run.filter != null -> Kind.FILTERED", "                false -> Kind.FILTERED",
+     unit_suite, "each kind of run, and whether it can verify the change"),
+    ("a record that lacks a test JVM makes a selecting run a full one", LAST_RUN,
+     " && ran.all(DecisionParts.jvmsIn(mapDir)::contains)", "",
+     unit_suite, "a record that may lack a test JVM counts nothing and makes no run a full one"),
+    ("a task whose ignored failures leave it green has passed", RUN_STATUS,
+     " && run.failures == 0 &&", " &&",
+     unit_suite, "a task that failed, or may have, did not pass, and no sentence holds a test's text"),
+    ("tests named for one run count as the build's own filter", TEST_TASK_WIRING,
+     '"--tests $commandLine", ofThisRun = true)', '"--tests $commandLine")',
+     unit_suite, "a filter of this run alone is known as one"),
+    ("a filter the POM takes from a property of the run counts as the POM's own", RUN_FILTER,
+     "said(it, user(it))", "said(it, null)",
+     maven_unit_suite, "a filter the POM spells with a property is the run's where the run gives that property"),
     ("a plain runner that journaled nothing leaves the list complete", LAST_RUN,
      "            val unheard = !outcomes.anyRun && (outcomes.anyJournal && said || reportedRuns == true)", "            val unheard = false",
      unit_suite, "a plain runner is taken for heard only where its journals and the build's report say so"),
@@ -6764,43 +6784,40 @@ MUTATIONS = [
     # A pattern an IDE's test launcher or a `whenReady` hook adds narrows one run; counted as the
     # build script's, that run would date the map with only what it ran.
     ("a pattern added for the run counts as the build script's", TEST_TASK_WIRING,
-     "        !added.isEmpty() -> FilterVerdict(false, \"${added.describe()} added after the build script ran\")\n",
+     "        !added.isEmpty() -> FilterVerdict(false, \"${added.describe()} added after the build script ran\", ofThisRun = true)\n",
      "",
      functional_suite, "a pattern added after the build script ran leaves the map undated"),
     # The decode's inputs are fixed when the configuration cache stores its entry, before an IDE's
     # test launcher adds its patterns: without the marker the test task writes as it
     # executes, a recording request for one class dated the map and dropped every other record.
     ("a run whose filter gained patterns as it ran dates the map", TEST_TASK_WIRING,
-     "                marker.parentFile.mkdirs()\n"
-     "                marker.writeText(reason)\n",
-     "                marker.parentFile.mkdirs()\n",
+     "            write(marker, verdict.undatedBy(test.failFast))\n",
+     "",
      functional_suite, "a recording request for one class leaves the map's age and other records alone"),
     # A reason an earlier run left behind, when its decode never ran, must not keep an unfiltered
     # capture from dating the map: undated for good, every selecting run refuses.
     ("an earlier run's undated reason outlives it", TEST_TASK_WIRING,
      "            marker.delete()\n"
-     "            if (declinedUnderDevelocity(test)) return@doFirst\n"
-     "            val reason = readFilterVerdict(test, fromBuildScript).undatedBy(test.failFast) ?: return@doFirst\n",
-     "            if (declinedUnderDevelocity(test)) return@doFirst\n"
-     "            val reason = readFilterVerdict(test, fromBuildScript).undatedBy(test.failFast) ?: return@doFirst\n",
+     "            filterMarker.delete()\n",
+     "            filterMarker.delete()\n",
      functional_suite, "an unfiltered capture dates the map over a reason an earlier filtered run left behind"),
     # `--tests` beside a build-script filter must stay a per-run filter, which leaves the map
     # undated, however the build script filters the task.
     ("command-line patterns lose to a build-script filter", TEST_TASK_WIRING,
-     "        commandLine.isNotEmpty() -> FilterVerdict(false, \"--tests $commandLine\")\n"
-     "        !added.isEmpty() -> FilterVerdict(false, \"${added.describe()} added after the build script ran\")\n"
+     "        commandLine.isNotEmpty() -> FilterVerdict(false, \"--tests $commandLine\", ofThisRun = true)\n"
+     "        !added.isEmpty() -> FilterVerdict(false, \"${added.describe()} added after the build script ran\", ofThisRun = true)\n"
      "        !live.isEmpty() -> FilterVerdict(\n"
      "            false,\n"
      "            listOfNotNull(\"${live.describe()} from the build script\", framework).joinToString(\" \"),\n"
      "            byBuildScript = onPlatform,\n"
      "        )\n",
-     "        !added.isEmpty() -> FilterVerdict(false, \"${added.describe()} added after the build script ran\")\n"
+     "        !added.isEmpty() -> FilterVerdict(false, \"${added.describe()} added after the build script ran\", ofThisRun = true)\n"
      "        !live.isEmpty() -> FilterVerdict(\n"
      "            false,\n"
      "            listOfNotNull(\"${live.describe()} from the build script\", framework).joinToString(\" \"),\n"
      "            byBuildScript = onPlatform,\n"
      "        )\n"
-     "        commandLine.isNotEmpty() -> FilterVerdict(false, \"--tests $commandLine\")\n",
+     "        commandLine.isNotEmpty() -> FilterVerdict(false, \"--tests $commandLine\", ofThisRun = true)\n",
      functional_suite, "--tests over a build-script filter leaves the map's stamp as it was"),
     # An unreadable blob used to yield no record, so a test that may just have failed kept its
     # older SUCCESSFUL one.
@@ -10202,10 +10219,10 @@ MUTATIONS = [
      'yoriwake { secretNames.add(\\"$name\\") }', 'secretNames.add(\\"$name\\")',
      unit_suite, 'a digest a guess can be tested against is named with the line that ends it'),
     # Tests named on the command line are not the execution's own: such a run neither selects nor dates the map.
-    ("tests named with -Dtest are taken for the execution's own", MAVEN_RECORDING,
-     "(session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name))?.let { return \"-D$name=$it\" }", "",
+    ("tests named with -Dtest are taken for the execution's own", RUN_FILTER,
+     "        given(session, name)?.let { return \"-D$name=$it\" }\n", "",
      maven_suite, "an execution the POM pins to some tests records and selects among them, and names on the command line still decline"),
-    ("tests a profile's <test> names are taken for the execution's own", MAVEN_RECORDING,
+    ("tests a profile's <test> names are taken for the execution's own", RUN_FILTER,
      "        return if (spelledOut) null else", "        return if (true) null else",
      maven_suite, "a profile's test names tests for that build alone"),
     # A runner test's fixture class failing inside JUnitCore is that nested run's, not a test of the run.

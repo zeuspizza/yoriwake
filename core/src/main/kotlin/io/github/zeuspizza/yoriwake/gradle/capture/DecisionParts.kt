@@ -105,6 +105,12 @@ internal object DecisionParts {
         runCatching { parse(file, HashMap()).note(AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE) }.getOrNull() == listOf("1")
     }
 
+    /** The test JVMs that left a part in [mapDir]. */
+    fun jvmsIn(mapDir: File): Set<String> = partsIn(mapDir).mapTo(HashSet(), ::jvmOf)
+
+    /** From `<jvm>-<writer>` in a part's name. */
+    private fun jvmOf(part: File) = part.name.removePrefix("${AgentContract.DECISIONS_FILE}.").substringBeforeLast('-')
+
     private fun partsIn(mapDir: File): List<File> = mapDir.listFiles { file ->
         file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
     }.orEmpty().toList()
@@ -155,9 +161,7 @@ internal object DecisionParts {
                 line.isNotBlank() && !line.startsWith("#") -> rows += line
             }
         }
-        // `<jvm>-<writer>`
-        val jvm = file.name.removePrefix("${AgentContract.DECISIONS_FILE}.").substringBeforeLast('-')
-        return Part(jvm, notes, rows, marked)
+        return Part(jvmOf(file), notes, rows, marked)
     }
 
     private fun combine(parts: List<Part>, jvms: Int, problem: String?): Merged {
