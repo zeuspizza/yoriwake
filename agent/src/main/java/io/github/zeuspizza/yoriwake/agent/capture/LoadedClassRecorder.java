@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.engines.JUnit4Hook;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.host.HostChoice;
+import io.github.zeuspizza.yoriwake.agent.order.FailFastOrder;
 import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import java.io.File;
 import java.io.IOException;
@@ -42,6 +43,7 @@ public final class LoadedClassRecorder {
             // Every run, recording or not, and before anything that can fail: a JVM that dies while it
             // still looks for tests is then seen.
             OutcomeJournal.open();
+            FailFastOrder.install();
             String records = HostBuild.current().property(AgentContract.RECORDS_DIR_PROPERTY);
             if (records != null && !records.isEmpty()) {
                 TouchRecorder.install(instrumentation);

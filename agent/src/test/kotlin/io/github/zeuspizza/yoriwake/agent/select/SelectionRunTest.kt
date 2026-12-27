@@ -33,6 +33,32 @@ class SelectionRunTest {
         assertContains(later.message!!, "Java heap space")
     }
 
+    @Test
+    fun `a decision asked for early is the one tests are judged by, and leaves a run that judged none undecided`(@TempDir dir: File) {
+        var attempts = 0
+        fun run() = SelectionRun({ }) { attempts++; Selector.decide(MapReader.read(dir), ChangeSet.of(emptyList(), emptyList()), emptyList()) }
+        fun outcome(run: SelectionRun): List<String> {
+            run.noteOutcome()
+            run.decisions().writeTo(dir, null)
+            return File(dir, AgentContract.DECISIONS_FILE).readLines().filter { "outcome" in it || "input." in it }
+        }
+        withProperty(AgentContract.SELECT_PROPERTY, "true") {
+            val asked = run()
+            val early = asked.decideEarly()
+            assertEquals(listOf("#!outcome\t${AgentContract.RUN_NOT_DECIDED}"), outcome(asked))
+            assertSame(early, asked.decide())
+            assertSame(early, asked.decideEarly())
+        }
+        assertEquals(1, attempts)
+
+        attempts = 0
+        val failing = SelectionRun({ }) { attempts++; throw OutOfMemoryError("Java heap space") }
+        assertFailsWith<IllegalStateException> { failing.decideEarly() }
+        assertFailsWith<IllegalStateException> { failing.decideEarly() }
+        assertFailsWith<OutOfMemoryError> { failing.decide() }
+        assertEquals(1, attempts)
+    }
+
     /** The notes [run] adds for the tests it counted. */
     private fun notes(run: SelectionRun, dir: File): List<String> {
         run.noteTally()

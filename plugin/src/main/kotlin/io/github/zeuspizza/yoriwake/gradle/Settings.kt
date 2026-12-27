@@ -88,6 +88,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     /** Null when not passed, so the build's `looseSourcesUnread` answers. */
     val looseSourcesUnread: Boolean? =
         lookup(LOOSE_SOURCES_UNREAD)?.let { parseFlag(LOOSE_SOURCES_UNREAD, it) }
+    /** Null when not passed, so the build's `failFastOrder` answers; it answers too where it is `false`. */
+    val failFastOrder: Boolean? = lookup(FAIL_FAST_ORDER)?.let { parseFlag(FAIL_FAST_ORDER, it) }
 
     /** Null when not passed, so the build's `testWrittenPathsUnread` answers. */
     val testWrittenPathsUnread: Boolean? =
@@ -158,6 +160,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val NARROW_LINE_ONLY_CHANGES = SettingNames.NARROW_LINE_ONLY_CHANGES
         const val TEST_WRITTEN_PATHS_UNREAD = SettingNames.TEST_WRITTEN_PATHS_UNREAD
         const val LOOSE_SOURCES_UNREAD = SettingNames.LOOSE_SOURCES_UNREAD
+        const val FAIL_FAST_ORDER = SettingNames.FAIL_FAST_ORDER
         const val TRUSTED_MAPS = SettingNames.TRUSTED_MAPS
         const val MEASURE_TOLL = SettingNames.MEASURE_TOLL
         const val INSTRUMENTED_SECONDS = SettingNames.INSTRUMENTED_SECONDS

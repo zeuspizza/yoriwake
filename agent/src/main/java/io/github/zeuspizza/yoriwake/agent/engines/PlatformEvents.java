@@ -16,6 +16,7 @@ import io.github.zeuspizza.yoriwake.agent.capture.ProbeResult;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.AttachedLoader;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
+import io.github.zeuspizza.yoriwake.agent.order.FailFastOrder;
 import io.github.zeuspizza.yoriwake.agent.platform.Concurrency;
 import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import io.github.zeuspizza.yoriwake.agent.platform.RanTests;
@@ -62,6 +63,9 @@ public class PlatformEvents implements TestExecutionListener {
     }
 
     static void discoveryStarted() {
+        if (!planExecuting() && DISCOVERING.get() == 0) {
+            FailFastOrder.discoveryStarted();
+        }
         DISCOVERING.incrementAndGet();
     }
 
@@ -146,6 +150,7 @@ public class PlatformEvents implements TestExecutionListener {
         }
         if (outermost) {
             OutcomeJournal.planStarted();
+            FailFastOrder.planStarted();
         }
         // A nested in-process Launcher gets its own instance, which loses the claim and does
         // nothing, so the nested run's coverage lands on the outer test.

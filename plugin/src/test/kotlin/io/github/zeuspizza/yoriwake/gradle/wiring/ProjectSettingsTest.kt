@@ -88,6 +88,18 @@ class ProjectSettingsTest {
     }
 
     @Test
+    fun `failFastOrder is on by the flag or the extension, unless the extension turns it off`() {
+        fun read(flag: String?, extension: Boolean?): Boolean {
+            val (project, configured) = project { extension?.let(failFastOrder::set) }
+            val flags = flag?.let { arrayOf(Settings.FAIL_FAST_ORDER to it) }.orEmpty()
+            return ProjectSettings.of(project, configured, settings(*flags))[SettingsCatalog.failFastOrder]
+        }
+
+        assertEquals(listOf(false, true, true), listOf(read(null, null), read("", null), read(null, true)))
+        assertEquals(listOf(false, false), listOf(read("false", true), read("", false)))
+    }
+
+    @Test
     fun `either the flag or the extension turns the plugin off`() {
         val (project, extension) = project { enabled.set(false) }
 

@@ -5,7 +5,8 @@
  ],
  "estimated": [
   "functional/InJvmParallelismCharacterizationTest",
-  "functional/KoverFunctionalTest"
+  "functional/KoverFunctionalTest",
+  "functional/FailFastOrderFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -90,6 +91,7 @@
   "functional/DoctorFunctionalTest": {"baseline": 19, "guard": 14},
   "functional/EarlyClasspathFunctionalTest": {"baseline": 43, "guard": 57},
   "functional/EnvironmentFingerprintFunctionalTest": {"baseline": 32, "guard": 27},
+  "functional/FailFastOrderFunctionalTest": {"baseline": 45, "guard": 40},
   "functional/FullRunRequestFunctionalTest": {"baseline": 30, "guard": 30},
   "functional/GeneratedClasspathFilesFunctionalTest": {"baseline": 36, "guard": 32},
   "functional/GeneratedPackagesFunctionalTest": {"baseline": 34, "guard": 29},

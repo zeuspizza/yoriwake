@@ -1685,7 +1685,10 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`, or every
   test class carrying an annotation, `alwaysRun.add("@com.acme.OrderDependent")`
   ([Properties and tasks](commands.md#properties-and-tasks)). A pin only ever adds tests, and a
-  pattern that matches nothing is reported. A test that relies on the order of same-named members
+  pattern that matches nothing is reported. A pin of the class that declares a `@Nested` class holds for
+  that nested class's tests in every subclass that inherits it, not for the subclass's other tests; a
+  [query](../llms.txt) lists them as pinned only on JUnit 5.14.5 or 6.2 and later, whose test ids name
+  the declaring class. A test that relies on the order of same-named members
   (`getDeclaredConstructors()[0]`) is flaky by itself: reflection's order is not specified, and
   JaCoCo's added method can move it.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM
@@ -4485,6 +4488,49 @@ What it cannot see, until [`complementStampStrict`](#closing-the-known-gaps) is 
   complement run has;
 - the test task's working directory.
 
+## Fail-fast order
+
+`failFastOrder = true` in the extension (or `-Pyoriwake.failFastOrder` for one invocation; on Maven
+`<failFastOrder>` or `-Dyoriwake.failFastOrder`) has a selecting run start with the tests most likely to
+fail, so a red build shows its first failure sooner. **The same tests run, in another order.** Off by
+default. It pays off with a run that stops at the first failure:
+
+```bash
+./gradlew test -Pyoriwake.select -Pyoriwake.failFastOrder --fail-fast
+```
+
+(On Maven `-Dsurefire.skipAfterFailureCount=1`.)
+
+- **What comes first,** in each test JVM: the JUnit Jupiter tests whose recorded coverage reaches the
+  change, and those the map does not hold. Among them, the ones the map recorded as failed, then the
+  shortest; one with no recorded time counts as the shortest. Every other test follows in the order it would have had. Classes are ordered so, the
+  methods in each class, and its `@Nested` classes; under a `@Suite`, the Jupiter classes it selects.
+- **What keeps its order:** other engines (Vintage, Spock, Kotest, TestNG) and plain JUnit 4 and TestNG
+  tasks; a class with `@TestMethodOrder` or `@TestClassOrder`; a suite or build that sets
+  `junit.jupiter.testclass.order.default` or `junit.jupiter.testmethod.order.default`, as a system
+  property of the test JVM, a launcher parameter (Surefire's `configurationParameters`) or in
+  `junit-platform.properties`, either key keeping both orders; a Jupiter older than 5.8; a launcher a test
+  starts itself; a run under `nestedLauncherStrict`, or with yoriwake's JUnit Platform listener switched
+  off. Which test JVM runs which class is the build tool's.
+  Where Surefire runs each class in a test plan of its own (`forkCount` above 1 with `reuseForks`), only
+  the methods are ordered.
+- **A run that records is never reordered,** so the map holds the order the suite has by itself: a
+  recording run, and a selecting run that runs everything and records.
+- **Tests that depend on their order** can pass or fail differently, as in any reordering.
+  `failFastOrder = false` in the module's build keeps its order whatever the command line says, unlike
+  the other settings, where the command line wins.
+- A run whose tests are up to date or come from the build cache runs none, with the setting or without:
+  it is no input of the test task.
+
+The build prints one line per test task that leaves tests out by name, `fail-fast order: …` or `fail-fast order off:` and why, and the
+decision record holds it as the note `order`.
+
+How much sooner is an estimate, not a timed run. On 165 generated edits that break a test, in 26
+open-source projects, the recorded times of the selected Jupiter tests up to the end of the first failing
+one add up to a median of 10.8 s in the suite's order and 0.10 s in this one. Class setup and the start of
+the build and the test JVM are not in either figure, and on about one edit in nine no failing test reached
+the change by its own coverage.
+
 ## Optimistic mode
 
 `-Pyoriwake.mode=optimistic` beside `-Pyoriwake.select` usually runs fewer tests than the safe rule, and
@@ -4603,7 +4649,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `isolatedCapture` only), `-Dyoriwake.isolatedCaptureBudget` (accepted; records shared),
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
-  `-Dyoriwake.looseSourcesUnread`,
+  `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -4619,7 +4665,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are the settings that
+  six. So is `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
@@ -4926,7 +4972,8 @@ every test, on the isolated map too, so its one failure could not be missed. At 
 ## For coding agents
 
 The query, its `query.json` and the MCP server are documented in [`llms.txt`](../llms.txt), the
-one self-contained page for coding agents.
+one self-contained page for coding agents. So is `yoriwake_tests_for`, which finds the recorded
+tests of a class to read, from the map and without a build; it never says which tests a change needs.
 
 ## Properties and tasks
 

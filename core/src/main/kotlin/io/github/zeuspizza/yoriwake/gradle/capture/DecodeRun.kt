@@ -828,6 +828,7 @@ internal class DecodeRun(
             decided = merged.sharedJvm
             if (!observing) merged.plainLine(taskPath)?.let(logger::lifecycle)
             if (!observing) merged.uncoveredLine(taskPath)?.let(logger::lifecycle)
+            merged.orderLine(taskPath)?.let(logger::lifecycle)
             // A run that counted no test says nothing of its pins either.
             val line = merged.line(taskPath) ?: return
             // An observing run's own line joins these verdicts with outcomes.

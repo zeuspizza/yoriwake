@@ -328,6 +328,14 @@ public final class FilterRule {
             decision.attach(Rules.notComputed(AgentContract.RULES_FAILED,
                     Collections.<Selector.Decision.FullRunKind>emptyList()));
         }
+        // After the decision too, and never read by it: the order cannot change what runs.
+        if (Boolean.parseBoolean(orEmpty(property, AgentContract.FAIL_FAST_ORDER_PROPERTY))) {
+            try {
+                decision.attach(FailFastRank.of(map, decision));
+            } catch (Throwable failure) {
+                // No rank: the tests keep the order they had.
+            }
+        }
         return decision;
     }
 

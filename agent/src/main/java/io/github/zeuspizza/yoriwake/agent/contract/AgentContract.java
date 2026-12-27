@@ -44,6 +44,13 @@ public final class AgentContract {
     public static final String MODE_PROPERTY = "yoriwake.mode";
 
     /**
+     * {@code true} on a selecting run with {@code failFastOrder}: a test JVM that narrows and records
+     * nothing puts its JUnit Jupiter tests in fail-fast order. It changes no verdict, so it is no input
+     * of the decision.
+     */
+    public static final String FAIL_FAST_ORDER_PROPERTY = "yoriwake.failFastOrder";
+
+    /**
      * {@code true} when this run executes every test and records, beside each row, the verdict a
      * selecting run of the same inputs would have given. Set beside {@link #SELECT_PROPERTY}, which
      * still decides what that verdict is.
@@ -1137,6 +1144,36 @@ public final class AgentContract {
      * left out and the safe rule runs is recorded {@code LOOSENED}.
      */
     public static final String MODE_NOTE = "mode";
+
+    /**
+     * What a test JVM did about {@link #FAIL_FAST_ORDER_PROPERTY}: one of the {@code ORDER_*} values;
+     * absent when it was not asked.
+     */
+    public static final String ORDER_NOTE = "order";
+
+    /** {@link #ORDER_NOTE}: the Jupiter tests ran in fail-fast order. */
+    public static final String ORDER_FAIL_FAST = "fail-fast";
+
+    /** {@link #ORDER_NOTE}: the run records, and a map must hold the suite's own order. */
+    public static final String ORDER_OFF_RECORDING = "off:recording";
+
+    /** {@link #ORDER_NOTE}: the run leaves nothing out, or leaves out what another run ran. */
+    public static final String ORDER_OFF_RUNS_EVERYTHING = "off:runs-everything";
+
+    /** {@link #ORDER_NOTE}: the build or the suite sets Jupiter's default order itself. */
+    public static final String ORDER_OFF_BUILD_ORDER = "off:build-order";
+
+    /** {@link #ORDER_NOTE}: the run is under {@code nestedLauncherStrict}. */
+    public static final String ORDER_OFF_NESTED_STRICT = "off:nested-launcher-strict";
+
+    /** {@link #ORDER_NOTE}: yoriwake's JUnit Platform listener is switched off. */
+    public static final String ORDER_OFF_LISTENERS_OFF = "off:listeners-off";
+
+    /** {@link #ORDER_NOTE}: Jupiter 5.8 or later ordered no class or method here. */
+    public static final String ORDER_OFF_NO_JUPITER = "off:no-jupiter";
+
+    /** {@link #ORDER_NOTE}: the order could not be worked out. */
+    public static final String ORDER_OFF_FAILED = "off:failed";
 
     /**
      * The refusal token: copied from {@link #REFUSED_KIND_PROPERTY}, or raised by the agent itself

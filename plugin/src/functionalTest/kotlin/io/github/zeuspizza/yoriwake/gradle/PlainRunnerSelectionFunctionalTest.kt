@@ -137,6 +137,17 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "plain JUnit 4 selects whole classes: 3 left out")
     }
 
+    /** Its test JVM has no JUnit Platform, which the order must not ask for. */
+    @Test
+    fun `with failFastOrder a plain JUnit 4 task still leaves classes out, and says it has no order`(@TempDir dir: File) {
+        captured(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.narrowPlainRunners", "-Pyoriwake.failFastOrder").build().output
+
+        assertEquals(everyClass - leftOut, ranTests(dir), output)
+        assertContains(output, "fail-fast order off: JUnit Jupiter ordered no test by it")
+    }
+
     @Test
     fun `a run that leaves out every plain JUnit 4 class passes where the build fails on a warning`(@TempDir dir: File) {
         val (alpha, beta) = sources.filter { "/main/" in it.first }

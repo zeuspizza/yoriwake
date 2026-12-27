@@ -63,6 +63,8 @@ class MavenHostTest {
             "LISTENER_ENABLED", "LISTENER_DIR", "LISTENER_PREFIX",
             // JUnit Platform's own parameter, read where the Platform reads it.
             "PARAMETER",
+            // JUnit Jupiter's own, which the build or the user sets on the test JVM itself.
+            "CLASS_KEY", "METHOD_KEY",
         )
         val read = Regex("""(?:System\.getProperty|Boolean\.getBoolean)\(\s*([^,)]+)""")
         val offenders = File("src/main/java").walk()

@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ALWAYS_RUN_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CAPTURE_ROOT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CHANGE_SET_FILE_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.FAIL_FAST_ORDER_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JDK_INTERNALS_STRICT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JUNIT4_HOOK_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_JUNIT4
@@ -166,7 +167,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             SettingsCatalog.notReadByTests, SettingsCatalog.recordSequentially, SettingsCatalog.narrowDependencies,
             SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
             SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold, SettingsCatalog.testWrittenPathsUnread,
-            SettingsCatalog.looseSourcesUnread,
+            SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder,
         ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
@@ -350,6 +351,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 val line = modeIgnored(runPlan)
                 test.doFirst(YORIWAKE_ACTION) { test.logger.lifecycle("[yoriwake] ${test.path}: $line") }
             }
+        }
+        if (selecting && !runPlan.observing && values[SettingsCatalog.failFastOrder]) {
+            // At execution, so it is no input: the same tests run in either order.
+            test.doFirst(YORIWAKE_ACTION) { test.systemProperty(FAIL_FAST_ORDER_PROPERTY, "true") }
         }
         // Applied by now, if at all: this runs once every build script has. Only the task an image is made
         // from has JUnit's listener on; any other test task writes nothing.

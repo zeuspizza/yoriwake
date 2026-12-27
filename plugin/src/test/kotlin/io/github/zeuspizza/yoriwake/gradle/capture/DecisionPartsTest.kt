@@ -102,6 +102,30 @@ class DecisionPartsTest {
     }
 
     @Test
+    fun `the order line says ordered where one test JVM was, and why not where none was`(@TempDir dir: File) {
+        fun line(name: String, vararg notes: String): String? {
+            val at = File(dir, name).apply { mkdirs() }
+            notes.forEachIndexed { i, note -> part(at, "$i-1", listOf(row("t$i")), "outcome\tnarrowed", "order\t$note") }
+            return assertNotNull(merge(at)).orderLine(":test")
+        }
+
+        assertContains(assertNotNull(line("both", "off:no-jupiter", "fail-fast")), ":test fail-fast order: ")
+        val reasons = mapOf(
+            AgentContract.ORDER_OFF_RECORDING to "this run records", AgentContract.ORDER_OFF_RUNS_EVERYTHING to "this run does not narrow",
+            AgentContract.ORDER_OFF_BUILD_ORDER to "the build or the suite sets", AgentContract.ORDER_OFF_NESTED_STRICT to "it does not work with nestedLauncherStrict",
+            AgentContract.ORDER_OFF_LISTENERS_OFF to "yoriwake's JUnit Platform listener is switched off",
+            AgentContract.ORDER_OFF_NO_JUPITER to "JUnit Jupiter ordered no test by it", AgentContract.ORDER_OFF_FAILED to "the order could not be worked out",
+        )
+        reasons.forEach { (token, why) ->
+            assertContains(assertNotNull(line(token.substringAfter(':'), token)), ":test fail-fast order off: $why")
+        }
+        assertContains(assertNotNull(line("mixed", "off:no-jupiter", "off:build-order")), reasons.getValue(AgentContract.ORDER_OFF_BUILD_ORDER))
+        val plain = File(dir, "plain").apply { mkdirs() }
+        part(plain, "1-1", listOf(row("a")), "outcome\tnarrowed")
+        assertNull(assertNotNull(merge(plain)).orderLine(":test"))
+    }
+
+    @Test
     fun `classes that ran every test for want of coverage are one line, five of them by name`(@TempDir dir: File) {
         val limits = "com.acme.Limits=constant"
         part(dir, "20-1", listOf(row("a", "FULL_RUN")), "outcome\tfull-run", "uncovered\t$limits")

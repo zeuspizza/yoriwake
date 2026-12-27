@@ -341,6 +341,9 @@ LAST_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Last
 SHARED_JVM_ADVICE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/SharedJvmAdvice.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
 SELECTION_RECORD_FILE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRecordFile.java"
+FAIL_FAST_ORDER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/order/FailFastOrder.java"
+FAIL_FAST_METHOD_ORDERER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/order/FailFastMethodOrderer.java"
+FAIL_FAST_CLASS_ORDERER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/order/FailFastClassOrderer.java"
 LISTENER_SWITCH = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/ListenerSwitch.java"
 START_OPTIONS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/StartOptions.kt"
 STRICT_START = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/StrictStart.kt"
@@ -429,6 +432,9 @@ QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
+MCP_LOOKUP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/Lookup.java"
+MCP_SERVE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/ServeEntry.java"
+MCP_MAP_FILES = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/MapFiles.java"
 MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTestsTool.java"
 REPLAY_MAVEN_BUILD = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/MavenBuild.java"
 REPLAY_CLASSIFY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Classify.java"
@@ -718,7 +724,7 @@ def unit_suite():
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
-         "--tests", "*QueryReportTest*",
+         "--tests", "*QueryReportTest*", "--tests", "*McpMapFormatTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -7798,6 +7804,32 @@ MUTATIONS = [
      "segment.lowercase() in words || patterns.any { it.matches(segment) } ||",
      "segment.lowercase() in words ||",
      unit_suite, "a file stays when a script reaches it by a partial name or lists the root"),
+    # A query names what the run's filter pins by the class that declares an inherited nested class.
+    ("a query misses a pin of the class that declares an inherited nested class", QUERY_ANSWER,
+     "            pinned |= alwaysRun.matches(declared) | alwaysRun.matches(declared.replace('$', '.'));\n",
+     "",
+     agent_suite, "a pin of the class that declares an inherited nested class reaches its test"),
+    # failFastOrder never reorders a test JVM that records, never fails a run, and yields to the build.
+    ("a test JVM that records is asked for its order", FAIL_FAST_ORDER,
+     "        if (isSet(AgentContract.RECORDS_DIR_PROPERTY)) {\n",
+     "        if (false) {\n",
+     functional_suite, "a run that records keeps the suite's order, asked to select or not"),
+    ("an order that cannot be worked out fails the discovery", FAIL_FAST_CLASS_ORDERER,
+     "            FailFastOrder.failed();\n            return;\n",
+     "            throw new IllegalStateException(failure);\n",
+     agent_suite, "an order that cannot be worked out leaves the tests as they were and fails nothing"),
+    ("a method order that cannot be worked out fails the discovery", FAIL_FAST_METHOD_ORDERER,
+     "            FailFastOrder.failed();\n            return;\n",
+     "            throw new IllegalStateException(failure);\n",
+     agent_suite, "an order that cannot be worked out leaves the tests as they were and fails nothing"),
+    ("a test JVM without the JUnit Platform loads it for the order", FAIL_FAST_ORDER,
+     '"true".equals(HostBuild.current().property(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY))',
+     "PlatformEvents.nestedLauncherStrict()",
+     functional_suite, "with failFastOrder a plain JUnit 4 task still leaves classes out, and says it has no order"),
+    ("the command line overrides failFastOrder = false", PROJECT_SETTINGS,
+     "            if (build == false) false else s.settings.failFastOrder ?: build ?: false\n",
+     "            s.settings.failFastOrder ?: build ?: false\n",
+     functional_suite, "a build that turns it off is not overridden by the flag"),
     ("looseSourcesUnread is on by default", YORIWAKE_PLUGIN,
      "        looseSourcesUnread.convention(false)",
      "        looseSourcesUnread.convention(true)",
@@ -11652,6 +11684,44 @@ MUTATIONS = [
      "        if (value.isEmpty() || value.startsWith(\"-\") || value.indexOf('\\n') >= 0",
      "        if (value.isEmpty() || value.indexOf('\\n') >= 0",
      mcp_unit_suite, "aValueThatCouldBeASwitchNeverStartsTheBuild"),
+    # The lookup: a map that is torn or of another format is never shown as if whole, and no answer
+    # reads as "no test depends on it" when the map cannot say so.
+    ("the lookup reads a map while it is replaced", MCP_LOOKUP,
+     "                if (!before.equals(stamp())) {\n",
+     "                if (false) {\n",
+     mcp_unit_suite, "aMapWrittenAnewWhileItIsReadIsNotUsed"),
+    ("the lookup reads a map of another format", MCP_LOOKUP,
+     "                if (!version.equals(Integer.toString(MapFiles.SCHEMA_VERSION))) {\n",
+     "                if (false) {\n",
+     mcp_unit_suite, "aMapThatCannotBeUsedShowsNothingOfItself"),
+    ("the lookup calls a class unseen where class loads are unknown", MCP_LOOKUP,
+     "        if (map.unobserved) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aClassIsNeverCalledUnseenWhereAJvmsLoadsAreUnknown"),
+    ("the lookup drops a class only a set-up ran", MCP_LOOKUP,
+     "        if (ran == 0 && setUpOf.isEmpty() && !atJvmStart) {\n",
+     "        if (ran == 0) {\n",
+     mcp_unit_suite, "aClassOnlyTheSetUpRanNamesItsTestClasses"),
+    ("the lookup counts a class without a word on its nested ones", MCP_LOOKUP,
+     "        if (insideOnly > 0) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aClassNamesItsNestedAndFileLevelOnesThatAreNotCounted"),
+    ("the lookup lists what a failed test ran as if whole", MCP_LOOKUP,
+     "        if (!ran.unsure.isEmpty()) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aTestThatDidNotPassSaysItsListMayBeShort"),
+    ("the lookup reads files outside the build", MCP_LOOKUP,
+     "            if (!real.startsWith(build.root.toPath().toRealPath())) {\n",
+     "            if (false) {\n",
+     mcp_unit_suite, "aMapThatLeadsOutOfTheBuildIsNotRead"),
+    ("a lookup waits behind a running select call", MCP_SERVE,
+     "                        lookups.submit(() -> lookup(id, params, current));\n",
+     "                        calls.submit(() -> lookup(id, params, current));\n",
+     mcp_unit_suite, "aLookupIsAnsweredWhileASelectCallRunsWhichCanStillBeCancelled"),
+    ("the bundled jar reads another map format than the plugin writes", MCP_MAP_FILES,
+     "    public static final int SCHEMA_VERSION = 7;\n",
+     "    public static final int SCHEMA_VERSION = 6;\n",
+     unit_suite, "the bundled jar reads the map this plugin writes"),
     # The replay: a failure is a miss only when the commit caused it, nothing it cannot settle reads
     # as caught, no task a guest's own selection shapes is judged, and no stale map judges a commit.
     ("the replay judges a task the plugin declined", REPLAY_STEP,
