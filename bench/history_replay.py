@@ -24,7 +24,9 @@ missed.
 `--window set` walks the entries of `bench/history-set.toml` (`history_set.py`) instead of a
 project's window, each alone as a window of one commit, as a red commit is walked. Their rows carry
 the entry's kind, and the page adds a table per kind, every kind named whether or not it measured a
-pair.
+pair. `--projects all` names every project with an active entry or a red commit. The list changes
+between releases, so `page --against` compares a run with an earlier one over the entries both
+measured, apart from the total.
 
 A project file's `history_red` lists real commits known to fail a test they left unchanged, each
 with why. Every run walks each of them as a window of one commit, beside the project's window, and
@@ -73,7 +75,7 @@ at the next one, so every measured pair is one commit's change.
         --shards shards.json
     python3 bench/history_replay.py merge DIR --plan PLAN.json --out history.json \
         [--preflight preflight.json]
-    python3 bench/history_replay.py page history.json
+    python3 bench/history_replay.py page history.json [--against RUN_ID=history.json]
 """
 
 import argparse
@@ -1586,6 +1588,14 @@ def set_entries(name, project, isolated, set_path, version):
             for e in history_set.active(listed) if e["project"] == name]
 
 
+def set_projects(projects_dir, set_path):
+    """The projects a set run walks in full: every one with an active entry or a red commit."""
+    _, listed = history_set.load(set_path)
+    red = [name[:-len(".toml")] for name in os.listdir(projects_dir) if name.endswith(".toml")
+           and load_project(os.path.join(projects_dir, name)).get("history_red")]
+    return sorted({e["project"] for e in history_set.active(listed)} | set(red))
+
+
 def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), tip=default_tip,
          set_path=None, version=None, carry=False):
     """One entry per shard job: the project, its shard, the window's arguments and the budget.
@@ -1594,17 +1604,23 @@ def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), 
     commit: shard `red-<sha12>`, with `red` and `why`; a Gradle project's also walks the isolated
     map, whatever `isolated` names, since it costs one pair. With `carry`, each window shard
     carries its map (`--carry-map`); a red commit or set entry is one commit, the same walk in
-    either mode, and an isolated map does not carry, so `carry` refuses `isolated` and `set`."""
+    either mode, and an isolated map does not carry, so `carry` refuses `isolated` and `set`.
+    `names` of `["all"]` is every project a `set` run walks, and names nothing in another mode."""
     if carry and isolated:
         raise SystemExit("--carry-map does not walk an isolated map: name no --isolated project")
     if carry and mode == "set":
         raise SystemExit("--carry-map walks a window: a set entry is one commit, carried or not")
+    if "all" in names and (mode != "set" or len(names) > 1):
+        raise SystemExit("--projects all names the history set's projects: pass it alone, with "
+                         "--window set")
     entries = []
     if mode == "set":
         set_path = set_path or SET_PATH
         if not os.path.isfile(set_path):
             raise SystemExit(f"{set_path}: no history set yet (bench/history_set.py pick drafts one)")
         version = version if version is not None else set_version(set_path)
+        if list(names) == ["all"]:
+            names = set_projects(projects_dir, set_path)
     for name in names:
         project = load_project(os.path.join(projects_dir, f"{name}.toml"))
         if mode == "set":
@@ -1992,14 +2008,52 @@ def kind_lines(merged):
     return lines + [""]
 
 
-def page(merged):
-    """The run page: in a set run the table per kind first; one row per project, Blastradius's
-    published figures beside its four."""
+def _drawn_rows(merged):
+    """The history set's drawn entries a run walked, `{(project, sha): row}`."""
+    return {(name, row["sha"]): row for name, p in merged["projects"].items()
+            for row in p.get("rows") or [] if row.get("kind") and not row.get("outside_draw")}
+
+
+def against_lines(merged, earlier, run_id):
+    """This set run beside an earlier one over the drawn entries both measured: an entry only one of
+    them walked is in neither column, and one either excluded is named and left out of both."""
+    now, then = _drawn_rows(merged), _drawn_rows(earlier)
+    both = [key for key in now if key in then]
+    lines = [f"## Against run {run_id}", ""]
+    out = [key for key in both if {now[key]["outcome"], then[key]["outcome"]} != {MEASURED}]
+    kept = [key for key in both if key not in out]
+    left = [f"- {name} {sha[:12]}: left out, excluded in "
+            + " and ".join(f"{label} ({row.get('reason')})" for label, row in
+                           (("that run", then[name, sha]), ("this one", now[name, sha]))
+                           if row["outcome"] != MEASURED) for name, sha in out]
+    if not kept:
+        return [*lines, "No entry was measured in both runs.", *left, ""]
+    lines += [f"Over the {len(kept)} entries of the set both runs measured, of {len(now)} walked "
+              f"here. The totals of two runs are over different entries and are not compared.", "",
+              "| Run | Test executions selected / full | Skipped | Missed failures (of at risk) |",
+              "|---|--:|--:|--:|"]
+    for label, rows in ((f"run {run_id}", then), ("this run", now)):
+        s = sums([rows[key] for key in kept])
+        skipped = f"{s['skipped_share']:.1%}" if s["skipped_share"] is not None else "-"
+        lines.append(f"| {label} | {_share(s['selected_executions'], s['full_executions'])} | "
+                     f"{skipped} | {s['missed']} of {s['at_risk']} |")
+    changed = [f"- {name} {sha[:12]} ({now[name, sha]['kind']}): selected "
+               f"{then[name, sha]['selected_executions']:,} before, "
+               f"{now[name, sha]['selected_executions']:,} now" for name, sha in kept
+               if then[name, sha]["selected_executions"] != now[name, sha]["selected_executions"]]
+    return [*lines, "", *(changed or ["No entry selected another number of tests."]), *left, ""]
+
+
+def page(merged, against=None):
+    """The run page: in a set run the table per kind first, then `against`, an earlier run's
+    `(id, merged file)`, beside it; one row per project, Blastradius's published figures beside its
+    four."""
     carried = ([f"Map: carried. Each shard records one map at its first commit's parent and selects "
                 "every later commit against it, as a CI restoring a cached map does; only a "
                 "selecting run that runs in full refreshes it, and its age starts again at each "
                 "shard.", ""] if merged.get("map_mode") == CARRIED else [])
     lines = [*carried, *kind_lines(merged),
+             *(against_lines(merged, against[1], against[0]) if against else []),
              "## Tests run and missed over consecutive real commits", "",
              "| Project | Commit range | Commits (excluded, why) | Test executions selected / full "
              "| Skipped | Missed failures (of at risk) | Narrowed pairs: missed (of at risk) "
@@ -2097,7 +2151,9 @@ def main(argv=None):
     if argv[:1] == ["plan"]:
         parser = argparse.ArgumentParser(prog="history_replay.py plan")
         parser.add_argument("--window", choices=("full", "latest", "set"), default="full")
-        parser.add_argument("--projects", nargs="+", required=True)
+        parser.add_argument("--projects", nargs="+", required=True,
+                            help="project files' names; with --window set, `all` is every project "
+                                 "the set walks")
         parser.add_argument("--isolated", nargs="*", default=[])
         parser.add_argument("--carry-map", action="store_true",
                             help="each window shard carries its map through its commits")
@@ -2105,7 +2161,8 @@ def main(argv=None):
         entries = plan(args.projects, args.window, set(args.isolated), carry=args.carry_map)
         if args.window == "set":
             _, listed = history_set.load(SET_PATH)
-            left = sorted({e["project"] for e in history_set.active(listed)} - set(args.projects))
+            left = sorted({e["project"] for e in history_set.active(listed)} - set(args.projects)
+                          if args.projects != ["all"] else ())
             if left:
                 print(f"set entries of projects not named, not walked: {', '.join(left)}",
                       file=sys.stderr)
@@ -2171,8 +2228,20 @@ def main(argv=None):
         _write(args.shards, without_declined(planned, verdicts))
         return 0
     if argv[:1] == ["page"]:
-        with open(argv[1], encoding="utf-8") as handle:
-            sys.stdout.write(page(json.load(handle)))
+        parser = argparse.ArgumentParser(prog="history_replay.py page")
+        parser.add_argument("history")
+        parser.add_argument("--against", metavar="RUN_ID=HISTORY_JSON",
+                            help="an earlier set run's merged file, compared over the entries both "
+                                 "measured")
+        args = parser.parse_args(argv[1:])
+        with open(args.history, encoding="utf-8") as handle:
+            merged = json.load(handle)
+        against = None
+        if args.against:
+            run_id, path = args.against.split("=", 1)
+            with open(path, encoding="utf-8") as handle:
+                against = run_id, json.load(handle)
+        sys.stdout.write(page(merged, against))
         return 0
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("project", help="the project file")

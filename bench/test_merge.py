@@ -17,6 +17,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import merge  # noqa: E402
+import sweep_page  # noqa: E402
 
 STAMPS = {"project": "demo", "commit": "c0ffee", "plugin_commit": "p1", "selector_digest": "s1",
           "grammar_digest": "g1"}
@@ -292,16 +293,55 @@ def case_a_paired_isolated_arm_merges_beside_the_shared_file_with_both_arms_figu
     if state["status"] != "ran" or state["paired_rows"] != 3 or \
             (state["slices_measured"], state["slices"], state["shared_rows"]) != (1, 1, 3):
         failures += fail(f"the arm's state: {state}")
-    if state["shared"] != {"rows": 3, "narrowed": 1, "tests_run": 11, "selected_seconds": 27.0,
+    if state["shared"] != {"rows": 3, "narrowed": 1, "share_median": 1.0, "tests_run": 11, "selected_seconds": 27.0,
                            "recording_seconds": 10.0, "missed": 2, "order_dependent": 1}:
         failures += fail(f"the shared arm's figures: {state['shared']}")
-    if state["isolated"] != {"rows": 3, "narrowed": 3, "tests_run": 3, "selected_seconds": 6.0,
+    if state["isolated"] != {"rows": 3, "narrowed": 3, "share_median": None, "tests_run": 3, "selected_seconds": 6.0,
                              "recording_seconds": 30.0, "missed": 1, "order_dependent": 1}:
         failures += fail(f"the isolated arm's figures: {state['isolated']}")
     if [row["index"] for row in written["mutations"]] != [0, 1, 2] or \
             written["baseline_seconds"] != 4.0 or written["paired_with"] != "demo.json":
         failures += fail("the isolated file is not the shared file's rows under its own map")
     return failures
+
+
+def case_a_shortened_list_that_ends_without_enough_counted_edits_is_named():
+    def swept(counting, drawn, target=4):
+        return {"narrowed_target": target, "mutations": [
+            {**_row(n, narrowed=n < counting, broke=n < counting), "sweep_limit": drawn} for n in range(drawn)]}
+
+    # moshi's own limit is 32, kafka's 10.
+    got = merge.short_lists({"moshi": swept(3, 6), "kafka": swept(3, 10), "okhttp": swept(4, 6),
+                             "gradle": swept(3, 6, target=None), "absent": swept(3, 6)})
+    if got != {"moshi": [6, 32]}:
+        return fail(f"the lists that ended short: {got}")
+    page = sweep_page.short_list_lines(got)
+    return 0 if page and "moshi (6 of 32 edits)" in page[0] and not sweep_page.short_list_lines({}) \
+        else fail(f"the page's line: {page}")
+
+
+def case_a_row_only_asked_counts_its_share_and_no_run_of_either_arm():
+    shared = [{**_row(i, narrowed=True, broke=i == 0), "selected_seconds": 9.0,
+               "decision_outcome": "narrowed", "decision_included": 3, "decision_rows": 4}
+              for i in range(2)]
+    ran = {**_paired(shared[0], narrowed=True), "decision_included": 2}
+    asked = {**shared[1], "status": "no-effect", "selected_arm_from": "asked",
+             "selected_distinct": None, "selected_seconds": None, "decision_included": 1}
+    with tempfile.TemporaryDirectory() as root:
+        art, out = os.path.join(root, "art"), os.path.join(root, "out")
+        _project(art, "demo", shared)
+        _isolated(art, "demo", [ran, asked])
+        code, summary = _merge([art, "--planned", "demo", "--arm", "full", "--isolated",
+                                "--out", out])
+    if code != 0:
+        return fail(f"an arm with an asked row was refused: {summary}")
+    state = summary["isolated"]["demo"]
+    got = {arm: [state[arm][field] for field in ("rows", "narrowed", "share_median", "tests_run",
+                                                 "selected_seconds")] for arm in ("shared", "isolated")}
+    if (state["paired_rows"], state["asked_rows"]) != (2, 1) or got != {
+            "shared": [2, 2, 0.75, 1, 9.0], "isolated": [2, 2, 0.375, 1, 2.0]}:
+        return fail(f"a row asked beside one that ran: {state}")
+    return 0
 
 
 def case_a_budget_arm_merges_into_its_own_file_apart_from_the_isolated_one():

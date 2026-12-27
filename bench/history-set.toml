@@ -2,13 +2,13 @@
 # its kind of change, so releases compare kind by kind on the entries both ran. Never edit an entry
 # in place: retire it with `retired = "<release>: <reason>"` and add a new one.
 #
-# Picked by `bench/history_set.py pick` (its docstring states the rule) from the measured pairs of
-# history.yml run 46149947162 (0.7.0, window=full), with the reach files in
+# The entries added in 0.11 were picked by `bench/history_set.py` as it was at 510b74fa8, from the
+# measured pairs of history.yml run 46149947162 (0.7.0, window=full), with the reach files in
 # bench/history-set-reach/ (one map per project at its pool's newest commit; grpc-java's and
-# resilience4j's recorded earlier at that same commit) and the arguments below, which `pick`
-# prints back: rerunning it reproduces every entry.
-# armeria's six (0.11) are added with `--add` and their reason, its map (:grpc:test) recorded at
-# the newest of them; they are marked outside_draw and reported apart from the drawn kinds.
+# resilience4j's recorded earlier at that same commit) and the arguments below: `seed` to
+# `fill_tips` are theirs alone. armeria's six were added with `--add` and their reason, its map
+# (:grpc:test) recorded at the newest of them; they are marked outside_draw and reported apart.
+# Each [[draw]] is a later `pick` by the rule its docstring states now, from the list before it.
 seed = "46149947162"
 pool = "history.yml run 46149947162, history.json"
 # Test reach per project: one map each, at this commit, standing for every candidate.
@@ -21,6 +21,12 @@ did_not_recur = ["a09cfb270c9285b67f14ec6d878b61c2fa54a566", "cf6ffe08616f8633ee
 # Kinds the pool lacked, filled from these projects' recent first-parent history up to these tips: those pairs have no outcome in the pool.
 fill = ["moshi", "resilience4j", "grpc-java"]
 fill_tips = { "moshi" = "fda59acd68a0fc884c16f659fcaa899d67d3e7ec", "resilience4j" = "2671d78c7b9852f9947199a932b26e050c0c6d65", "grpc-java" = "0eb540be46bd9b8d8ae3efed776dcac23fe5c282" }
+
+[[draw]]
+release = "0.14"
+seed = "47673569561"
+pools = ["47673569561", "49063429404"]
+maps = { "camel" = "68abfd9639cc9d9b63b358f0cf837af9f8c50351", "detekt" = "047cc28c533983fdfcf37f93d149a9b4651dfea2", "dubbo" = "b396f5583d14541e6d86d9b41ed36d863d79ab35", "fineract" = "7b90ff0d09034946e5427ff4f3156261138edf37", "iceberg" = "bdeb3627537e2f4418553c7af4b7ee64774a0318", "kafka" = "d0f8e2d0674fa8914823f6868238705c47abdf92", "kestra" = "61fba4983b322a669bff428aa0f31e49db423a80", "ktlint" = "479cc4ae84d02be5eaf224aa7a9aa9fd38101dfc", "micrometer" = "bf2d2f53ad161a49a676f162a461c8adb019edbb", "mockito" = "32938e6e79f1a650fff2ffe099a10b2c5cd7aee8", "spring-boot-webmvc-test" = "95d5c2990298404e74842a485a9062541c86a712" }
 
 [[entry]]
 project = "commons-io"
@@ -35,6 +41,7 @@ commit = "3c615de383334a8fc574a84089297e52873108c5"
 kind = "leaf-body"
 why = "drawn (seed 46149947162)"
 added = "0.11"
+retired = "0.14: over the cap of 2 per project, chosen by the seed"
 
 [[entry]]
 project = "jsoup-history"
@@ -77,6 +84,7 @@ commit = "51a8a95134e5590e8f01374e829d6b0fc924cceb"
 kind = "resource"
 why = "drawn (seed 46149947162)"
 added = "0.11"
+retired = "0.14: over the cap of 2 per project, chosen by the seed"
 
 [[entry]]
 project = "shenyu"
@@ -98,6 +106,7 @@ commit = "b02837b6c77b94799c055f8fa446fb770bfb49f1"
 kind = "build-script"
 why = "drawn (seed 46149947162)"
 added = "0.11"
+retired = "0.14: over the cap of 4 per project, chosen by the seed"
 
 [[entry]]
 project = "jsoup-history"
@@ -105,6 +114,7 @@ commit = "2e72020e94bef3e74633077b6d20fc7e486b9efb"
 kind = "dependency-bump"
 why = "drawn (seed 46149947162)"
 added = "0.11"
+retired = "0.14: over the cap of 4 per project, chosen by the seed"
 
 [[entry]]
 project = "moshi"
@@ -140,6 +150,7 @@ commit = "1f913296a7a2bbbdce4f7331c6b20d8b49fe72d2"
 kind = "test-only"
 why = "drawn (seed 46149947162)"
 added = "0.11"
+retired = "0.14: over the cap of 2 per project, chosen by the seed"
 
 [[entry]]
 project = "armeria"
@@ -148,6 +159,7 @@ kind = "central-class"
 why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
 added = "0.11"
 outside_draw = true
+retired = "0.14: answered, the same cause in three releases"
 
 [[entry]]
 project = "armeria"
@@ -156,6 +168,7 @@ kind = "test-only"
 why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
 added = "0.11"
 outside_draw = true
+retired = "0.14: answered, the same cause in three releases"
 
 [[entry]]
 project = "armeria"
@@ -164,6 +177,7 @@ kind = "leaf-body"
 why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
 added = "0.11"
 outside_draw = true
+retired = "0.14: answered, the same cause in three releases"
 
 [[entry]]
 project = "armeria"
@@ -172,6 +186,7 @@ kind = "central-class"
 why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
 added = "0.11"
 outside_draw = true
+retired = "0.14: answered, the same cause in three releases"
 
 [[entry]]
 project = "armeria"
@@ -180,6 +195,7 @@ kind = "constant-or-interface"
 why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
 added = "0.11"
 outside_draw = true
+retired = "0.14: answered, the same cause in three releases"
 
 [[entry]]
 project = "armeria"
@@ -188,3 +204,116 @@ kind = "unclassified"
 why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
 added = "0.11"
 outside_draw = true
+retired = "0.14: answered, the same cause in three releases"
+
+[[entry]]
+project = "spring-security"
+commit = "2e4dea42fbd975fd74861589774a7b83d16572f5"
+kind = "resource"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "spring-petclinic"
+commit = "0f6e8614047bd74cf6223b4d8a858d2ed2824f8a"
+kind = "resource"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "duckduckgo-android"
+commit = "0daa2723acd4463a9eaa95c453cdf0d588b3886b"
+kind = "constant-or-interface"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "kotlinx-serialization"
+commit = "89b23caaf9407a213528511fadb1dde874ff61f2"
+kind = "build-script"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "opentelemetry-java"
+commit = "7896cc32b228fb43e10601ea39c31a2e8ecd98ad"
+kind = "build-script"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "glide"
+commit = "74cf1886dc1df4a1631c7a47812a705fb51d69fa"
+kind = "test-only"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "rxjava"
+commit = "8613fe1713de9939bfe16669b64da7bc9f914f2d"
+kind = "test-only"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "mockk"
+commit = "f643ed932a9e51ea336cc2496204e7b3f543d197"
+kind = "docs-only"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "spring-framework"
+commit = "d9c1edc3368f8e8f05f3a04efdbd3f6587918855"
+kind = "constant-or-interface"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "kotest"
+commit = "e745d512d04047c9c2c6665be9d0ef34444a8d74"
+kind = "dependency-bump"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "junit5"
+commit = "92ec86f10cf6b1ef0df62f31ae6a483cfefa2c9a"
+kind = "dependency-bump"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "fineract"
+commit = "2d2d2141ea81e86c86704698c48a9e4a80c4fc1e"
+kind = "leaf-body"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "kestra"
+commit = "12f0f4e7aabeb49b69b52d9699ed168edc315f96"
+kind = "leaf-body"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "micrometer"
+commit = "637496d9200a131c7baaa07a23e7f868599ab525"
+kind = "leaf-body"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "armeria"
+commit = "59fc9e05ca544c4115403059fb620e2a6db9c227"
+kind = "central-class"
+why = "drawn (seed 47673569561)"
+added = "0.14"
+
+[[entry]]
+project = "resilience4j"
+commit = "2f3d998c85f10b8ff88a3dca9f24bacf11c3a250"
+kind = "central-class"
+why = "drawn (seed 47673569561)"
+added = "0.14"

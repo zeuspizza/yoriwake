@@ -34,6 +34,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import corpus_state  # noqa: E402  (one definition of a row where a miss was possible)
 import merge  # noqa: E402  (one split of the missed count, one rule for an unstable test)
+import run  # noqa: E402  (the share a decision let through)
+from sweep_corpus import TIMING_SUBSET  # noqa: E402  (the projects whose arms are a paired time)
 RESULTS = os.path.join(HERE, "results")
 
 # The reference palette's single series hue and surfaces, per mode (dataviz references/palette.md).
@@ -45,9 +47,6 @@ THEMES = {
 }
 FONT = "font-family='-apple-system, Segoe UI, Helvetica, Arial, sans-serif'"
 ANSWERED = ("checked", "no-effect")
-# The six projects whose both arms were timed on every row (the sweep's lighter 0.1.0 rules). Chart
-# 2 draws these and no others: `recall_only` alone admits every isolated file and every pre-flag one.
-TIMING_SUBSET = ("grpc-java", "apache-groovy", "mockito", "spring-boot", "rxjava", "bitwarden-android")
 
 
 def load(arm, paths=None, commit=None):
@@ -86,7 +85,12 @@ def load(arm, paths=None, commit=None):
         stamps.setdefault(stamp, []).append(os.path.basename(path))
         rows = []
         for row in data.get("mutations") or []:
-            if row.get("status") in ANSWERED and row.get("full_distinct") \
+            # The isolated arm only asked some rows, which hold no run's counts: every row of its
+            # chart is drawn from its decision, the one unit they all have.
+            share = run.decided_share(row) if arm == "isolated" else None
+            if share is not None and row.get("status") in ANSWERED:
+                rows.append({**row, "chart_counts": (share, 1.0)})
+            elif row.get("status") in ANSWERED and row.get("full_distinct") \
                     and isinstance(row.get("selected_distinct"), int):
                 rows.append(row)
             else:
@@ -243,7 +247,8 @@ def _width(text, size):
 
 def share_chart(projects, theme, note):
     t = THEMES[theme]
-    counts = {name: [(r["selected_distinct"], r["full_distinct"]) for r in p["rows"]]
+    counts = {name: [r.get("chart_counts") or (r["selected_distinct"], r["full_distinct"])
+                     for r in p["rows"]]
               for name, p in projects.items()}
     # WHOLE-SUITE CHANGES ARE COUNTED, NOT PLOTTED: most changes run the whole suite, and dots
     # stacked at 100% beside ones at 99.7% read as one blob whatever their labels say. A row shows
@@ -308,6 +313,7 @@ def timing_projects(projects):
     # A RECALL-ONLY FILE TIMED ITS NARROWED ROWS AND NOT ITS FORCED ONES, so its median would
     # leave out every row that saved nothing. Only the sweep's timing subset is drawn.
     return {name: p for name, p in projects.items()
+            # `recall_only` alone admits every isolated file and every one written before the flag.
             if not p.get("recall_only") and (p.get("synthetic") or name in TIMING_SUBSET)}
 
 

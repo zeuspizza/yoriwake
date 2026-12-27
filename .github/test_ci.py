@@ -2803,8 +2803,8 @@ def sweep_queue_problems(text):
             problems.append(f"the open pull requests of {repo} are not listed")
     if "::warning::" not in step.group(1):
         problems.append("an open pull request is not warned about")
-    if "max-parallel" in text:
-        problems.append("the sweep caps its jobs, which the dispatch rule replaces")
+    if text.count("max-parallel:") != 1 or "      max-parallel: 20\n" not in (_job_block(text, "project") or ""):
+        problems.append("the project matrix alone starts 20 at a time, so the longest project's slices meet a short queue")
     return problems
 
 
@@ -2820,6 +2820,9 @@ def case_a_sweep_names_the_pull_requests_it_makes_wait():
         (text.replace('"$OWNER/yoriwake-action"', "", 1), "yoriwake-action are not listed"),
         (text.replace("      - name: no pull request waits behind the sweep\n", "      - name: something else\n", 1),
          "does not list"),
+        (text.replace("      max-parallel: 20\n", "", 1), "alone starts 20 at a time"),
+        (text.replace("      fail-fast: false\n", "      fail-fast: false\n      max-parallel: 20\n", 1),
+         "alone starts 20 at a time"),
     ):
         if edited == text:
             problems += fail(f"the fixture edit for {expected!r} no longer applies to sweep.yml")
@@ -4446,6 +4449,65 @@ def history_preflight_problems(jobs):
         problems.append("history.yml shard: its condition needs the preflight to have passed")
     if "--preflight" not in jobs.get("merge", ""):
         problems.append("history.yml merge: does not read the preflight's verdicts")
+    return problems
+
+
+def _history_step(root, opener, stubs, **env):
+    """One of history.yml's steps run in `root` with `stubs`, `{command: Python body}`, first on the path."""
+    with open(os.path.join(WORKFLOWS, "history.yml"), encoding="utf-8") as handle:
+        script = _sweep_step(handle.read(), opener)
+    bin_dir = os.path.join(root, "bin")
+    os.makedirs(bin_dir)
+    for name, body in stubs.items():
+        _stub(bin_dir, name, body)
+    return subprocess.run(["bash", "-c", script], cwd=root, capture_output=True, text=True, env={
+        **os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
+        "GITHUB_OUTPUT": os.path.join(root, "output"), "GITHUB_STEP_SUMMARY": os.path.join(root, "summary"),
+        "GITHUB_SHA": "sha", **env})
+
+
+def case_a_history_run_compares_with_the_run_it_names_and_stands_without_it():
+    problems = 0
+    for against, window, refused in (("", "latest", False), ("5", "set", False), ("12a", "set", True),
+                                     ("5", "latest", True)):
+        with tempfile.TemporaryDirectory() as root:
+            done = _history_step(root, "\n      - id: plan", {"python3": "print('[]')\n"}, AGAINST=against,
+                                 WINDOW=window, PROJECTS="all", ISOLATED="", CARRY_MAP="false")
+        if (done.returncode != 0) is not refused:
+            problems += fail(f"against={against!r} with window {window}: exit {done.returncode}, "
+                             f"{done.stdout}{done.stderr}")
+    drafts = [{"tag_name": tag, "created_at": at, "assets": [{"name": name, "id": number}]}
+              for tag, at, name, number in (
+                  ("history-5", "day 1", "history.json", 1), ("history-5", "day 3", "history.json", 3),
+                  ("history-5", "day 4", "history.md", 4), ("history-55", "day 9", "history.json", 9),
+                  ("history-5", "day 2", "history.json", 2))]
+    gh = f"""import json, subprocess, sys
+if sys.argv[1] == "release":
+    raise SystemExit(0)
+url = sys.argv[-1] if "/assets/" in sys.argv[-1] else ""
+if url:
+    print({{"3": json.dumps({{"projects": {{}}}}), "2": "not found"}}[url.rsplit("/", 1)[1]])
+else:
+    query = sys.argv[sys.argv.index("--jq") + 1]
+    raise SystemExit(subprocess.run(["jq", "-r", query], input=json.dumps(DRAFTS), text=True).returncode)
+"""
+    python = """import json, sys
+if sys.argv[2] == "merge":
+    json.dump({"missing": [], "not_measured": []}, open("history.json", "w"))
+else:
+    print("PAGE", *sys.argv[3:])
+"""
+    for listed, against, compared, warned in (
+            (drafts, "5", "--against 5=against.json", False), (drafts, "", "", False),
+            (drafts, "7", "", True), (drafts[-1:], "5", "", True)):
+        with tempfile.TemporaryDirectory() as root:
+            done = _history_step(root, "\n      - name: merge, and attach to a draft release",
+                                 {"gh": f"DRAFTS = {listed!r}\n" + gh, "python3": python}, AGAINST=against,
+                                 WINDOW="set", PLAN="[]", RUN="8", REPO="o/r")
+            page = open(os.path.join(root, "history.md")).read().strip() if done.returncode == 0 else ""
+        if done.returncode or page != f"PAGE history.json {compared}".strip() \
+                or ("::warning::" in done.stdout) is not warned:
+            problems += fail(f"against={against!r}: exit {done.returncode}, {page!r}, {done.stdout}{done.stderr}")
     return problems
 
 
@@ -6727,7 +6789,7 @@ def _sweep_plan(tier, only, arm=None, outputs=None, **inputs):
                 outputs.append(handle.read())
     if arm is not None and "--arm" in argv:
         arm.append(argv[argv.index("--arm") + 1])
-    return argv[argv.index("--only") + 1:-1] if "--only" in argv else []
+    return argv[argv.index("--only") + 1:argv.index("--print-commands")] if "--only" in argv else []
 
 
 def case_a_sweep_without_inputs_runs_the_full_arm_of_every_project():
@@ -7976,7 +8038,7 @@ def case_a_completion_that_cannot_complete_is_refused_before_it_measures():
         problems += fail(f"a completion of another workflow's run: exit {code}, planned {asked}, said {output!r}")
     code, output, asked, _ = _sweep_completion_plan("full", "demo kafka", "5",
                                                     ("README.md", "bench/merge.py"))
-    if code or asked is None or asked[asked.index("--only") + 1:-1] != ["demo", "kafka"]:
+    if code or asked is None or asked[asked.index("--only") + 1:asked.index("--print-commands")] != ["demo", "kafka"]:
         problems += fail(f"a completion on the earlier run's selector: exit {code}, planned {asked}, "
                          f"said {output!r}")
     return problems
@@ -8192,7 +8254,7 @@ def case_a_record_job_archives_the_checkout_the_plan_names():
 
 def _record_step(root, published, budget_skipped="", exits=0):
     """sweep-project.yml's record step for demo, `run.py` and `shard.py` stubbed; with `published`,
-    the last published sweep has rows for demo, and `budget_skipped` is its file's skip of the
+    the last full sweep has rows for demo, and `budget_skipped` is its file's skip of the
     budget arm, under a paired one; `exits` is `run.py`'s exit status. What `shard.py` was asked, and the step's outputs."""
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
         script = _sweep_step(handle.read(), "\n      - name: record and cut into slices")
@@ -8212,9 +8274,9 @@ def _record_step(root, published, budget_skipped="", exits=0):
                      "esac\n")
     os.chmod(os.path.join(bin_dir, "python3"), 0o755)
     temp = os.path.join(root, "temp")
-    os.makedirs(os.path.join(temp, "published-rows"))
+    os.makedirs(os.path.join(temp, "last-sweeps", "1"))
     if published:
-        open(os.path.join(temp, "published-rows", "demo.json"), "w").close()
+        open(os.path.join(temp, "last-sweeps", "1", "demo.json"), "w").close()
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "NAME": "demo", "ARGS": '["bench/projects/demo.toml"]', "CHECKOUT": "checkouts/demo",
            "FACTOR": "", "RUNNER_TEMP": temp, "GITHUB_OUTPUT": os.path.join(root, "output"),
@@ -8224,21 +8286,20 @@ def _record_step(root, published, budget_skipped="", exits=0):
         if os.path.exists(os.path.join(root, "shard-args")) else None
     outputs = dict(line.split("=", 1) for line in open(env["GITHUB_OUTPUT"]).read().splitlines()) \
         if os.path.exists(env["GITHUB_OUTPUT"]) else {}
-    return done, asked, outputs, os.path.join(temp, "published-rows", "demo.json")
+    return done, asked, outputs, os.path.join(temp, "last-sweeps")
 
 
-def case_a_record_job_prices_its_slices_from_the_last_published_sweep_when_it_has_rows():
+def case_a_record_job_hands_its_slices_the_last_full_sweeps_whether_or_not_they_hold_it():
     problems = 0
     for published in (True, False):
         with tempfile.TemporaryDirectory() as root:
-            done, asked, outputs, rows = _record_step(root, published)
+            done, asked, outputs, sweeps = _record_step(root, published)
             if done.returncode or asked is None:
                 problems += fail(f"the record step failed: {done.stdout} {done.stderr}")
                 continue
-            priced = asked[asked.index("--priced-from") + 1] if "--priced-from" in asked else None
-            if priced != (rows if published else None):
-                problems += fail(f"published rows {'present' if published else 'absent'}: shard.py "
-                                 f"was asked {asked}")
+            priced = asked[asked.index("--last-sweeps") + 1] if "--last-sweeps" in asked else None
+            if priced != sweeps:
+                problems += fail(f"shard.py was asked {asked}, without the last sweeps in {sweeps}")
             if outputs.get("shards") != "[1,2,3]" or outputs.get("of") != "3":
                 problems += fail(f"the record job hands its slices on as {outputs}")
             if not os.path.exists(os.path.join(root, "temp", "record", "demo", "state.tar.gz")):
@@ -8675,51 +8736,60 @@ def case_every_arm_of_a_sweep_project_says_how_it_ended():
     return problems
 
 
-def _fetch_published(root, tag, broken=False):
-    """sweep.yml's step fetching the last published sweep's rows; `tag` is the newest published
-    sweep's (empty for none), whose archive holds demo's merged file and the sweep's summary."""
+def _plan_steps(root, fetched, factor):
+    """sweep.yml's steps that fetch the last full sweeps and plan a full sweep of every project,
+    `last_sweeps.py` and `sweep_corpus.py` stubbed; the fetch leaves demo's file when `fetched`."""
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
-        script = _sweep_step(handle.read(), "\n      - name: fetch the rows the last published sweep measured")
-    bin_dir = os.path.join(root, "bin")
-    os.makedirs(bin_dir)
-    tree = os.path.join(root, "tree")
-    os.makedirs(os.path.join(tree, "merged"))
-    os.makedirs(os.path.join(tree, "art"))
-    for name in ("demo.json", "sweep.json"):
-        open(os.path.join(tree, "merged", name), "w").close()
-    subprocess.run(["tar", "-czf", os.path.join(root, "asset.tar.gz"), "-C", tree, "merged", "art"],
-                   check=True)
-    with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as handle:
-        handle.write(f"#!/bin/sh\necho \"$*\" >> {root}/gh-calls\ncase $2 in\n"
-                     f"  list) echo '{tag}' ;;\n"
-                     + ("  download) exit 1 ;;\n" if broken else
-                        f'  download) shift 2; while [ "$1" != --dir ]; do shift; done; mkdir -p "$2"; '
-                        f'cp {root}/asset.tar.gz "$2/{tag}.tar.gz" ;;\n')
-                     + "esac\n")
-    os.chmod(os.path.join(bin_dir, "gh"), 0o755)
+        text = handle.read()
+    scripts = [_sweep_step(text, "\n      - name: fetch the last full sweeps' results"),
+               _sweep_step(text, "\n      - id: plan")]
+    _stub(root, "python3", f"""import os, sys
+if sys.argv[1].endswith("last_sweeps.py"):
+    out = sys.argv[sys.argv.index("--out") + 1]
+    if not {fetched}:
+        raise SystemExit(1)
+    os.makedirs(os.path.join(out, "1"))
+    open(os.path.join(out, "1", "demo.json"), "w").close()
+elif sys.argv[1].endswith("sweep_corpus.py"):
+    open({os.path.join(root, "asked")!r}, "w").write("\\n".join(sys.argv[2:]))
+    print("[]")
+""")
     temp = os.path.join(root, "temp")
     os.makedirs(temp)
-    env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
-           "RUNNER_TEMP": temp, "GITHUB_REPOSITORY": "o/r"}
-    return subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+    env = {**os.environ, "PATH": root + os.pathsep + os.environ.get("PATH", ""), "RUNNER_TEMP": temp,
+           "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": os.path.join(root, "output"), "BRANCH": "main",
+           "TIER": "full", "ONLY": "all", "FACTOR": factor, "COMPLETES": "", "REPLAY_ONLY": "false",
+           "MAJOR": "false", "COMMITS": "8", "ISOLATED": "paired", "BUDGET": "paired", "RECORDINGS": "1"}
+    return [subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+            for script in scripts]
 
 
-def case_the_last_published_sweep_s_rows_reach_the_record_jobs_and_no_sweep_is_no_rows():
+def case_a_sweep_is_planned_from_the_last_full_sweeps_and_without_them():
     problems = 0
-    # A release that cannot be read costs the pricing, not the sweep.
-    for tag, broken, rows in (("sweep-5", False, ["demo.json", "source.txt"]), ("", False, ["source.txt"]),
-                              ("sweep-5", True, ["source.txt"])):
+    for fetched, factor in ((True, ""), (False, "2")):
         with tempfile.TemporaryDirectory() as root:
-            done = _fetch_published(root, tag, broken)
-            found = sorted(os.listdir(os.path.join(root, "published-rows"))) \
-                if os.path.isdir(os.path.join(root, "published-rows")) else None
-            if done.returncode or found != rows:
-                problems += fail(f"newest published sweep {tag or 'none'}: exit {done.returncode}, "
-                                 f"published-rows holds {found}: {done.stderr}")
-                continue
-            source = open(os.path.join(root, "published-rows", "source.txt")).read().strip()
-            if source != ("none" if broken else tag or "none"):
-                problems += fail(f"the rows say they came from {source!r}, not {tag or 'none'}")
+            _, planned = _plan_steps(root, fetched, factor)
+            directory = os.path.join(root, "temp", "last-sweeps")
+            asked = open(os.path.join(root, "asked")).read().split("\n") if planned.returncode == 0 else []
+            if planned.returncode or "--last-sweeps" not in asked \
+                    or asked[asked.index("--last-sweeps") + 1] != directory \
+                    or asked[asked.index("--factor") + 1] != (factor or "1.5"):
+                problems += fail(f"last sweeps {'fetched' if fetched else 'not fetched'}: exit "
+                                 f"{planned.returncode}, {asked}, {planned.stderr}")
+            # The upload after it takes the directory, which a failed fetch leaves too.
+            if not os.path.exists(os.path.join(directory, "source.txt")):
+                problems += fail("a failed fetch leaves no directory to hand to the record jobs")
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        plan = _job_block(handle.read(), "plan") or ""
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        record = _job_block(handle.read(), "record") or ""
+    handed = re.search(r"uses: actions/upload-artifact@.*\n        with:\n          name: (\S+)\n(?:.*\n)*?"
+                       r"          path: \$\{\{ runner\.temp \}\}/last-sweeps/\n", plan)
+    if not handed or f"          name: {handed.group(1)}\n" not in record:
+        problems += fail("the record jobs do not download the last sweeps the plan job uploads")
+    fetch = plan[plan.index("- name: fetch the last full sweeps' results"):plan.index("- id: plan")]
+    if "continue-on-error: true" not in fetch or "actions: read" not in plan:
+        problems += fail("the fetch of the last sweeps can stop a sweep, or may not read them")
     return problems
 
 
@@ -9352,7 +9422,7 @@ CASES = (
     case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_release,
     case_a_clean_build_only_yoriwake_breaks_turns_the_sweep_red_and_a_broken_project_does_not,
     case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_all,
-    case_a_record_job_prices_its_slices_from_the_last_published_sweep_when_it_has_rows,
+    case_a_record_job_hands_its_slices_the_last_full_sweeps_whether_or_not_they_hold_it,
     case_a_record_job_leaves_no_untracked_file_in_the_checkout_its_isolated_recording_builds,
     case_an_isolated_recording_that_fails_is_not_reported_as_one_out_of_time,
     case_every_arm_of_a_sweep_project_says_how_it_ended,
@@ -9363,7 +9433,7 @@ CASES = (
     case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once,
     case_a_completion_keeps_this_run_s_files_of_a_project_it_redid,
     case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_paired_rows,
-    case_the_last_published_sweep_s_rows_reach_the_record_jobs_and_no_sweep_is_no_rows,
+    case_a_sweep_is_planned_from_the_last_full_sweeps_and_without_them,
     case_a_completion_that_cannot_complete_is_refused_before_it_measures,
     case_the_narrow_tier_plans_the_line_only_arm_alone,
     case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects,
@@ -9399,6 +9469,7 @@ CASES = (
     case_a_run_summary_that_misses_a_job_or_gates_is_reported,
     case_every_job_that_measures_restores_the_one_published_plugin,
     case_a_failed_history_preflight_takes_no_shard_out,
+    case_a_history_run_compares_with_the_run_it_names_and_stands_without_it,
     case_every_job_with_a_jdk_asks_central_s_mirror,
     case_the_mirror_step_installs_for_gradle_and_maven_or_nothing,
     case_the_init_script_and_the_harnesses_agree_with_the_mirror_step,

@@ -216,7 +216,7 @@ def case_a_clean_build_finds_no_output_and_no_stored_configuration():
 def case_each_build_is_clean_and_only_the_second_goes_without_yoriwake():
     """`run.run_first_build` over a fake Gradle that leaves a jar and a map, as a sample that
     applies the plugin itself does in every build, and reruns after a failed download."""
-    failures, asked, seen = 0, [], []
+    failures, asked, seen, failing = 0, [], [], []
     project = {"name": "demo", "module": "lib"}
     jar = "lib/build/libs/lib.jar"
     real = run._build_once
@@ -237,14 +237,18 @@ def case_each_build_is_clean_and_only_the_second_goes_without_yoriwake():
 
         run._build_once = once
         try:
-            record, reached = run.run_first_build(root, project, run.Seams(project, root), scratch,
-                                                  ":lib:test")
+            record, reached, answer = run.run_first_build(
+                root, project, run.Seams(project, root), scratch, ":lib:test",
+                lambda since, log: failing.append(log))
         finally:
             run._build_once, run.network_retry_pause = real, pause
         failures += sum(fail(message) for message in seen)
         if record != {"status": first_build.OWN, "phase": first_build.BEFORE_TESTS,
                       "seconds": {"with": 5.0, "without": 5.0}, "cause": "no jar"} or not reached:
             failures += fail(f"the record: {record}, tests reached {reached}")
+        # The one build that reached the tests went without yoriwake, and is not the first build.
+        if failing or answer:
+            failures += fail(f"a build without yoriwake answered for the first build: {failing}")
         if first_build.read_record(scratch) != record:
             failures += fail(f"a run that stops now keeps {first_build.read_record(scratch)}")
         first_build.forget_record(scratch)
@@ -264,6 +268,38 @@ def case_each_build_is_clean_and_only_the_second_goes_without_yoriwake():
                            "SettingsCatalog.kt"), encoding="utf-8") as handle:
         if 'const val DISABLED = "yoriwake.disabled"' not in handle.read():
             failures += fail("the plugin's own switch is no longer yoriwake.disabled")
+    return failures
+
+
+def case_the_first_build_says_which_tests_failed_in_it():
+    """Each build with yoriwake that reached the tests answers, read before the next one's clean; one
+    that was killed as stalled answers nothing."""
+    failures = 0
+    real = run.gradle
+    for codes, expected in (((0,), ["with"]), ((1, 0, 0), ["with", "again"]),
+                            ((run.STALLED, 0, 0), ["again"]), ((run.STALLED, 1, run.STALLED), [])):
+        project, builds = {"name": "demo", "module": "lib"}, iter(codes)
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as scratch:
+            _checkout(root)
+
+            def gradle(checkout, _project, args, log, before_rerun=None):
+                _write(checkout, "lib/build/test-results/test/T.xml")
+                with open(log, "w", encoding="utf-8") as handle:
+                    handle.write("> Task :lib:test\nThere were failing tests\n")
+                return next(builds), 5.0
+
+            def read(since, log):
+                there = os.path.exists(os.path.join(root, "lib/build/test-results/test/T.xml"))
+                return os.path.basename(log) if there else "no results"
+
+            run.gradle = gradle
+            try:
+                answer = run.run_first_build(root, project, run.Seams(project, root), scratch,
+                                             ":lib:test", read)[2]
+            finally:
+                run.gradle = real
+        if answer != [f"first-build-{label}.log" for label in expected]:
+            failures += fail(f"builds that ended {codes} answered {answer}, expected {expected}")
     return failures
 
 
@@ -305,7 +341,8 @@ def case_a_maven_build_without_yoriwake_does_not_load_its_extension():
 
         run.gradle = gradle
         try:
-            run.run_first_build(root, project, run.Seams(project, root), scratch, ":test")
+            run.run_first_build(root, project, run.Seams(project, root), scratch, ":test",
+                                lambda since, log: None)
         finally:
             run.gradle = real
         failures += sum(fail(message) for message in stale)

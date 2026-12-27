@@ -3,6 +3,10 @@ name: sweep
 # A benchmark sweep, on dispatch only: never on a pull request, whose code would run
 # with this workflow's time and, in the merge job, its write access.
 #
+# Projects start with the longest chain of jobs, 20 at a time, as the last full sweep's results price
+# them; their edits' costs there also cut the slices, and a project's list ends one edit after the
+# point where both of the last two stopped counting (bench/sweep_corpus.py, bench/shard.py).
+#
 # Each project records in one job (capture, baseline, preflight, the compile gate over its draw
 # order), which fixes its accepted target list and cuts it into slices. Each slice is one job that
 # runs both arms of its rows, so a row's two times come from one machine; it starts when its own
@@ -35,7 +39,8 @@ name: sweep
 # With `isolated` at `paired`, its default, a full sweep measures every row a second time against a
 # map recorded with a fresh test JVM per class: each record job records that map after the shared
 # one, on the same runner, and each slice asks it about its own rows once their shared arms are
-# done, reusing their ground truth. The page and `sweep.json` then hold both arms side by side per
+# done, reusing their ground truth; an edit that broke no test is only asked there, as it cannot show
+# a miss (bench/shard.py). The page and `sweep.json` then hold both arms side by side per
 # project. That arm is extra: a recording that does not fit what its job has left, or a slice whose
 # second pass fails, is named as not finished and costs no shared row. Other tiers do not take it.
 #
@@ -55,7 +60,7 @@ name: sweep
 #
 # Dispatched in each release check on the gate commit, and again on a candidate whose diff touches
 # product code (`RELEASING.md`), never on a schedule: a full sweep of every
-# project takes about 7.5 to 10 hours.
+# project takes about 6.5 hours on 20 free runners, by a model of the 0.13.0 sweep's job times.
 on:
   workflow_dispatch:
     inputs:
@@ -154,8 +159,23 @@ jobs:
               echo "::warning::could not list the open pull requests of $repo"
             fi
           done
+      # The last two full sweeps' results: what each edit cost orders the projects and cuts the
+      # slices, and where both stopped counting ends a list (bench/last_sweeps.py). A failed fetch
+      # costs that alone: the plan is then the qualification table's order at each project's limit.
+      - name: fetch the last full sweeps' results
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/last-sweeps"
+          python3 bench/last_sweeps.py fetch --repo "$GITHUB_REPOSITORY" --branch "$BRANCH" \
+            --out "$RUNNER_TEMP/last-sweeps" | tee "$RUNNER_TEMP/last-sweeps/source.txt"
       - id: plan
         env:
+          FACTOR: ${{ inputs.factor }}
           TIER: ${{ inputs.tier }}
           BASE: ${{ inputs.base }}
           MAJOR: ${{ inputs.major_release }}
@@ -267,7 +287,8 @@ jobs:
             # projects is of all of them, whatever `only` defaults to.
             [ -n "$ONLY" ] && [ "$ONLY" != all ] && [ "$TIER" = full ] && [ ${#build[@]} -eq 0 ] \
               && read -ra only <<< "--only $ONLY"
-            projects=$(python3 bench/sweep_corpus.py --arm "$TIER" "${only[@]}" "${build[@]}" --print-commands)
+            projects=$(python3 bench/sweep_corpus.py --arm "$TIER" "${only[@]}" "${build[@]}" --print-commands \
+              --last-sweeps "$RUNNER_TEMP/last-sweeps" --factor "${FACTOR:-1.5}")
           fi
           echo "projects=$projects" >> "$GITHUB_OUTPUT"
           narrow='[]'
@@ -282,40 +303,13 @@ jobs:
           fi
           echo "narrow=$narrow" >> "$GITHUB_OUTPUT"
           echo "tier: $TIER"
-      - name: fetch the rows the last published sweep measured
-        if: steps.plan.outputs.projects != '[]'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          # Each project's slices are priced from them (bench/shard.py): runners measured them. Once
-          # here, not in every record job: the release also holds every row's evidence.
-          # Pricing only: without them each record job prices from its own header, so a failed
-          # fetch costs slice sizes, never the sweep.
-          mkdir -p published-rows
-          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft \
-                  --jq '[.[] | select(.isDraft | not) | .tagName | select(startswith("sweep-"))][0] // ""') \
-            || { echo "::warning::could not list releases; slices are priced from each record job"; tag=""; }
-          if [ -n "$tag" ] && ! {
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'sweep-*.tar.gz' \
-              --dir "$RUNNER_TEMP/published" &&
-            tar -xzf "$RUNNER_TEMP/published/$tag.tar.gz" -C "$RUNNER_TEMP/published" merged &&
-            find "$RUNNER_TEMP/published/merged" -maxdepth 1 -name '*.json' ! -name sweep.json \
-              -exec cp {} published-rows/ \;
-          }; then
-            echo "::warning::could not read $tag; slices are priced from each record job"
-            rm -f published-rows/*.json
-            tag=""
-          fi
-          echo "${tag:-none}" > published-rows/source.txt
-          echo "rows priced from: ${tag:-no published sweep}"
-      # Each record job reads it before cutting its project into slices; it outlives the records.
+      # Each record job prices its slices from them; the artifact outlives the records.
       - if: steps.plan.outputs.projects != '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: published-rows
+          name: last-sweeps
           retention-days: 3
-          path: published-rows/
+          path: ${{ runner.temp }}/last-sweeps/
 
   # The positive control: a plugin built with a planted miss, swept on the fixtures. It fails unless
   # every fixture reports the miss, so a harness that lost the ability to see one cannot pass.
@@ -553,6 +547,11 @@ jobs:
       # The merge refuses a reduced arm short of a member, so one failed member stops the others'
       # slices; on the full arm one failed project must not cost the others their rows.
       fail-fast: ${{ needs.plan.outputs.tier == 'reduced' }}
+      # Projects start in the plan's order, the longest chain first, this many at a time. GitHub gives
+      # runners in the order jobs were created, so with every project started at once the slices of
+      # the longest one waited behind every other project's. It caps no pull request's runner: the
+      # sweep is dispatched while none is open.
+      max-parallel: 20
       matrix:
         project: ${{ fromJSON(needs.plan.outputs.projects) }}
     uses: ./.github/workflows/sweep-project.yml

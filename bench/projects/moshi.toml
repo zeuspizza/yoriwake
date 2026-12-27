@@ -92,3 +92,10 @@ sources = ["moshi/src/main/java/com/squareup/moshi"]
 # Set BEFORE the first OOM rather than after it. rxjava's capture died decoding 14,221 tests on the
 # default daemon heap and left a map with no scope file, which then forced every later run.
 daemon_jvmargs = "-Xmx4g"
+
+# The three of the paragraph above, stopped after ten minutes in the 0.12.0 and the 0.13.0 sweep too.
+# Skipped by name; the draw takes the next candidate. Remove an entry to try it again.
+[mutation_skipped]
+"moshi/src/main/java/com/squareup/moshi/-JsonValueReader.kt::aliased::nextBoolean" = "the reader never ends its scan and exhausts the heap"
+"moshi/src/main/java/com/squareup/moshi/-JsonUtf8Reader.kt::body::nextBoolean" = "the reader never ends its scan and exhausts the heap"
+"moshi/src/main/java/com/squareup/moshi/internal/JsonScope.kt::constant::EMPTY_ARRAY" = "the reader never ends its scan and exhausts the heap"

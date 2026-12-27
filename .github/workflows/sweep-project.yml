@@ -164,9 +164,9 @@ jobs:
         run: python3 bench/deps_pack.py restore "$RUNNER_TEMP/deps-in" "$RUNNER_TEMP/deps-before.json"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: published-rows
+          name: last-sweeps
           # Outside the checkout: an untracked file in it makes run.py refuse the tree as dirty.
-          path: ${{ runner.temp }}/published-rows
+          path: ${{ runner.temp }}/last-sweeps
       - name: record and cut into slices
         id: record
         env:
@@ -209,11 +209,8 @@ jobs:
           again=$(jq -r '[.seconds.without, .seconds.again | numbers] | add // 0 | floor' \
             "bench/logs/$NAME/first-build.json" 2>/dev/null || true)
           echo $(( $(date +%s) - recording - ${again:-0} )) > "$RUNNER_TEMP/shared-seconds"
-          # Priced from what runners measured of this project in the last published sweep, when
+          # Priced from what runners measured of this project's edits in the last full sweep, when
           # it has rows there; else from this job's own header.
-          priced=()
-          last="$RUNNER_TEMP/published-rows/$NAME.json"
-          [ -f "$last" ] && priced=(--priced-from "$last")
           # A slice that measures its rows against both maps holds fewer of them. A Maven project
           # has one map only, and a project whose toml skips the isolated or budget arm has no such
           # map.
@@ -225,7 +222,7 @@ jobs:
           [ "${BUDGET:-off}" != paired ] || [ "$build" = maven ] || [ -n "$budget_skipped" ] || paired+=(--budget)
           # The dispatch input's default, for a run that has none.
           shards=$(python3 bench/shard.py "bench/logs/$NAME/accepted.json" --factor "${FACTOR:-1.5}" \
-            "${priced[@]+"${priced[@]}"}" "${paired[@]+"${paired[@]}"}")
+            --last-sweeps "$RUNNER_TEMP/last-sweeps" "${paired[@]+"${paired[@]}"}")
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
           echo "of=$(jq length <<< "$shards")" >> "$GITHUB_OUTPUT"
           [ "$shards" != "[]" ] || echo "::warning::$NAME was cut into no slices"

@@ -101,7 +101,7 @@ def case_each_project_is_a_section_in_sweep_order_holding_its_rows():
             problems += fail(f"a row's outcome is not its decision, else its status: {table}")
         if "okio: 3 rows, 1 narrowed, 0 missed" not in okio:
             problems += fail(f"okio's summary line: {okio.splitlines()[0]}")
-        if "Record: capture 61 s, baseline 40 s (2 repeats), preflight 9 s, 1 rows past the target." \
+        if "Record: capture 61 s, baseline 40 s (2 unmodified runs asked for), preflight 9 s, 1 rows past the target." \
                 not in okio:
             problems += fail("the record's figures are not above the table")
         if "sweep-results" not in text or "sweep-41" not in text or "## Sweep run 41, full arm" not in text:
@@ -437,12 +437,31 @@ def case_a_target_with_a_pipe_stays_in_its_cell():
     return problems
 
 
+def case_a_test_that_fails_with_yoriwake_alone_is_named():
+    """Flaky, or broken by the plugin: no other line of the page would say so."""
+    failures = 0
+    removed = {"T::both": ["recording", "baseline"], "T::once": ["repeat-4"],
+               "T::ours": ["first-build", "recording"], "T::old": [2]}
+    with tempfile.TemporaryDirectory() as root:
+        merged = _sweep(root, {"demo": _project("demo", [_row("a")], baseline_removed=removed),
+                               "okio": _project("okio", [_row("a")], baseline_removed=None)})
+        page = _page(root, merged)
+    said = "**Failed on the unmodified tree with yoriwake and in no run without it (1):** `T::ours` " \
+           "(first-build, recording)."
+    if said not in _section(page, "demo"):
+        failures += fail(f"the test is not named: {_section(page, 'demo')}")
+    if "Failed on the unmodified tree with yoriwake" in _section(page, "okio"):
+        failures += fail("a project where no test failed has the line")
+    return failures
+
+
 def case_a_paired_isolated_arm_is_shown_beside_the_shared_one_or_its_reason_is():
     arm = lambda narrowed, tests, seconds, recording: {  # noqa: E731
         "rows": 3, "narrowed": narrowed, "tests_run": tests, "selected_seconds": seconds,
         "recording_seconds": recording}
-    states = {"demo": {"status": "ran", "paired_rows": 3,
-                       "shared": {**arm(1, 24, 37.2, 61.2), "missed": 1, "order_dependent": 0},
+    states = {"demo": {"status": "ran", "paired_rows": 3, "asked_rows": 1,
+                       "shared": {**arm(1, 24, 37.2, 61.2), "missed": 1, "order_dependent": 0,
+                                  "share_median": 0.9964},
                        "isolated": {**arm(3, 9, None, 140.0), "missed": 2,
                                     "order_dependent": 2}},
               "part": {"status": "ran", "paired_rows": 2, "slices_measured": 1, "slices": 2,
@@ -468,7 +487,7 @@ def case_a_paired_isolated_arm_is_shown_beside_the_shared_one_or_its_reason_is()
                 failures += fail("an odd isolated entry cost the page its projects")
     if "Isolated capture" in without:
         failures += fail("a run without the arm has a section for it")
-    if "| demo | 3 | 1 → 3 | 24 → 9 | 37 →  | 61 → 140 | 1 → 2 (2 order-dependent) |" \
+    if "| demo | 3, 1 asked | 1 → 3 | 99.6% →  | 24 → 9 | 37 →  | 61 → 140 | 1 → 2 (2 order-dependent) |" \
             not in shown:
         failures += fail(f"both arms of demo: {shown.split('### Projects')[0]}")
     if "| part | 2 (1 of 2 slices) | 1 → 2 |" not in shown:

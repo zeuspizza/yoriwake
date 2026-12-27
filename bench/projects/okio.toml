@@ -64,3 +64,11 @@ sources = ["okio/src/jvmMain/kotlin"]
 #     qualify:         5086 tests in 201.5s wall, 18 modules
 #
 # One include, this module's own package. Satisfies the own-package check the same way mockk does.
+
+# TWO MUTATIONS THE SUITE DOES NOT ANSWER, stopped after ten silent minutes in the 0.12.0 and the 0.13.0
+# sweep. The thread dumps show the test thread itself, ten CPU minutes old, in InflaterSource's own read
+# loop under DeflateKotlinTest.inflateWithInflater. Skipped by name; the draw takes the next candidate.
+# Remove an entry to try it again.
+[mutation_skipped]
+"okio/src/jvmMain/kotlin/okio/InflaterSource.kt::body::refill" = "InflaterSource's read loop never ends"
+"okio/src/jvmMain/kotlin/okio/InflaterSource.kt::renamed::InflaterSource->InflaterSourceMoved" = "InflaterSource's read loop never ends"
