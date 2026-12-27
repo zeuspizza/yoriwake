@@ -38,6 +38,7 @@ exclude:
   - gradle
   - gradlew
   - gradlew.bat
+  - integrations
   - maven
   - mcp
   - plugin

@@ -150,9 +150,10 @@ class IntegrationsTest {
         if (setting != null) {
             script.environment().put("CLAUDE_PLUGIN_OPTION_REQUIREDONECHECK", setting);
         }
-        Process process = script.redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        process.getOutputStream().write("{\"session_id\":\"s\",\"prompt_id\":\"p\"}".getBytes(StandardCharsets.UTF_8));
-        process.getOutputStream().close();
+        // From a file: the script may exit without reading, and a write to it then fails.
+        File input = new File(temp, "input.json");
+        Files.writeString(input.toPath(), "{\"session_id\":\"s\",\"prompt_id\":\"p\"}");
+        Process process = script.redirectInput(input).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         String said = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertEquals(0, process.waitFor());
         assertTrue(said.isEmpty() || Json.parse(said) instanceof Map, said);

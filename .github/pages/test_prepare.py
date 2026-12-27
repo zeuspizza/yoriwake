@@ -143,6 +143,27 @@ def case_the_check_reports_what_the_site_lacks():
     )
 
 
+def case_llms_txt_may_name_a_file_on_github_that_the_site_leaves_out():
+    kept = LLMS + f"- [Notes]({prepare.GITHUB}notes/README.md): n\n"
+    gone = f"{prepare.GITHUB}notes/GONE.md"
+    page = f"{prepare.GITHUB}docs/reference.md"
+    with tempfile.TemporaryDirectory() as checkout:
+        site = os.path.join(checkout, "_site")
+        for path, text in SITE.items():
+            write(site, path, text)
+        write(checkout, "notes/README.md", "")
+        write(checkout, "docs/reference.md", "")
+        write(checkout, "llms.txt", kept + f"[g]({gone}) [p]({page})\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prepare.check(checkout, site)
+    return expect(
+        "links to GitHub",
+        out.getvalue().splitlines(),
+        [f"llms.txt: {url} is not a file that only the repository has" for url in (gone, page)],
+    )
+
+
 CASES = (
     case_a_liquid_span_survives_as_text,
     case_a_link_to_an_unpublished_file_points_at_github,
@@ -150,6 +171,7 @@ CASES = (
     case_external_links_anchors_and_code_are_left_alone,
     case_a_complete_site_passes_the_check,
     case_the_check_reports_what_the_site_lacks,
+    case_llms_txt_may_name_a_file_on_github_that_the_site_leaves_out,
 )
 
 
