@@ -4,6 +4,7 @@ import org.apache.maven.execution.MavenSession
 import org.apache.maven.model.Plugin
 import org.apache.maven.model.PluginExecution
 import org.apache.maven.project.MavenProject
+import org.codehaus.plexus.util.xml.Xpp3Dom
 
 /** The Surefire `test` and Failsafe `integration-test` executions a reactor declares, each with its map key. */
 internal object TestExecutions {
@@ -23,10 +24,15 @@ internal object TestExecutions {
     ) {
         val id: String get() = execution.id
 
+        val failsafe: Boolean get() = plugin.artifactId == Recording.FAILSAFE
+
         /** How console lines name it, as Recording does. */
         val name: String
             get() = "${project.artifactId} ${plugin.artifactId.removePrefix("maven-").removeSuffix("-plugin")}:" +
                 "${goalOf(plugin)} (${execution.id})"
+
+        /** Its configuration as the POM merged it. */
+        val configuration: Xpp3Dom get() = execution.configuration as? Xpp3Dom ?: Xpp3Dom("configuration")
 
         /** Whether it runs in its goal's own phase, named as the goal is. */
         val inOwnPhase: Boolean get() = execution.phase.let { it == null || it == goalOf(plugin) }

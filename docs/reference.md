@@ -1503,7 +1503,8 @@ supports, the plugin attaches its bundled JaCoCo 0.8.15 agent to the project's t
 when that one supports the Java, and each run says so in one line. A map recorded before then
 runs every test until the next recording run. A `toolVersion` the build sets is never replaced (one equal to
 Gradle's default reads as left alone), and the report tasks keep it. On Maven the
-jacoco-maven-plugin `<version>` is always the agent.
+jacoco-maven-plugin `<version>` is always the agent; where [yoriwake adds it](#jacoco-on-maven), that is
+0.8.15 or the version in `<pluginManagement>`.
 
 ### Supported hosts
 
@@ -2999,7 +3000,8 @@ holds; only how each commit is built differs:
   or `-Dit.test`).
 - The plugin, at the version running the replay, joins each build through `.mvn/extensions.xml`
   (merged with the commit's own), and JaCoCo's `prepare-agent` is added to each module whose POM
-  has none. A commit from before the POM declared yoriwake or JaCoCo is therefore recorded and judged
+  has none, one that declares the plugin for other goals
+  included; it writes no `jacoco.exec`. A commit from before the POM declared yoriwake or JaCoCo is therefore recorded and judged
   too; a copy of the plugin a commit's POM declares is switched off for the replay.
 - A licence check that refuses `.mvn/extensions.xml` or `.yoriwake/` fails every commit's build:
   skip it with `-Drat.skip=true` or `-Dlicense.skip=true`, as for [the trial](#the-maven-trial).
@@ -4613,9 +4615,8 @@ build naming the place. The rules are the same there; the figures above include 
 
 yoriwake also runs in Maven builds, for Surefire's `test` and Failsafe's `integration-test`. It is a
 build extension: one entry turns it on, in the POM every module inherits its build from, usually the
-root POM (in a build whose root only aggregates, the shared parent). It needs JaCoCo's
-`prepare-agent` (and `prepare-agent-integration` for Failsafe, whose JVMs otherwise take
-`prepare-agent`'s agent) as Gradle needs the JaCoCo plugin. It needs Maven 3.9.0 or newer and
+root POM (in a build whose root only aggregates, the shared parent). JaCoCo need not be in the POM
+([JaCoCo on Maven](#jacoco-on-maven)). It needs Maven 3.9.0 or newer and
 Surefire or Failsafe 3.0.0 or newer on the JUnit Platform or plain JUnit 4. The
 plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle plugin.
 
@@ -4681,7 +4682,9 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   another property gives names tests for that build alone, as `-Dtest` does.
 - **`<argLine>`**: `prepare-agent` puts JaCoCo's agent in the `argLine` property, which a module's own
   `<argLine>` replaces. Start it with that property, or nothing is recorded there
-  (`no-jacoco-plugin`): `<argLine>@{argLine} -Xmx1g</argLine>`.
+  (`no-jacoco-plugin`): `<argLine>@{argLine} -Xmx1g</argLine>`. Where yoriwake adds the agent, give
+  the POM an empty `<argLine></argLine>` property too: a build without the agent (`-Dyoriwake.enabled=false`,
+  an IDE) would otherwise hand the JVM the literal `@{argLine}`, which fails it.
 - **`runLastFailed`** (Surefire and Failsafe 3.7.0) holds only the tests that failed last time, so
   a recording run under it leaves the map as it was, like one with `-Dtest` or
   `skipAfterFailureCount`. Where no earlier run left a report or was interrupted, such as after
@@ -4802,7 +4805,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
     testng provider, or the junit4 or junit47 provider beside the JUnit Platform on the test
     classpath (`surefire-legacy-provider`), or `forkCount=0`
     (`surefire-in-process`);
-  - no JaCoCo agent execution for its goal, or an `argLine` that drops the agent while neither
+  - a JaCoCo of the module's own without an agent execution for its goal, or
+    [an agent yoriwake could not add](#jacoco-on-maven), or an `argLine` that drops the agent while neither
     `JAVA_TOOL_OPTIONS` nor `JDK_JAVA_OPTIONS` hands it to the test JVM (`no-jacoco-plugin`), a
     skipped one (`jacoco-disabled`), or no packages found in the reactor's sources
     (`no-packages-derived`);
@@ -4815,6 +4819,41 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
 
   An execution whose JaCoCo agent also reaches a declined one is declined with it, under the same
   token.
+
+### JaCoCo on Maven
+
+yoriwake selects from per-test coverage, which it records through JaCoCo's agent (new in 0.14.0:
+before, the POM had to bring it).
+
+- **A module without JaCoCo gets the agent from yoriwake**: `jacoco-maven-plugin` 0.8.15's
+  `prepare-agent`, in every build that runs the module's tests. The build
+  prints one line naming those modules. No `target/jacoco.exec` is written, and no report or check is
+  added. The test JVMs run with one more Java agent, and a recording run takes longer, as with a JaCoCo
+  of the module's own.
+- **It is left out where it buys nothing**: a build that runs no test (`mvn compile`,
+  `mvn install -DskipTests`), a module whose test execution is [declined](#maven) or whose own
+  `<argLine>` leaves the agent out, and the test JVMs of
+  an execution that records nothing: one declined as it starts (tests that run concurrently in one JVM,
+  TestNG off the JUnit Platform), and a selecting run that narrows.
+- **A module with a JaCoCo of its own keeps it as configured, and gets no second agent**:
+  `jacoco-maven-plugin` among its build plugins, with whatever goals; a JaCoCo goal on the command line
+  (`mvn org.jacoco:jacoco-maven-plugin:prepare-agent verify`); a dependency on `org.jacoco` or
+  named for JaCoCo, such as `io.quarkus:quarkus-jacoco`; or an agent named in the test plugin's `<argLine>`,
+  `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`. To record there, the plugin needs its `prepare-agent` goal
+  (`prepare-agent-integration` for Failsafe, whose JVMs otherwise take `prepare-agent`'s agent); without
+  it the module is declined (`no-jacoco-plugin`). An entry in `<pluginManagement>` alone is no JaCoCo of its own.
+- **Another version**: the one `<pluginManagement>` gives `jacoco-maven-plugin`. The configuration it
+  gives the plugin holds too (`<excludes>`, `<skip>`), except where the agent writes. A module whose
+  compiler is set to a Java newer than that JaCoCo [officially supports](#new-jdks), or whose managed
+  version is older than 0.8.3, gets no agent and is declined.
+- **Turning it off**: `<jacoco.skip>true</jacoco.skip>` in a module's `<properties>`, for tests that
+  cannot run under JaCoCo, such as one that lists a class's fields by reflection and finds JaCoCo's
+  `$jacocoData`: they run in full, and nothing is recorded (`jacoco-disabled`).
+- **Where the plugin cannot be resolved** (offline, or a mirror without it), the module is declined with
+  the cause, every test runs and the build does not fail. `dependency:go-offline` does not fetch it: run
+  the tests once online, or resolve `org.jacoco:jacoco-maven-plugin` there.
+- **Taking JaCoCo out of a POM** keeps the map. That edit runs every test, as a change to what runs
+  before the tests does, until the next recording run.
 
 ## What each setting buys, measured
 

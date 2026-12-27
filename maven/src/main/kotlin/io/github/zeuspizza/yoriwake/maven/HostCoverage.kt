@@ -29,10 +29,13 @@ internal class HostCoverage(
     private val read: Boolean,
     /** Record directories of an earlier run that could not be cleared: their tests are not this run's. */
     private val stale: Set<String> = emptySet(),
+    /** Whether yoriwake added the agent itself: the build has no JaCoCo file, and reads none. */
+    private val added: Boolean = false,
 ) {
 
     /** Called once the execution [name] has ended, its tests passed or not; [mapDir] holds its run's records. */
     fun restore(name: String, mapDir: File, info: (String) -> Unit, warn: (String) -> Unit) {
+        if (added) return
         val records = runCatching {
             completeRecords(CoverageDecoder.recordsDir(mapDir)).filter { it.parentFile.name !in stale }
         }
@@ -75,7 +78,7 @@ internal class HostCoverage(
             val file = EffectiveScope.agentOptions(arguments)?.let { executionFile(it, workingDirectory(project, session, configuration)) }
             val read = session.goals.any { it.contains("jacoco") } ||
                 session.projects.any { module -> READING_GOALS.any { JacocoAdoption.executions(module, it).isNotEmpty() } }
-            return HostCoverage(file, read, CoverageDecoder.recordsDir(mapDir).list().orEmpty().toSet())
+            return HostCoverage(file, read, CoverageDecoder.recordsDir(mapDir).list().orEmpty().toSet(), JacocoAdoption.isAdded(project))
         }
     }
 }

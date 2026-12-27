@@ -9,6 +9,7 @@ import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.model.Plugin
 import org.apache.maven.model.PluginManagement
+import org.apache.maven.plugin.BuildPluginManager
 import org.apache.maven.rtinfo.RuntimeInformation
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import org.slf4j.LoggerFactory
@@ -21,12 +22,14 @@ import javax.inject.Singleton
  * and Maven calls this once the whole reactor is read, as Gradle's `projectsEvaluated`.
  *
  * Decides, per Surefire and Failsafe execution, whether it can be selected, and scopes the host's
- * JaCoCo agent for those that can. A declined execution is left as the host configured it.
+ * JaCoCo agent for those that can, or adds one where the host has none ([AddedAgent]). A declined
+ * execution is left as the host configured it.
  */
 @Named("yoriwake")
 @Singleton
 internal class YoriwakeLifecycle @Inject constructor(
     private val runtime: RuntimeInformation,
+    private val plugins: BuildPluginManager,
 ) : AbstractMavenLifecycleParticipant() {
 
     override fun afterProjectsRead(session: MavenSession) {
@@ -66,7 +69,7 @@ internal class YoriwakeLifecycle @Inject constructor(
                 trial?.let { session.request.executionListener = ChainedListener(session.request.executionListener, listOf(it)) }
                 return
             }
-            session.projects.filter { TestExecutions.of(session, listOf(it)).isNotEmpty() }.forEach(ReplayWiring::addJacoco)
+            session.projects.filter { TestExecutions.of(session, listOf(it)).isNotEmpty() }.forEach { ReplayWiring.addJacoco(it, session) }
         }
 
         val facts = ReactorFacts(session)
@@ -74,16 +77,22 @@ internal class YoriwakeLifecycle @Inject constructor(
         val agentScope = AgentScope()
         val cached = BuildCache.decline(session)
         BuildCache.optOutDevelocity(session)
+        val addedAgent = if (replay) null else AddedAgent(session, plugins, asked, facts.scope != null)
         for (project in session.projects) {
-            val runs = TestExecutions.of(session, listOf(project)).map { found ->
+            val declared = TestExecutions.of(session, listOf(project)).map { found ->
+                found to (DevelocityDetection.decline(project, found.execution, session)
+                    ?: Declines.of(project, found.plugin, found.execution, session) ?: cached)
+            }
+            // Before the agent's goal is looked up, which it may be the one to add.
+            val runsNone = addedAgent?.addTo(project, declared) == false
+            val runs = declared.map { (found, decline) ->
                 // Failsafe's JVMs take `prepare-agent`'s argLine when the build has no integration goal.
                 val agentGoal = found.ownAgentGoal.takeIf { JacocoAdoption.executions(project, it).isNotEmpty() }
                     ?: JacocoAdoption.PREPARE_AGENT
                 Run(
                     found.name, found.key, agentGoal, found.inOwnPhase,
-                    DevelocityDetection.decline(project, found.execution, session)
-                        ?: Declines.of(project, found.plugin, found.execution, session) ?: cached
-                        ?: JacocoAdoption.decline(project, agentGoal, session),
+                    // A module that got no agent because no test of it runs has nothing to be told.
+                    decline ?: if (runsNone) null else JacocoAdoption.decline(project, agentGoal, session),
                 )
             }
             for ((agentGoal, sharing) in runs.groupBy(Run::agentGoal)) {
@@ -111,13 +120,14 @@ internal class YoriwakeLifecycle @Inject constructor(
                         ?: requireNotNull(scoped)
                     wired[run.key] = outcome
                     if (outcome is ScopeOutcome.NotApplied) {
-                        log.warn("[yoriwake] ${run.name} declined, ${outcome.kind.token}: ${outcome.detail}; every test runs and nothing is captured")
+                        log.warn("[yoriwake] ${run.name} declined, ${outcome.kind.token}: ${outcome.detail}; every test runs and nothing is captured" + outcome.remedy?.let { ". $it" }.orEmpty())
                     } else {
                         log.debug("[yoriwake] ${run.name}: scope $outcome")
                     }
                 }
             }
         }
+        addedAgent?.describe()?.let { log.info("[yoriwake] $it") }
         if (replay) ReplayWiring.writeExecutions(session, wired)
         if (answering) {
             // No test runs, so there is nothing to record.
@@ -127,12 +137,15 @@ internal class YoriwakeLifecycle @Inject constructor(
                         "-Dmaven.test.skip.exec=true instead of -DskipTests, or the answer is not the selecting run's",
                 )
             }
+            session.request.executionListener = ChainedListener(session.request.executionListener, listOf(AddedAgent.Argument(session, always = true)))
             return
         }
         val records = wired.values.any { it !is ScopeOutcome.NotApplied }
+        val argument = AddedAgent.Argument(session, always = false)
         val hooks = listOfNotNull(
             agentScope.takeIf { records },
-            if (records) Recording(session, wired, facts.packages).also { recordings[session.request] = it } else null,
+            argument.takeIf { records },
+            if (records) Recording(session, wired, facts.packages, argument).also { recordings[session.request] = it } else null,
             trial,
         )
         if (hooks.isNotEmpty()) session.request.executionListener = ChainedListener(session.request.executionListener, hooks)

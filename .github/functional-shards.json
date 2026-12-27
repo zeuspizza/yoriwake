@@ -2,6 +2,7 @@
  "maven/linux/functionalTest": {
   "6": {
    "io.github.zeuspizza.yoriwake.maven.AbsenceAttemptsFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.AddedAgentFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.AuditAndExplainFunctionalTest": 6,
    "io.github.zeuspizza.yoriwake.maven.BuildCacheFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.BuildEditByEffectFunctionalTest": 5,

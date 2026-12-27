@@ -4,10 +4,9 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import org.apache.maven.artifact.versioning.ComparableVersion
 import org.apache.maven.execution.ExecutionEvent
 import org.apache.maven.execution.MavenSession
-import org.apache.maven.model.Plugin
-import org.apache.maven.model.PluginExecution
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import org.w3c.dom.Element
@@ -44,11 +43,6 @@ internal object ReplayWiring {
 
     /** Beside it, per execution that ran: `result \t class \t name` per test, as the Gradle trial writes them. */
     const val TESTS_SUFFIX = ".tests"
-
-    /** JaCoCo's version where a replayed commit's POM declares none: the one this plugin decodes with. */
-    const val JACOCO_VERSION = "0.8.12"
-
-    private const val INJECTED_EXECUTION = "yoriwake-replay-prepare-agent"
 
     fun active(session: MavenSession): Boolean = property(session, WIRING) != null
 
@@ -120,31 +114,17 @@ internal object ReplayWiring {
     }
 
     /**
-     * Adds JaCoCo's `prepare-agent` to [project] when the POM gives its tests no agent, at the
-     * version this plugin decodes with, so a commit from before the build adopted yoriwake still
-     * records. Failsafe takes the same agent when the build has no integration goal.
+     * Adds JaCoCo's `prepare-agent` to [project] when the POM gives its tests no agent, one that
+     * declares the plugin for its report alone included, so a commit from before the build adopted
+     * yoriwake still records. Failsafe takes the same agent when the build has no integration goal.
      */
-    fun addJacoco(project: MavenProject) {
+    fun addJacoco(project: MavenProject, session: MavenSession) {
         if (JacocoAdoption.executions(project, JacocoAdoption.PREPARE_AGENT).isNotEmpty() ||
             JacocoAdoption.executions(project, JacocoAdoption.PREPARE_AGENT_INTEGRATION).isNotEmpty()
         ) return
-        val build = project.build ?: return
-        val existing = build.plugins.firstOrNull { it.key == JacocoAdoption.JACOCO }
-        val plugin = existing ?: Plugin().apply {
-            groupId = "org.jacoco"
-            artifactId = "jacoco-maven-plugin"
-            version = JACOCO_VERSION
-        }
-        plugin.addExecution(
-            PluginExecution().apply {
-                id = INJECTED_EXECUTION
-                phase = "initialize"
-                addGoal(JacocoAdoption.PREPARE_AGENT)
-            },
-        )
-        if (existing == null) build.addPlugin(plugin)
-        build.flushPluginMap()
-        plugin.flushExecutionMap()
+        // An older commit's POM may manage a JaCoCo that cannot start in today's JVM.
+        val version = JacocoAdoption.addedVersion(project).takeUnless { ComparableVersion(it) < JacocoAdoption.OLDEST_ADDED }
+        JacocoAdoption.addAgent(project, session, version ?: JacocoAdoption.ADDED_VERSION)
     }
 
     /** Writes every test execution of the reactor, each with why it is declined, for the replay to read. */

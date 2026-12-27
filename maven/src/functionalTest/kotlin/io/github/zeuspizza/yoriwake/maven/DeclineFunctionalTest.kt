@@ -106,17 +106,6 @@ class DeclineFunctionalTest {
     }
 
     @Test
-    fun `a build without JaCoCo's agent is declined`(@TempDir dir: File) {
-        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
-        File(project, "pom.xml").edit { it.replace(Regex("""\s*<plugin>\s*<groupId>org.jacoco</groupId>.*?</plugin>""", RegexOption.DOT_MATCHES_ALL), "") }
-
-        val output = declined(project)
-
-        assertContains(output, "[yoriwake] lib surefire:test (default-test) declined, no-jacoco-plugin")
-        assertContains(output, "Tests run: 2, Failures: 0")
-    }
-
-    @Test
     fun `a module with Android packaging is declined`(@TempDir dir: File) {
         // The android-maven-plugin defines the `aar` lifecycle but needs an Android SDK to run; a
         // build extension mapping `aar` to the plain compile and test goals stands in for it.

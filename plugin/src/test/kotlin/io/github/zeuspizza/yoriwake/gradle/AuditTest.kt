@@ -781,6 +781,13 @@ class AuditTest {
     }
 
     @Test
+    fun `a decline that knows its own remedy gives that one`() {
+        val declined = ScopeOutcome.NotApplied("declined", ScopeOutcome.NotApplied.Kind.NO_JACOCO_PLUGIN, "Do this instead")
+
+        assertEquals("Do this instead", Audit.blockers(Audit.TaskFacts(null, null), scopeRefusal = declined, maven = true).single().remedy)
+    }
+
+    @Test
     fun `a task's facts carry no Maven-only line unless a Maven run wrote one`(@TempDir dir: File) {
         Audit.TaskFacts.write(dir, Audit.TaskFacts.PLATFORM, parallelism = null)
 

@@ -34,6 +34,8 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val namedJUnit4Provider: String? = null,
         /** Whether the POM's own `<argLine>` leaves out the property JaCoCo's `prepare-agent` sets. */
         val ownArgLine: Boolean = false,
+        /** Whether the agent is one yoriwake added, to a build that did not ask for JaCoCo. */
+        val agentAdded: Boolean = false,
     ) {
         /**
          * Whether the JUnit Platform runs the tests: from Surefire 3.6.0, or with an engine added to
@@ -85,21 +87,29 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
             project.artifacts.mapNotNull { reactor["${it.groupId}:${it.artifactId}"] }.filter { it.id !in built },
             // From 3.6.0 Surefire runs plain JUnit 4 on the Vintage engine, which the Platform listener captures.
             junit4Provider = if (framework == Audit.TaskFacts.JUNIT4 && !platformInPlugin &&
-                (version == null || ComparableVersion(version) < NO_JUNIT4_PROVIDERS)
+                (version == null || ComparableVersion(version) < SUREFIRE_3_6)
             ) {
                 named ?: junit4ProviderOf(project, configuration)
             } else null,
             namedJUnit4Provider = named,
             ownArgLine = configuration.getChild("argLine")?.value?.takeIf(String::isNotBlank)?.let { "{argLine}" !in it } == true,
+            agentAdded = JacocoAdoption.isAdded(project),
         )
     }
 
-    private companion object {
-        /** The first Surefire and Failsafe without JUnit 4 providers, below every 3.6.0 pre-release. */
-        val NO_JUNIT4_PROVIDERS = ComparableVersion("3.6.0-alpha")
+    companion object {
+        /** What to do about an `<argLine>` that leaves out the agent yoriwake adds, which comes in [property]. */
+        fun keepAddedAgent(property: String) = "Start this module's <argLine> with @{$property}, which keeps the agent yoriwake adds, and give the POM " +
+            "an empty <$property></$property> property, for a build without yoriwake"
+
+        /**
+         * Surefire and Failsafe 3.6.0, below every pre-release of it: the first without JUnit 4
+         * providers, and the first Failsafe whose `skipTests` reads no property.
+         */
+        val SUREFIRE_3_6 = ComparableVersion("3.6.0-alpha")
 
         /** The groups whose artifacts put the JUnit Platform on Surefire's provider path. */
-        val PLATFORM_GROUPS = listOf("org.junit.platform", "org.junit.vintage", "org.junit.jupiter")
+        private val PLATFORM_GROUPS = listOf("org.junit.platform", "org.junit.vintage", "org.junit.jupiter")
     }
 
     /**
@@ -153,12 +163,22 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
                     ". -D${SettingNames.RECORD_SEQUENTIALLY} covers JUnit Jupiter and Vintage on the JUnit Platform only"
                 } else ""
         }
+        // Nothing records these tests, so the agent yoriwake added would only slow them down.
+        if (facts.agentAdded && facts.framework == Audit.TaskFacts.TESTNG) {
+            val token = ScopeOutcome.NotApplied.Kind.SUREFIRE_LEGACY_PROVIDER.token
+            return token to "$token: Surefire runs its TestNG tests outside the JUnit Platform, where yoriwake records none; every test runs " +
+                "and nothing is captured"
+        }
         // What reaches the JVM is the authority: an argLine that drops the JaCoCo agent's property
         // records no coverage, whatever the agent's configuration says.
         if (facts.agentMissing) {
             val token = ScopeOutcome.NotApplied.Kind.NO_JACOCO_PLUGIN.token
             return token to "$token: the JaCoCo agent does not reach the test JVM's argLine; every test runs and nothing is captured" +
-                if (facts.ownArgLine) ". Start this module's <argLine> with @{argLine}, which keeps the agent jacoco-maven-plugin puts there" else ""
+                when {
+                    !facts.ownArgLine -> ""
+                    facts.agentAdded -> ". ${keepAddedAgent("argLine")}"
+                    else -> ". Start this module's <argLine> with @{argLine}, which keeps the agent jacoco-maven-plugin puts there"
+                }
         }
         return null
     }

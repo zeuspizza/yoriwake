@@ -98,6 +98,19 @@ internal fun promotesUserProperties(value: String?, version: String?): Boolean {
 }
 
 /**
+ * [line] without its JaCoCo agent: that agent's argument, quotes and all, and what is left. Null when
+ * it loads none.
+ */
+internal fun splitJacocoAgent(line: String): Pair<String, String>? {
+    val argument = RAW_ARGUMENT.findAll(line).firstOrNull { JACOCO_AGENT_ARGUMENT.containsMatchIn(it.value) } ?: return null
+    return argument.value to
+        listOf(line.take(argument.range.first), line.drop(argument.range.last + 1)).map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+}
+
+/** One argument of a command line as it is written: whitespace inside quotes is part of it. */
+private val RAW_ARGUMENT = Regex("""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'])+""")
+
+/**
  * A command line's arguments as Surefire splits an argLine and the `java` launcher splits
  * `JDK_JAVA_OPTIONS`: whitespace outside quotes separates them, and a single- or double-quoted
  * run, anywhere in an argument, keeps its whitespace and loses its quotes, so

@@ -13,9 +13,9 @@ internal sealed class ScopeOutcome(val detail: String) {
 
     /**
      * Nothing was scoped, so nothing is captured or selected for this task. [kind] is the token;
-     * [detail] is the sentence.
+     * [detail] is the sentence, and [remedy] what lifts this decline where [kind]'s own remedy does not.
      */
-    class NotApplied(detail: String, val kind: Kind) : ScopeOutcome(detail) {
+    class NotApplied(detail: String, val kind: Kind, val remedy: String? = null) : ScopeOutcome(detail) {
         override fun toString() = "NOT APPLIED: $detail"
 
         /** Why the plugin declined, as one of a closed set. */

@@ -90,7 +90,7 @@ internal class CompiledScope(private val session: MavenSession) {
 }
 
 /** JaCoCo's agent jar in a JVM argument, by its file name as `prepare-agent` resolves it. */
-private val JACOCO_AGENT_ARGUMENT = Regex("""-javaagent:.*(?:jacocoagent|org\.jacoco\.agent)[^/\\=]*\.jar=""")
+internal val JACOCO_AGENT_ARGUMENT = Regex("""-javaagent:.*(?:jacocoagent|org\.jacoco\.agent)[^/\\=]*\.jar=""")
 
 /**
  * [arguments] with the `includes` of its JaCoCo agent changed from [from] to [to]; null when it

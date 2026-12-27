@@ -68,6 +68,17 @@ class PackagedGoalsTest {
     }
 
     @Test
+    fun `a build reaches the tests from their phase on, or by a test plugin's goal`() {
+        for (goal in listOf("test", "package", "verify", "deploy", "surefire:test", "org.apache.maven.plugins:maven-failsafe-plugin:integration-test")) {
+            assertTrue(reachesTests(listOf("clean", goal)), goal)
+        }
+        assertFalse(reachesTests(listOf("clean", "compile", "test-compile", "dependency:tree", "yoriwake:doctor")))
+        assertTrue(asksYoriwake(listOf("clean", "yoriwake:audit")))
+        assertTrue(asksYoriwake(listOf("io.github.zeuspizza:yoriwake-maven-plugin:0.14.0:doctor")))
+        assertFalse(asksYoriwake(listOf("verify", "jacoco:report")))
+    }
+
+    @Test
     fun `an answering goal asked to run no test runs none, by either switch`() {
         fun asked(goals: List<String>, vararg properties: Pair<String, String>) = answersWithoutTests(goals, mapOf(*properties)::get)
         val query = listOf("package", "yoriwake:query")

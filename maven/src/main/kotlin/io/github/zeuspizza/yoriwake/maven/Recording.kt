@@ -78,6 +78,7 @@ internal class Recording(
     private val wired: Map<String, ScopeOutcome>,
     /** The packages the sources of the whole reactor declare; see [Run.loadedScope]. */
     private val reactorPackages: List<String>,
+    private val addedAgent: AddedAgent.Argument,
 ) : ChainedListener.Hooks {
 
     /** The top of the reactor, where git runs and the maps live. */
@@ -193,27 +194,27 @@ internal class Recording(
     private val strictUnion = session.projects.associate { it.id to settingsOf(it)[SettingsCatalog.loadedClassesStrict] }
 
     init {
-        if (start != null && wired.isNotEmpty() && reachesTests()) startTree()
+        // Anything else (`mvn compile`, `mvn clean`) leaves no file here.
+        if (start != null && wired.isNotEmpty() && reachesTests(session.goals)) startTree()
     }
 
-    /**
-     * Whether this invocation can run a test execution at all: a lifecycle phase from `test` on, or a
-     * Surefire or Failsafe goal. Anything else (`mvn compile`, `mvn clean`) leaves no file here.
-     */
-    private fun reachesTests(): Boolean = session.goals.any { goal ->
-        goal in TEST_PHASES || goal.contains("surefire") || goal.contains("failsafe")
-    }
 
     override fun started(event: ExecutionEvent) {
         val execution = event.mojoExecution ?: return
+        // Before yoriwake's own goals too: they judge the argLine a test JVM would get.
+        if (readsAgent(execution)) addedAgent.give(event.project)
         // Read before wiring edits a configuration: an execution after this one compares it as the POM set it.
         val noted = earlier.noteOf(event.project, execution)
         try {
             startedTest(event, execution)
         } finally {
             if (noted != null) earlier.add(event.project, noted)
+            if (isTestGoal(execution) && !running.containsKey(keyOf(event.project, execution))) addedAgent.withhold(event.project)
         }
     }
+
+    private fun readsAgent(execution: MojoExecution): Boolean =
+        isTestGoal(execution) || "${execution.groupId}:${execution.artifactId}" == Settings.PLUGIN_KEY
 
     private fun startedTest(event: ExecutionEvent, execution: MojoExecution) {
         // Before the outcome is looked up: `verify` may be an execution of its own, which none is wired for.
@@ -264,6 +265,7 @@ internal class Recording(
             }
             return
         }
+        if (readsAgent(execution)) addedAgent.withhold(event.project)
         val key = keyOf(event.project, execution)
         val run = running.remove(key) ?: return
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
@@ -525,6 +527,8 @@ internal class Recording(
             ),
             judgesPlainRunners = facts.judgesPlainRunners,
         )
+        // As on Gradle, a run that records nothing is not instrumented either; an agent of the build's own stays.
+        if (properties.getProperty(AgentContract.RECORDS_DIR_PROPERTY).isNullOrEmpty()) addedAgent.withhold(project)
     }
 
     /**
@@ -974,17 +978,13 @@ internal class Recording(
     }
 
     /** Whether Surefire or Failsafe will run no test at all this time. */
-    private fun skipsTests(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): Boolean {
-        fun on(value: String?) = value != null && (value.isEmpty() || value.equals("true", ignoreCase = true))
-        // An element's own expression decides: one nobody set leaves the switch off, whatever the property says.
-        fun flag(name: String, property: String) =
-            on(configuration.getChild(name)?.value?.trim()?.let { resolved(project, it).orEmpty().ifEmpty { "false" } } ?: Declines.property(project, session, property))
+    private fun skipsTests(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): Boolean =
         // From 3.6.0 Failsafe's `skipTests` reads no property, so only an element the POM writes is there;
         // before, the goal's default puts one there that names the property.
-        val readsSkipTests = execution.artifactId != FAILSAFE || configuration.getChild("skipTests") != null
-        return flag("skip", "maven.test.skip") || (readsSkipTests && flag("skipTests", "skipTests")) || flag("skipExec", "maven.test.skip.exec") ||
-            (execution.artifactId == FAILSAFE && flag("skipITs", "skipITs"))
-    }
+        skipsTests(
+            project, session, execution.artifactId == FAILSAFE, configuration,
+            readsSkipTests = execution.artifactId != FAILSAFE || configuration.getChild("skipTests") != null,
+        )
 
     /** The tree where every capture of this session starts, read once, before anything compiled. */
     private fun startTree() = runCatching {
@@ -1342,14 +1342,23 @@ internal class Recording(
 
         /** The fingerprint component saying the invocation's user properties are compared. */
         private const val USER_PROPERTIES_COMPONENT = "maven.user-properties"
-        /** The lifecycle phases that run Surefire or Failsafe, or come after them. */
-        private val TEST_PHASES = setOf(
-            "test", "prepare-package", "package", "pre-integration-test", "integration-test", "post-integration-test",
-            "verify", "install", "deploy",
-        )
         private const val AGENT_RESOURCE = "yoriwake-agent.jar"
 
         private val log = LoggerFactory.getLogger(Recording::class.java)
+
+        /**
+         * Whether Surefire, or [failsafe], will run no test at all with [configuration]; [readsSkipTests]
+         * says whether its `skipTests` reads the property.
+         */
+        fun skipsTests(project: MavenProject, session: MavenSession, failsafe: Boolean, configuration: Xpp3Dom, readsSkipTests: Boolean): Boolean {
+            fun on(value: String?) = value != null && (value.isEmpty() || value.equals("true", ignoreCase = true))
+            fun resolved(project: MavenProject, value: String) = resolveExpressions(value) { Declines.property(project, session, it) }
+            // An element's own expression decides: one nobody set leaves the switch off, whatever the property says.
+            fun flag(name: String, property: String) =
+                on(configuration.getChild(name)?.value?.trim()?.let { resolved(project, it).orEmpty().ifEmpty { "false" } } ?: Declines.property(project, session, property))
+            return flag("skip", "maven.test.skip") || (readsSkipTests && flag("skipTests", "skipTests")) || flag("skipExec", "maven.test.skip.exec") ||
+                (failsafe && flag("skipITs", "skipITs"))
+        }
 
         /** One map per test execution of a module. */
         fun keyOf(project: MavenProject, execution: MojoExecution) =
