@@ -12,6 +12,10 @@ the tests that do. A row is only as good as the run behind it, so a green job is
 - every row's proving tests passed in every cell the row names;
 - every job ran the candidate commit.
 
+A run is late to learn of a skip nobody listed, so `test_ci.py` reads the tests' sources on every pull
+request too (`unlisted_skips`): a test that can skip has a line in `matrix-skips.txt`, or is said there
+to skip in no cell.
+
 `table` needs no run and is called from `test_ci.py` on every pull request:
 
     python .github/matrix_check.py table
@@ -20,6 +24,7 @@ the tests that do. A row is only as good as the run behind it, so a green job is
 
 import argparse
 import fnmatch
+import functools
 import os
 import re
 import sys
@@ -163,6 +168,282 @@ def skip_allowlist(text):
             raise SystemExit(f"matrix-skips.txt: expected 'test id | cells | reason', got {line!r}")
         entries.append(tuple(parts))
     return entries
+
+
+def without_literals(source):
+    """Kotlin source with its string and character literals and its comments blanked, at the same
+    offsets: a fixture's own `assumeTrue`, written in a literal, is no skip of the test that writes it.
+    The code of a literal's `${}` and the names between backticks stay. An unterminated literal raises."""
+    out, i, end = list(source), 0, len(source)
+
+    def blank(start, stop):
+        for at in range(start, stop):
+            if out[at] != "\n":
+                out[at] = " "
+
+    def literal(i):
+        """The index after the string that starts at `i`, blanked but for its templates' code."""
+        raw, start = source.startswith('"""', i), i
+        i += 3 if raw else 1
+        while i < end:
+            if source.startswith("${", i):
+                blank(start, i + 2)
+                i = code(i + 2, True)
+                start = i - 1
+            elif raw and source.startswith('"""', i):
+                while source.startswith('"', i):
+                    i += 1
+                blank(start, i)
+                return i
+            elif not raw and source[i] == '"':
+                blank(start, i + 1)
+                return i + 1
+            else:
+                i += 2 if not raw and source[i] == "\\" else 1
+        raise ValueError("a string that does not end")
+
+    def code(i, template=False):
+        """Reads code from `i`, to the end or, in a template, past the brace that closes it."""
+        depth = 0
+        while i < end:
+            start = i
+            if source.startswith("//", i):
+                i = source.find("\n", i)
+                i = end if i < 0 else i
+                blank(start, i)
+            elif source.startswith("/*", i):
+                nested, i = 1, i + 2
+                while nested:
+                    found = re.compile(r"/\*|\*/").search(source, i)
+                    if not found:
+                        raise ValueError("a comment that does not end")
+                    nested += 1 if found.group() == "/*" else -1
+                    i = found.end()
+                blank(start, i)
+            elif source[i] == '"':
+                i = literal(i)
+            elif source[i] == "'":
+                i = source.index("'", i + (3 if source[i + 1] == "\\" else 2)) + 1
+                blank(start, i)
+            elif source[i] == "`":
+                i = source.index("`", i + 1) + 1
+            else:
+                if source[i] == "{":
+                    depth += 1
+                elif source[i] == "}":
+                    if template and not depth:
+                        return i + 1
+                    depth -= 1
+                i += 1
+        if template:
+            raise ValueError("a template that does not end")
+        return i
+
+    code(i)
+    return "".join(out)
+
+
+SKIP_CALL = re.compile(r"\b(?:assumeTrue|assumeFalse|assumingThat|(?:Assumptions\s*\.\s*)?abort)\s*(?:<[^<>]*>\s*)?[({]")
+SKIP_ANNOTATION = re.compile(r"@(?:[\w.]+\.)?(?:Disabled\w*|Enabled\w+)\b")
+TEST_ANNOTATION = re.compile(r"@(?:[\w.]+\.)?(?:Test|ParameterizedTest|TestFactory|RepeatedTest|TestTemplate)\b")
+# A test each of whose cases takes its name from elsewhere than the function's.
+NAMED_BY_CASE = re.compile(r"@(?:[\w.]+\.)?(?:ParameterizedTest|TestFactory|RepeatedTest|TestTemplate|DisplayName)\b")
+LIFECYCLE = re.compile(r"@(?:[\w.]+\.)?(?:Before|After)(?:Each|All)\b")
+# A name before a call's arguments, its trailing block or its type arguments, or in a reference to it.
+CALLED = re.compile(r"`([^`]+)`(?=\s*[({<])|(?<![\w`])(\w+)(?=\s*[({<])|::\s*`?(\w+)")
+ANNOTATION = r"@[\w.:]+(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?"
+DECLARATION = re.compile(
+    rf"(?P<before>(?:(?:{ANNOTATION}|\b(?:public|private|internal|protected|open|override|abstract|final|sealed|data|inner|"
+    r"inline|operator|infix|suspend|tailrec|enum|annotation|value|companion|const|lateinit)\b)\s+)*)"
+    r"\b(?:(?P<class>class|object|interface)\b(?:\s+(?P<type>\w+))?|fun\b\s*(?:<[^()]*?>\s*)?(?:[\w.<>?, ]+\.)?"
+    r"(?:`(?P<quoted>[^`]+)`|(?P<plain>\w+))\s*\()")
+
+
+# A member that is no class and no function, which ends an expression body before it.
+PROPERTY = re.compile(r"^[ \t]*(?:\w+[ \t]+)*?(?:val|var|init)\b", re.M)
+
+
+@functools.lru_cache(maxsize=None)
+def _parsed(source):
+    """The blanked source and its declarations."""
+    code = without_literals(source)
+    return code, _declarations(code)
+
+
+def _declarations(code):
+    """Each class and function of blanked source: (declaration, its start, its end, the class around
+    it by index or None). A function's expression body runs to the next member of its class."""
+    depths, depth = [], 0
+    for character in code:
+        depth -= character == "}"
+        depths.append(depth)
+        depth += character == "{"
+    found = [match for match in DECLARATION.finditer(code)
+             # `Alpha::class` names a class and declares none; a call's `object :` is a value.
+             if not code[:match.start("class")].endswith("::") or not match.group("class")]
+    members = sorted([match.start() for match in found] + [match.start() for match in PROPERTY.finditer(code)])
+    declared, around = [], []
+    for match in found:
+        depth = depths[match.start()]
+        while around and declared[around[-1]][2] <= match.start():
+            around.pop()
+        after = match.end()
+        end = next((at for at in range(after, len(code)) if depths[at] < depth), len(code))
+        opened = _opening(code, after - 1 if not match.group("class") else after)
+        if opened is not None:
+            end = min(end, next(at for at in range(opened, len(code)) if code[at] == "}" and depths[at] == depths[opened]) + 1)
+        elif match.group("class"):
+            end = min(end, after)
+        else:
+            end = min(end, next((at for at in members if at > match.start() and depths[at] == depth), end))
+        inside = around[-1] if around else None
+        declared.append((match, match.start(), end, inside))
+        around.append(len(declared) - 1)
+    return declared
+
+
+def _opening(code, at):
+    """Where the body in braces of the declaration whose name or `(` is at `at` opens; None when it has
+    none: an expression body, or a class without one."""
+    nested = 0
+    while at < len(code):
+        character = code[at]
+        if character in "([":
+            nested += 1
+        elif character in ")]":
+            nested -= 1
+        elif not nested and character == "{":
+            return at
+        elif not nested and (character in "=};" or character == "@"):
+            return None
+        elif not nested and character == "\n" and not re.match(r"\s*(?:[{:,]|where\b)", code[at:]) \
+                and not re.search(r"[:,]\s*$", code[:at][-80:]):
+            return None
+        at += 1
+    return None
+
+
+def skipping_tests(source):
+    """The tests of a Kotlin source that an assumption or a condition may skip: {(test id, whether a
+    case of it names itself): the line of the skip}, `None` for the id when a skip reaches no test. One
+    in a function reaches the tests that call it, through any function of the file; one run before each
+    or all tests, in a property or on a class reaches every test of the class."""
+    code, declared = _parsed(source)
+    functions = [at for at, (match, *_) in enumerate(declared) if not match.group("class")]
+    line = lambda at: code.count("\n", 0, at) + 1
+
+    def owner(position):
+        """The innermost declaration around a position, or None."""
+        held = [at for at, (_, start, end, _) in enumerate(declared) if start <= position < end]
+        return held[-1] if held else None
+
+    def outermost_function(at):
+        """A local function or an anonymous object belongs to the function that holds it."""
+        chosen, inside = at, at
+        while inside is not None:
+            if inside in functions:
+                chosen = inside
+            inside = declared[inside][3]
+        return chosen
+
+    def class_name(at):
+        names, inside = [], declared[at][3]
+        while inside is not None:
+            if declared[inside][0].group("class"):
+                names.insert(0, declared[inside][0].group("type") or "Companion")
+            inside = declared[inside][3]
+        return "$".join(names)
+
+    def tests_in(at):
+        """The tests of the class at `at`, its nested classes' included."""
+        _, start, end, _ = declared[at]
+        return [f for f in functions if start <= declared[f][1] < end and TEST_ANNOTATION.search(declared[f][0].group("before"))]
+
+    name = lambda f: declared[f][0].group("quoted") or declared[f][0].group("plain")
+    called = {f: {a or b or c for a, b, c in CALLED.findall(code, declared[f][0].end(), declared[f][2])} for f in functions}
+    reached, answer = [], {}
+    for skip in SKIP_CALL.finditer(code):
+        at = owner(skip.start())
+        reached.append((skip.start(), outermost_function(at) if at is not None else None))
+    for skip in SKIP_ANNOTATION.finditer(code):
+        # An annotation stands before its declaration, inside that declaration's text.
+        at = next((at for at, (match, *_) in enumerate(declared)
+                   if match.start("before") <= skip.start() < match.end("before")), None)
+        reached.append((skip.start(), at))
+    for position, at in reached:
+        tests, seen, pending = set(), set(), [at] if at is not None else []
+        while pending:
+            here = pending.pop()
+            if here in seen:
+                continue
+            seen.add(here)
+            match, _, _, inside = declared[here]
+            if match.group("class"):
+                tests.update(tests_in(here))
+                continue
+            if TEST_ANNOTATION.search(match.group("before")):
+                tests.add(here)
+            if LIFECYCLE.search(match.group("before")):
+                while inside is not None and not declared[inside][0].group("type"):
+                    inside = declared[inside][3]
+                if inside is not None:
+                    tests.update(tests_in(inside))
+            pending += [caller for caller in functions if caller != here and name(here) in called[caller]]
+            # A property that calls it runs before each test of its class.
+            for call in re.finditer(rf"(?<![\w`]){re.escape(name(here))}\s*[({{]", code):
+                user = owner(call.start())
+                if user is not None and declared[user][0].group("class"):
+                    pending.append(user)
+        for test in tests:
+            by_case = bool(NAMED_BY_CASE.search(declared[test][0].group("before")))
+            answer.setdefault((f"{class_name(test)}.{name(test)}", by_case), line(position))
+        if not tests:
+            answer.setdefault((None, False), line(position))
+    return answer
+
+
+def declared_tests(source):
+    """{test id: whether a case of it names itself} of a Kotlin source."""
+    (_, declared), tests = _parsed(source), {}
+    for match, _, _, inside in declared:
+        if match.group("class") or not TEST_ANNOTATION.search(match.group("before")):
+            continue
+        names = []
+        while inside is not None:
+            names.insert(0, declared[inside][0].group("type") or "Companion")
+            inside = declared[inside][3]
+        tests[f"{'$'.join(names)}.{match.group('quoted') or match.group('plain')}"] = bool(NAMED_BY_CASE.search(match.group("before")))
+    return tests
+
+
+def unlisted_skips(sources, allowed, never):
+    """Each skip of the functional tests nobody spoke of, and each entry whose test is gone, as
+    messages. `sources` is path to text, `allowed` the test ids of `matrix-skips.txt`, `never` those of
+    the tests that skip in no cell. A test whose cases name themselves needs one entry of its class."""
+    problems, tests = [], {}
+    listed = re.compile(r"\bclass (?:" + "|".join(sorted({re.escape(re.split(r"[.$]", entry)[0]) for entry in (*allowed, *never)})
+                                                  or ["$^"]) + r")\b")
+    for path, text in sorted(sources.items()):
+        # Most files hold no skip and no listed test, and are not read further.
+        if listed.search(text):
+            tests.update(declared_tests(text))
+        if not SKIP_CALL.search(text) and not SKIP_ANNOTATION.search(text):
+            continue
+        for (test, by_case), line in sorted(skipping_tests(text).items(), key=str):
+            if test is None:
+                problems.append(f"{path}:{line}: a skip no test of this file reaches: write it where the test is, so "
+                                "this check can name the test")
+                continue
+            entries = set(allowed) | set(never)
+            if test in entries or (by_case and any(entry.startswith(test.split(".", 1)[0] + ".") for entry in entries)):
+                continue
+            problems.append(f"{path}:{line}: {test} can skip: add `{test} | <cells> | <reason>` to matrix-skips.txt, or the "
+                            "test to SKIPS_IN_NO_CELL in test_ci.py when no cell meets the condition")
+    by_case = {test.split(".", 1)[0] for test, named in tests.items() if named}
+    for where, entries in (("matrix-skips.txt", allowed), ("SKIPS_IN_NO_CELL", never)):
+        problems += [f"{where} names {entry}, which no functional test is" for entry in sorted(set(entries))
+                     if entry not in tests and entry.split(".", 1)[0] not in by_case]
+    return problems
 
 
 def test_id(classname, name):

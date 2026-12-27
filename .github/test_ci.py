@@ -2821,6 +2821,115 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
     return problems
 
 
+# The functional tests that can skip and skip in no matrix cell, by the condition no cell meets. The
+# matrix refuses the skip should one meet it after all.
+SKIPS_IN_NO_CELL = {
+    "no cell runs as root, whom no file is denied to": (
+        "ComplementFunctionalTest.a record that cannot be read runs every test, as having no record",
+        "UnloadableChangeFunctionalTest.under otherModulesStrict an untracked file that cannot be read does not fail the build",
+    ),
+    "every cell installs several JDKs": (
+        "EnvironmentFingerprintFunctionalTest.a selecting run on another installed JDK runs everything",
+    ),
+    "every cell's image has an Android SDK, and a missing one fails in CI": (
+        "MultiplatformAndroidFunctionalTest.a build edit that leaves the test tasks as recorded runs nothing extra, "
+        "an Android unit test task among them",
+        "MultiplatformAndroidFunctionalTest.an Android module on a plain JVM module runs its tests in a clean build, "
+        "on the jar the build makes, and reuses its configuration",
+        "MultiplatformAndroidFunctionalTest.an Android unit test on plain JUnit 4 that fails is listed with the change it ran",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform library module beside a JVM target",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform library module with no JVM target",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform module that lists AGP before Kotlin",
+        "MultiplatformAndroidFunctionalTest.the init script attaches to a multiplatform module that lists Kotlin before AGP",
+        "MultiplatformAndroidFunctionalTest.the plugin applied after AGP attaches to a multiplatform module with an Android target",
+        "MultiplatformAndroidFunctionalTest.the plugin applied before AGP attaches to a multiplatform module with an Android target",
+        "MultiplatformAndroidFunctionalTest.the plugin attaches to a multiplatform library module with no JVM target",
+    ),
+    "no cell narrows the test JVMs, which only a local run does": (
+        "TestJvmRangeFunctionalTest.test JVM on JDK 11",
+        "TestJvmRangeFunctionalTest.test JVM on JDK 17",
+        "TestJvmRangeFunctionalTest.test JVM on JDK 21",
+    ),
+}
+
+
+def case_a_test_that_can_skip_is_listed_before_the_matrix_refuses_it():
+    """The matrix runs in a release check, too late to learn that a new test skips on Windows."""
+    problems = 0
+    sources = {}
+    for directory, _, names in os.walk(functional_shards.SOURCES):
+        path = os.path.relpath(directory, REPOSITORY).replace(os.sep, "/")
+        # The break attempts run in no matrix cell.
+        if not path.endswith("/breaking") and "/breaking/" not in path:
+            for name in (name for name in names if name.endswith(".kt")):
+                with open(os.path.join(directory, name), encoding="utf-8") as handle:
+                    sources[f"{path}/{name}"] = handle.read()
+    with open(matrix_check.SKIPS, encoding="utf-8") as handle:
+        allowed = [entry for entry, _, _ in matrix_check.skip_allowlist(handle.read())]
+    never = [test for tests in SKIPS_IN_NO_CELL.values() for test in tests]
+    problems += sum(fail(problem) for problem in matrix_check.unlisted_skips(sources, allowed, never))
+    # Each entry taken off its list is reported, but for a case's own name, which no source holds.
+    without = matrix_check.unlisted_skips(sources, [], [])
+    for entry in (entry for entry in allowed + never if any(entry.split(".", 1)[1] in text for text in sources.values())):
+        if not any(f": {entry} can skip" in problem for problem in without):
+            problems += fail(f"{entry}, listed as a test that can skip, holds no skip this check sees: the entry is dead, "
+                             "or the check blind to its shape")
+    test = "plugin/src/functionalTest/kotlin/NewFunctionalTest.kt"
+
+    def judged(body, allowed=(), head=""):
+        return matrix_check.unlisted_skips({test: f"package x\n\n{head}class NewFunctionalTest : Support() {{\n{body}\n}}\n"},
+                                           allowed, [])
+    plain = "    @Test\n    fun `narrows it`(@TempDir dir: File) {\n        run(dir)\n    }\n"
+    quotes = '"' * 3
+    for what, body, head, expected in (
+            ("an assumption in a test", "    @Test\n    fun `a one`(@TempDir dir: File) {\n        assumeTrue(x, \"why\")\n    }\n" + plain, "",
+             ["a one"]),
+            ("a qualified one in an expression body", "    @Test fun `a one`() = org.junit.jupiter.api.Assumptions.assumeFalse(x)\n" + plain,
+             "", ["a one"]),
+            ("an abort", "    @Test fun `a one`() { if (x) abort<Unit>(\"why\") }\n" + plain, "", ["a one"]),
+            ("a condition on a test", "    @Test\n    @DisabledOnOs(OS.WINDOWS, disabledReason = \"links (all)\")\n    fun `a one`() {\n    }\n"
+             + plain, "", ["a one"]),
+            ("a condition before the test's annotation", "    @EnabledIfSystemProperty(named = \"a\", matches = \"b\") @Test fun plainName() { }\n" + plain,
+             "", ["plainName"]),
+            ("a condition on the class", plain, "@DisabledOnOs(OS.WINDOWS)\ninternal ", ["narrows it"]),
+            ("a helper", "    private fun links(dir: File): File {\n        assumeFalse(windows)\n        return dir\n    }\n"
+             "    @Test fun `a one`() { links(dir) }\n" + plain, "", ["a one"]),
+            ("a helper through another, in a template", "    private fun links(): File { assumeFalse(windows); return dir }\n"
+             "    private fun linked() = \"x=${links().path}\"\n    @Test fun `a one`() {\n        write(\"a ${linked()} b\")\n    }\n" + plain, "",
+             ["a one"]),
+            ("a function before each test", "    @BeforeEach\n    fun `on this system`() {\n        assumeTrue(x)\n    }\n" + plain, "",
+             ["narrows it"]),
+            ("a property", "    private val sdk = home().also { assumeTrue(it != null) }\n" + plain, "", ["narrows it"]),
+            ("a property after an expression body", "    private fun home() = File(\"x\")\n"
+             "    private val sdk = home().also { assumeTrue(it.exists()) }\n" + plain, "", ["narrows it"]),
+            ("a nested class's test", "    @Nested\n    inner class Deep {\n        @Test fun `a one`() { assumeTrue(x) }\n    }\n" + plain, "",
+             ["NewFunctionalTest$Deep.a one"]),
+            ("a fixture's own", f"    @Test fun `writes one`() {{\n        write({quotes}\n            @Disabled class T {{ @Test void a() {{ assumeTrue(false); }} }}\n"
+             f"        {quotes}, \"assumeTrue(\\\"x\\\")\") // assumeTrue(x)\n        /* assumeTrue(x) */\n    }}\n", "", []),
+            ("a character that is a quote", "    @Test fun `a one`() { split('\"'); assumeTrue(x); split('\\'') }\n" + plain, "", ["a one"]),
+            ("no skip", plain, "", [])):
+        found = judged(body, head=head)
+        names = [name if "." in name else f"NewFunctionalTest.{name}" for name in expected]
+        if len(found) != len(names) or not all(f": {name} can skip" in problem for name, problem in zip(names, found)):
+            problems += fail(f"{what}: {found}, expected {names}")
+        if names and judged(body, names, head):
+            problems += fail(f"{what}: listed, and still reported: {judged(body, names, head)}")
+    named_by_case = ("    @ParameterizedTest(name = \"{0}\")\n    @MethodSource(\"all\")\n    fun `each of them`(a: String) { assumeTrue(x) }\n")
+    if len(judged(named_by_case)) != 1 or judged(named_by_case, ["NewFunctionalTest.on Windows"]):
+        problems += fail("a test whose cases name themselves does not ask for one entry of its class")
+    for body, allowed_here, expected in (
+            (plain, ["NewFunctionalTest.gone since"], "NewFunctionalTest.gone since, which no functional test is"),
+            (plain, ["GoneFunctionalTest.narrows it"], "GoneFunctionalTest.narrows it, which no functional test is"),
+            ("    private fun links() { assumeTrue(x) }\n" + plain, [], "a skip no test of this file reaches")):
+        found = judged(body, allowed_here)
+        if len(found) != 1 or expected not in found[0]:
+            problems += fail(f"expected one problem saying {expected!r}: {found}")
+    located = judged("    @Test fun `a one`() {\n        assumeTrue(x)\n    }\n")
+    if not located or not located[0].startswith(f"{test}:5: "):
+        problems += fail(f"the message does not name the file and the line of the skip: {located}")
+    return problems
+
+
 def case_reuse_on_push_prints_what_decide_reads():
     """decide takes the answers only as ci.py prints them; anything else runs everything."""
     problems = 0
@@ -9653,6 +9762,7 @@ CASES = (
     case_verify_runs_each_job_on_the_answer_its_suites_need,
     case_a_push_to_main_skips_only_what_its_pull_request_run_proved,
     case_only_the_jobs_that_read_an_answer_prove_it,
+    case_a_test_that_can_skip_is_listed_before_the_matrix_refuses_it,
     case_reuse_on_push_prints_what_decide_reads,
     case_a_push_of_documents_runs_only_their_tests_when_main_was_proved,
     case_the_tests_that_read_a_document_run_whole,
