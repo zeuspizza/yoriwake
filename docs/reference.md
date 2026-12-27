@@ -3345,7 +3345,8 @@ element.
   a `-javaagent` besides yoriwake's, JaCoCo's and the [reviewed ones](#reviewed-java-agents) runs
   every test (`java-agent`), and leaves no selection record. The run looks for it in the test task's
   JVM arguments as the test JVM starts and their argument files, and in `JAVA_TOOL_OPTIONS`,
-  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. Native agents (`-agentpath`, `-agentlib`)
+  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. An argument
+  file that cannot be read as the test JVM starts counts as such an agent. Native agents (`-agentpath`, `-agentlib`)
   and an agent a test attaches to its own JVM do not count. Set it on the runs that record too: a
   map recorded without it, or while such an agent was attached, runs every test
   (`environment-changed`) until one is recorded with it and without the agent; a run without the

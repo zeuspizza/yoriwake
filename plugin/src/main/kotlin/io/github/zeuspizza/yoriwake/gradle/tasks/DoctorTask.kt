@@ -259,7 +259,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
                     SettingsCatalog.otherModulesStrict.closes!!.token to otherModules,
                     SettingsCatalog.javaAgentStrict.closes!!.token to JavaAgents
-                        .read(startOptions) { classpath.getOrDefault(emptyList()) }.foreign.map { it.toString() },
+                        .read(startOptions) { classpath.getOrDefault(emptyList()) }.agents.map { it.toString() },
                     SettingsCatalog.wrappedActionsStrict.closes!!.token to
                         listOfNotNull("the test task's actions are wrapped".takeIf { wrappedActions.getOrElse(false) }),
                     SettingsCatalog.nestedLauncherStrict.closes!!.token to listOfNotNull(

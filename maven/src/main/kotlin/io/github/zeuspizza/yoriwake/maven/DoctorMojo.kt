@@ -199,7 +199,7 @@ class DoctorMojo : AbstractMojo() {
                             fork.agents(
                                 project, configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
                                 classpath.getOrDefault(emptyList()),
-                            ).foreign
+                            ).agents
                         }.getOrDefault(emptyList()).map { it.toString() },
                         SettingsCatalog.nestedLauncherStrict.closes!!.token to listOfNotNull(
                             runCatching {
