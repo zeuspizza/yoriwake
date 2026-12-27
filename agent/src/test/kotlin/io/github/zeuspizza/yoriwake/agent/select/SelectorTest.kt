@@ -34,6 +34,8 @@ class SelectorTest {
         resourceTouches: List<String>? = null,
         /** `jvm\tsequence\tkind\tvalue` rows of the listings table; null writes none. */
         listings: List<String>? = null,
+        /** The duration a line records, by its place in [entries]; a millisecond for the rest. */
+        nanos: Map<Int, Long> = emptyMap(),
     ): MapReader.Result {
         dir.mkdirs()
         scope?.let { File(dir, "scope").writeText(it.joinToString("\n", postfix = "\n")) }
@@ -45,8 +47,9 @@ class SelectorTest {
             }
         }
         File(dir, "coverage.tsv").writeText(
-            entries.joinToString("\n", postfix = "\n") { (id, outcome, classes) ->
-                "$outcome\t1000000\t$classes\t$id"
+            entries.withIndex().joinToString("\n", postfix = "\n") { (index, entry) ->
+                val (id, outcome, classes) = entry
+                "$outcome\t${nanos[index] ?: 1000000}\t$classes\t$id"
             }
         )
         writeSoloOrder(dir)
@@ -2101,6 +2104,117 @@ class SelectorTest {
         )
 
         assertEquals(Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED, decision.fullRunKind())
+    }
+
+    /**
+     * Two JVMs of a map: one that dates Port, loading it between BeforeTest and LoaderTest, and one of [other]'s
+     * entries in order, which touches Port at [touchedAt]. [nanos] is by place in [other].
+     */
+    private fun besideADatingJvm(
+        dir: File, vararg other: Triple<String, String, String>, nanos: Map<Int, Long>, touchedAt: Int = other.size + 1,
+        dated: Boolean = true,
+    ) = map(
+        dir,
+        *other,
+        test("com.acme.BeforeTest", "com.acme.Other"),
+        test("com.acme.LoaderTest", "com.acme.Other"),
+        positions = other.mapIndexed { index, entry -> "r/j\t${index + 1}\t${entry.first}" } +
+            listOf("r/k\t1\t${placed("com.acme.BeforeTest")}", "r/k\t2\t${placed("com.acme.LoaderTest")}"),
+        firstTouches = listOf("r/j\t$touchedAt\tcom.acme.Port") + if (dated) listOf("r/k\t2\tcom.acme.Port") else emptyList(),
+        nanos = nanos,
+    )
+
+    // A disabled test's class still runs its setup and teardown, which may start a whole application after
+    // the JVM's last test. The test is not known to pass, so every selecting run repeats both.
+
+    @Test
+    fun `a JVM in which no test ran leaves a changed class to the JVMs that date it`(@TempDir dir: File) {
+        // The decoder writes a disabled test UNKNOWN; the others are a failed setup and an assumption of the class.
+        for (outcome in listOf("UNKNOWN", "FAILED", "ABORTED")) {
+            val m = besideADatingJvm(
+                File(dir, outcome),
+                test("com.acme.OffTest", "", outcome), test("com.acme.OffTooTest", "", "UNKNOWN"),
+                nanos = mapOf(0 to 0L, 1 to 0L),
+            )
+            val decision = decide(m, changed = listOf("com.acme.Port"))
+
+            assertFalse(decision.isFullRun, "$outcome: ${decision.fullRunReason()}")
+            for (off in listOf("OffTest", "OffTooTest")) {
+                assertEquals(Selector.Decision.Reason.NOT_KNOWN_TO_PASS, decision.reasonFor(placed("com.acme.$off")), outcome)
+            }
+            assertTrue(decision.includes(placed("com.acme.LoaderTest")), outcome)
+            assertFalse(decision.includes(placed("com.acme.BeforeTest")), outcome)
+            val rules = Selector.rules(m, ChangeSet.of(listOf("com.acme.Port"), emptyList()), true)
+            assertEquals(AgentContract.RULE_NONE, rules.forcingKinds(), outcome)
+        }
+    }
+
+    @Test
+    fun `a touch between two tests that did not run and name no class leaves the changed class to the other JVMs`(@TempDir dir: File) {
+        val (one, two) = listOf("one", "two").map { "[engine:other]/[test:$it]" }
+        fun decided(name: String, outcome: String, nanos: Map<Int, Long>) = decide(
+            map(
+                File(dir, name),
+                Triple(one, outcome, ""), Triple(two, "UNKNOWN", ""),
+                test("com.acme.BeforeTest", "com.acme.Other"), test("com.acme.LoaderTest", "com.acme.Other"),
+                positions = listOf(
+                    "r/j\t1\t$one", "r/j\t3\t$two",
+                    "r/k\t1\t${placed("com.acme.BeforeTest")}", "r/k\t2\t${placed("com.acme.LoaderTest")}",
+                ),
+                firstTouches = listOf("r/j\t2\tcom.acme.Port", "r/k\t2\tcom.acme.Port"),
+                nanos = nanos,
+            ),
+            changed = listOf("com.acme.Port"),
+        )
+
+        val decision = decided("off", "UNKNOWN", mapOf(0 to 0L, 1 to 0L))
+        assertFalse(decision.isFullRun, decision.fullRunReason())
+        assertTrue(listOf(one, two, placed("com.acme.LoaderTest")).all(decision::includes))
+        assertFalse(decision.includes(placed("com.acme.BeforeTest")))
+        // One of them ran: whose teardown took the touch is unknown.
+        assertTrue(decided("ran", "SUCCESSFUL", mapOf(1 to 0L)).isFullRun)
+    }
+
+    @Test
+    fun `a changed class only a JVM in which no test ran touched after its last test forces`(@TempDir dir: File) {
+        val off = test("com.acme.OffTest", "", "UNKNOWN")
+        val after = besideADatingJvm(File(dir, "after"), off, nanos = mapOf(0 to 0L), dated = false)
+        val setup = besideADatingJvm(File(dir, "setup"), off, nanos = mapOf(0 to 0L), touchedAt = 1, dated = false)
+
+        assertEquals(
+            Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED,
+            decide(after, changed = listOf("com.acme.Port")).fullRunKind(),
+        )
+        // No later than its first test, the touch opens a window as in any JVM, and the window holds the test.
+        val decision = decide(setup, changed = listOf("com.acme.Port"))
+        assertFalse(decision.isFullRun, decision.fullRunReason())
+        assertTrue(decision.includes(placed("com.acme.OffTest")))
+    }
+
+    @Test
+    fun `a touch after the last test of a JVM in which one ran forces, a disabled last test or not`(@TempDir dir: File) {
+        val off = test("com.acme.OffTest", "", "UNKNOWN")
+        val passed = test("com.acme.PassedTest", "com.acme.Other")
+        val maps = mapOf(
+            "disabled last" to besideADatingJvm(File(dir, "last"), passed, off, nanos = mapOf(1 to 0L)),
+            "disabled first" to besideADatingJvm(File(dir, "first"), off, passed, nanos = mapOf(0 to 0L)),
+            "aborted by an assumption" to besideADatingJvm(File(dir, "aborted"), test("com.acme.OffTest", "", "ABORTED"), nanos = emptyMap()),
+            "failed" to besideADatingJvm(File(dir, "failed"), test("com.acme.OffTest", "", "FAILED"), nanos = emptyMap()),
+            "of no known duration" to besideADatingJvm(File(dir, "unknown"), off, nanos = mapOf(0 to -1L)),
+            "of no duration, but with coverage" to
+                besideADatingJvm(File(dir, "covered"), test("com.acme.OffTest", "com.acme.Other", "UNKNOWN"), nanos = mapOf(0 to 0L)),
+            "of no duration, but passed" to
+                besideADatingJvm(File(dir, "instant"), test("com.acme.OffTest", "", "SUCCESSFUL"), nanos = mapOf(0 to 0L)),
+            // Whichever of its records comes last.
+            "recorded twice, run first" to besideADatingJvm(File(dir, "ran-off"), passed, passed.copy(second = "UNKNOWN", third = ""), nanos = mapOf(1 to 0L)),
+            "recorded twice, run last" to besideADatingJvm(File(dir, "off-ran"), passed.copy(second = "UNKNOWN", third = ""), passed, nanos = mapOf(0 to 0L)),
+        )
+        for ((name, m) in maps) {
+            assertEquals(
+                Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED,
+                decide(m, changed = listOf("com.acme.Port")).fullRunKind(), name,
+            )
+        }
     }
 
     @Test
