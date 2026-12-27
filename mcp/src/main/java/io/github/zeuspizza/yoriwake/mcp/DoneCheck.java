@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.mcp;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -93,9 +94,13 @@ final class DoneCheck {
 
     private static Result locked(BuildQuery build) {
         BuildQuery.Answers asked;
+        StoredTree asking = found(build);
         try {
             asked = build.testTasks(TIMEOUT_MILLIS);
         } catch (BuildQuery.BuildFailed failed) {
+            StoredTree now = found(build);
+            // An edit while the build was failing is none it failed on.
+            record(build, now, false, asking == null || now == null || !asking.fingerprint.equals(now.fingerprint));
             return failed(List.of(failed.reason), List.of(), failed.lines);
         } catch (BuildQuery.Failure failure) {
             return unjudged(failure.getMessage(), List.of());
@@ -131,14 +136,56 @@ final class DoneCheck {
             TreeState before = TreeState.of(base, asked.buildOutput);
             asked.changedUnbuilt.addAll(before.changedIn(base, asked.profileModules, mapCommits(asked)));
             BuildQuery.Ended ended = build.execute(build.safeRun(names, answers), TIMEOUT_MILLIS);
-            Set<String> moved = TreeState.of(base, asked.buildOutput).movedSince(before);
-            return judge(build.host, asked, names, ended, moved, read(answers), skipped(answers));
+            TreeState after = TreeState.of(base, asked.buildOutput);
+            Set<String> moved = after.movedSince(before);
+            Result result = judge(build.host, asked, names, ended, moved, read(answers), skipped(answers));
+            record(build, new StoredTree(base, asked.buildOutput, after), result.done, !moved.isEmpty());
+            return result;
         } catch (BuildQuery.Failure failure) {
             return unjudged(failure.getMessage(), List.of());
         } catch (IOException e) {
             return unjudged("the project's files could not be read: " + e.getMessage(), List.of());
         } finally {
             BuildQuery.delete(answers);
+        }
+    }
+
+    /**
+     * What a check that could judge leaves beside the jar: the files as its run left them, whether it said
+     * yes, and whether they moved under it, so that it ran on others.
+     */
+    static final String RECORD = "last-done-check.json";
+
+    /** Beside the jar that runs, wherever the build put it, as the hook looks beside the same one. */
+    private static File recordOf(BuildQuery build) {
+        try {
+            File running = new File(DoneCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            return new File(running.isFile() ? running.getParentFile() : build.directory(), RECORD);
+        } catch (URISyntaxException e) {
+            return new File(build.directory(), RECORD);
+        }
+    }
+
+    /** The files as they are, before the build says which directories it writes; null when they cannot be read. */
+    private static StoredTree found(BuildQuery build) {
+        try {
+            Map<String, Object> last = StoredTree.readFile(recordOf(build));
+            StoredTree tree = last == null ? null : StoredTree.read(last.get("tree"));
+            // Those it named last time.
+            return tree != null && tree.root.getCanonicalFile().equals(build.root.getCanonicalFile()) ? tree.fresh() : StoredTree.of(build.root, List.of());
+        } catch (IOException unreadable) {
+            return null;
+        }
+    }
+
+    private static void record(BuildQuery build, StoredTree tree, boolean done, boolean moved) {
+        if (tree == null) {
+            return;
+        }
+        try {
+            StoredTree.write(recordOf(build), BuildQuery.map("version", 1, "done", done, "moved", moved, "tree", tree.structured()));
+        } catch (IOException unwritten) {
+            // The answer stands without it; whoever asks later finds no check of these files.
         }
     }
 

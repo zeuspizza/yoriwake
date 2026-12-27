@@ -1,0 +1,16 @@
+{
+  "name": "yoriwake",
+  "description": "Which tests an edit needs, and a check before the work is called done, on Gradle and Maven builds with yoriwake",
+  "author": { "name": "yoriwake", "url": "https://github.com/zeuspizza/yoriwake" },
+  "homepage": "https://github.com/zeuspizza/yoriwake/blob/main/integrations/README.md",
+  "repository": "https://github.com/zeuspizza/yoriwake",
+  "license": "Apache-2.0",
+  "userConfig": {
+    "requireDoneCheck": {
+      "type": "boolean",
+      "title": "Require the done check",
+      "description": "Send the agent back, once for each state of the files, when it stops with edits that no yoriwake done check has run on",
+      "default": false
+    }
+  }
+}

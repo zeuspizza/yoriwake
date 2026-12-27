@@ -447,6 +447,11 @@ QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
 MCP_DONE_CHECK = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/DoneCheck.java"
 MCP_TREE_STATE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/TreeState.java"
+MCP_STOP_HOOK = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/StopHook.java"
+MCP_STORED_TREE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/StoredTree.java"
+STOP_HOOK_SCRIPT = "integrations/agent-plugin/scripts/hook.sh"
+AGENT_SKILL = "integrations/agent-plugin/skills/tests/SKILL.md"
+CODEX_RECIPE = "integrations/recipes/codex.toml"
 MCP_LOOKUP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/Lookup.java"
 MCP_SERVE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/ServeEntry.java"
 MCP_MAP_FILES = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/MapFiles.java"
@@ -12123,6 +12128,64 @@ MUTATIONS = [
     ("a directory whose name begins as the build's output one does is taken for output", MCP_TREE_STATE,
      '            output.add(prefix + directory + "/");', '            output.add(prefix + directory);',
      mcp_unit_suite, "whatTheBuildWritesForItselfIsNoEdit"),
+    # The hook that sends an agent back for a done check: never for ever, and never past an edit in silence.
+    ("the stop hook asks about the same files again", MCP_STOP_HOOK,
+     "        if (asked.contains(now.fingerprint)) {", "        if (false) {",
+     mcp_unit_suite, "theSameFilesAreNeverAskedAboutTwice"),
+    ("the stop hook sends an agent back without end while its files change", MCP_STOP_HOOK,
+     "        boolean refuse = times < REFUSALS_PER_PROMPT;", "        boolean refuse = true;",
+     mcp_unit_suite, "oneTurnIsSentBackThreeTimesAtMost"),
+    ("the stop hook takes any done check for one of the last edit", MCP_STOP_HOOK,
+     "now != null && now.fingerprint.equals(checked.fingerprint) ? record", "now != null ? record",
+     mcp_unit_suite, "anEditIsSentBackOnceAndACheckOfItLetsGo"),
+    ("the stop hook says nothing of files that moved under the check", MCP_DONE_CHECK,
+     "asked.buildOutput, after), result.done, !moved.isEmpty());", "asked.buildOutput, after), result.done, false);",
+     mcp_unit_suite, "aCheckThatCouldJudgeLeavesTheFilesItRanOn"),
+    ("the stop hook believes the record of another checkout", MCP_STOP_HOOK,
+     "tree == null || !tree.root.getCanonicalFile().toPath().startsWith(root.getCanonicalFile().toPath())", "tree == null",
+     mcp_unit_suite, "aRecordCopiedFromAnotherCheckoutIsNoCheckOfThisOne"),
+    ("a commit counts as an edit no done check has seen", MCP_STORED_TREE,
+     "TreeState.of(root, buildOutput, commit);", "TreeState.of(root, buildOutput);",
+     mcp_unit_suite, "theContentCountsAndNotTheCommit"),
+    ("the stop hook's script runs without its setting", STOP_HOOK_SCRIPT,
+     '[ "$CLAUDE_PLUGIN_OPTION_REQUIREDONECHECK" = true ] || exit 0\n', "",
+     mcp_unit_suite, "theScriptStartsNothingUnlessItIsSwitchedOnInABuildThatHasTheJar"),
+    ("the stop hook's script runs a jar that came with the repository", STOP_HOOK_SCRIPT,
+     "  [ $? -eq 1 ]\n", "",
+     mcp_unit_suite, "theScriptStartsNothingUnlessItIsSwitchedOnInABuildThatHasTheJar"),
+    ("the stop hook's script runs a jar that is a link", STOP_HOOK_SCRIPT,
+     '  [ ! -L "$jars/yoriwake-mcp.jar" ] || return 1\n', "",
+     mcp_unit_suite, "theScriptStartsNothingUnlessItIsSwitchedOnInABuildThatHasTheJar"),
+    ("the stop hook's script asks a repository the jar's directory pretends to be", STOP_HOOK_SCRIPT,
+     '[ ! -e "$top/HEAD" ] && ', "",
+     mcp_unit_suite, "theScriptStartsNothingUnlessItIsSwitchedOnInABuildThatHasTheJar"),
+    ("reading the files writes the repository's index", MCP_TREE_STATE,
+     '            builder.environment().put("GIT_INDEX_FILE", index.getPath());\n', "",
+     mcp_unit_suite, "theRepositorysOwnIndexIsLeftAlone"),
+    ("another repository's worktree inside this one is taken for none of its files", MCP_TREE_STATE,
+     " && commonDirectory(directory).equals(commonDirectory(top))", "",
+     mcp_unit_suite, "anotherWorktreeInsideTheRepositoryIsNoneOfItsFiles"),
+    ("the copy of the index loses the time git compares files with", MCP_TREE_STATE,
+     "Files.copy(original, copy, StandardCopyOption.COPY_ATTRIBUTES);", "Files.copy(original, copy);",
+     mcp_unit_suite, "anEditOfTheSameLengthInTheSameInstantShows"),
+    ("a session's id names a file anywhere", MCP_STOP_HOOK,
+     '!((String) session).matches("[A-Za-z0-9-]+")', "((String) session).isEmpty()",
+     mcp_unit_suite, "whateverIsWrongWithTheHookLetsGoAndSaysWhy"),
+    ("the stop hook refuses what it cannot remember to have refused", MCP_STOP_HOOK,
+     "        StoredTree.write(file, session);\n", "        try { StoredTree.write(file, session); } catch (IOException e) { }\n",
+     mcp_unit_suite, "aRefusalThatCannotBeKeptIsNotMade"),
+    ("the stop hook takes any background task for a done check", MCP_STOP_HOOK,
+     "            if (task instanceof Map && (", "            if (task instanceof Map || (",
+     mcp_unit_suite, "aCheckInTheBackgroundIsWaitedFor"),
+    ("the stop hook's script passes on what a failed jar printed", STOP_HOOK_SCRIPT,
+     '"$CLAUDE_PLUGIN_DATA" 2>/dev/null); then', '"$CLAUDE_PLUGIN_DATA" 2>/dev/null || true); then',
+     mcp_unit_suite, "aJarThatFailsHoldsNobody"),
+    ("a coding agent's rules differ from llms.txt", AGENT_SKILL,
+     "Run the tests with the answer's runCommand, never with --tests built from its list.\n", "",
+     mcp_unit_suite, "everyAgentGetsTheRulesWhole"),
+    ("a done check ends at the agent's default of a minute", CODEX_RECIPE,
+     "tool_timeout_sec = 5400\n", "",
+     mcp_unit_suite, "eachConfigurationStartsTheServerOfTheProject"),
     # The lookup: a map that is torn or of another format is never shown as if whole, and no answer
     # reads as "no test depends on it" when the map cannot say so.
     ("the lookup reads a map while it is replaced", MCP_LOOKUP,
