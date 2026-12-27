@@ -27,6 +27,8 @@ dependencies {
     // comes from the attached -javaagent. Compile-only, so nothing lands on the host's classpath.
     compileOnly(platform("org.junit:junit-bom:5.11.4"))
     compileOnly("org.junit.platform:junit-platform-launcher")
+    // For the test orderers, which only Jupiter itself loads.
+    compileOnly("org.junit.jupiter:junit-jupiter-api")
     compileOnly("org.jacoco:org.jacoco.agent:$jacocoVersion:runtime")
 
     // The one runtime dependency, relocated. JUnit 4 has no ServiceLoader discovery and Gradle never

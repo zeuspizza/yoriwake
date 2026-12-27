@@ -658,6 +658,14 @@ public abstract class YoriwakeExtension {
     public abstract val looseSourcesUnread: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Has a selecting run start with the JUnit Jupiter tests most likely to fail for the change: those
+     * whose recorded coverage reaches it, the shortest first. `failFastOrder = true`, or
+     * `-Pyoriwake.failFastOrder` for one invocation. The same tests run. Set to `false`, no invocation
+     * turns it on, which keeps the order of a suite that depends on it. Off when not set.
+     */
+    public abstract val failFastOrder: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Trusts no list of the classes the test JVMs loaded, and makes a recording keep none:
      * `loadedClassesStrict = true`, or `-Pyoriwake.loadedClassesStrict` for one invocation. Without
      * the list, a change to a class no test executes runs every test instead of none, which a class

@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.agent.engines;
 
 import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
+import io.github.zeuspizza.yoriwake.agent.order.FailFastOrder;
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.ClassVerdicts;
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule;
@@ -78,6 +79,7 @@ public final class JUnit4Selection {
 
     private JUnit4Selection() {
         this.run = new SelectionRun(this::noteAtExit);
+        FailFastOrder.notedIn(run);
     }
 
     /** Starts judging for this JVM. Called once, from premain, when the run narrows plain JUnit 4. */

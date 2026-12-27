@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.contract.TestClassIds;
 import io.github.zeuspizza.yoriwake.agent.engines.PlatformEvents;
 import io.github.zeuspizza.yoriwake.agent.host.AttachedLoader;
+import io.github.zeuspizza.yoriwake.agent.order.FailFastOrder;
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn;
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule;
@@ -123,6 +124,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         this.nativeTestIds = nativeTestIds;
         if (run != null) {
             run.decisions().writeWith(nativeTestIds);
+            if (ATTACHED) {
+                FailFastOrder.serves(run);
+            }
         }
     }
 

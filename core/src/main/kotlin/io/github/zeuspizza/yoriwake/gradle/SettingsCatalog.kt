@@ -277,6 +277,12 @@ internal object SettingsCatalog {
             "plugin, a container or a server is skipped",
         replay = Replay.SELECTION,
     )
+    /** Unlike the other flags, a build that sets it to `false` is not overridden by the command line. */
+    val failFastOrder = Entry(
+        "failFastOrder", Type.Flag, false, SettingNames.FAIL_FAST_ORDER, narrowing = false, Read.SELECTING,
+        extension = "failFastOrder", mavenElement = "failFastOrder", mavenProperty = SettingNames.FAIL_FAST_ORDER,
+        agentProperty = AgentContract.FAIL_FAST_ORDER_PROPERTY,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -621,7 +627,7 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,

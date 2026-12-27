@@ -341,6 +341,9 @@ LAST_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Last
 SHARED_JVM_ADVICE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/SharedJvmAdvice.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
 SELECTION_RECORD_FILE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRecordFile.java"
+FAIL_FAST_ORDER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/order/FailFastOrder.java"
+FAIL_FAST_METHOD_ORDERER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/order/FailFastMethodOrderer.java"
+FAIL_FAST_CLASS_ORDERER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/order/FailFastClassOrderer.java"
 LISTENER_SWITCH = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/ListenerSwitch.java"
 START_OPTIONS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/StartOptions.kt"
 STRICT_START = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/StrictStart.kt"
@@ -7753,6 +7756,27 @@ MUTATIONS = [
      "segment.lowercase() in words || patterns.any { it.matches(segment) } ||",
      "segment.lowercase() in words ||",
      unit_suite, "a file stays when a script reaches it by a partial name or lists the root"),
+    # failFastOrder never reorders a test JVM that records, never fails a run, and yields to the build.
+    ("a test JVM that records is asked for its order", FAIL_FAST_ORDER,
+     "        if (isSet(AgentContract.RECORDS_DIR_PROPERTY)) {\n",
+     "        if (false) {\n",
+     functional_suite, "a run that records keeps the suite's order, asked to select or not"),
+    ("an order that cannot be worked out fails the discovery", FAIL_FAST_CLASS_ORDERER,
+     "            FailFastOrder.failed();\n            return;\n",
+     "            throw new IllegalStateException(failure);\n",
+     agent_suite, "an order that cannot be worked out leaves the tests as they were and fails nothing"),
+    ("a method order that cannot be worked out fails the discovery", FAIL_FAST_METHOD_ORDERER,
+     "            FailFastOrder.failed();\n            return;\n",
+     "            throw new IllegalStateException(failure);\n",
+     agent_suite, "an order that cannot be worked out leaves the tests as they were and fails nothing"),
+    ("a test JVM without the JUnit Platform loads it for the order", FAIL_FAST_ORDER,
+     '"true".equals(HostBuild.current().property(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY))',
+     "PlatformEvents.nestedLauncherStrict()",
+     functional_suite, "with failFastOrder a plain JUnit 4 task still leaves classes out, and says it has no order"),
+    ("the command line overrides failFastOrder = false", PROJECT_SETTINGS,
+     "            if (build == false) false else s.settings.failFastOrder ?: build ?: false\n",
+     "            s.settings.failFastOrder ?: build ?: false\n",
+     functional_suite, "a build that turns it off is not overridden by the flag"),
     ("looseSourcesUnread is on by default", YORIWAKE_PLUGIN,
      "        looseSourcesUnread.convention(false)",
      "        looseSourcesUnread.convention(true)",

@@ -30,6 +30,7 @@ refuses the run as `change-set-unreadable`.
 | `JUNIT4_HOOK_PROPERTY` | `yoriwake.junit4.hook` | plugin → agent | `true` on a plain JUnit 4 (`useJUnit()`) task, or on Maven an execution on Surefire's JUnit 4 providers: capture through JUnit 4's `RunNotifier` |
 | `SELECT_PROPERTY` | `yoriwake.select` | plugin → agent | `true` to narrow; anything else runs everything |
 | `MODE_PROPERTY` | `yoriwake.mode` | plugin → agent | `optimistic` on a selecting run in optimistic mode, which drops the `shares-jvm-changed-class` and `shares-jvm-changed-bytes` windows; set only then. Absent or anything else is the safe rule |
+| `FAIL_FAST_ORDER_PROPERTY` | `yoriwake.failFastOrder` | plugin → agent | `true` on a selecting run with `failFastOrder`: a test JVM that narrows and records nothing puts its JUnit Jupiter tests in [fail-fast order](reference.md#fail-fast-order). It changes no verdict |
 | `OBSERVE_PROPERTY` | `yoriwake.observe` | plugin → agent | `true` on an observing run: every test runs, and each row's selecting verdict is recorded as an observation line. Set beside `yoriwake.select`, which still decides that verdict |
 | `CLASS_GRANULARITY_PROPERTY` | `yoriwake.select.classGranularity` | plugin → agent | `true` rounds a selection up to whole classes |
 | `NARROW_PLAIN_RUNNERS_PROPERTY` | `yoriwake.plainRunners.narrow` | plugin → agent | The framework outside the JUnit Platform whose test classes a selecting run may leave out whole; an observing run records what it would leave out. Unset, its tests all run |
@@ -345,6 +346,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `FULL_RUN_REASON_NOTE` | `full-run-reason` | Why, as prose: for a person to read, and worded anew in any release. The tokens of the notes beside it are what a tool may rely on |
 | `UNCOVERED_NOTE` | `uncovered` | `<class>=<check>`, comma-separated and sorted by class: when the full-run kind is `no-coverage-for-changed`, each changed class behind it, with the first check that kept it from being left out as one no test depends on, an uncovered-check [token](#published-tokens). A later check may refuse the same class. On an observing run, what a selecting run would have noted. Absent for any other outcome |
 | `MODE_NOTE` | `mode` | `optimistic` on a selecting run in optimistic mode; absent on a safe run. A test the safe rule runs and that run left out is a `LOOSENED` row |
+| `ORDER_NOTE` | `order` | What the test JVMs did about `yoriwake.failFastOrder`, comma-separated where they differ: one of the `ORDER_` values below. Absent when it was not asked |
 | `REFUSAL_KIND_NOTE` | `refusal-kind` | The plugin's refusal token, when it refused |
 | `DECLINES_NOTE` | `declines` | Every decline that held, as `yoriwake.declines` carried it. Absent when none did |
 | `FINGERPRINT_IGNORED_NOTE` | `fingerprint-ignored` | The system properties left out of the environment comparison, as `yoriwake.fingerprint.ignored` carried it. Absent when it left none out |
@@ -379,6 +381,14 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `CLASS_RUNS_WHOLE_JUNIT4_RUNNER` | `junit4-runner` | Ran whole: a JUnit 4 class whose runner is not on the allow-list |
 | `CLASS_RUNS_WHOLE_JUNIT4_SHAPE` | `junit4-shape` | Ran whole: a JUnit 4 class whose tests' descriptions name another class, no method, or none at all |
 | `CLASS_RUNS_WHOLE_JUNIT4_NOT_FILTERABLE` | `junit4-not-filterable` | Ran whole: a JUnit 4 class whose runner cannot be filtered |
+| `ORDER_FAIL_FAST` | `fail-fast` | Order: the JUnit Jupiter tests ran in fail-fast order |
+| `ORDER_OFF_RECORDING` | `off:recording` | Order: the run records, and a map must hold the suite's own order |
+| `ORDER_OFF_RUNS_EVERYTHING` | `off:runs-everything` | Order: the run leaves nothing out, or leaves out what another run ran |
+| `ORDER_OFF_BUILD_ORDER` | `off:build-order` | Order: the build or the suite sets Jupiter's default order itself |
+| `ORDER_OFF_NESTED_STRICT` | `off:nested-launcher-strict` | Order: the run is under `nestedLauncherStrict` |
+| `ORDER_OFF_LISTENERS_OFF` | `off:listeners-off` | Order: yoriwake's JUnit Platform listener is switched off |
+| `ORDER_OFF_NO_JUPITER` | `off:no-jupiter` | Order: Jupiter 5.8 or later ordered no class or method by it |
+| `ORDER_OFF_FAILED` | `off:failed` | Order: the order could not be worked out |
 | `RULES_NOTE` | `rules` | What the rule lines were computed from, one of the five values below. Absent when the run decided nothing |
 | `FORCING_KINDS_NOTE` | `forcing-kinds` | Every full-run kind whose condition held, comma-separated in the order the selector checks them, or `none`. `full-run-kind` names only the first |
 | `RULES_COMPLETE` | `complete` | Rules: from every input the selector reads |
@@ -580,6 +590,7 @@ different things in two categories. A test checks this table against the code, b
 | trial-reason | `no-coverage`, `no-doctor`, `no-map`, `not-run`, `not-wired`, `stale-stamp` | `trial.json` (each task's `reason` when its `state` is `not-recorded`) and the trial's console table: the first piece of evidence the task lacks. A declined task's reason is the doctor's decline token or the Develocity refusal-kind token |
 | trial-state | `declined`, `no-tests`, `not-recorded`, `recorded` | `trial.json` (each task's `state`), written by `yoriwakeTrialReport` under the root's `build/yoriwake-trial/` beside `trial.md`. Each task's counts are read from `trial-run` beside its map (`tests=N`, `failures=N`), written by the trial's own test-task listener, and from `trial-classes` beside it, the test class files the task's doctor counted. `trial-tests` beside the map holds the last trial run's result per test, `<SUCCESS|FAILURE|SKIPPED> \t <class> \t <name>` per line, which the replay reads for its re-runs. `trial.json` names its `host`, `gradle` or `maven`. Maven's trial goal writes it under the reactor root's `target/yoriwake-trial/`, each task key a Maven execution key (`group:artifact:plugin:execution`), read from what its worktree build left there: `executions.tsv` (a decline's token makes the task `declined`; an execution it does not list is `not-wired`), each execution's `.tests` (its tests and failures), and its map with `trial-classes`, the test class files the doctor counted |
 | uncovered-check | `annotated`, `classes-unrecorded`, `constant`, `kotlin`, `loaded`, `loaded-classes-silent`, `loaded-classes-unrecorded`, `loaded-or-read`, `named-in-resource`, `new-class`, `no-compiled-class`, `no-probe`, `not-instrumented`, `not-judged`, `scope-unrecorded`, `unobserved-jvms`, `unreadable` | `decisions.tsv` (`uncovered`) and `explain.json` (`uncovered`): the first check that kept a changed class with no coverage from being left out. [What each one says](reference.md#why-a-class-with-no-coverage-runs-everything) |
+| test-order | `fail-fast`, `off:build-order`, `off:failed`, `off:listeners-off`, `off:nested-launcher-strict`, `off:no-jupiter`, `off:recording`, `off:runs-everything` | `decisions.tsv` (`order`): whether the JUnit Jupiter tests ran in [fail-fast order](reference.md#fail-fast-order), and why not |
 
 ## The replay's files
 

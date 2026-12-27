@@ -1,8 +1,10 @@
 package io.github.zeuspizza.yoriwake.agent.select;
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -90,6 +92,42 @@ public final class SelectionSummary {
                     .append(" (").append(AbsenceCheck.of(entries[i].substring(at + 1)).phrase()).append(')');
         }
         return entries.length <= NAMED ? line.toString() : line.append(" and ").append(entries.length - NAMED).append(" more").toString();
+    }
+
+    /**
+     * What came of {@code failFastOrder}, from the values of {@link
+     * io.github.zeuspizza.yoriwake.agent.contract.AgentContract#ORDER_NOTE} the test JVMs noted: ordered
+     * where one of them was, since another may only have had no Jupiter test.
+     */
+    public static String order(String task, String noted) {
+        List<String> values = Arrays.asList(noted.split(","));
+        if (values.contains(AgentContract.ORDER_FAIL_FAST)) {
+            return prefix(task) + "fail-fast order: the JUnit Jupiter tests that reach the change ran first, the shortest first";
+        }
+        // A test JVM without a Jupiter test says nothing of the others.
+        String told = values.stream().filter(value -> !AgentContract.ORDER_OFF_NO_JUPITER.equals(value)).sorted()
+                .findFirst().orElse(AgentContract.ORDER_OFF_NO_JUPITER);
+        return prefix(task) + "fail-fast order off: " + whyNot(told);
+    }
+
+    private static String whyNot(String value) {
+        switch (value) {
+            case AgentContract.ORDER_OFF_RECORDING:
+                return "this run records, and a map holds the order the suite has by itself";
+            case AgentContract.ORDER_OFF_RUNS_EVERYTHING:
+                return "this run does not narrow";
+            case AgentContract.ORDER_OFF_BUILD_ORDER:
+                return "the build or the suite sets JUnit Jupiter's default order itself";
+            case AgentContract.ORDER_OFF_NESTED_STRICT:
+                return "it does not work with nestedLauncherStrict";
+            case AgentContract.ORDER_OFF_LISTENERS_OFF:
+                return "yoriwake's JUnit Platform listener is switched off";
+            case AgentContract.ORDER_OFF_NO_JUPITER:
+                return "JUnit Jupiter ordered no test by it (it takes Jupiter 5.8 or later, and an order the build "
+                        + "gives the launcher wins; other engines keep their order)";
+            default:
+                return "the order could not be worked out, so the tests ran in the suite's own";
+        }
     }
 
     private static final int NAMED = 5;

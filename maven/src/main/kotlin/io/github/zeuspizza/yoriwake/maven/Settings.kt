@@ -219,6 +219,18 @@ internal class Settings(
             project, session, SettingNames.TEST_WRITTEN_PATHS_UNREAD, moduleConfiguration(project, session)?.getChild("testWrittenPathsUnread"),
         ) ?: false
 
+        /**
+         * `-Dyoriwake.failFastOrder` or the module's `<failFastOrder>`; off when neither is given. The
+         * module's own `false` holds against the flag: it keeps a suite that depends on its order.
+         */
+        fun failFastOrderOf(project: MavenProject, session: MavenSession): Boolean {
+            val element = moduleConfiguration(project, session)?.getChild("failFastOrder")
+            // Both are read, so a wrong one fails the build whatever the other says.
+            val module = element?.value?.let { parseFlag("${project.artifactId}'s <${element.name}>", it.trim()) }
+            val asked = switchOf(project, session, SettingNames.FAIL_FAST_ORDER, element) ?: false
+            return module != false && asked
+        }
+
         /** `-Dyoriwake.looseSourcesUnread` over the module's `<looseSourcesUnread>`; off when neither is given. */
         fun looseSourcesUnreadOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
             project, session, SettingNames.LOOSE_SOURCES_UNREAD, moduleConfiguration(project, session)?.getChild("looseSourcesUnread"),
