@@ -1,7 +1,9 @@
 """Cuts a project's accepted target list into slices, each one CI job of both arms.
 
 With `--isolated` each slice also measures its rows a second time against an isolated map, and with
-`--budget` against one recorded within an isolated-capture budget: each adds its cost to a row.
+`--budget` against one recorded within an isolated-capture budget: each adds its cost to a row. With
+`--ordered` an edit that narrowed and broke a test runs its selected tests once more, in fail-fast order
+(`ordered_run.py`): priced at that edit's selected arm in the last sweep, else at the project's usual one.
 
 A paired arm only ASKS what an edit would select, and runs no test, where the edit broke none under
 the shared map: it cannot show a miss there (`run.asked_only`). Two exceptions run as before, and
@@ -93,7 +95,7 @@ def disagreed_before(targets, sweeps):
     return [[label, kind, index] for _, kind, index, label in targets if (label, kind, index) in before]
 
 
-def from_last_sweeps(directory, name, targets, arms, recall_only, timing_cap):
+def from_last_sweeps(directory, name, targets, arms, recall_only, timing_cap, ordered=False):
     """`(rules, prices)` of a project's accepted edits from the last sweeps' results: the fields the
     slices run by, and `edit_costs`, None where the last sweep measured none of these edits."""
     shared = last_sweeps.load(directory, name)
@@ -101,11 +103,12 @@ def from_last_sweeps(directory, name, targets, arms, recall_only, timing_cap):
     rules = {"paired_always_run": always_run(targets, beside, shared),
              "disagreed_before": disagreed_before(targets, [
                  last_sweeps.load(directory, name, back) for back in range(1, last_sweeps.SWEEPS + 1)])}
-    return rules, edit_costs(targets, shared, beside, rules, recall_only, timing_cap)
+    return rules, edit_costs(targets, shared, beside, rules, recall_only, timing_cap, ordered)
 
 
-def edit_costs(targets, shared, arms, rules, recall_only, timing_cap):
-    """`(shared arm, with the paired arms)` seconds per accepted edit from the last sweep's files, an
+def edit_costs(targets, shared, arms, rules, recall_only, timing_cap, ordered=False):
+    """`(what the slice must hold, with what it may leave out)` per accepted edit: the shared arm, and the
+    paired arms and the ordered run beside it, in seconds per accepted edit from the last sweep's files, an
     edit they lack at the median of those they hold; None where they hold none."""
     def by_key(data):
         return {run.row_key(row): row for row in (data or {}).get("mutations") or [] if "target" in row}
@@ -118,6 +121,8 @@ def edit_costs(targets, shared, arms, rules, recall_only, timing_cap):
             row, run.is_timed(position, recall_only, timing_cap) or list(key) in rules["disagreed_before"],
             [(others.get(key), run.asked_only(rules["paired_always_run"].get(arm), row, key))
              for arm, others in beside.items()]))
+        if ordered and row is not None:
+            prices[-1] = (prices[-1][0], prices[-1][1] + cost.ordered_seconds(row))
     known = [price for price in prices if price is not None]
     if not known:
         return None
@@ -180,6 +185,8 @@ def main(argv=None):
                         help="each slice also measures its rows against an isolated map")
     parser.add_argument("--budget", action="store_true",
                         help="each slice also measures its rows against a budgeted map")
+    parser.add_argument("--ordered", action="store_true",
+                        help="each slice also runs its narrowed edits that broke a test in fail-fast order")
     parser.add_argument("--last-sweeps", metavar="DIR",
                         help="the last full sweeps' results (last_sweeps.py fetch)")
     args = parser.parse_args(argv)
@@ -200,10 +207,14 @@ def main(argv=None):
     if passes:
         paired = 60 * factor * cost.isolated_arm(last, count)["row_minutes"]
         costs = [round(seconds + passes * paired, 1) for seconds in shared]
+    if args.ordered:
+        # Which edits will narrow and break a test is not known without a last sweep: each may.
+        again = factor * cost.per_row(last)["selected"]
+        costs = [round(seconds + again, 1) for seconds in costs]
     # What the last sweep measured of each edit, where it did.
     rules, measured = from_last_sweeps(args.last_sweeps, name, accepted["targets"],
                                        [arm for arm in last_sweeps.ARMS if getattr(args, arm)],
-                                       recall_only, timing_cap)
+                                       recall_only, timing_cap, args.ordered)
     accepted.update(rules)
     if measured:
         shared, costs = measured

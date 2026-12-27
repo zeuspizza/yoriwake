@@ -314,6 +314,37 @@ def isolated_section(states, arm="isolated", empty_picks=()):
     return lines + [""]
 
 
+def ordered_section(figure):
+    """How much sooner a run in fail-fast order showed its first failure, from `sweep.json`'s `ordered`,
+    and every edit whose failures the order changed, by name."""
+    if not isinstance(figure, dict):
+        return []
+    sec = lambda value: "n/a" if value is None else f"{value:.2f} s"  # noqa: E731
+    ratio = figure.get("ratio_median")
+    lines = [f"### Fail-fast order ({figure['timed_rows']} of {figure['rows']} edits timed, "
+             f"{figure['timed_projects']} projects)", "",
+             "Each narrowed edit that broke a test ran its selected tests once more with "
+             "`-Pyoriwake.failFastOrder`, after its other runs. From the start of a run's first test class to the end of its "
+             f"first failure: median {sec(figure.get('default_seconds_median'))} in the suite's order, "
+             f"{sec(figure.get('ordered_seconds_median'))} in this one"
+             + (f", median ratio {ratio:.2f}" if ratio is not None else "")
+             + f"; sooner on {figure['sooner']}, later on {figure['later']}. One run each, the ordered "
+               "one always later, on a warmer machine; the start of the build and of its first test JVM is in "
+               "neither. Both start with the classes that failed in the build before the edit, as Gradle does.", ""]
+    said = {name: count for name, count in (figure.get("orders") or {}).items() if name != "fail-fast"}
+    lines += [f"- not ordered, {name}: {count}" for name, count in said.items()]
+    lines += [f"- not run, {name}: {count}" for name, count in (figure.get("not_run") or {}).items()]
+    for field, text in (("not_shown", "failed in the suite's order only"),
+                        ("shown_only_ordered", "failed in fail-fast order only")):
+        for project, rows in (figure.get(field) or {}).items():
+            lines += [f"- **{project}** {_code(target)}: {text}: {', '.join(map(_code, tests[:5]))}"
+                      + (f" and {len(tests) - 5} more" if len(tests) > 5 else "") for target, tests in rows]
+    for project, targets in (figure.get("ran_other_tests") or {}).items():
+        lines.append(f"- **{project}**: the two runs held other tests on {len(targets)} edit(s): "
+                     f"{', '.join(map(_code, targets[:5]))}")
+    return lines + [""]
+
+
 def short_list_lines(short):
     """A line naming the projects whose shortened list ended before enough edits counted."""
     if not isinstance(short, dict) or not short:
@@ -398,6 +429,10 @@ def page(merged_dir, unpacked_dir, run=None):
         except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
             lines += [f"The {paired} arm's figures could not be shown ({type(error).__name__}).",
                       ""]
+    try:
+        lines += ordered_section(sweep.get("ordered"))
+    except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
+        lines += [f"The fail-fast order's figure could not be shown ({type(error).__name__}).", ""]
     folder = os.path.dirname(sweep_path)
     lines += cause_section(folder, projects)
     lines += [f"### Projects ({len(projects)})", ""]

@@ -148,10 +148,12 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   did on them; a commit added for another reason (`--add`) is
   marked `outside_draw` and reported in a row of its own. `history-set-reach/` holds the test reach each
   project's candidates were classified with, so `pick` reproduces the list.
+- `ordered_run.py`: with `run.py --ordered`, how much sooner `failFastOrder` shows the first failure of an
+  edit: its selected tests once more in that order, kept apart from every recall figure.
 - `config_cost.py`: what applying the plugin costs a project before it runs a test.
 - `last_sweeps.py`: fetches the last two full sweeps' results, which `sweep.yml` orders its projects,
   cuts its slices (`shard.py`) and ends its lists by (`sweep_corpus.py --last-sweeps`).
-- `cost.py`: what a sweep will cost before it starts, and what it cost after; `--isolated` adds
+- `cost.py`: what a sweep will cost before it starts, and what it cost after, ordered runs included; `--isolated` adds
   what the paired isolated arm of `sweep.yml` would.
 - `corpus_state.py`: per project, whether its recall evidence is clean, and if not, what it is.
 - `readme_charts.py`: the benchmark charts, as SVG, from results files.

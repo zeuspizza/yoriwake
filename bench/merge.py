@@ -48,6 +48,9 @@ With `--budget`, the same for a map recorded within an isolated-capture budget o
 `DIR/<project>/` holds `recording.json`, `accepted.json` and `shard-<k>-of-<n>.json`, and with a
 paired isolated arm `isolated-recording.json` and `isolated-shard-<k>-of-<n>.json`.
 
+With `--ordered`, `sweep.json`'s `ordered` is the figure of the rows' runs in fail-fast order
+(`ordered_run.figure`), from fields of their own that no recall figure reads.
+
 `sweep.json`'s `not_measured` names each planned project and arm that measured nothing, with its
 cause: what the project's jobs wrote in `DIR/<project>/arms/<arm>[-<k>-of-<n>].json` where they
 wrote it, else what the files' absence tells. With `--commit-replay`, the replay arm too, from the
@@ -71,6 +74,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import corpus_state  # noqa: E402
 import family_order  # noqa: E402
 import first_build  # noqa: E402
+import ordered_run  # noqa: E402
 import run  # noqa: E402
 from sweep_corpus import BENCH, REDUCED_ARM, project_limit  # noqa: E402
 
@@ -547,7 +551,7 @@ def complete(directory, arm, planned, merged, missing, arms=()):
                       f"isolated or budget arm it did not measure is re-run")
     # Its files replace the earlier ones whole: an arm the earlier run measured and this one does
     # not would be lost, one it lacked and this one does not run would read as measured.
-    dropped = sorted(a for a in ("isolated", "budget") if a in earlier and a not in arms)
+    dropped = sorted(a for a in ("isolated", "budget", "ordered") if a in earlier and a not in arms)
     if redone and dropped:
         raise Refused(f"re-running {', '.join(redone)} without the {' and '.join(dropped)} arm the "
                       f"earlier sweep measured")
@@ -588,6 +592,8 @@ def main(argv=None):
     parser.add_argument("--arm", choices=("full", "reduced"), required=True)
     parser.add_argument("--isolated", action="store_true", help="the isolated arm ran")
     parser.add_argument("--budget", action="store_true", help="the budget arm ran")
+    parser.add_argument("--ordered", action="store_true",
+                        help="the slices ran their narrowed edits that broke a test in fail-fast order too")
     parser.add_argument("--out", required=True)
     parser.add_argument("--completes", metavar="DIR",
                         help="the earlier sweep's unpacked release, which this run completes")
@@ -606,7 +612,7 @@ def main(argv=None):
                   if name not in missing and os.path.isdir(os.path.join(args.artifacts, name))}
         planned, own, declared, earlier = args.planned, sorted(merged), dict(missing), []
         if args.completes:
-            paired = [arm for arm in ("isolated", "budget") if getattr(args, arm)]
+            paired = [arm for arm in ("isolated", "budget", "ordered") if getattr(args, arm)]
             planned, merged, missing, earlier, stands = complete(args.completes, args.arm, planned,
                                                                  merged, missing, paired)
             # This run's failure of a project whose earlier merge stands is not that project's word.
@@ -625,6 +631,9 @@ def main(argv=None):
             states = {state["status"] for state in summary[arm].values()}
             summary[f"{arm}_arm"] = next((s for s in (RAN, DID_NOT_FINISH) if s in states),
                                          NOT_RUN)
+        # Also of a completion without them, whose earlier rows hold theirs.
+        if args.ordered or any(row.get("ordered") for data in merged.values() for row in data.get("mutations") or []):
+            summary["ordered"] = ordered_run.figure(merged)
         replay = False
         if args.commit_replay:
             try:

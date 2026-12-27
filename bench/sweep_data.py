@@ -26,6 +26,12 @@ TEST_OUTCOMES_INIT = os.path.join(HERE, "test-outcomes.init.gradle")
 # The system property `test-outcomes.init.gradle` reads, and the line each listened task prints.
 TEST_OUTCOMES_PROPERTY = "yoriwake.harness.testOutcomes"
 TEST_OUTCOMES_MARKER = "yoriwake-harness: test outcomes "
+# Asks a build for each test's start and end as well, and the file beside its log they go to.
+TEST_TIMES_ASKED = "-Dyoriwake.harness.testTimes=asked"
+TEST_TIMES_PROPERTY = "yoriwake.harness.testTimes"
+TEST_TIMES_SUFFIX = ".times.tsv"
+# The result a test class's own line has there.
+CLASS_TIME = "CLASS"
 
 # How Gradle names a test worker on its command line: `... GradleWorkerMain 'Gradle Test Executor 3'`.
 TEST_WORKER_MARK = "Gradle Test Executor"
@@ -187,12 +193,12 @@ def read_task_times(path, test_task_path, launched_at, ended_at):
     }
 
 
-def read_test_outcomes(path, test_task_path):
+def read_test_outcomes(path, test_task_path, columns=0):
     """`test-outcomes.init.gradle`'s lines for one task, or None when the file was not written.
 
     Each is `(class, ancestors, display_name, name, result)`; `class` is empty when the listener
     found no descriptor named after the test's class above it. Lines of other test tasks in the same
-    build are left out.
+    build are left out. `columns` further fields end each line, and each tuple.
     """
     if not test_task_path.startswith(":"):
         test_task_path = ":" + test_task_path
@@ -201,13 +207,26 @@ def read_test_outcomes(path, test_task_path):
         with open(path, encoding="utf-8") as handle:
             for line in handle:
                 fields = line.rstrip("\n").split("\t")
-                if len(fields) < 5 or _unescape(fields[0]) != test_task_path:
+                if len(fields) < 5 + columns or _unescape(fields[0]) != test_task_path:
                     continue
                 fields = [_unescape(field) for field in fields]
-                tests.append((fields[1], tuple(fields[2:-3]), fields[-3], fields[-2], fields[-1]))
+                last = len(fields) - columns
+                tests.append((fields[1], tuple(fields[2:last - 3]), *fields[last - 3:]))
     except OSError:
         return None
     return tests
+
+
+def read_test_times(path, test_task_path):
+    """`test-outcomes.init.gradle`'s times for one task, or None when the file was not written: each
+    `(test, start, end)`, `test` as `read_test_outcomes` gives it, in milliseconds since the epoch. A
+    test class has an entry too, with the result `CLASS_TIME`."""
+    outcomes, times = read_test_outcomes(path, test_task_path, columns=2), []
+    for *test, start, end in outcomes or []:
+        if not (start.isdigit() and end.isdigit()):
+            return None
+        times.append((tuple(test), int(start), int(end)))
+    return None if outcomes is None else times
 
 
 def _unescape(value):
