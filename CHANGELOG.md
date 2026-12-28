@@ -15,6 +15,93 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+**0.13.0 can leave out a test that should run,** with the build green, in the cases of the first section below. Upgrade, or run without `-Pyoriwake.select` (Maven: `-Dyoriwake.select`) until you do.
+
+**Your map:** left alone, unless an entry says otherwise; the format stays at 7.
+
+### Fixed: tests 0.13.0 can leave out
+
+- Missed test, since 0.1.0: it starts an ignored or untracked script whose executable bit changed. Map: left alone; seen
+  once recorded again.
+- Missed test, Gradle, since 0.5.0: it reads what a `mustRunAfter` task makes without declaring outputs. Map: left
+  alone.
+- Missed test, since 0.1.0: it reads a submodule checked out when recording and not now, or the reverse. Map: left
+  alone; a clone without its submodules runs every test until it records again.
+- Missed test, since 0.1.0: it reads an `--assume-unchanged` or `--skip-worktree` file whose edit git hides. Map: left
+  alone.
+- Missed test, Gradle, new in 0.13.0: a library's filter shards by count and a JUnit 3 `suite()` is left out. Map: left
+  alone.
+- macOS: a test that only asks whether `straße.md` exists runs when you add `STRASSE.md`. Map: left alone.
+- Gradle: a file read from a task that runs before by `mustRunAfter` or `finalizedBy` alone runs its tests. Map: left
+  alone.
+- git state an earlier build left in a clone (replace refs, `core.fsmonitor`) hides no change. Map: left alone.
+
+### Added
+
+- A Claude Code plugin, and recipes for Codex, GitHub Copilot and Grok Build, in `integrations/`. Map: left alone.
+- Opt-in `requireDoneCheck` for that plugin: an agent that stops on an unchecked edit is sent back once. Map: left
+  alone.
+- `done-check` on the bundled jar, and MCP's `yoriwake_done_check`: runs what a change needs, says if it passed. Map:
+  left alone.
+- MCP's `yoriwake_tests_for`, and `lookup` on its jar: which recorded tests ran a class, without a build. Map: left
+  alone.
+- `last-run.json` and `query.json` carry a `status`: whether a run verified the change, and what it left out. Map: left
+  alone.
+- After a passed `--tests` or `-Dtest` run, the build says at least how many more tests ran the changed classes. Map:
+  left alone.
+- `yoriwakeFetchMaps` (`yoriwake:fetch-map`) copies another git worktree's map into a new one. Map: left alone; one from
+  before is not copied.
+- Opt-in `failFastOrder`: a selecting run starts with the JUnit Jupiter tests that reach the change. Map: left alone.
+- Maven: a module without JaCoCo gets its agent from yoriwake (`jacoco.skip` turns it off). Map: left alone.
+- Gradle: the doctor offers `otherModulesStrict` where a task before the tests gets late (`doFirst`) what it reads. Map:
+  left alone.
+- CI recipes for GitLab CI, Jenkins, Azure Pipelines and CircleCI, not yet run there. Map: left alone.
+- Reference: which base and map a merge queue run needs, and how to keep it a full run. Map: left alone.
+- yoriwake-action `v0.14.0` selects on `merge_group`, unless `fullRunBranches` has `gh-readonly-queue/*`. Map: left
+  alone.
+
+### Changed
+
+- `isolatedCaptureBudget`: the picked classes run in your test task, or still in a second one on some builds. Map: left
+  alone.
+- A linked git worktree with a `--project-cache-dir` outside it keeps its own maps there. Map: recorded anew in such a
+  worktree.
+
+### Fixed: runs that were wider than they had to be
+
+- Gradle 9: `mustRunAfter` on another module's task runs no unrelated tests any more. Map: left alone.
+- `isolatedCapture`: a class with only disabled tests no longer makes an unrelated edit run every test. Map: left alone.
+- Gradle: a jar that takes `LICENSE` from the root no longer runs every test for an unrelated module. Map: left alone.
+- Gradle: build output that git does not ignore no longer runs every test. Map: left alone.
+- Maven: build output that git does not ignore no longer runs every test. Map: left alone.
+
+### Fixed
+
+- Gradle: a build configured on demand is declined; it no longer fails on Gradle 9. Map: left alone.
+- The doctor no longer says that an untracked file of an unrelated module runs every test. Map: left alone.
+- A test retry always runs a failed test again, Gradle 9.10's own included (tried on its previews). Map: left alone.
+- Gradle 9.1, 9.2 and 9.6: with `isolatedCapture`, classes without a test share a JVM. Map: left alone.
+- Gradle: with `isolatedCapture`, a test retry no longer starts a JVM for every test class again. Map: left alone.
+- Maven: `jacoco.exclClassLoaders` set as a property has no effect, and the build now says what to set. Map: left alone.
+- Maven: a declined Failsafe keeps its own JaCoCo scope beside Surefire's. Map: left alone.
+- Gradle 9: the doctor no longer hangs where the tests depend on another project's task by its path. Map: left alone.
+- Maven no longer warns that a setting in the plugin's `<configuration>` is unknown. Map: left alone.
+- A query lists an inherited `@Nested` class's tests a pin of its declaring class keeps (JUnit 5.14.5, 6.2). Map: left
+  alone.
+- Maven: tests on Java 8 to 10 are declined, as the agent needs 11, instead of their JVM failing to start. Map: left
+  alone.
+- Maven: a build that names no goal (`<defaultGoal>`) records a map that narrows. Map: replaced by the next such
+  recording.
+- A test retry runs a failed test again though another build of the same test task began meanwhile. Map: left alone.
+- A Platform `@Suite` emptied by selection and a library's JUnit filter no longer fails the build. Map: left alone.
+- `javaAgentStrict`: an argument file that cannot be read as the test JVM starts counts as a Java agent. Map: left
+  alone; one recorded while a file could not be read runs every test until recorded again.
+- `doFirstEnvironmentStrict`: a build edit runs every test of a Gradle task with a listener of its own. Map: left alone.
+- Gradle: an observing run runs again after a second edit of another module's class source. Map: left alone.
+- A sparse checkout runs every test with a full checkout's map until it records its own. Map: left alone.
+
 ## [0.13.0] - 2026-12-26
 
 **0.12.0 can leave out a test that should run,** with the build green, in the cases of the first section below. Upgrade, or run without `-Pyoriwake.select` (Maven: `-Dyoriwake.select`) until you do.
@@ -1053,7 +1140,9 @@ First release. **Your map:** none exists yet; the first full run records one.
 - Pinning with `@Tag("yoriwake-always-run")`, `yoriwake { alwaysRun }` and `-Pyoriwake.alwaysRun`.
 - `-Pyoriwake.isolatedCapture`, which records the map with a fresh test JVM per test class.
 
-[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/zeuspizza/yoriwake/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/zeuspizza/yoriwake/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/zeuspizza/yoriwake/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/zeuspizza/yoriwake/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/zeuspizza/yoriwake/compare/v0.9.0...v0.10.0
