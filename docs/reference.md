@@ -4734,8 +4734,10 @@ default. It pays off with a run that stops at the first failure:
   the methods are ordered.
 - **A run that records is never reordered,** so the map holds the order the suite has by itself: a
   recording run, and a selecting run that runs everything and records.
-- **Tests that depend on their order** can pass or fail differently, as in any reordering, or hang until
-  the build's time limit; the build is then red.
+- **The same tests run, but a test whose result depends on what ran before it** in the same JVM can
+  pass, fail or hang in this order when it does not in the usual one. A hang ends at the build's
+  time limit, if it has one, and the build is then red. If a run differs, repeat it without
+  `failFastOrder`.
   `failFastOrder = false` in the module's build keeps its order whatever the command line says, unlike
   the other settings, where the command line wins.
 - A run whose tests are up to date or come from the build cache runs none, with the setting or without:
@@ -4744,22 +4746,28 @@ default. It pays off with a run that stops at the first failure:
 The build prints one line per test task that leaves tests out by name, `fail-fast order: …` or `fail-fast order off:` and why, and the
 decision record holds it as the note `order`.
 
-How much sooner, timed at 0.14.0 (`a27686a`): on 94 generated edits that break a test, in 20
+How much sooner, timed at 0.14.0 (`a27686a`): on 78 generated edits that break a test, in 17
 open-source projects, each selected twice from the same map, once in each order. From the start of
-the first test class to the end of the first failing one took a median of 11.1 s in the suite's
-order and 2.1 s in this one, on GitHub's shared runners. Configuration, compilation and the start of
+the first test class to the end of the first failing one took a median of 14.1 s in the suite's
+order and 2.2 s in this one, on GitHub's shared runners. Configuration, compilation and the start of
 the test JVM are not in it.
 
 - **It pays off where the first failure is late:** on the 22 edits whose first failure took 30 s or
   more, the median went from 117 s to 3.9 s.
-- **It is not always sooner:** sooner on 73 edits, later on 21, by a median of 1.0 s there and 58 s
+- **It is not always sooner:** sooner on 63 edits, later on 15, by a median of 1.2 s there and 58 s
   at most.
-- **Not in the figure:** on 37 edits JUnit ordered no test by it, and the build said so. On 26 the
-  two runs did not list the same test names, mostly as names of parameterized tests hold a memory
-  address. On 8 of mockk's 14 edits the run in this order ended early: a test of mockk's shuts
-  coroutines down for the whole JVM, the next test that uses them waits forever, and the build
-  failed at the project's 10-minute limit. In that order it hangs without yoriwake too. In the
-  suite's own order that test comes late.
+- **Timed, but left out:** 16 edits of mockk, opentelemetry-java and spring-boot. Gradle runs the
+  classes that failed in the build before first, and there we had not put its list of them back
+  between the two runs, so their times may be off. With them the median goes from 11.1 s to 2.1 s,
+  on 94 edits in 20 projects.
+- **Not timed:** on 37 edits JUnit ordered no test by it, and the build said so. On 26 the two runs
+  did not list the same test names, mostly as names of parameterized tests hold a memory address. On
+  4 no first failure could be timed; 6 are of Maven projects, whose reports do not say when a test
+  ran.
+- **8 of mockk's 14 runs in this order ended early:** a test of mockk's shuts coroutines down for
+  the whole JVM, the next test that uses them waits forever, and the build failed at the project's
+  10-minute limit. In that order it hangs without yoriwake too. In the suite's own order that test
+  comes late.
 
 ## Several worktrees of one clone
 
