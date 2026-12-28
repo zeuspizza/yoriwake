@@ -51,12 +51,13 @@ class ChangedCoverageMojo : SettingsParameters() {
         }
         val dir = outputDir?.let { File(it).let { given -> if (given.isAbsolute) given else File(root, it) } }
             ?: File(session.topLevelProject.build.directory, "reports/yoriwake")
+        val trusted = trustedMaps(session, root)
         val report = ChangedCoverageRender.run(dir, McpJar.bundledVersion(), log::info, log::warn) {
             val judging = all.filter { named.isEmpty() || named.any { name -> isNamed(it, name) } }.filterNot { noTestsWritten(it.project, session, it.configuration) }
             ChangedCoverage.Build(
                 root, session.userProperties.getProperty(SettingNames.BASE), modules, judging.map { testTask(root, it) },
                 TaskArtifacts(session.allProjects.map { File(it.build.outputDirectory) }, session.allProjects.map { it.build.directory }),
-                Recording.buildOutput(session, root), cap, chosen = named.isNotEmpty(),
+                Recording.buildOutput(session, root), cap, chosen = named.isNotEmpty(), trusted = trusted,
             )
         } ?: return
         ChangedCoverageRender.failure(report)?.let { throw MojoFailureException(it) }

@@ -137,8 +137,16 @@ internal object MapProvenance {
         ),
     )
 
+    /**
+     * What a report reads and no selecting run does: part of the digest only where the map has it, so that
+     * a map without one keeps the digest it always had, and a list that names it stays good.
+     */
+    private val WHERE_PRESENT = listOf(LineTable.TABLE_FILE)
+
+    private fun digestedIn(mapDir: File) = DIGESTED + WHERE_PRESENT.filter { File(mapDir, it).exists() }
+
     /** Each file's name, length and bytes in a fixed order; an absent file contributes its name and `-`. */
-    fun digest(mapDir: File, files: List<String> = DIGESTED): String {
+    fun digest(mapDir: File, files: List<String> = digestedIn(mapDir)): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         files.forEach { name ->
@@ -166,6 +174,22 @@ internal object MapProvenance {
     fun writeDigest(mapDir: File) {
         writeAtomically(File(mapDir, AgentContract.MAP_DIGEST_FILE), "sha256 ${digest(mapDir)}\n")
     }
+
+    /** Beside the map a recording of this clone wrote: its digest under the clone's secret, which no cache takes along. */
+    const val RECORDED_HERE_FILE = "map-recorded-here"
+
+    /** Notes that this clone recorded the map in [mapDir] as it now is. Nothing in a directory that is no clone's. */
+    fun noteRecordedHere(rootDir: File, mapDir: File) {
+        val file = File(mapDir, RECORDED_HERE_FILE)
+        val note = CloneSecret.readOrCreate(rootDir)?.let { ValueDigests.hmac(it, RECORDED_HERE_FILE, "${mapDir.name}\n${digest(mapDir)}") }
+        if (note == null) file.delete() else writeAtomically(file, "$note\n")
+    }
+
+    /** Whether the map in [mapDir] is, to the byte, one [noteRecordedHere] was told of in this clone. */
+    fun isRecordedHere(rootDir: File, mapDir: File): Boolean = runCatching {
+        val secret = CloneSecret.read(rootDir) ?: return false
+        File(mapDir, RECORDED_HERE_FILE).readText().trim() == ValueDigests.hmac(secret, RECORDED_HERE_FILE, "${mapDir.name}\n${digest(mapDir)}")
+    }.getOrDefault(false)
 
     private val HEX = Regex("[0-9a-f]{64}")
 
@@ -228,5 +252,6 @@ internal object MapProvenance {
     /** Removes an untrusted map, so the capture that follows holds only what it observes. */
     fun clear(mapDir: File) {
         (DIGESTED + AgentContract.MAP_DIGEST_FILE).forEach { File(mapDir, it).delete() }
+        (WHERE_PRESENT + RECORDED_HERE_FILE).forEach { File(mapDir, it).delete() }
     }
 }

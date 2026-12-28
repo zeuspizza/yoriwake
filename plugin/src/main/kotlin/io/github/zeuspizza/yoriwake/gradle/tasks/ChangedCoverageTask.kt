@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
@@ -62,6 +63,11 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
     @get:Optional
     abstract val base: Property<String>
 
+    /** The trusted-map list's path as given: without one, any map is taken for what it says it is. */
+    @get:Input
+    @get:Optional
+    abstract val trustedMaps: Property<String>
+
     @get:Internal
     lateinit var rootDir: File
 
@@ -94,14 +100,27 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
             throw InvalidUserDataException("[yoriwake] --test-task ${unknown.joinToString(", ")}: the build has no such test task; it has ${tests.joinToString(", ") { it.path }}.")
         }
         val dir = outputDir.orNull?.let { File(it).let { given -> if (given.isAbsolute) given else File(rootDir, it) } } ?: defaultDir
+        val trusted = trustedMaps.orNull?.let(::trustedList)
         val report = ChangedCoverageRender.run(dir, McpJar.bundledVersion(), logger::lifecycle, logger::warn) {
             val judging = tests.filter { named.isEmpty() || it.name in named || it.path in named }.filterNot { Audit.TaskFacts.noTestClasses(it.classes.files) }
             ChangedCoverage.Build(
                 rootDir, base.orNull, modules, judging.map { ChangedCoverage.TestTask(it.path, it.mapDir) },
-                TaskArtifacts(classpath.files, buildDirs), buildOutput, cap, chosen = named.isNotEmpty(),
+                TaskArtifacts(classpath.files, buildDirs), buildOutput, cap, chosen = named.isNotEmpty(), trusted = trusted,
             )
         } ?: return
         ChangedCoverageRender.failure(report)?.let { throw GradleException(it) }
+    }
+
+    /** Unreadable or malformed, it fails the build, as it does a selecting run: it is the caller's input. */
+    private fun trustedList(path: String): Map<String, String> {
+        val flag = "-P${Settings.TRUSTED_MAPS}=$path"
+        val file = File(path).let { if (it.isAbsolute) it else File(rootDir, path) }
+        val text = runCatching { file.readText() }.getOrElse { throw InvalidUserDataException("[yoriwake] $flag: $file cannot be read.") }
+        return try {
+            MapProvenance.parseTrustedList(text, flag)
+        } catch (malformed: IllegalArgumentException) {
+            throw InvalidUserDataException(malformed.message.orEmpty())
+        }
     }
 
     private fun judgesBy(test: Test): Boolean = testTasks.orNull.orEmpty().let { it.isEmpty() || test.name in it || test.path in it }
@@ -139,6 +158,7 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
                 task.group = "verification"
                 task.description = "Reports the changed lines no recorded test executes, without running a test"
                 Settings.of(root).base?.let(task.base::set)
+                Settings.of(root).trustedMaps?.let(task.trustedMaps::set)
                 task.rootDir = root.rootDir
                 task.defaultDir = root.layout.buildDirectory.dir("reports/yoriwake").get().asFile
                 // Asked as the task graph is built, once every project's test tasks are wired: a build that makes

@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Json
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
@@ -310,5 +311,43 @@ class ChangedCoverageFunctionalTest : FunctionalTestSupport() {
         assertTrue(table.delete())
         assertEquals(whole, selected())
         assertEquals(digest, File(mapDir(dir), "map-digest").readText())
+    }
+
+    @Test
+    fun `under a trusted-map list only a map it names or this checkout recorded is judged by`(@TempDir dir: File) {
+        branched(dir, "build.gradle.kts" to minimalBuild, calculator, unused, divides)
+        write(dir, calculator.first to guarded)
+        runner(dir, "test").build()
+        val gate = "-Pyoriwake.maxUncoveredChangedLines=0"
+        val map = mapDir(dir)
+        val list = File(dir, "build/trusted.tsv").apply { writeText("") }
+        val trust = "-Pyoriwake.trustedMaps=${list.path}"
+        assertEquals("failed", verdict(report(dir, gate, trust, fails = true).second), "this checkout recorded it")
+
+        // Restored from a cache: the clone's note is another clone's, or altered with the rest.
+        val table = File(map, "line-coverage.tsv")
+        val recorded = table.readText()
+        table.writeText(recorded.replace(Regex("(executed\tdev.sample.Calculator\t[0-9a-f]+\t)[-0-9,]+"), "$11-99"))
+        assertFalse(recorded == table.readText())
+        assertEquals("passed", verdict(report(dir, gate).second), "without a list any map is taken")
+        val altered = report(dir, gate, trust).second
+        assertEquals("not-judged" to "not-evaluated", altered["status"] to verdict(altered))
+        assertEquals("map-unverified", ((altered["testTasks"] as List<*>).single() as Map<*, *>)["problem"])
+
+        val digest = File(map, "map-digest").readText().trim().removePrefix("sha256 ")
+        list.writeText("${map.name}\t$digest\n")
+        assertEquals("not-judged", report(dir, gate, trust).second["status"], "the list names the map as it was recorded")
+        table.writeText(recorded)
+        assertTrue(File(map, "map-recorded-here").delete())
+        assertEquals("failed", verdict(report(dir, gate, trust, fails = true).second), "the list names it")
+        list.writeText("")
+        assertEquals("not-judged", report(dir, gate, trust).second["status"])
+
+        // A selecting run refuses the altered map as well, and records a new one.
+        list.writeText("${map.name}\t$digest\n")
+        table.appendText("x")
+        assertContains(runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=main", trust).build().output, "the map is not what the trusted-map list vouches for")
+        list.writeText("nonsense")
+        assertContains(runner(dir, "yoriwakeChangedCoverage", trust).buildAndFail().output, "is not a `<map directory name><tab><sha256 hex>` line")
     }
 }

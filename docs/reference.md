@@ -2833,6 +2833,11 @@ records a new one. The verdict is part of the test task's inputs, so a result th
 from a run under another verdict is not reused. An unreadable list or a malformed line fails the
 build.
 
+[`yoriwakeChangedCoverage`](#changed-code-no-recorded-test-executes) takes the same list, and its gate
+with it: it judges by a map the list names, or by one this checkout recorded itself, and by no other. A
+recording notes the second in `map-recorded-here`, under a secret kept in the clone's git directory,
+which no cache of maps takes along.
+
 The list is only as good as where it comes from: write it from the digests a run on the default
 branch recorded, never from the restored directory. After an upgrade, the first default-branch run
 renews it ([Upgrading and your map](#upgrading-and-your-map)). Where no list is passed, nothing is checked and
@@ -4049,6 +4054,7 @@ A line is called unexecuted only when nothing speaks against it. Otherwise it is
 
 | `reason` | Why |
 |---|---|
+| `map-unverified` | With [`yoriwake.trustedMaps`](#who-can-write-the-map-you-restore), a map the list does not name as it is, and which this checkout did not record. |
 | `no-map`, `map-age-unknown`, `no-line-table` | A test task of the build has no map, one without a capture commit, or one recorded before 0.15.0. Its tests may run the line. |
 | `tests-changed` | A test source changed since the recording. |
 | `tests-filtered` | The build leaves tests out by a filter or by their class files; they may run elsewhere. |

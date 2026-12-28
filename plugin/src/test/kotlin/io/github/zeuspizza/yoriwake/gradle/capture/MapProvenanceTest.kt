@@ -38,6 +38,39 @@ class MapProvenanceTest {
     }
 
     @Test
+    fun `the line table is digested where there is one, and moves no digest where there is none`(@TempDir dir: File) {
+        val without = MapProvenance.digest(map(dir))
+        val table = File(dir, LineTable.TABLE_FILE)
+
+        table.writeText("recorded")
+        val with = MapProvenance.digest(dir)
+        assertNotEquals(without, with)
+        table.writeText("altered")
+        assertNotEquals(with, MapProvenance.digest(dir))
+        MapProvenance.clear(dir)
+        assertEquals(false, table.exists())
+    }
+
+    @Test
+    fun `a map is this clone's own only as the clone recorded it`(@TempDir dir: File) {
+        val clone = File(dir, "clone").apply { File(this, ".git").mkdirs() }
+        val maps = map(File(dir, "clone/maps/test-1").apply { mkdirs() })
+        assertEquals(false, MapProvenance.isRecordedHere(clone, maps))
+        MapProvenance.noteRecordedHere(clone, maps)
+        assertEquals(true, MapProvenance.isRecordedHere(clone, maps))
+
+        File(maps, LineTable.TABLE_FILE).writeText("added")
+        assertEquals(false, MapProvenance.isRecordedHere(clone, maps), "its content is another")
+        MapProvenance.noteRecordedHere(clone, maps)
+        val other = File(dir, "other").apply { File(this, ".git").mkdirs() }
+        assertEquals(false, MapProvenance.isRecordedHere(other, maps), "a clone without a secret")
+        MapProvenance.noteRecordedHere(other, map(File(other, "maps/test-1").apply { mkdirs() }))
+        assertEquals(false, MapProvenance.isRecordedHere(other, maps), "another clone's secret")
+        val copy = File(dir, "clone/maps/test-2").apply { maps.copyRecursively(this) }
+        assertEquals(false, MapProvenance.isRecordedHere(clone, copy), "another task's map")
+    }
+
+    @Test
     fun `an absent file and an empty one digest differently`(@TempDir dir: File) {
         val absent = MapProvenance.digest(map(dir))
 

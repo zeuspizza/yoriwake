@@ -53,6 +53,15 @@ class ChangedCoverageFunctionalTest {
         assertContains(File(project, "target/reports/yoriwake/changed-coverage.json").readText(), "app surefire:test (default-test)")
         FunctionalMaven.run(maven, project, *report, named, "-Dyoriwake.maxUncoveredChangedLines=1").succeeded()
 
+        // Under a trusted-map list, this checkout's own maps are judged by, and one altered since is not.
+        val list = File(dir, "trusted.tsv").apply { writeText("") }
+        val trust = "-Dyoriwake.trustedMaps=${list.path}"
+        assertFalse(FunctionalMaven.run(maven, project, *report, named, gate, trust).exitCode == 0)
+        val lib = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        File(lib, "line-coverage.tsv").run { writeText(readText().replace("executed\tdev.demo.lib.Greeter\t", "unread\tdev.demo.lib.Greeter\t")) }
+        FunctionalMaven.run(maven, project, *report, named, gate, trust).succeeded()
+        assertContains(claims(project), """{"state": "unjudged", "reason": "map-unverified", "atHead": false, "lines": "$guard"""")
+
         FunctionalMaven.run(maven, project, "verify", "-Dsurefire.excludes=**/Slow*").succeeded()
         FunctionalMaven.run(maven, project, *report).succeeded()
         assertContains(claims(project), """{"state": "unjudged", "reason": "tests-filtered", "atHead": false, "lines": "$guard"""")

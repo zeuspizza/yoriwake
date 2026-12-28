@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.LineTable
 import io.github.zeuspizza.yoriwake.gradle.capture.LineTable.Entered
+import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.report.RecordedCode.ClassState
@@ -62,6 +63,8 @@ internal object ChangedCoverage {
         val reachingCap: Int = REACHING_CAP,
         /** Whether whoever asked named [testTasks], and so answers for the tests that are not among them. */
         val chosen: Boolean = false,
+        /** The digests of the trusted-map list by map directory name; null when no list was passed, and every map is then taken. */
+        val trusted: Map<String, String>? = null,
     )
 
     /** One changed class: the recorded tests that execute it, by test task. */
@@ -165,6 +168,9 @@ internal object ChangedCoverage {
             if (task.mapDir == null) return@map RecordedCode(task.name, null, false, Reason.NO_MAP, emptyMap(), null, false)
             RecordedCode.read(
                 task.name, task.mapDir, chosen = build.chosen,
+                vouchedFor = build.trusted.let { list ->
+                    list == null || MapProvenance.verify(task.mapDir, list[task.mapDir.name]).refusal == null || MapProvenance.isRecordedHere(build.rootDir, task.mapDir)
+                },
                 atHead = { commit ->
                     commit == head && (WorkingTree.driftOver(build.rootDir, task.mapDir, listed) as? WorkingTree.Drift.Moved)?.paths?.none(places::isSource) == true
                 },

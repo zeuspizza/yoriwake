@@ -32,6 +32,7 @@ internal class RecordedCode(
     /** Why a line or a class has no answer. [token] is public, in the report's JSON. */
     enum class Reason(val token: String, val text: String) {
         NO_MAP("no-map", "a test task has no recorded map"),
+        MAP_UNVERIFIED("map-unverified", "a map is neither one the trusted-map list names nor recorded in this checkout"),
         MAP_AGE_UNKNOWN("map-age-unknown", "a map does not say which commit it was recorded at"),
         NO_LINE_TABLE("no-line-table", "a map holds no line coverage; the next recording writes it"),
         TESTS_CHANGED("tests-changed", "a test source changed since the recording, so a test may run them now"),
@@ -100,11 +101,12 @@ internal class RecordedCode(
          */
         fun read(
             task: String, mapDir: File, atHead: (String) -> Boolean, testsChangedSince: (String) -> Boolean,
-            chosen: Boolean = false,
+            chosen: Boolean = false, vouchedFor: Boolean = true,
         ): RecordedCode {
             fun without(reason: Reason) = RecordedCode(task, null, false, reason, emptyMap(), null, false)
             val coverage = File(mapDir, AgentContract.COVERAGE_FILE)
             if (!SettingsTable.currentSchema(mapDir) || !coverage.isFile) return without(Reason.NO_MAP)
+            if (!vouchedFor) return without(Reason.MAP_UNVERIFIED)
             val commit = readCaptureStamp(mapDir) ?: return without(Reason.MAP_AGE_UNKNOWN)
             val tests = HashMap<String, MutableList<String>>()
             coverage.forEachLine { line ->

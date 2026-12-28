@@ -513,12 +513,14 @@ internal class DecodeRun(
                 logger.warn("[yoriwake] $taskPath could not read the run's JUnit XML report for failures ($problem)")
                 emptySet()
             }
+            // Asked first: marking failures in a map from elsewhere does not make it this clone's.
+            val own = MapProvenance.isRecordedHere(rootDir, mapDir)
             val failures = runCatching { CoverageDecoder.carryFailures(mapDir, reported) }.getOrElse { problem ->
                 logger.warn("[yoriwake] $taskPath could not mark this run's failures in the map ($problem)")
                 0
             }
             if (failures > 0) {
-                writeDigest(taskPath)
+                writeDigest(taskPath, recordedHere = own)
             }
             val kept = if (failures == 0) "" else ", except that the $failures test(s) it saw fail or skip keep that outcome"
             if (reason == null) {
@@ -746,7 +748,7 @@ internal class DecodeRun(
                         runCatching { File(mapDir, IsolatedPick.STAMP_FILE).delete() }
                         logger.info("[yoriwake] $taskPath: the isolated pick could not be stamped beside the map ($it)")
                     }
-                writeDigest(taskPath)
+                writeDigest(taskPath, recordedHere = true)
                 Audit.TaskFacts.recordCoverage(mapDir, true)
                 // A merge that worked is the only thing that clears the refusal.
                 Audit.TaskFacts.recordDecodeRefusal(mapDir, null)
@@ -928,7 +930,9 @@ internal class DecodeRun(
      * Last after any write to the map, so a caller can list exactly what this decode left. One that
      * cannot be written is removed rather than left describing an older map.
      */
-    private fun writeDigest(taskPath: String) {
+    private fun writeDigest(taskPath: String, recordedHere: Boolean) {
+        runCatching { if (recordedHere) MapProvenance.noteRecordedHere(rootDir, mapDir) }
+            .onFailure { logger.info("[yoriwake] $taskPath could not note that the map was recorded here ($it)") }
         runCatching { MapProvenance.writeDigest(mapDir) }.onFailure {
             runCatching { File(mapDir, AgentContract.MAP_DIGEST_FILE).delete() }
             logger.warn("[yoriwake] $taskPath could not write the map's digest ($it); a run given a trusted-map list will not narrow from it")
