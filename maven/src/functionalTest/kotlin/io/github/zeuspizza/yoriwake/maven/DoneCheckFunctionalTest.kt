@@ -182,5 +182,13 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         assertContains(no, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
         assertContains(output, "Skipped by the build: \"app failsafe:integration-test (default)\".")
         assertContains(output, "Not part of `mvn verify`: \"app surefire:test (default-test)\".")
+
+        // Committed, so only the map's commit still tells that no run tested it.
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a test of the module")
+        lib(project, "3 - 2")
+        val (committed, stillNo) = check(project)
+        assertEquals(1, committed, stillNo)
+        assertContains(stillNo, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
     }
 }

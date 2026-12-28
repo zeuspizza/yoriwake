@@ -423,6 +423,7 @@ class AuditAndExplainFunctionalTest {
         assertContains(answer, "GreeterTest")
         assertFalse("CounterTest" in answer, answer)
         assertContains(answer, "\"runCommand\": \"mvn verify -Dyoriwake.select -Dyoriwake.base=HEAD\"")
+        assertContains(answer, "\"mapCommit\": \"${git(project, "rev-parse", "HEAD")}\"")
         assertTrue(out.listFiles().orEmpty().any { it.name.startsWith("project-dev.demo-lib") }, out.list().orEmpty().joinToString())
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
         assertFalse(map.list().orEmpty().any { it.startsWith("change-set") } || File(map, "explain.json").exists(), "the query wrote into the map")
@@ -456,6 +457,7 @@ class AuditAndExplainFunctionalTest {
         val answer = File(map, "query.json").readText()
         assertContains(answer, "\"run\": \"everything\"")
         assertFalse("\"tests\"" in answer, answer)
+        assertContains(answer, "\"mapCommit\": \"${git(project, "rev-parse", "HEAD")}\"")
 
         val explained = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", "-pl", "lib").succeeded().output
         assertContains(explained, "a POM edit is judged here by its path alone")
