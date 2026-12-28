@@ -116,4 +116,33 @@ class SecondEditAttempts : StagedAttempt() {
             "tasks.register<Copy>(\"handOver\") { from(rootDir) { include(\"LICENSE\") }; from(\"lib/src/limits\"); into(\"build/handed\") }\n",
         withLib, lib, handed, "LICENSE" to "one\n",
     )
+
+    // Track: code reading. Boundary: only the order puts the other module's task before the tests, and that task says of no file that it
+    // makes it: the test task names the file as an input of its own.
+    @Test
+    fun `an edit of another module a task ordered before the tests turns into their input runs every test`(@TempDir dir: File) {
+        val limits = { most: Int -> "package dev.lib;\npublic class Limits { public int most() { return $most; } }\n" }
+        val path = "lib/src/main/java/dev/lib/Limits.java"
+        build(
+            dir,
+            "build.gradle.kts" to testTask(
+                "mustRunAfter(\":lib:extract\"); inputs.file(\"build/handed/most.txt\").optional(); systemProperty(\"limit\", file(\"build/handed/most.txt\").path)",
+            ),
+            *sample.toTypedArray(), withLib, handed, path to limits(10),
+            "lib/build.gradle.kts" to lib.second + """
+                tasks.register("extract") {
+                    val from = file("src/main/java/dev/lib/Limits.java")
+                    val to = rootDir.resolve("build/handed/most.txt")
+                    doLast { to.parentFile.mkdirs(); to.writeText(Regex("return (\\d+)").find(from.readText())!!.groupValues[1]) }
+                }
+            """.trimIndent(),
+        )
+        committed(dir)
+        val both = { arguments: Array<out String> -> runner(dir, ":lib:extract", *arguments) }
+        val captured = recorded(dir, "dev.sample.A1LimitTest", gradle = both)
+        File(dir, path).writeText(limits(11))
+        File(dir, codec.first).appendText("// edited\n")
+
+        assertOutcome(Outcome.HELD_BY_FORCE, judged(dir, "dev.sample.A1LimitTest", Aim.Forced("unmappable-paths"), captured, gradle = both))
+    }
 }
