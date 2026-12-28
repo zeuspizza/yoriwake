@@ -3153,7 +3153,7 @@ the map shows: the classes that [widen selection](#what-widens-selection), how m
 one changed class reaches, how many test classes shared a JVM, and the size of a cache entry. It
 builds the test classpath to scan it, runs no test, and writes nothing but `doctor.json` beside each
 task's map. `yoriwakeDoctor<Task>` checks one test task. On Maven it is
-`mvn package -DskipTests yoriwake:doctor`, and the map directory to cache is `.yoriwake`.
+`mvn package -DskipTests yoriwake:doctor`, and the map directory to cache is `.yoriwake`, without `yoriwake-runs/`.
 
 It also names what the map holds a guessable digest of although its name is a secret's
 (`secret-digested`), up to five, with the line that keeps it out: see
@@ -4015,14 +4015,14 @@ execution. It looks 30 days back, or as many as `--days=<n>` (`-Dyoriwake.days`)
 
 | Section | Holds | What it cannot say |
 |---|---|---|
-| Failures in tests selection had left out | Each test a selecting run left out and another run at the same state saw fail; never cut | Whether selection is at fault: a flaky test, or one that already failed before the change, looks the same |
-| Failures whose cause is not known | The first failure of a left-out test at another commit, on a changed tree, or on another system or Java version; 50 in the Markdown | Whether selection, a later change or the machine is the reason |
+| Failures in tests selection had left out | Each test a selecting run left out and another run at the same state saw fail; never cut | Whether selection is at fault: a flaky test, which is marked where a run or a retry saw it pass there, or one that already failed before the change, looks the same |
+| Failures whose cause is not known | The first failure of a left-out test at another commit, on a changed tree, or on another system, Java version or configuration; 50 in the Markdown | Whether selection, a later change or the machine is the reason |
 | Runs | Runs by kind, and why a run asked to select ran every test | Runs yoriwake had no part in |
 | Tests left out | How many tests selecting runs left out, and an estimate of their test time | How much sooner a build ended |
 
 - **The same state** is a [complement run](#running-what-a-selection-skipped) that completed that very
   selecting run, or any run that started from the same commit on a clean tree, on the same system and
-  Java version. The second compares neither class path nor the task's configuration, and the report says so.
+  Java version. A file git ignores leaves a tree clean. The second compares neither class path nor the task's configuration, and the report says so.
 - **"None found"** stands beside how many selecting runs were looked at and how many of their left-out
   tests ran again. A run in which a failure may be missing, such as one whose test JVM died, checks nothing.
   A complement run in the pull request's pipeline checks each selecting run; without one the
@@ -4046,14 +4046,14 @@ download; it reads every run of the task below the directory, each once:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: yoriwake-runs-${{ github.job }}-${{ github.run_attempt }}
+          name: yoriwake-runs-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: .gradle/yoriwake-runs
           include-hidden-files: true
 ```
 
 ```bash
-gh run download "$RUN_ID" --pattern 'yoriwake-runs-*' --dir ci-runs   # once per workflow run
-./gradlew yoriwakeSavingsTest --runs=ci-runs                          # -Dyoriwake.runs=ci-runs on Maven
+gh run download "$RUN_ID" --pattern 'yoriwake-runs-*' --dir .gradle/ci-runs   # once per workflow run
+./gradlew yoriwakeSavingsTest --runs=.gradle/ci-runs                          # -Dyoriwake.runs=... on Maven
 ```
 
 Runs of other checkouts are compared at one commit only: their order says nothing of which change came

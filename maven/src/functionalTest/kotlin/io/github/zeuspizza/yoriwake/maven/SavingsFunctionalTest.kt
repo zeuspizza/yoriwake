@@ -70,6 +70,10 @@ class SavingsFunctionalTest : SelectionFunctionalFixture() {
         FunctionalMaven.run(maven, project, "yoriwake:savings", "-pl", "lib", "-Dyoriwake.runs=${File(other, ".yoriwake/yoriwake-runs")}").succeeded()
 
         assertContains(report(project), "None found. Of 1 selecting run that left tests out, 1 had some of them run at the same state")
+        assertContains(
+            FunctionalMaven.run(maven, project, "yoriwake:savings", "-pl", "lib", "-Dyoriwake.execution=other").succeeded().output,
+            "no Surefire or Failsafe execution with id other to report on",
+        )
         val refused = FunctionalMaven.run(maven, project, "yoriwake:savings", "-pl", "lib", "-Dyoriwake.days=0")
         assertTrue(refused.exitCode != 0, refused.output)
         assertContains(refused.output, "-Dyoriwake.days=0 is not a number of days")

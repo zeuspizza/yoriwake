@@ -33,9 +33,12 @@ internal class Savings private constructor(
 ) {
     /** The recorded time of the tests left out, in three parts. */
     class Time(
-        /** Of runs on a clean commit, and run by no other kept run there. */
+        /** Of runs on a clean commit, and of tests no other kept run at that commit ran. */
         val notRun: LeftOutTime.Sum,
-        /** Of runs on a changed tree, or at an unknown commit: nothing tells whether another run was at the same state. */
+        /**
+         * Of runs on a changed tree, or one not known to be clean, and of tests a run at the same commit ran on another
+         * system, Java version or configuration: nothing tells whether that was the same work.
+         */
         val notComparable: LeftOutTime.Sum,
         /** Run by another run at the same state. */
         val ranAgain: LeftOutTime.Sum,
@@ -74,10 +77,11 @@ internal class Savings private constructor(
     val leftOut: Int = narrowed.sumOf { it.leftOut.size }
 
     /** Runs of tests beside those: what [leftOut] is out of. */
-    val ranBeside: Int = narrowed.sumOf { it.ran.size }
+    val ranBeside: Int = narrowed.sumOf { it.testsRun }
 
-    /** Of [found], those no run at the same state saw pass. */
-    val missed: Int = found.count { !it.alsoPassed }
+    /** The tests of [found] that no run at the same state saw pass, and those one did. */
+    val missed: Int = found.filterNot { it.alsoPassed }.distinctBy { it.id }.size
+    val flaky: Int = found.distinctBy { it.id }.size - missed
 
     val failedSelecting: List<Run> = (narrowed + leftNothing + notKnown).filter { it.failed.isNotEmpty() }
 
@@ -87,11 +91,9 @@ internal class Savings private constructor(
             val safe = runs.filter { it.status == RunStatus.Kind.SAFE_SELECTION.token }
             val (known, notKnown) = safe.partition { it.whole && it.plainClasses == 0 }
             val (narrowed, leftNothing) = known.partition { it.leftOut.isNotEmpty() }
-            val everRan = HashMap<Run, Set<String>>()
-            // A parameterized test is left out by its own name, and runs as its invocations.
-            fun ranIn(run: Run) = everRan.getOrPut(run) { HashSet(run.ran).apply { run.ran.forEach { addAll(parentsOf(it)) } } }
+            class Seen(val leftOutBy: Run, val foundBy: Run, val match: Match, val alsoPassed: Boolean)
 
-            val pairs = LinkedHashMap<String, MutableList<Triple<Run, Run, Match>>>()
+            val seen = LinkedHashMap<String, MutableList<Seen>>()
             val unexplained = mutableListOf<Unexplained>()
             var checked = 0
             var checkedLeftOut = 0
@@ -101,51 +103,54 @@ internal class Savings private constructor(
             var ranAgain = LeftOutTime.NONE
             for (run in narrowed) {
                 val others = runs.mapNotNull { other -> matchOf(run, other)?.let { other to it } }
-                val again = run.leftOut.filterTo(HashSet()) { id -> others.any { (other, _) -> id in ranIn(other) } }
-                val heard = run.leftOut.count { id -> others.any { (other, _) -> other.heard && id in ranIn(other) } }
+                val again = run.leftOut.filterTo(HashSet()) { id -> others.any { (other, _) -> id in other.reached } }
+                val heard = run.leftOut.count { id -> others.any { (other, _) -> other.heard && id in other.reached } }
                 if (heard > 0) {
                     checked++
                     checkedLeftOut += run.leftOut.size
                     checkedRanAgain += heard
                 }
+                val alike = runs.filter { it !== run && sameCommit(run, it) && matchOf(run, it) == null }
                 time?.let {
-                    val rest = it.of(run.leftOut - again)
-                    if (run.clean && run.commit != null) notRun += rest else notComparable += rest
+                    val (open, rest) = (run.leftOut - again).partition { id -> run.clean != true || run.commit == null || alike.any { other -> id in other.reached } }
+                    notRun += it.of(rest.toSet())
+                    notComparable += it.of(open.toSet())
                     ranAgain += it.of(again)
                 }
-                for ((other, match) in others) for (id in other.failed) {
-                    if (coveredBy(id, run.leftOut) > 0) pairs.getOrPut(id, ::mutableListOf) += Triple(run, other, match)
+                for (id in others.flatMapTo(LinkedHashSet()) { (other, _) -> other.failed + other.failedOnce }) {
+                    if (coveredBy(id, run) == 0) continue
+                    val (foundBy, match) = others.filter { (other, _) -> id in other.failed || id in other.failedOnce }
+                        .minWith(compareBy({ it.second }, { id !in it.first.failed }, { it.first.at }))
+                    // A pass where less was compared does not excuse a failure where more was.
+                    val passed = id !in foundBy.failed || others.any { (other, how) -> how <= match && id in other.reached && id !in other.failed }
+                    seen.getOrPut(id, ::mutableListOf) += Seen(run, foundBy, match, passed)
+                }
+                // One commit that is not one state: a failure there is told of, and not held against the run.
+                for (other in alike) for (id in other.failed) {
+                    val tests = coveredBy(id, run)
+                    if (tests > 0) unexplained += Unexplained(id, tests, run, other, Doubt.NOT_COMPARABLE, passedIn = null)
                 }
             }
-            // The nearest reading of one commit that is not one state: a failure there is told of, and not held against the run.
-            for (run in narrowed) for (other in runs) {
-                if (other === run || !sameCommit(run, other) || matchOf(run, other) != null) continue
-                for (id in other.failed) {
-                    val tests = coveredBy(id, run.leftOut)
-                    if (tests == 0 || id in pairs || unexplained.any { it.id == id && it.foundBy === other }) continue
-                    unexplained += Unexplained(id, tests, run, other, Doubt.NOT_COMPARABLE, passedIn = null)
+            val found = seen.flatMap { (id, each) ->
+                each.groupBy { it.foundBy }.map { (foundBy, by) ->
+                    Found(id, coveredBy(id, by.first().leftOutBy), by.map { it.leftOutBy }, foundBy, by.first().match, alsoPassed = by.all { it.alsoPassed })
                 }
             }
-            val found = pairs.map { (id, seen) ->
-                val (_, foundBy, match) = seen.minWith(compareBy({ it.third }, { it.second.at }))
-                Found(
-                    id, coveredBy(id, seen.first().first.leftOut), seen.map { it.first }.distinct(), foundBy, match,
-                    alsoPassed = seen.any { (run, _, _) -> runs.any { matchOf(run, it) != null && id in ranIn(it) && id !in it.failed } },
-                )
-            }
-            val told = unexplained.mapTo(HashSet()) { it.id to it.foundBy }
-            pairs.forEach { (id, seen) -> seen.forEach { told += id to it.second } }
-            val (later, selecting) = laterFailures(runs.filter(own::contains), narrowed.toSet(), told, ::ranIn)
-                .partition { it.foundBy.status == RunStatus.Kind.FULL_RUN.token }
+            val held = found.mapTo(HashSet()) { it.id to it.foundBy }
+            // Once for each failure, however many runs had left the test out.
+            val apart = unexplained.filter { it.id to it.foundBy !in held }.distinctBy { it.id to it.foundBy }
+            val told = held + apart.map { it.id to it.foundBy }
+            val (later, selecting) = laterFailures(runs.filter(own::contains), narrowed.toSet(), told)
+                .partition { it.foundBy.status in RAN_THE_REST }
             return Savings(
                 runs, narrowed, leftNothing, notKnown,
                 fullCauses = runs.mapNotNull { it.fullRunCause }.groupingBy { it }.eachCount().toSortedMap(),
-                found.sortedBy { it.alsoPassed }, unexplained + later, selecting, checked, checkedLeftOut, checkedRanAgain,
+                found.sortedBy { it.alsoPassed }, apart + later, selecting, checked, checkedLeftOut, checkedRanAgain,
                 time?.let { Time(notRun, notComparable, ranAgain) },
             )
         }
 
-        private fun sameCommit(one: Run, other: Run) = one.clean && other.clean && one.commit != null && one.commit == other.commit
+        private fun sameCommit(one: Run, other: Run) = one.clean == true && other.clean == true && one.commit != null && one.commit == other.commit
 
         private fun matchOf(selecting: Run, other: Run): Match? = when {
             other === selecting -> null
@@ -157,7 +162,7 @@ internal class Savings private constructor(
         }
 
         /** The first time each test left out before was seen to fail, unless [told]. */
-        private fun laterFailures(runs: List<Run>, narrowed: Set<Run>, told: Set<Pair<String, Run>>, ranIn: (Run) -> Set<String>): List<Unexplained> =
+        private fun laterFailures(runs: List<Run>, narrowed: Set<Run>, told: Set<Pair<String, Run>>): List<Unexplained> =
             runs.flatMapIndexed { index, run ->
                 run.failed.mapNotNull { id ->
                     if (id to run in told) return@mapNotNull null
@@ -165,16 +170,23 @@ internal class Savings private constructor(
                     for (before in runs.subList(0, index).asReversed()) {
                         // It failed before, and that was told of there.
                         if (id in before.failed) return@mapNotNull null
-                        val tests = if (before in narrowed) coveredBy(id, before.leftOut) else 0
+                        val tests = if (before in narrowed) coveredBy(id, before) else 0
                         if (tests > 0) return@mapNotNull Unexplained(id, tests, before, run, Doubt.LATER, passedIn)
-                        if (passedIn == null && id in ranIn(before)) passedIn = before
+                        if (passedIn == null && id in before.reached) passedIn = before
                     }
                     null
                 }
             }
 
-        /** How many of [leftOut] the failure of [id] speaks for: itself, the test it is an invocation of, or what it sets up. */
-        private fun coveredBy(id: String, leftOut: Set<String>): Int =
-            if (id in leftOut || parentsOf(id).any(leftOut::contains)) 1 else leftOut.count { it.startsWith("$id/[") }
+        /** Runs that ran what no selection chose. */
+        private val RAN_THE_REST = setOf(RunStatus.Kind.FULL_RUN.token, RunStatus.Kind.COMPLEMENT.token)
+
+        /** How many tests [run] left out the failure of [id] speaks for: itself, the test it is an invocation of, or those it sets up. */
+        private fun coveredBy(id: String, run: Run): Int {
+            if (id in run.leftOut || parentsOf(id).any(run.leftOut::contains)) return 1
+            if (id !in run.leftOutOrAbove) return 0
+            val beneath = "$id/["
+            return run.leftOut.count { it.startsWith(beneath) }
+        }
     }
 }

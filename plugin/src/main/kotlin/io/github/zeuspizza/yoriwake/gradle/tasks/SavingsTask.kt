@@ -40,9 +40,8 @@ internal abstract class SavingsTask : DefaultTask() {
     @get:Internal("read through the report's own reader")
     lateinit var mapDir: File
 
-    /** What a relative `--runs` is read from. */
     @get:Internal("only names files")
-    lateinit var projectDir: File
+    lateinit var rootDir: File
 
     // The files, not their directory, which other tasks' reports are in too.
     @get:OutputFile
@@ -55,8 +54,8 @@ internal abstract class SavingsTask : DefaultTask() {
     fun report() {
         val days = SavingsRequest.daysOf(days.orNull)
             ?: throw InvalidUserDataException("[yoriwake] --days=${days.get()} is not a number of days. Pass 1 to ${SavingsRequest.MOST_DAYS}.")
-        val others = runs.getOrElse(emptyList()).map { projectDir.toPath().resolve(it).toFile() }
-        val asked = SavingsRequest(mapDir, taskPath.get(), days, others)
+        val others = runs.getOrElse(emptyList()).map { rootDir.toPath().resolve(it).toFile() }
+        val asked = SavingsRequest(mapDir, rootDir, taskPath.get(), days, others)
         logger.lifecycle("[yoriwake] ${SavingsRender.write(asked, markdown.get().asFile, json.get().asFile)}")
     }
 
@@ -71,7 +70,7 @@ internal abstract class SavingsTask : DefaultTask() {
                 val test = project.tasks.named(testName, Test::class.java).get()
                 task.taskPath.set(test.path)
                 task.mapDir = mapDir(test)
-                task.projectDir = project.rootDir
+                task.rootDir = project.rootDir
                 // Asked beside the tests, it reports on their run too, which the decode keeps after them.
                 task.mustRunAfter(testName, project.provider { listOf(DecodeTask.nameFor(testName)).filter { it in project.tasks.names } })
                 val file = "${SavingsRender.DIR}/${SavingsRender.fileOf(testName, project.tasks.withType(Test::class.java).names)}"

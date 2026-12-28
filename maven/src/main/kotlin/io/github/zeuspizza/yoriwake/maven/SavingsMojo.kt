@@ -49,7 +49,7 @@ class SavingsMojo : AbstractMojo() {
             val shared = ids.count { it == each.id } > 1
             val name = (if (!shared) "" else if (each.failsafe) "failsafe-" else "surefire-") + SavingsRender.fileOf(each.id, ids)
             val dir = File(each.project.build.directory, SavingsRender.DIR)
-            val request = SavingsRequest(MapLocation.forTask(File(root, Recording.MAPS_HOME), each.key), each.name, back, others)
+            val request = SavingsRequest(MapLocation.forTask(File(root, Recording.MAPS_HOME), each.key), root, each.name, back, others)
             log.info("[yoriwake] ${SavingsRender.write(request, File(dir, "$name.md"), File(dir, "$name.json"))}")
         }
     }

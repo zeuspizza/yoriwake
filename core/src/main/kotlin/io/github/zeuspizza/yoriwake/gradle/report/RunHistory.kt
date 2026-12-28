@@ -31,13 +31,15 @@ internal object RunHistory {
 
     private const val VERSION = "1"
     private const val HEADER = "yoriwake-run"
+    private const val OWNER = "owner"
     private const val END = "end"
     const val SUFFIX = ".tsv.gz"
 
     class Run(
         /** The file's name, by which one run read from two places counts once. */
         val name: String,
-        val task: String,
+        /** Whose run it is; see [ownerOf]. */
+        val owner: String,
         /** When the test task started, in milliseconds since the epoch. */
         val at: Long,
         /** As [LastRun.Run.kind]. */
@@ -45,15 +47,15 @@ internal object RunHistory {
         /** As [RunStatus.Kind.token]. */
         val status: String,
         val commit: String?,
-        /** Whether nothing differed from [commit] where the run started. */
-        val clean: Boolean,
+        /** Whether nothing differed from [commit] where the run started; null when it is not known. */
+        val clean: Boolean?,
         /** The system and the Java version the tests ran on; null when it is not known. */
         val platform: String?,
         /** On a selecting run that a complement run can complete: the digest of the record it left. */
         val selection: String?,
         /** On a complement run that left tests out: the digest of the record it completed. */
         val completes: String?,
-        /** A complement run that found no record it matches, and so ran everything. */
+        /** A complement run that found itself unlike the run it was to complete, and so ran everything. */
         val refused: Boolean,
         /** Whether a filter of the build's own may drop some of [leftOut] too. */
         val buildFilter: Boolean,
@@ -73,13 +75,27 @@ internal object RunHistory {
         val ran: Set<String>,
         /** Tests and set-ups that failed, and passed on no retry. */
         val failed: Set<String>,
-    )
+        /** Those that failed, and passed on a retry. */
+        val failedOnce: Set<String> = emptySet(),
+    ) {
+        /** [ran] and every id above one: a parameterized test is left out by its own name, and runs as its invocations. */
+        val reached: Set<String> by lazy { withParents(ran) }
+
+        /** [leftOut] and every id above one. */
+        val leftOutOrAbove: Set<String> by lazy { withParents(leftOut) }
+
+        /** How many tests [ran] is, one that ran as several invocations counted once, as [leftOut] counts it. */
+        val testsRun: Int by lazy { ran.mapTo(HashSet()) { LastRun.templateAbove(it) ?: it }.size }
+    }
+
+    private fun withParents(ids: Set<String>): Set<String> =
+        if (ids is Listed) ids.withParents() else HashSet(ids).apply { ids.forEach { addAll(LeftOutTime.parentsOf(it)) } }
 
     /**
      * The run [last] tells of, which started [at]. [asked] is whether it was to select; [record] the
      * selection record it left, and [completed] the one it left tests out by.
      */
-    fun of(last: LastRun.Written, at: Long, asked: Boolean, startedClean: Boolean, platform: String?, record: File?, completed: File?): Run {
+    fun of(last: LastRun.Written, owner: String, at: Long, asked: Boolean, startedClean: Boolean?, platform: String?, record: File?, completed: File?): Run {
         val notes = last.decided.notes
         // Another build's files cannot be told from this one's.
         val known = !last.run.beside
@@ -87,15 +103,16 @@ internal object RunHistory {
         val byReason = leftOut.orEmpty().entries.groupBy({ RunStatus.Reason.of(it.value) }, { it.key })
         val full = asked && last.status.kind == RunStatus.Kind.FULL_RUN
         return Run(
-            name = "", last.run.taskPath, at, last.run.kind, last.status.kind.token, last.run.commit,
+            name = "", owner, at, last.run.kind, last.status.kind.token, last.run.commit,
             // A selection record is left only by a run that started and ended on a clean tree.
-            clean = known && (startedClean || record != null), platform, selection = record?.let(::digestOf), completes = completed?.let(::digestOf),
-            refused = last.run.kind == LastRun.COMPLEMENT && completed == null, buildFilter = last.run.unionFilter != null, heard = known && last.whole,
+            clean = if (!known) null else if (record != null) true else startedClean, platform, selection = record?.let(::digestOf), completes = completed?.let(::digestOf),
+            refused = notes[AgentContract.REFUSAL_KIND_NOTE] == AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND, buildFilter = last.run.unionFilter != null, heard = known && last.whole,
             fullRunCause = if (!full) null else CAUSES.firstNotNullOfOrNull { notes[it]?.ifEmpty { null } } ?: CAUSE_NOT_NOTED,
             whole = leftOut != null, plainClasses = notes[AgentContract.PLAIN_LEFT_OUT_NOTE]?.toIntOrNull() ?: 0,
             leftOut = byReason[RunStatus.Reason.NO_CHANGE_REACHES].orEmpty().toSet(), loosened = byReason[RunStatus.Reason.LOOSENED].orEmpty().toSet(),
             ran = if (known) last.outcomes.settled else emptySet(),
             failed = if (known) last.outcomes.failures.filterNot { it.passedOnRetry }.mapTo(LinkedHashSet()) { it.id } else emptySet(),
+            failedOnce = if (known) last.outcomes.failures.filter { it.passedOnRetry }.mapTo(LinkedHashSet()) { it.id } else emptySet(),
         )
     }
 
@@ -106,6 +123,16 @@ internal object RunHistory {
 
     private fun digestOf(file: File) =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Tells the task whose map is in [mapDir], of the build at [rootDir], from every other in any checkout of the
+     * repository: two builds of one repository may each have a `:test`.
+     */
+    fun ownerOf(mapDir: File, rootDir: File): String {
+        val root = rootDir.absoluteFile
+        val top = generateSequence(root, File::getParentFile).firstOrNull { File(it, ".git").exists() } ?: root
+        return "${root.toRelativeString(top).replace(File.separatorChar, '/')}/${mapDir.name}"
+    }
 
     /** Where the runs of the task whose map is in [mapDir] are kept. */
     fun dirFor(mapDir: File) = File(File(mapDir.absoluteFile.parentFile.parentFile, DIR), mapDir.name)
@@ -123,12 +150,12 @@ internal object RunHistory {
                 rows++
             }
             row(HEADER, VERSION)
-            row("task", run.task)
+            row(OWNER, run.owner)
             row("at", run.at.toString())
             row("kind", run.kind)
             row("status", run.status)
             row("commit", run.commit)
-            row("clean", run.clean.toString())
+            row("clean", run.clean?.toString())
             row("platform", run.platform)
             row("refused", run.refused.toString())
             row("buildFilter", run.buildFilter.toString())
@@ -142,6 +169,7 @@ internal object RunHistory {
             run.loosened.forEach { row("o", it) }
             run.ran.forEach { row("r", it) }
             run.failed.forEach { row("f", it) }
+            run.failedOnce.forEach { row("p", it) }
             out.append(Tsv.join(END, rows.toString())).append('\n')
         }
         val part = File(dir, "$name.tmp")
@@ -174,18 +202,24 @@ internal object RunHistory {
         val own: Set<Run>,
     )
 
-    /** The [task]'s runs that started at [since] or later, in [dir] and anywhere under [others]; one found twice counts once. */
-    fun read(dir: File, others: Collection<File>, task: String, since: Long): Read {
+    /** The [owner]'s runs that started at [since] or later, in [dir] and anywhere under [others]; one found twice counts once. */
+    fun read(dir: File, others: Collection<File>, owner: String, since: Long): Read {
         val found = LinkedHashMap<String, File>()
-        val everywhere = dir.listFiles().orEmpty().asSequence() + others.asSequence().flatMap { it.walkTopDown() }
+        val everywhere = dir.listFiles().orEmpty().asSequence() + others.asSequence().flatMap { given ->
+            // A link may lead back to where it is.
+            given.walkTopDown().onEnter { it == given || !Files.isSymbolicLink(it.toPath()) }
+        }
         everywhere.filter { file -> startOf(file)?.let { it >= since } == true && file.isFile }.forEach { found.putIfAbsent(it.name, it) }
         val names = Names()
         var unreadable = 0
         val own = HashSet<Run>()
         val runs = found.values.mapNotNull { file ->
-            val run = runCatching { parse(file, names) }.getOrNull()
+            // A CI system's artifacts hold the runs of every task, and only this one's are read whole.
+            val of = runCatching { ownerIn(file) }.getOrNull()
+            if (of != null && of != owner) return@mapNotNull null
+            val run = if (of == null) null else runCatching { parse(file, names) }.getOrNull()
             if (run == null) unreadable++
-            run?.takeIf { it.task == task }?.also { if (file.parentFile == dir) own += it }
+            run?.also { if (file.parentFile == dir) own += it }
         }
         return Read(runs.sortedWith(compareBy({ it.at }, { it.name })), unreadable, own)
     }
@@ -194,6 +228,10 @@ internal object RunHistory {
     private class Names {
         val all = ArrayList<String>()
         private val places = HashMap<String, Int>()
+        private val above = HashMap<Int, IntArray>()
+
+        fun parentsOf(place: Int): IntArray =
+            above.getOrPut(place) { LeftOutTime.parentsOf(all[place]).map(::placeOf).toList().toIntArray() }
 
         fun placeOf(name: String): Int = places.getOrPut(name) { all += name; all.size - 1 }
         fun find(name: String): Int? = places[name]
@@ -202,6 +240,15 @@ internal object RunHistory {
     private class Listed(private val names: Names) : AbstractSet<String>() {
         private val places = BitSet()
 
+        fun withParents() = Listed(names).also { more ->
+            more.places.or(places)
+            var place = places.nextSetBit(0)
+            while (place >= 0) {
+                names.parentsOf(place).forEach(more.places::set)
+                place = places.nextSetBit(place + 1)
+            }
+        }
+
         fun list(name: String) = places.set(names.placeOf(name))
         override val size: Int get() = places.cardinality()
         override fun contains(element: String): Boolean = names.find(element)?.let(places::get) ?: false
@@ -209,9 +256,15 @@ internal object RunHistory {
             generateSequence(places.nextSetBit(0)) { places.nextSetBit(it + 1) }.takeWhile { it >= 0 }.map { names.all[it] }.iterator()
     }
 
+    /** Its second line's; null for no run this version reads. */
+    private fun ownerIn(file: File): String? = GZIPInputStream(file.inputStream()).bufferedReader().use { lines ->
+        if (lines.readLine() != Tsv.join(HEADER, VERSION)) return null
+        Tsv.split(lines.readLine().orEmpty()).takeIf { it.size == 2 && it[0] == OWNER }?.get(1)
+    }
+
     private fun parse(file: File, names: Names): Run? {
         val fields = HashMap<String, String>()
-        val lists = listOf("x", "o", "r", "f").associateWith { Listed(names) }
+        val lists = listOf("x", "o", "r", "f", "p").associateWith { Listed(names) }
         var rows = 0
         var end: String? = null
         GZIPInputStream(file.inputStream()).bufferedReader().useLines { lines ->
@@ -228,11 +281,11 @@ internal object RunHistory {
         }
         if (fields[HEADER] != VERSION || end != rows.toString()) return null
         return Run(
-            file.name, fields["task"] ?: return null, fields["at"]?.toLongOrNull() ?: return null, fields["kind"] ?: return null,
-            fields["status"] ?: return null, fields["commit"], fields["clean"].toBoolean(), fields["platform"],
+            file.name, fields[OWNER] ?: return null, fields["at"]?.toLongOrNull() ?: return null, fields["kind"] ?: return null,
+            fields["status"] ?: return null, fields["commit"], fields["clean"]?.toBoolean(), fields["platform"],
             fields["selection"], fields["completes"], fields["refused"].toBoolean(), fields["buildFilter"].toBoolean(), fields["heard"].toBoolean(), fields["cause"],
             fields["whole"].toBoolean(), fields["plain"]?.toIntOrNull() ?: 0,
-            lists.getValue("x"), lists.getValue("o"), lists.getValue("r"), lists.getValue("f"),
+            lists.getValue("x"), lists.getValue("o"), lists.getValue("r"), lists.getValue("f"), lists.getValue("p"),
         )
     }
 }

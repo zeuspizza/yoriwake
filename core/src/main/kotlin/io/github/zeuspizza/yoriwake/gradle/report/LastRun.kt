@@ -159,7 +159,8 @@ internal object LastRun {
     /** What became of each test, or null when the record lacks one, or a test JVM that ran tests. */
     private fun wholeOf(mapDir: File, outcomes: Outcomes, record: Record): Map<String, Verdict>? {
         val ran = if (AgentContract.PLAIN_LEFT_OUT_NOTE in record.notes) outcomes.jvms + outcomes.plainJvms else outcomes.jvms
-        return record.decided?.takeIf { ran.all(DecisionParts.jvmsIn(mapDir)::contains) }
+        val whole = record.decided != null && ran.all(DecisionParts.jvmsIn(mapDir)::contains)
+        return record.decided.takeIf { whole }
     }
 
     private fun json(

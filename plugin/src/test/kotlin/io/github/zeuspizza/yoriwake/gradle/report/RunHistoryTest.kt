@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
-import io.github.zeuspizza.yoriwake.gradle.change.CleanStart
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -19,13 +18,13 @@ class RunHistoryTest {
 
     private val now = System.currentTimeMillis()
 
-    private fun run(task: String = ":test", at: Long = now) = RunHistory.Run(
-        "", task, at, LastRun.SELECT, RunStatus.Kind.SAFE_SELECTION.token, "abc", clean = true, "Linux, Java 21", selection = "s", completes = null,
+    private fun run(owner: String = "/test", at: Long = now, ran: Set<String> = setOf("r", "x2")) = RunHistory.Run(
+        "", owner, at, LastRun.SELECT, RunStatus.Kind.SAFE_SELECTION.token, "abc", clean = true, "Linux, Java 21", selection = "s", completes = null,
         refused = false, buildFilter = true, heard = true, fullRunCause = null, whole = true, plainClasses = 2,
-        leftOut = setOf("[method:a\tb\n]", "x"), loosened = setOf("o"), ran = setOf("r", "x2"), failed = setOf("r"),
+        leftOut = setOf("[method:a\tb\n]", "x"), loosened = setOf("o"), ran = ran, failed = setOf("r"), failedOnce = setOf("p"),
     )
 
-    private fun read(since: Long = 0, vararg others: File) = RunHistory.read(dir, others.toList(), ":test", since)
+    private fun read(since: Long = 0, vararg others: File) = RunHistory.read(dir, others.toList(), "/test", since)
 
     @Test
     fun `a run reads back as it was`() {
@@ -36,7 +35,11 @@ class RunHistoryTest {
         assertEquals(listOf<Any?>("abc", true, "Linux, Java 21", "s", null, false, true, true, null, true, 2, now),
             back.run { listOf(commit, clean, platform, selection, completes, refused, buildFilter, heard, fullRunCause, whole, plainClasses, at) })
         assertFalse("nowhere" in back.leftOut)
+        assertEquals(setOf("p"), back.failedOnce.toSet())
         assertEquals(1, dir.list()!!.size, "a temporary file stayed")
+
+        RunHistory.write(dir, run(at = now + 9, ran = setOf("[class:A]/[method:a]")))
+        assertEquals(setOf("[class:A]/[method:a]", "[class:A]"), read(now + 9).runs.single().reached.toSet())
     }
 
     @Test
@@ -58,7 +61,7 @@ class RunHistoryTest {
         val copy = File(other, "job/yoriwake-runs/test").apply { mkdirs() }
         dir.listFiles()!!.single().let { it.copyTo(File(copy, it.name)) }
         RunHistory.write(copy, run(at = now + 1))
-        RunHistory.write(copy, run(":other:test"))
+        RunHistory.write(copy, run("frontend/test"))
         val read = read(0, other, File(other, "none"))
         assertEquals(listOf(now, now + 1), read.runs.map { it.at })
         assertEquals(listOf(now), read.own.map { it.at })
@@ -84,12 +87,13 @@ class RunHistoryTest {
     }
 
     @Test
-    fun `a tree is clean when git ignores every file its commit does not hold`() {
-        assertTrue(CleanStart.of(emptyList()) { error("nothing to ask") })
-        assertTrue(CleanStart.of(listOf("local.properties", "a b")) { "local.properties\na b\n" })
-        assertFalse(CleanStart.of(listOf("local.properties", "Main.java")) { "local.properties\n" })
-        assertFalse(CleanStart.of(listOf("Main.java")) { null })
-        assertFalse(CleanStart.of((1..201).map { "$it" }) { it.drop(2).joinToString("\n") })
+    fun `two builds of one repository keep their runs apart, wherever it is checked out`() {
+        val owners = listOf("one", "two").map { checkout ->
+            val top = File(dir, checkout).apply { File(this, ".git").mkdirs() }
+            listOf(top, File(top, "tools/backend")).map { RunHistory.ownerOf(File(it, ".gradle/yoriwake/test-1"), it) }
+        }
+        assertEquals(listOf("/test-1", "tools/backend/test-1"), owners[0])
+        assertEquals(owners[0], owners[1])
     }
 
     /** A record of the past that decided what runs would let one wrong run excuse the next. */

@@ -395,6 +395,7 @@ AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
 SAVINGS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Savings.kt"
 RUN_HISTORY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RunHistory.kt"
+CLEAN_START = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CleanStart.kt"
 LEFT_OUT_TIME = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LeftOutTime.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
@@ -755,7 +756,7 @@ def unit_suite():
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*", "--tests", "*McpMapFormatTest*",
          # What the savings report may not claim, and the runs it is made from.
-         "--tests", "*report.SavingsTest*", "--tests", "*.RunHistoryTest*",
+         "--tests", "*report.SavingsTest*", "--tests", "*.RunHistoryTest*", "--tests", "*.CleanStartTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -2552,19 +2553,22 @@ MUTATIONS = [
      "one.commit != null && one.commit == other.commit", "one.commit != null && other.commit != null",
      unit_suite, "at another commit, or on a changed tree"),
     ("the savings report holds a failure on a changed tree against selection", SAVINGS,
-     "one.clean && other.clean && one.commit", "one.commit",
+     "one.clean == true && other.clean == true && one.commit", "one.commit",
      unit_suite, "at another commit, or on a changed tree"),
     ("the savings report compares runs of two systems or Java versions", SAVINGS,
      "other.refused || selecting.platform == null || selecting.platform != other.platform -> null", "other.refused -> null",
      unit_suite, "one commit is one state only on one system"),
     ("the savings report misses a failed set-up of tests selection had left out", SAVINGS,
-     'leftOut.count { it.startsWith("$id/[") }', "0",
+     "return run.leftOut.count { it.startsWith(beneath) }", "return 0",
      unit_suite, "an invocation stands for its parameterized test"),
+    ("a pass that compared less excuses a failure the savings report found where more was compared", SAVINGS,
+     "how <= match && id in other.reached", "id in other.reached",
+     unit_suite, "a pass excuses a failure only"),
     ("the savings report says none was found by a run that may have lost a failure", SAVINGS,
-     "other.heard && id in ranIn(other)", "id in ranIn(other)",
+     "other.heard && id in other.reached", "id in other.reached",
      unit_suite, "a run in which a failure may be missing"),
     ("the savings report counts time as saved that another run spent at the same state", SAVINGS,
-     "it.of(run.leftOut - again)", "it.of(run.leftOut)",
+     "(run.leftOut - again).partition", "run.leftOut.partition",
      unit_suite, "time that another run spent at the same state"),
     ("the savings report counts the runs whose left-out tests are not all known", SAVINGS,
      "safe.partition { it.whole && it.plainClasses == 0 }", "safe.partition { true }",
@@ -2572,6 +2576,9 @@ MUTATIONS = [
     ("the savings report counts a test's time beside its iterations'", LEFT_OUT_TIME,
      "if (above.any(durations::containsKey)) continue", "",
      unit_suite, "a left-out test's time is its own"),
+    ("the savings report takes a changed tree for a clean one", CLEAN_START,
+     "return ignored.split('\\u0000').toHashSet().containsAll(paths)", "return true",
+     unit_suite, "a tree is clean when git ignores every file"),
     ("a kept run that was cut short reads as one", RUN_HISTORY,
      "if (fields[HEADER] != VERSION || end != rows.toString()) return null", "if (fields[HEADER] != VERSION) return null",
      unit_suite, "a file cut short"),

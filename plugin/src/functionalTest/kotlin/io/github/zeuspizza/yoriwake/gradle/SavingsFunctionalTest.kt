@@ -103,7 +103,7 @@ class SavingsFunctionalTest : FunctionalTestSupport() {
 
         val text = report(dir, "--runs=${File(other, ".gradle/yoriwake-runs").invariantSeparatorsPath}")
 
-        assertContains(section(text, "Failures in tests selection had left out"), "None found. Of 1 selecting run that left tests out, 1 had some of them run at the same state: 1 of 1.")
+        assertContains(section(text, "Failures in tests selection had left out"), "None found. Of 1 selecting run that left tests out, 1 had some of them run at the same state, by a run none of whose failures can be missing: 1 of 1.")
         assertContains(text, "1 of them from other checkouts")
     }
 

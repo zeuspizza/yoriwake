@@ -24,14 +24,14 @@ class SavingsTest {
     private var clock = 0L
 
     private fun run(
-        status: RunStatus.Kind, commit: String? = "c1", clean: Boolean = true, platform: String? = "Linux amd64, Java 21", selection: String? = null,
+        status: RunStatus.Kind, commit: String? = "c1", clean: Boolean? = true, platform: String? = "Linux amd64, Java 21", selection: String? = null,
         completes: String? = null, refused: Boolean = false, heard: Boolean = true, cause: String? = null, whole: Boolean = true, plain: Int = 0,
-        leftOut: Set<String> = emptySet(), loosened: Set<String> = emptySet(), ran: Set<String> = emptySet(), failed: Set<String> = emptySet(), kind: String = LastRun.RECORD,
+        leftOut: Set<String> = emptySet(), loosened: Set<String> = emptySet(), ran: Set<String> = emptySet(), failed: Set<String> = emptySet(), kind: String = LastRun.RECORD, failedOnce: Set<String> = emptySet(),
     ): Run {
         clock += 1000
         return Run(
             "$clock-x", ":test", clock, kind, status.token, commit, clean, platform, selection, completes, refused, buildFilter = false, heard,
-            cause, whole, plain, leftOut, loosened, ran, failed,
+            cause, whole, plain, leftOut, loosened, ran, failed, failedOnce,
         )
     }
 
@@ -152,6 +152,55 @@ class SavingsTest {
     }
 
     @Test
+    fun `time that a run at the same commit but another Java spent is told apart`() {
+        val time = LeftOutTime.of(mapOf(b to 5L, c to 7L))
+        val savings = of(selected(), full(ran = setOf(b), platform = "Linux amd64, Java 17"), time = time)
+        assertEquals(7L to 5L, savings.time!!.let { it.notRun.nanos to it.notComparable.nanos })
+    }
+
+    @Test
+    fun `a failure at one commit hides none at another, and what the complement of a mode's run saw is no run's choice`() {
+        val windows = full("c5", failed = setOf(b), platform = "Windows amd64, Java 21")
+        val both = of(selected(), full(failed = setOf(b)), selected("c5"), windows, own = emptySet())
+        assertEquals(windows, both.unexplained.single().foundBy)
+
+        val complement = run(RunStatus.Kind.COMPLEMENT, "c2", completes = "s2", ran = setOf(b), failed = setOf(b))
+        val ofBypass = of(selected(), run(RunStatus.Kind.BYPASS, "c2", selection = "s2", loosened = setOf(b)), complement)
+        assertEquals(listOf(complement), ofBypass.unexplained.map { it.foundBy })
+    }
+
+    @Test
+    fun `each failure stands beside a run it was found against, whatever others left the test out`() {
+        val first = selected("c1")
+        val second = run(RunStatus.Kind.SAFE_SELECTION, "c2", selection = "s2", leftOut = setOf(b), ran = setOf(a))
+        val fullRun = full("c1", failed = setOf(b))
+        val complement = run(RunStatus.Kind.COMPLEMENT, "c2", completes = "s2", ran = setOf(b), failed = setOf(b))
+        val savings = of(first, fullRun, second, complement)
+        assertEquals(setOf(listOf(first) to fullRun, listOf(second) to complement), savings.found.map { it.leftOutBy to it.foundBy }.toSet())
+        assertEquals(1, savings.missed)
+    }
+
+    @Test
+    fun `a pass excuses a failure only at its state, and only where as much was compared`() {
+        val complement = run(RunStatus.Kind.COMPLEMENT, completes = "s1", ran = setOf(b), failed = setOf(b))
+        assertEquals(1, of(selected(), complement, full()).missed)
+
+        val elsewhere = run(RunStatus.Kind.SAFE_SELECTION, "c2", selection = "s2", leftOut = setOf(b))
+        val savings = of(selected(), full(failed = setOf(b)), elsewhere, full("c2", failed = setOf(b)), full("c2"))
+        assertEquals(1 to 0, savings.missed to savings.flaky)
+        assertEquals(listOf("c1" to false, "c2" to true), savings.found.map { it.foundBy.commit to it.alsoPassed })
+
+        val retried = of(selected(), run(RunStatus.Kind.FULL_RUN, ran = setOf(b), failedOnce = setOf(b)))
+        assertEquals(0 to 1, retried.missed to retried.flaky)
+    }
+
+    @Test
+    fun `a parameterized test counts once, left out or run`() {
+        val cases = (1..5).mapTo(HashSet()) { "[engine:junit-jupiter]/[class:dev.P]/[test-template:t]/[test-template-invocation:#$it]" }
+        assertEquals(1, of(selected(ran = cases)).ranBeside)
+    }
+
+    @Test
     fun `a left-out test's time is its own, else its invocations', and never both`() {
         val template = "[engine:e]/[class:P]/[test-template:t]"
         val feature = "[engine:spock]/[spec:S]/[feature:f]"
@@ -174,12 +223,12 @@ class SavingsTest {
         assertEquals(4L, time.of(setOf("[engine:e]/[class:T]/[method:a\tb]")).nanos)
     }
 
-    private fun markdown(savings: Savings) = SavingsRender.markdown(SavingsRequest(File("maps/yoriwake/test"), ":test", 30, emptyList()), savings, RunHistory.Read(savings.runs, 0, savings.runs.toSet()), emptyList())
+    private fun markdown(savings: Savings) = SavingsRender.markdown(SavingsRequest(File("maps/yoriwake/test"), File("."), ":test", 30, emptyList()), savings, RunHistory.Read(savings.runs, 0, savings.runs.toSet()), emptyList())
 
     @Test
     fun `nothing found is said only beside how much was looked at`() {
-        assertContains(markdown(of(selected())), "Not known. Of 1 selecting run that left tests out, 0 had some of them run at the same state.")
-        assertContains(markdown(of(selected(), full(ran = setOf(a, b)))), "None found. Of 1 selecting run that left tests out, 1 had some of them run at the same state: 1 of 2.")
+        assertContains(markdown(of(selected())), "Not known. Of 1 selecting run that left tests out, 0 had some of them run at the same state, by a run none of whose failures can be missing.")
+        assertContains(markdown(of(selected(), full(ran = setOf(a, b)))), "None found. Of 1 selecting run that left tests out, 1 had some of them run at the same state, by a run none of whose failures can be missing: 1 of 2.")
         assertContains(markdown(of(full())), "No selecting run is known to have left out a test, so none could be found.")
     }
 
@@ -209,14 +258,21 @@ class SavingsTest {
         assertEquals("dev.ATest.passes()", SavingsRender.readable(a))
         assertEquals("dev.P.adds(int[])[#2]", SavingsRender.readable("[engine:junit-jupiter]/[class:dev.P]/[test-template:adds(int[])]/[test-template-invocation:#2]"))
         assertEquals("dev.P\$In.t()", SavingsRender.readable("[engine:junit-jupiter]/[class:dev.P]/[nested-class:In]/[method:t()]"))
+        assertEquals("dev.S.a\nb", SavingsRender.readable("[engine:kotest]/[spec:dev.S]/[test:a\nb]"))
         assertEquals("odd", SavingsRender.readable("odd"))
         assertEquals(listOf("0 s", "1.5 s", "100 s", "2 min", "3.3 h"), listOf(0L, 1_500_000_000, 100_000_000_000, 120_000_000_000, 12_000_000_000_000).map(SavingsRender::duration))
     }
 
     @Test
+    fun `two tasks whose names differ in case alone have a file each`() {
+        assertEquals("test", SavingsRender.fileOf("test", listOf("test", "it")))
+        assertEquals(3, listOf("Test", "test", "it").map { SavingsRender.fileOf(it, listOf("Test", "test", "it")).lowercase() }.toSet().size)
+    }
+
+    @Test
     fun `the JSON is one`() {
         val savings = of(selected(), full(failed = setOf(b)), full("c2", failed = setOf(c)), time = LeftOutTime.of(mapOf(b to 5L)))
-        val text = SavingsRender.json(SavingsRequest(File("maps/yoriwake/test"), ":test", 30, emptyList()), savings, RunHistory.Read(savings.runs, 0, savings.runs.toSet()), emptyList())
+        val text = SavingsRender.json(SavingsRequest(File("maps/yoriwake/test"), File("."), ":test", 30, emptyList()), savings, RunHistory.Read(savings.runs, 0, savings.runs.toSet()), emptyList())
         val read = Json.parse(text) as Map<*, *>
         assertEquals("ok", read["status"])
         assertEquals(b, ((read["foundAtSameState"] as List<*>).single() as Map<*, *>)["id"])

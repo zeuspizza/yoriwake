@@ -13,6 +13,8 @@ import java.time.ZoneOffset
 /** What a savings report was asked for. */
 internal class SavingsRequest(
     val mapDir: File,
+    /** The build's own root. */
+    val rootDir: File,
     val task: String,
     val days: Int,
     /** Directories that hold runs of other checkouts, such as a CI system's artifacts. */
@@ -46,7 +48,7 @@ internal object SavingsRender {
     /** Writes both files and answers the line to print. */
     fun write(asked: SavingsRequest, markdown: File, json: File): String {
         val since = asked.now - Duration.ofDays(asked.days.toLong()).toMillis()
-        val read = RunHistory.read(RunHistory.dirFor(asked.mapDir), asked.others, asked.task, since)
+        val read = RunHistory.read(RunHistory.dirFor(asked.mapDir), asked.others, RunHistory.ownerOf(asked.mapDir, asked.rootDir), since)
         val missing = asked.others.filterNot(File::isDirectory)
         val time = if (read.runs.none { it.leftOut.isNotEmpty() }) null else runCatching { LeftOutTime.read(asked.mapDir) }.getOrNull()
         val savings = Savings.of(read.runs, read.own, time)
@@ -96,7 +98,7 @@ internal object SavingsRender {
     }
 
     private fun StringBuilder.foundIn(savings: Savings) {
-        val checked = "Of ${count(savings.narrowed.size, "selecting run")} that left tests out, ${savings.checked} had some of them run at the same state" +
+        val checked = "Of ${count(savings.narrowed.size, "selecting run")} that left tests out, ${savings.checked} had some of them run at the same state, by a run none of whose failures can be missing" +
             (if (savings.checked == 0) "." else ": ${savings.checkedRanAgain} of ${savings.checkedLeftOut}.") +
             " Of the others nothing is known."
         if (savings.found.isEmpty()) {
@@ -105,9 +107,8 @@ internal object SavingsRender {
             else append("None found. $checked\n\n")
             return
         }
-        val also = savings.found.size - savings.missed
         append("${savings.missed} found")
-        if (also > 0) append(", and $also more that failed and passed at the same state, as a flaky test does")
+        if (savings.flaky > 0) append(", and ${savings.flaky} more that failed and passed at the same state, as a flaky test does")
         append(". Each failed at the state at which selection had left it out. A test that is flaky, or that already failed ")
         append("before the change, looks the same.\n\n")
         append("| Test | Left out by | Failed in | Same state by |\n|---|---|---|---|\n")
@@ -175,7 +176,7 @@ internal object SavingsRender {
         append("An estimate: those tests take about **${duration(rest.nanos)}** of test time, added up over ")
         append("${count(savings.narrowed.size, "run")} as if each had run every test. It is the sum of the durations the map holds for them now.\n\n")
         if (time.notComparable.nanos > 0) {
-            append("- ${duration(time.notComparable.nanos)} of it is of runs on a changed tree, where nothing tells whether another run ran the same tests afterwards.\n")
+            append("- ${duration(time.notComparable.nanos)} of it may have been spent all the same: it is of runs on a tree with changes, or not known to be clean, and of tests that a run at the same commit ran on another system, Java version or configuration.\n")
         }
         if (time.ranAgain.nanos > 0) append("- Not in it: ${duration(time.ranAgain.nanos)} of tests that another run ran at the same state.\n")
         val untimed = (rest + time.ranAgain).untimed
@@ -245,13 +246,13 @@ internal object SavingsRender {
 
     private fun day(at: Long) = Instant.ofEpochMilli(at).atOffset(ZoneOffset.UTC).toLocalDate().toString()
 
-    private fun runOf(run: Run) = "${day(run.at)}, ${run.commit?.take(10)?.let(::code) ?: "commit not known"}${if (run.clean) "" else " with changes"}"
+    private fun runOf(run: Run) = "${day(run.at)}, ${run.commit?.take(10)?.let(::code) ?: "commit not known"}${when (run.clean) { true -> ""; false -> " with changes"; null -> ", tree not known to be clean" }}"
 
     private fun name(id: String, tests: Int) = code(readable(id)) + if (tests > 1) " (stands for $tests tests)" else ""
 
     /** `dev.sample.ATest.adds(int)[#2]` for an id of the JUnit Platform; any other as it is. */
     fun readable(id: String): String {
-        val segments = Regex("""\[([a-z-]+):(.*?)](?=/\[|$)""").findAll(id).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        val segments = Regex("""\[([a-z-]+):(.*?)](?=/\[|$)""", RegexOption.DOT_MATCHES_ALL).findAll(id).map { it.groupValues[1] to it.groupValues[2] }.toList()
         val named = segments.dropWhile { it.first == "engine" }
         if (named.isEmpty()) return id
         return named.drop(1).fold(named.first().second) { name, (type, value) ->
