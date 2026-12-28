@@ -66,3 +66,10 @@ class SurveyMojo : MapReportMojo() {
     override val report get() = "survey"
     override fun write(asked: MapReport, markdown: File, json: File) = MapReportFiles.survey(asked, markdown, json)
 }
+
+/** `mvn yoriwake:rank`: the slowest tests and those that failed, as Gradle's `yoriwakeRank<Task>` lists them. */
+@Mojo(name = "rank", aggregator = true, threadSafe = true)
+class RankMojo : MapReportMojo() {
+    override val report get() = "rank"
+    override fun write(asked: MapReport, markdown: File, json: File) = MapReportFiles.rank(asked, markdown, json)
+}

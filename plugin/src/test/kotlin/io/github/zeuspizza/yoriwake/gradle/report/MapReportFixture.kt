@@ -43,6 +43,10 @@ internal class MapReportFixture(dir: File) {
     /** [name] was first loaded or read as the test at [sequence] ran. */
     fun touched(name: String, sequence: Int, jvm: String = "run1/worker-1") = apply { touches += Tsv.join(jvm, "$sequence", name) }
 
+    fun lastRun(json: String) = apply {
+        LastRun.fileIn(mapDir).apply { parentFile.mkdirs() }.writeText(json)
+    }
+
     fun write(): MapReportFixture = apply {
         File(mapDir, AgentContract.COVERAGE_FILE).writeText(coverage.joinToString("") { "$it\n" })
         File(mapDir, AgentContract.POSITIONS_FILE).writeText(positions.joinToString("") { "$it\n" })
@@ -55,6 +59,8 @@ internal class MapReportFixture(dir: File) {
     fun map(): RecordedMap = assertIs<RecordedMap.Held>(RecordedMap.read(write().asked())).map
 
     fun survey(testClasses: List<File> = emptyList()): Survey = map().let { Survey.of(it, mapDir, testClasses) }
+
+    fun rank(): Rank = map().let { Rank.of(it, mapDir) }
 
     companion object {
         fun jupiter(type: String, method: String) = "[engine:junit-jupiter]/[class:$type]/[method:$method()]"

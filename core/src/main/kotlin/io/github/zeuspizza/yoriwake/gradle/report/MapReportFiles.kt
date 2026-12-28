@@ -69,6 +69,12 @@ internal object MapReportFiles {
         Made(SurveyRender.markdown(asked, map, survey)) { SurveyRender.json(asked, map, survey, it) }
     }
 
+    /** Writes the ranking and answers the line to print. */
+    fun rank(asked: MapReport, markdown: File, json: File): String = write(asked, markdown, json, "ranking") { map ->
+        val rank = Rank.of(map, asked.mapDir)
+        Made(RankRender.markdown(asked, map, rank)) { RankRender.json(asked, map, rank, it) }
+    }
+
     private fun write(asked: MapReport, markdown: File, json: File, report: String, make: (RecordedMap) -> Made): String {
         val before = RecordedMap.stampOf(asked.mapDir)
         var none = RecordedMap.None("", "")

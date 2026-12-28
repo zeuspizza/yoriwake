@@ -392,7 +392,10 @@ UNFOUND_CLASSES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chan
 # The audit's computation, split from its types (Audit.kt) and its rendering. The anchors moved
 # with it, four columns left: the functions were members of `object Audit` and are now top level.
 AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/AuditCompute.kt"
+MAP_REPORT_FILES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/MapReportFiles.kt"
 SURVEY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Survey.kt"
+RANK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Rank.kt"
+RECORDED_MAP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RecordedMap.kt"
 COVERAGE_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CoverageRecords.kt"
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
@@ -2571,6 +2574,20 @@ MUTATIONS = [
     ("the survey marks a first touch in a JVM whose touches were not all observed", SURVEY,
      "jvm !in unobserved && places", "places",
      unit_suite, "a JVM whose touches were not all observed marks nothing"),
+    ("a torn last-run.json reads as a run without failures", RANK,
+     """                // Not JSON, or JSON of another shape: a cast or the parser refused it.
+                unknown("${file.name} is not whole")""",
+     """                LastRunFailures(emptyList(), null, true, null)""",
+     unit_suite, "a last run that is absent, torn or of another version"),
+    ("the ranking tells the JVMs' time though one of them has none", RANK,
+     "map.jvms.sumOf { seconds[it] ?: return null }", "map.jvms.sumOf { seconds[it] ?: 0.0 }",
+     unit_suite, "the test JVMs' own time is told only when every one"),
+    ("a report describes a map that was replaced while it was read", MAP_REPORT_FILES,
+     "RecordedMap.stampOf(asked.mapDir) != before", "RecordedMap.stampOf(asked.mapDir) == null",
+     unit_suite, "a map that is replaced while it is read"),
+    ("a declined task's report describes the map an earlier run left", RECORDED_MAP,
+     "asked.declined?.let { return None(", "asked.declined?.takeIf { !File(mapDir, AgentContract.COVERAGE_FILE).isFile }?.let { return None(",
+     unit_suite, "a declined task's report gives the decline"),
     ("the audit's headline names a native library however few tests it keeps running", AUDIT_COMPUTE,
      "widening.nativeLibraries.filter { it.tests.toDouble() / widening.tests >= NATIVE_HEADLINE_SHARE }",
      "widening.nativeLibraries",

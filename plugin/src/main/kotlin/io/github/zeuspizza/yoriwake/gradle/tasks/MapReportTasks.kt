@@ -69,6 +69,10 @@ internal abstract class MapReportTask : DefaultTask() {
                 project, testName, SurveyTask.nameFor(testName), SurveyTask::class.java, "survey",
                 "Lists the tests and classes that stand alone or take long, from the recorded map, without running tests", outcome,
             )
+            register(
+                project, testName, RankTask.nameFor(testName), RankTask::class.java, "rank",
+                "Lists the slowest tests and those that failed, from the recorded map and the last run, without running tests", outcome,
+            )
         }
 
         private fun <T : MapReportTask> register(
@@ -102,5 +106,15 @@ internal abstract class SurveyTask : MapReportTask() {
 
     companion object {
         fun nameFor(testName: String) = "yoriwakeSurvey${testName.replaceFirstChar(Char::uppercase)}"
+    }
+}
+
+/** `yoriwakeRank<Task>`: the slowest tests and those that failed; see [io.github.zeuspizza.yoriwake.gradle.report.Rank]. */
+@UntrackedTask(because = "it reads the map, which every recording changes")
+internal abstract class RankTask : MapReportTask() {
+    override fun write(asked: MapReport, markdown: File, json: File) = MapReportFiles.rank(asked, markdown, json)
+
+    companion object {
+        fun nameFor(testName: String) = "yoriwakeRank${testName.replaceFirstChar(Char::uppercase)}"
     }
 }

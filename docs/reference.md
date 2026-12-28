@@ -4044,6 +4044,25 @@ nothing to list.
 - **The map is as old as its recording.** A test that no longer exists still counts as one that ran a
   class, so a class shown with two may have one left.
 
+## Slowest and failed tests
+
+`./gradlew yoriwakeRankTest` (`mvn yoriwake:rank`) writes `build/reports/yoriwake/rank/test.md` and
+`.json`, named and limited as the [survey](#test-suite-survey) is:
+
+- **Slowest tests**, each invocation of a parameterized test for itself (a Spock feature as a whole),
+  and **slowest test classes** by the sum of their tests. The durations are the map's: one per test, taken inside the instrumented
+  test JVM when it was recorded. They leave out the set-up of the test class, JVM start and test
+  discovery, and a sum over a class can span test JVMs that ran side by side. Read them as a ranking,
+  not as what the suite takes or what a faster test would save. A test without a duration is counted
+  and not ranked. A class whose time goes into its set-up, such as a Spring context, ranks too low.
+  Where the map is one recording's, the report puts beside the sum how long that recording's test JVMs
+  ran.
+- **Tests that failed**: those in the last run's [`last-run.json`](#after-a-run-with-failing-tests),
+  set-ups included, and those the map holds as failed or flaky. A failure stands in the map until a
+  recording sees the test pass. yoriwake keeps each test's latest outcome and no history, so the list
+  does not say how often one failed, and its order is by where the failure stands, then by name. A
+  last run that is not known, or whose list may lack a failure, is said to be so.
+
 ## Build file edits
 
 A changed build file is judged by what it does to the test task. Every capture records what the
@@ -5136,8 +5155,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
   ([For coding agents](../llms.txt)), and `mvn yoriwake:replay` is `yoriwakeReplay`
-  ([Replaying on Maven](#replaying-on-maven)). `mvn yoriwake:survey` is
-  [`yoriwakeSurvey`](#test-suite-survey). They resolve, to the version the build declares, also in
+  ([Replaying on Maven](#replaying-on-maven)). `mvn yoriwake:survey` and `mvn yoriwake:rank` are the
+  [reports of the map](#test-suite-survey). They resolve, to the version the build declares, also in
   modules that do not inherit the plugin's entry; with `-pl` or `-f`, one of the modules built must
   declare or inherit it, or yoriwake is not loaded. `package` gives `explain`, `query` and `doctor` the
   classpath `mvn verify` has, with the sibling modules' jars on it: before it, `explain` can answer
