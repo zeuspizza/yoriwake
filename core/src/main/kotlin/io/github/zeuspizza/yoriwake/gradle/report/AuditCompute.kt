@@ -32,29 +32,6 @@ import java.util.concurrent.TimeUnit
 // The audit's verdict and blockers, computed from the map; [Audit] holds the types, and
 // AuditRender.kt the prose and the JSON.
 
-/** Outcome of records that are not tests: startup coverage and class-scoped windows. */
-private val NON_TEST_OUTCOMES = setOf("NONE")
-
-/**
- * Test outcomes as an allowlist, so a truncated or unknown outcome field counts as malformed.
- * `UNKNOWN` is what the decoder writes when it could not attribute a window, `FLAKY` what it writes
- * for a test that both passed and failed in one capture.
- */
-private val TEST_OUTCOMES = setOf("SUCCESSFUL", "FAILED", "ABORTED", "UNKNOWN", "FLAKY")
-
-/** outcome, durationNanos, comma-separated classes, testId. */
-private const val OUTCOME = 0
-
-/**
- * `System.nanoTime()` around one test, inside the instrumented JVM. Not a suite wall clock: it
- * includes the capture toll, sums across parallel workers, and excludes compile, configuration,
- * JVM startup and discovery.
- */
-private const val DURATION = 1
-private const val CLASSES = 2
-private const val TEST_ID = 3
-private const val FIELDS = 4
-
 /** Every token meaning "the plugin declined this task", derived so new kinds join. */
 private val DECLINED_TOKENS: Set<String> =
     Audit.BlockerKind.entries.filter { it.declined }.mapTo(mutableSetOf()) { it.token }
@@ -149,7 +126,7 @@ internal fun Audit.audit(
         )
     }
 
-    val records = read(coverage)
+    val records = CoverageRecords.read(coverage)
     val counts = records.counts
     if (counts.lines == 0) {
         return refuse(
@@ -650,77 +627,6 @@ internal fun Audit.blockers(
     }
 }
 
-private class Records(
-    val tests: Map<String, Set<String>>,
-    val nonTests: Map<String, Set<String>>,
-    val counts: Counts,
-    /** Summed over TEST lines only; see [DURATION]. */
-    val durationNanos: Long,
-    val timedRecords: Int,
-    val recordsWithoutDuration: Int,
-    /** Test ids that carried a timed record more than once; see [read]. */
-    val duplicateTimedRecords: Int,
-)
-
-/**
- * Every (testId, classes) the map holds, plus the ids that are not tests. A malformed line is
- * counted and skipped, never guessed at.
- */
-private fun read(coverage: File): Records {
-    val tests = mutableMapOf<String, MutableSet<String>>()
-    val nonTests = mutableMapOf<String, MutableSet<String>>()
-    var lines = 0
-    var malformed = 0
-    // One duration per test id: a retried test writes a second record under the same id, and
-    // summing both counts it twice. The larger is kept; affected ids are reported separately.
-    val timedById = mutableMapOf<String, Long>()
-    // Ids, not occurrences: one id with three records counts once.
-    val duplicatedIds = mutableSetOf<String>()
-    var recordsWithoutDuration = 0
-    coverage.forEachLine { raw ->
-        if (raw.isBlank()) return@forEachLine
-        lines++
-        val parts = raw.trimEnd('\n', '\r').split("\t", limit = FIELDS)
-        if (parts.size < FIELDS) {
-            malformed++
-            return@forEachLine
-        }
-        val classes = parts[CLASSES].split(",").filter(String::isNotEmpty)
-        // An outcome that is neither a test outcome nor the non-test marker is malformed.
-        if (parts[OUTCOME] !in TEST_OUTCOMES && parts[OUTCOME] !in NON_TEST_OUTCOMES) {
-            malformed++
-            return@forEachLine
-        }
-        val isTest = parts[OUTCOME] !in NON_TEST_OUTCOMES
-        if (isTest) {
-            // Only tests are timed: non-test records carry 0 because no test ran in them.
-            when (val nanos = parts[DURATION].toLongOrNull()) {
-                // Ran but did not say how long: unknown, not zero.
-                null -> recordsWithoutDuration++
-                else -> if (nanos > 0) {
-                    val id = parts[TEST_ID]
-                    if (timedById.containsKey(id)) duplicatedIds += id
-                    timedById[id] = maxOf(nanos, timedById[id] ?: 0L)
-                } else {
-                    recordsWithoutDuration++
-                }
-            }
-        }
-        val target = if (isTest) tests else nonTests
-        // Class-scoped ids appear once per coverage window, so union rather than replace.
-        target.getOrPut(parts[TEST_ID]) { mutableSetOf() }.addAll(classes)
-    }
-    return Records(
-        tests,
-        nonTests,
-        Counts(lines, malformed, testRecords = tests.size, nonTestRecords = nonTests.size),
-        durationNanos = timedById.values.sum(),
-        timedRecords = timedById.size,
-        recordsWithoutDuration = recordsWithoutDuration,
-        duplicateTimedRecords = duplicatedIds.size,
-    )
-}
-
 /**
  * How many of this module's own classes the map covers, out of how many it compiled, or null.
  * Own classes only, since the map spans the whole build.
@@ -729,7 +635,7 @@ internal fun Audit.ownClassCoverage(mapDir: File, ownClasses: Set<String>): Pair
     if (ownClasses.isEmpty()) return null
     val coverage = File(mapDir, AgentContract.COVERAGE_FILE)
     if (!coverage.isFile) return null
-    val records = runCatching { read(coverage) }.getOrNull() ?: return null
+    val records = runCatching { CoverageRecords.read(coverage) }.getOrNull() ?: return null
     val seen = records.tests.values.flatten().toSet()
     return ownClasses.count { it in seen } to ownClasses.size
 }
@@ -744,7 +650,7 @@ private fun invert(tests: Map<String, Set<String>>): Map<String, Int> {
 }
 
 private fun distribution(
-    records: Records,
+    records: CoverageRecords,
     byClass: Map<String, Int>,
     unattributable: Int,
     unattributableShare: Double,
@@ -783,7 +689,7 @@ private fun percentile(values: List<Int>, fraction: Double): Int {
     return ordered[index]
 }
 
-private fun provenance(mapDir: File): Provenance {
+internal fun provenance(mapDir: File): Provenance {
     val stamp = File(mapDir, CoverageDecoder.CAPTURE_COMMIT_FILE)
         .takeIf { it.isFile }
         ?.let { runCatching { it.readText().trim() }.getOrNull() }

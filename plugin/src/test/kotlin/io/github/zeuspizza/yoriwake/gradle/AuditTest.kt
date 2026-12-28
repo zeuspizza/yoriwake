@@ -304,6 +304,19 @@ class AuditTest {
     }
 
     @Test
+    fun `a skipped record is a test without a duration, not a malformed line`(@TempDir dir: File) {
+        map(dir, timed("t1", 1_000_000_000, "com.acme.A"), timed("t2", 0, "com.acme.B", outcome = "SKIPPED"))
+        Audit.TaskFacts.write(dir, Audit.TaskFacts.PLATFORM, null)
+        Audit.TaskFacts.recordWorkers(dir, 1)
+
+        val result = payback(dir)
+
+        assertEquals(0, result.counts.malformed)
+        assertEquals(2, result.counts.testRecords)
+        assertContains(result.text(), "1.0s of recorded test time across 1 tests")
+    }
+
+    @Test
     fun `a flaky record is a test like any other`(@TempDir dir: File) {
         map(
             dir, record("t1", "com.acme.A"),

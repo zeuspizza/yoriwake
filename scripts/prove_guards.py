@@ -392,6 +392,8 @@ UNFOUND_CLASSES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chan
 # The audit's computation, split from its types (Audit.kt) and its rendering. The anchors moved
 # with it, four columns left: the functions were members of `object Audit` and are now top level.
 AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/AuditCompute.kt"
+SURVEY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Survey.kt"
+COVERAGE_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CoverageRecords.kt"
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
@@ -751,6 +753,8 @@ def unit_suite():
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*", "--tests", "*McpMapFormatTest*",
+         # What the reports of the map may not claim.
+         "--tests", "*.SurveyTest*", "--tests", "*report.RankTest*", "--tests", "*.MapReportFilesTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -2536,12 +2540,37 @@ MUTATIONS = [
     ("a refused merge stops being a blocker, so a map that stopped updating looks healthy", AUDIT_COMPUTE,
      "    facts.decodeRefused?.let { reason ->", "    (null as String?)?.let { reason ->",
      unit_suite, "a refused merge is its own blocker"),
-    ("the same test id is summed once per record again, so a retry counts twice", AUDIT_COMPUTE,
-     "                    if (timedById.containsKey(id)) duplicatedIds += id\n"
-     "                    timedById[id] = maxOf(nanos, timedById[id] ?: 0L)",
-     "                    if (timedById.containsKey(id)) duplicatedIds += id\n"
-     "                    timedById[id] = (timedById[id] ?: 0L) + nanos",
+    ("the same test id is summed once per record again, so a retry counts twice", COVERAGE_RECORDS,
+     "                            if (timedById.containsKey(id)) duplicatedIds += id\n"
+     "                            timedById[id] = maxOf(nanos, timedById[id] ?: 0L)",
+     "                            if (timedById.containsKey(id)) duplicatedIds += id\n"
+     "                            timedById[id] = (timedById[id] ?: 0L) + nanos",
      unit_suite, "a test id recorded twice contributes one duration"),
+    # The reports of the map: what each list may not claim.
+    ("a skipped test's record is an unreadable line of the map again", COVERAGE_RECORDS,
+     '"UNKNOWN", "FLAKY", "SKIPPED")', '"UNKNOWN", "FLAKY")',
+     unit_suite, "a skipped test's record is a record"),
+    ("the survey lists the test classes themselves as covered classes", SURVEY,
+     "TestNames.outermost(name).takeIf { it !in tests }", "TestNames.outermost(name)",
+     unit_suite, "test classes, their helpers and generated classes are no covered classes"),
+    ("the survey calls a test's classes shared that only its own class's set-up also ran", SURVEY,
+     "setups.size - (setupsOf[method.type] ?: 0)", "setups.size",
+     unit_suite, "a test class's set-up goes with its own tests"),
+    ("the survey calls a class shared that ran between two test classes, one of them the test's own", SURVEY,
+     "setups.size - (setupsOf[method.type] ?: 0)", "setups.count { owners -> owners.any { it != method.type } }",
+     unit_suite, "a class that ran between two test classes"),
+    ("the survey adds a Spock feature's iterations to the time that holds them", COVERAGE_RECORDS,
+     ".none { id.substring(0, it) in durations }", ".none { false }",
+     unit_suite, "a feature that is timed with its iterations"),
+    ("the survey says a test shares every class though part of what it ran is not recorded", SURVEY,
+     "val whole = methods.values.filter { it.uncovered == 0 }", "val whole = methods.values.toList()",
+     unit_suite, "a test with a record that names no class"),
+    ("the survey calls a class one of slow tests though a test of it has no duration", SURVEY,
+     "tests.all { it.nanos != null && it.uncovered == 0 }", "tests.any { it.nanos != null }",
+     unit_suite, "a quicker test of the class whose set-up ran it"),
+    ("the survey marks a first touch in a JVM whose touches were not all observed", SURVEY,
+     "jvm !in unobserved && places", "places",
+     unit_suite, "a JVM whose touches were not all observed marks nothing"),
     ("the audit's headline names a native library however few tests it keeps running", AUDIT_COMPUTE,
      "widening.nativeLibraries.filter { it.tests.toDouble() / widening.tests >= NATIVE_HEADLINE_SHARE }",
      "widening.nativeLibraries",
@@ -2550,9 +2579,9 @@ MUTATIONS = [
      '    return file.replace(EXTRACTED_NAME, "*") to loader',
      "    return file to loader",
      unit_suite, "a native library extracted under a random name counts as one over the JVMs that loaded it"),
-    ("any outcome that is not NONE is a test again, duration and all", AUDIT_COMPUTE,
-     "        if (parts[OUTCOME] !in TEST_OUTCOMES && parts[OUTCOME] !in NON_TEST_OUTCOMES) {",
-     "            if (false) {",
+    ("any outcome that is not NONE is a test again, duration and all", COVERAGE_RECORDS,
+     "                if (parts[OUTCOME] !in TEST_OUTCOMES && parts[OUTCOME] !in NON_TEST_OUTCOMES) {",
+     "                if (false) {",
      unit_suite, "a record whose outcome is not an outcome is malformed"),
     # The statement, not the arithmetic. `meanShare` counts tests rather than seconds, so break-even
     # assumes the selected tests are of average length -- true of no suite with a few long
