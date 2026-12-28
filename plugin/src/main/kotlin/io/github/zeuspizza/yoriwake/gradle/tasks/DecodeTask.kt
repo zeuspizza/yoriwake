@@ -17,7 +17,6 @@ import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
-import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
@@ -328,7 +327,7 @@ internal abstract class DecodeTask : DefaultTask() {
             answers = runAnswers.orNull?.let { File(it) to MapLocation.sanitize(treePath.getOrElse(taskPath)) },
             narrowsPlainRunners = SettingsCatalog.narrowPlainRunners.property in settingsOn.settings,
             // By its path in the build tree, which reaches an included build's task too.
-            selectCommand = if (namedTestsHint.getOrElse(true)) SelectingCommand.of(LeftOutTests.quoted(treePath.getOrElse(taskPath)), onDemand.getOrElse(false)) else null,
+            selectCommand = if (namedTestsHint.getOrElse(true)) SelectingCommand.of(treePath.getOrElse(taskPath), onDemand.getOrElse(false)) else null,
             sourceRoots = sourceRoots.getOrElse(emptyList()),
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,

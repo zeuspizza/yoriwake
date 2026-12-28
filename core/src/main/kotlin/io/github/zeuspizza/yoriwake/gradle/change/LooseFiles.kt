@@ -37,7 +37,7 @@ internal class LooseFiles(
         val segments = path.split('/')
         return when {
             path in protectedPaths -> "a pathIgnore protection keeps it"
-            path in declaration.outsideRoot -> "it lies outside the root"
+            declaration.liesOutside(path) -> "it lies outside the root"
             PathIgnore.isBuildFile(segments.last(), segments.dropLast(1)) ||
                 declaration.buildLogicDirs.any { path.startsWith("$it/") } -> "it is build logic"
             // `include ':libs:beta'` makes a `:libs` with no script of its own, whose directory's files are nobody's.

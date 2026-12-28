@@ -99,7 +99,7 @@ class ReusedCloneFunctionalTest : FunctionalTestSupport() {
         @TempDir repo: File, @TempDir other: File,
     ) {
         val dir = File(repo, "service").apply { mkdirs() }
-        sample(dir, "../shared.txt" to "one\n", "notes.txt" to "one\n")
+        sample(dir, "../shared.txt" to "one\n", "../guide.md" to "one\n", "notes.txt" to "one\n")
         ignoreBuildOutputs(dir)
         git(repo, "init")
         commit(repo, "base")
@@ -121,6 +121,16 @@ class ReusedCloneFunctionalTest : FunctionalTestSupport() {
         assertContains(select(dir), "notes.txt")
         assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE])
         git(repo, "update-index", "--no-skip-worktree", "service/notes.txt")
+
+        // Documentation beside the build, whose reads no map holds.
+        git(repo, "checkout", "-f", "HEAD", "--", ".")
+        runner(dir, "test", "--rerun").build()
+        git(repo, "update-index", "--assume-unchanged", "guide.md")
+        File(repo, "guide.md").writeText("two\n")
+        assertContains(select(dir), "../guide.md")
+        assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE])
+        git(repo, "update-index", "--no-assume-unchanged", "guide.md")
+        git(repo, "checkout", "-f", "HEAD", "--", ".")
 
         // The commit that asks for a full run is no ancestor any more.
         sourceOf(dir, "Shown").writeText(source("Shown", 3))

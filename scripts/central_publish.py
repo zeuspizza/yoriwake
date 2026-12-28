@@ -4,9 +4,10 @@ one already under way instead of uploading the same version again.
 
     python3 scripts/central_publish.py lookup <id file>   # writes in-flight=true|false to $GITHUB_OUTPUT
     python3 scripts/central_publish.py wait <id file>     # until Central published it, or refused it
+    python3 scripts/central_publish.py mark <id file>     # says beside it that an upload starts
 
 Central finds a deployment by its id alone, never by its version, so the upload keeps the id in a file.
-Both read CENTRAL_USERNAME and CENTRAL_PASSWORD, a user token of the Central Portal.
+The first two read CENTRAL_USERNAME and CENTRAL_PASSWORD, a user token of the Central Portal.
 """
 
 import base64
@@ -22,8 +23,10 @@ import urllib.request
 STATUS = "https://central.sonatype.com/api/v1/publisher/status?id="
 ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 ARTIFACT = "central-deployment"
-# What the file holds from just before the upload until Central has answered it with an id.
-STARTED = "upload started"
+# Beside the id, and an artifact of its own: replacing one deletes it first, so a fault while the id is
+# kept must not take with it that an upload started. It names the id the upload is to replace, which a
+# lost answer leaves standing.
+MARK, STARTED, NONE = "started", "upload started after ", "none"
 
 WAIT, DONE, FAILED, UNKNOWN = "wait", "done", "failed", "unknown"
 LOOKUP_READS, LOOKUP_PAUSE = 3, 10
@@ -92,17 +95,31 @@ def read(deployment, token, ask=post):
     return (*decide(status, body), body)
 
 
-def kept_id(path):
-    """The id the upload kept, or None where none was."""
+def content(path):
     try:
         with open(path, encoding="utf-8") as handle:
-            text = handle.read().strip()
+            return handle.read().strip()
     except FileNotFoundError:
         return None
-    if text == STARTED:
+
+
+def mark(path):
+    """Says beside the id file that an upload starts, and which id it still holds."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(os.path.join(os.path.dirname(path), MARK), "w", encoding="utf-8") as handle:
+        handle.write(f"{STARTED}{content(path) or NONE}\n")
+    return 0
+
+
+def kept_id(path):
+    """The id the last upload kept, or None where none started."""
+    text, started = content(path), content(os.path.join(os.path.dirname(path), MARK))
+    if started is not None and (text is None or started == STARTED + text):
         raise SystemExit(f"an earlier attempt's upload ended before Central's answer was kept, so a deployment "
                          f"may be under way: nothing is uploaded. Look at the Portal's deployments. Once none of "
-                         f"this version is there, or it was dropped, delete this run's {ARTIFACT} artifact and re-run")
+                         f"this version is there, or it was dropped, delete this run's {ARTIFACT} and {ARTIFACT}-{MARK} artifacts and re-run")
+    if text is None:
+        return None
     if not ID.fullmatch(text):
         raise SystemExit(f"{path} holds no deployment id: {text[:80]!r}")
     return text
@@ -135,7 +152,7 @@ def lookup(path, token, ask=post, sleep=time.sleep):
         print("uploading again")
         return 0, False
     print(f"Central does not say how deployment {deployment} stands, so nothing is uploaded: re-run once it "
-          f"answers. If the Portal no longer lists it, delete this run's {ARTIFACT} artifact first.")
+          f"answers. If the Portal no longer lists it, delete this run's {ARTIFACT} and {ARTIFACT}-{MARK} artifacts first.")
     return 1, None
 
 
@@ -165,9 +182,11 @@ def wait(path, token, ask=post, sleep=time.sleep):
 
 
 def main(argv, ask=post, sleep=time.sleep):
-    if len(argv) != 2 or argv[0] not in ("lookup", "wait"):
+    if len(argv) != 2 or argv[0] not in ("lookup", "wait", "mark"):
         print(__doc__)
         return 2
+    if argv[0] == "mark":
+        return mark(argv[1])
     user, password = os.environ.get("CENTRAL_USERNAME"), os.environ.get("CENTRAL_PASSWORD")
     if not user or not password:
         print("the release environment has no CENTRAL_USERNAME and CENTRAL_PASSWORD")

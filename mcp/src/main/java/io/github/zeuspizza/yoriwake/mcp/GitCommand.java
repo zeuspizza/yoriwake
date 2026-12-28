@@ -17,9 +17,14 @@ public final class GitCommand {
             "-c", "core.trustctime=true",
             "-c", "core.checkStat=default",
             "-c", "diff.relative=false",
+            "-c", "log.showSignature=false",
             "-c", "status.showUntrackedFiles=all",
             // Else git advises against the graft file named below, among the output of each command that reads a commit.
             "-c", "advice.graftFileDeprecated=false");
+
+    /** What git sets for a hook in a linked worktree, and would answer by whatever directory it is asked in. As in {@code ChangeDetection}. */
+    private static final List<String> OF_ONE_WORKTREE = List.of("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES");
 
     private GitCommand() {
     }
@@ -29,6 +34,7 @@ public final class GitCommand {
         command.addAll(SETTINGS);
         command.addAll(Arrays.asList(arguments));
         ProcessBuilder git = new ProcessBuilder(command).directory(directory);
+        git.environment().keySet().removeAll(OF_ONE_WORKTREE);
         // The file that gives commits other parents, which no setting turns off.
         git.environment().put("GIT_GRAFT_FILE", "/dev/null");
         return git;

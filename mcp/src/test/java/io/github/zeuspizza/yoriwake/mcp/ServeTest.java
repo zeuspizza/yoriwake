@@ -256,6 +256,11 @@ class ServeTest {
 
         assertEquals(true, called.get("isError"));
         assertTrue(text(called).contains("exit 1") && text(called).contains("compiling things"), text(called));
+        // Where the rules an agent was given say that a build's words are: in a block nothing in them can end.
+        String text = text(called);
+        int from = text.indexOf("<<<output ");
+        int to = text.indexOf("<<<end of output ");
+        assertTrue(from >= 0 && from < text.indexOf("compiling things") && text.indexOf("compiling things") < to, text);
     }
 
     @Test
@@ -314,6 +319,16 @@ class ServeTest {
         Map<String, Object> structured = cast(result(serve(call(1, "{\"base\":\"HEAD\"}", true)).get(0)).get("structuredContent"));
 
         assertEquals("./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD -Dorg.gradle.configureondemand=false", structured.get("runCommand"));
+    }
+
+    @Test
+    void theCommandIsOneAShellReadsWhereAProjectsNameHoldsASpace() throws IOException {
+        project(":my app", List.of(":my app"), ":my app:test", "test.json");
+        write("test.json", narrowed(":my app:test", "1.2.3", 1, true));
+
+        Map<String, Object> structured = cast(result(serve(call(1, "{}", true)).get(0)).get("structuredContent"));
+
+        assertEquals("./gradlew ':my app:test' -Pyoriwake.select", structured.get("runCommand"));
     }
 
     @Test

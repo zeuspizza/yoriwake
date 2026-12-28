@@ -102,9 +102,9 @@ failures are the ground truth.
 - **A run of everything is made once.** Outside the timing projects, a selected run of the whole suite
   is its own ground truth. From 0.14 so is one that narrowed and left out no test, when it ran every
   test the unmodified suite ran.
-- **Timing projects.** Both runs are timed on every change of six projects chosen in advance to span
-  suite length: grpc-java, apache-groovy, mockito, spring-boot, rxjava and, up to 0.13, bitwarden-android,
-  now measured without times as the other projects are.
+- **Timing projects.** Both runs are timed on every change of five projects chosen in advance to span
+  suite length: grpc-java, apache-groovy, mockito, spring-boot and rxjava. Up to 0.13 bitwarden-android was a
+  sixth, now measured without times as the other projects are.
 - **What the two opt-in recordings are asked.** From 0.14 an edit that broke no test under the default
   recording is not run again under the isolated and the budgeted one, where it cannot show a missed
   failure either: they are only asked how many tests they would select. Their share of tests is

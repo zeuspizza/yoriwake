@@ -29,7 +29,7 @@ class TaskOrderFunctionalTest : FunctionalTestSupport() {
             "app/build.gradle.kts" to "import java.util.concurrent.Callable\n$minimalBuild\n$askedEarly\n$lines\n",
             alpha to oneClass.second,
             "app/${oneTest.first}" to oneTest.second,
-            "other/build.gradle.kts" to minimalBuild,
+            "other/build.gradle.kts" to "$minimalBuild\nval note by tasks.registering { doLast { } }\ntasks.test { dependsOn(note) }\n",
             other to "package dev.other;\npublic class Other { public int one() { return 1; } }\n",
             "other/src/test/java/dev/other/OtherTest.java" to
                 "package dev.other;\nclass OtherTest { @org.junit.jupiter.api.Test void passes() { new Other().one(); } }\n",
@@ -56,7 +56,7 @@ class TaskOrderFunctionalTest : FunctionalTestSupport() {
     @Test
     fun `an unrelated module's edit runs no test of a task that runs after that module's tests or is finalized elsewhere`(@TempDir root: File) {
         val orders = listOf(
-            "mustRunAfter(\":other:test\")", "shouldRunAfter(\":other:test\")", "finalizedBy(\":tools:stop\")",
+            "mustRunAfter(\":other:test\")", "shouldRunAfter(\":other:test\")", "finalizedBy(\":tools:stop\")", "mustRunAfter(\":other:note\")",
             "mustRunAfter(early(\":other:test\"))", "finalizedBy(early(\":tools:stop\"))",
         )
         val ranToo = orders.filterIndexed { i, order ->

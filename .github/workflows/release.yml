@@ -719,7 +719,7 @@ jobs:
       # files, which are compared after the last download.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: central-deployment
+          pattern: central-deployment*
           merge-multiple: true
           path: central-deployment
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -800,18 +800,18 @@ jobs:
           "${GITHUB_REF_NAME#v}" central-bundle.zip --signed
       # An upload cut off, its answer lost, may still be a deployment. So the record says one started
       # before it does: a re-run that finds only that stops for a person to look at the Portal, and signs
-      # nothing. It also replaces the id of a deployment Central refused.
+      # nothing. It names the id of the deployment it replaces, one Central refused, so that this one is not
+      # taken for the new one's.
       - name: mark the upload as started
         if: steps.published.outputs.published != 'true' && steps.deployment.outputs.in-flight != 'true'
-        run: |
-          mkdir -p central-deployment
-          echo "upload started" > central-deployment/id
-      # The look-up above reads it, in a re-run of this job.
+        run: python3 scripts/central_publish.py mark central-deployment/id
+      # The look-up above reads it, in a re-run of this job. Not in the id's own artifact: replacing one
+      # deletes it first, and a fault then would leave no word of this upload.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.published.outputs.published != 'true' && steps.deployment.outputs.in-flight != 'true'
         with:
-          name: central-deployment
-          path: central-deployment/id
+          name: central-deployment-started
+          path: central-deployment/started
           if-no-files-found: error
           retention-days: 30
           overwrite: true
@@ -827,7 +827,8 @@ jobs:
           api=https://central.sonatype.com/api/v1/publisher
           version="${GITHUB_REF_NAME#v}"
           id=$(curl --fail-with-body -sS --connect-timeout 20 --max-time 300 -X POST -H "Authorization: Bearer $token" \
-            -F bundle=@central-bundle.zip "$api/upload?publishingType=AUTOMATIC&name=yoriwake-maven-plugin-$version")
+            -F bundle=@central-bundle.zip "$api/upload?publishingType=AUTOMATIC&name=yoriwake-maven-plugin-$version") ||
+            { echo "Central's answer: $id"; exit 1; }
           echo "deployment $id"
           printf '%s\n' "$id" > central-deployment/id
       # Before the wait, which may end without Central's verdict: a re-run finds the deployment by it.

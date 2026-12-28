@@ -109,6 +109,28 @@ class WorkingTreeTest {
     }
 
     @Test
+    fun `an ignored script that can no longer be executed is reported, also by a copy of the map, and an older map tells nothing of it`(
+        @TempDir dir: File,
+    ) {
+        Assumptions.assumeTrue(File.separatorChar == '/', "Windows has no such bit")
+        val root = repo(dir)
+        val (run, plain) = listOf("run.local", "plain.local").map { File(root, it).apply { writeText("x\n") } }
+        assertTrue(run.setExecutable(true))
+        val snapshot = captured(root)
+        val copied = assertNotNull(WorkingTree.inAnotherPlace(snapshot, emptySet(), emptySet()))
+        val older = snapshot.replace(Regex(",[-x]\t"), "\t")
+        for (each in listOf(snapshot, copied, older)) assertEquals(emptySet(), moved(root, each))
+
+        assertTrue(run.setExecutable(false) && plain.setExecutable(true))
+
+        assertEquals(setOf("run.local", "plain.local"), moved(root, snapshot))
+        assertEquals(setOf("run.local", "plain.local"), moved(root, copied))
+        assertEquals(emptySet(), moved(root, older))
+        val during = WorkingTree.reobserve(root, snapshot, WorkingTree.startStats(root, listOf("src/main/java/A.java"), emptyList()))
+        assertEquals(setOf("run.local", "plain.local"), assertNotNull(WorkingTree.parseMoves(assertNotNull(during).moved)).paths.keys)
+    }
+
+    @Test
     fun `build output and gradle state are not snapshotted`(@TempDir dir: File) {
         val root = repo(dir)
         File(root, "build/classes/A.class").also { it.parentFile.mkdirs() }.writeText("x")

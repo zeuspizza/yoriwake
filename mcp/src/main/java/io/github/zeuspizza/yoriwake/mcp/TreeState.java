@@ -36,9 +36,13 @@ final class TreeState {
     /** By path from the repository's top level. */
     private final Map<String, String> digests;
 
-    private TreeState(String commit, Map<String, String> digests) {
+    /** The submodules among them that are as the commit has them. */
+    private final Set<String> unchanged;
+
+    private TreeState(String commit, Map<String, String> digests, Set<String> unchanged) {
         this.commit = commit;
         this.digests = digests;
+        this.unchanged = unchanged;
     }
 
     /**
@@ -55,7 +59,7 @@ final class TreeState {
      * has that commit.
      */
     static TreeState of(File root, Collection<String> buildOutput, String commit) throws IOException {
-        File top = new File(line(root, "rev-parse", "--show-toplevel"));
+        File top = topOf(root);
         // Where the build is in it: `service/`, or nothing at the top.
         String prefix = line(root, "rev-parse", "--show-prefix");
         List<String> output = new ArrayList<>();
@@ -63,6 +67,17 @@ final class TreeState {
             output.add(prefix + directory + "/");
         }
         return read(top, output, commit);
+    }
+
+    /** Refused where a {@code core.worktree} left in the clone makes git answer for the files of another directory. */
+    private static File topOf(File directory) throws IOException {
+        File top = new File(line(directory, "rev-parse", "--show-toplevel"));
+        for (File each = directory.getCanonicalFile(); each != null; each = each.getParentFile()) {
+            if (top.isDirectory() && Files.isSameFile(each.toPath(), top.toPath())) {
+                return top;
+            }
+        }
+        throw new IOException("git compares the files of another directory than " + directory + " (core.worktree)");
     }
 
     private static TreeState read(File top, List<String> output, String against) throws IOException {
@@ -106,10 +121,42 @@ final class TreeState {
             }
         }
         Map<String, String> digests = new TreeMap<>();
-        for (String path : paths) {
-            digests.put(path, digest(new File(top, path)));
+        // Each submodule, whatever git says of it: an edit marked as none in it, or in one nested below a
+        // `.gitmodules` that ignores it, is in no answer about this repository.
+        Set<String> unchanged = new TreeSet<>();
+        for (String entry : names(top, index, "ls-files", "--stage", "-z")) {
+            String path = entry.substring(entry.indexOf('\t') + 1);
+            if (entry.startsWith("160000 ") && new File(new File(top, path), ".git").exists()) {
+                TreeState inside = inside(top, path, output);
+                digests.put(path, inside.told());
+                if (!paths.contains(path) && inside.unchanged.containsAll(inside.digests.keySet())) {
+                    unchanged.add(path);
+                }
+            }
         }
-        return new TreeState(commit, digests);
+        for (String path : paths) {
+            if (!digests.containsKey(path)) {
+                digests.put(path, digest(top, path, output));
+            }
+        }
+        return new TreeState(commit, digests, unchanged);
+    }
+
+    /** The repository checked out in {@code path}, whose build output is what {@code output} names below it. */
+    private static TreeState inside(File top, String path, List<String> output) throws IOException {
+        String prefix = path.endsWith("/") ? path : path + "/";
+        List<String> below = new ArrayList<>();
+        for (String directory : output) {
+            if (directory.startsWith(prefix) && directory.length() > prefix.length()) {
+                below.add(directory.substring(prefix.length()));
+            }
+        }
+        File directory = new File(top, path);
+        return read(topOf(directory), below, null);
+    }
+
+    private String told() {
+        return commit + digests;
     }
 
     /**
@@ -160,8 +207,9 @@ final class TreeState {
         if (directories.isEmpty()) {
             return Set.of();
         }
-        File top = new File(line(root, "rev-parse", "--show-toplevel"));
+        File top = topOf(root);
         Set<String> changed = new TreeSet<>(digests.keySet());
+        changed.removeAll(unchanged);
         for (String other : commits) {
             byte[] names = other.matches("[0-9a-f]+") ? git(top, true, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", other, "--") : null;
             if (names == null) {
@@ -181,18 +229,15 @@ final class TreeState {
         return holding;
     }
 
-    private static String digest(File file) throws IOException {
+    private static String digest(File top, String name, List<String> output) throws IOException {
+        File file = new File(top, name);
         Path path = file.toPath();
         if (Files.isSymbolicLink(path)) {
             return "link " + Files.readSymbolicLink(path);
         }
         if (Files.isDirectory(path)) {
-            // A submodule, or a repository inside this one, of which git names the directory alone.
-            if (!new File(file, ".git").exists()) {
-                return "directory";
-            }
-            TreeState inside = read(file, List.of(), null);
-            return inside.commit + inside.digests;
+            // A repository inside this one, of which git names the directory alone.
+            return new File(file, ".git").exists() ? inside(top, name, output).told() : "directory";
         }
         if (!Files.isRegularFile(path)) {
             return "none";

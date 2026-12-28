@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.ON_DEMAND_PROPERTY
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
 import org.gradle.api.Project
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
@@ -16,7 +17,7 @@ internal object SelectingCommand {
     const val WHOLE_BUILD = "-D$ON_DEMAND_PROPERTY=false"
 
     fun of(task: String, onDemand: Boolean, base: String? = null): String =
-        "./gradlew $task -P${Settings.SELECT}" + (base?.let { " -P${Settings.BASE}=$it" } ?: "") + (if (onDemand) " $WHOLE_BUILD" else "")
+        "./gradlew ${LeftOutTests.quoted(task)} -P${Settings.SELECT}" + (base?.let { " -P${Settings.BASE}=$it" } ?: "") + (if (onDemand) " $WHOLE_BUILD" else "")
 
     /**
      * Whether a build that says nothing of it is configured on demand here. This one is not, or yoriwake had

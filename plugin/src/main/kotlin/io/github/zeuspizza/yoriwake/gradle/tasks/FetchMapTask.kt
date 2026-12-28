@@ -9,7 +9,6 @@ import io.github.zeuspizza.yoriwake.gradle.capture.WorktreeMaps
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
-import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
@@ -78,6 +77,10 @@ internal abstract class FetchMapTask : DefaultTask() {
     @get:Internal("the classpath this task reads, built by the tasks it depends on")
     var facts: ClasspathFacts? = null
 
+    /** What a selecting run leaves out of its listing of the working tree. */
+    @get:Internal("only names build output; the task is untracked")
+    var excludedPaths: List<String> = emptyList()
+
     @get:Internal("where the test JVM starts; the task is untracked")
     abstract val workingDir: Property<String>
 
@@ -114,7 +117,7 @@ internal abstract class FetchMapTask : DefaultTask() {
         override val runsTests: Boolean get() = testsRun.getOrElse(true)
         override val testWrittenPathsUnread: Boolean get() = this@FetchMapTask.testWrittenPathsUnread
         private val classpath by lazy { facts!!.classpath.files }
-        override val excluded by lazy { WorkingTree.excluded(rootDir, facts!!.buildDirs.values) }
+        override val excluded get() = excludedPaths
 
         override fun mapIn(top: File, linked: Boolean): File {
             val inside = cacheDir.absoluteFile.normalize().relativeToOrNull(rootDir.absoluteFile.normalize())
@@ -156,6 +159,18 @@ internal abstract class FetchMapTask : DefaultTask() {
             }
         }
 
+        /** As [registerAll] and [register], in a build whose test tasks all are declined with [refusal]: no other project is read. */
+        fun registerDeclined(project: Project, testNames: List<String>, refusal: ScopeOutcome.NotApplied) {
+            registerAll(project, testNames) { true }
+            val sentence = "${refusal.kind.token}: ${refusal.detail}" + refusal.remedy?.let { "; $it" }.orEmpty().removeSuffix(".")
+            testNames.forEach { testName ->
+                project.tasks.register(nameFor(testName), FetchMapTask::class.java) { task ->
+                    task.taskPath.set(project.tasks.named(testName).get().path)
+                    task.declined = sentence
+                }
+            }
+        }
+
         /** Registers the task beside [testName]; [outcome] reads what the wiring of the `Test` task decided. */
         fun register(
             project: Project, testName: String, values: SettingValues, environment: EnvironmentFingerprint.Rules,
@@ -190,8 +205,9 @@ internal abstract class FetchMapTask : DefaultTask() {
                 TaskLookups.of(project).before(test, reporter = task)
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs
+                val projects = projectFacts(project, BuildMemo.of(project))
+                task.excludedPaths = projects.excludedPaths
                 if (values[SettingsCatalog.pathIgnoreDefaults]) {
-                    val projects = projectFacts(project, BuildMemo.of(project))
                     task.declaration = PathIgnore.Declaration(
                         emptyList(), project.rootDir, ForcingPaths.sourceDirs(project.rootDir, projects.allSourceDirs), buildLogicDirs(project),
                         emptySet(), PathIgnore.DEFAULTS, moduleDirs = projects.moduleDirs.keys.toList(), includedBuildDirs = includedBuildDirs(project),

@@ -90,10 +90,16 @@ final class SelectTestsTool {
         try {
             answers = build.run(request);
         } catch (BuildQuery.Failure failure) {
-            return toolError(failure.getMessage(), null);
+            return toolError(told(failure), null);
         }
         String mismatch = otherVersion(build, answers);
         return mismatch != null ? toolError(mismatch, null) : answer(build, request, answers, limit);
+    }
+
+    /** The reason, and what the build printed last only in a block that says whose words they are. */
+    private static String told(BuildQuery.Failure failure) {
+        String[] lines = failure.getMessage().split("\n");
+        return UntrustedText.plain(lines[0]) + (lines.length == 1 ? "" : "\n" + UntrustedText.fence(Arrays.asList(lines).subList(1, lines.length)));
     }
 
     /** What to say when this jar and the build's plugin are not one version, or null when they are. */

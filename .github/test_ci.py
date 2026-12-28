@@ -6208,18 +6208,21 @@ def release_problems(text):
     # signed, so a re-run neither uploads the version twice nor replaces the signatures Central received.
     looked = central.find("scripts/central_publish.py lookup central-deployment/id\n")
     keeps = [step for step in re.split(r"\n(?=      - )", central)
-             if "actions/upload-artifact@" in step and "name: central-deployment\n" in step + "\n"]
+             if "actions/upload-artifact@" in step and re.search(r"name: central-deployment(-started)?\n", step + "\n")]
     marks = _named_step(central, "mark the upload as started")
     # Before the upload that one starts, or an upload whose answer is lost reads as none; after it, its id.
     order = [central.find(marks or "?"), central.find(keeps[0] if keeps else "?"), central.find("- name: upload\n"),
              central.rfind(keeps[-1] if keeps else "?"),
              central.find("scripts/central_publish.py wait central-deployment/id\n")]
-    if len(keeps) != 2 or -1 in order or order != sorted(order) or 'echo "upload started" > central-deployment/id' not in marks:
+    if len(keeps) != 2 or -1 in order or order != sorted(order) or "central_publish.py mark central-deployment/id" not in marks:
         found.append("`publish-maven` does not keep that an upload starts before it, and its id before the wait")
     elif any("overwrite: true" not in step for step in keeps) or "continue-on-error" in keeps[0] \
             or "continue-on-error: true" not in keeps[1]:
         found.append("`publish-maven` cannot replace a failed attempt's deployment id, uploads unmarked, or fails "
                      "its wait over an id")
+    # Replacing an artifact deletes it first: in one of its own, the mark outlives a fault while the id is kept.
+    elif [re.search(r"name: (\S+)\n", step)[1] for step in keeps] != ["central-deployment-started", "central-deployment"]:
+        found.append("`publish-maven` keeps the deployment id over its mark that an upload started")
     lookup = _named_step(central, "is an earlier attempt's deployment under way")
     if "        id: deployment\n" not in lookup or not 0 < looked < central.find("- name: sign"):
         found.append("`publish-maven` signs before it looks an earlier attempt's deployment up")
@@ -6227,7 +6230,7 @@ def release_problems(text):
     # fault would read as no deployment and upload the version again.
     fetched = [step for step in re.split(r"\n(?=      - )", central)
                if "actions/download-artifact@" in step and "central-deployment" in step]
-    if len(fetched) != 1 or "          pattern: central-deployment\n          merge-multiple: true\n" not in fetched[0] \
+    if len(fetched) != 1 or "          pattern: central-deployment*\n          merge-multiple: true\n" not in fetched[0] \
             or "continue-on-error" in fetched[0]:
         found.append("`publish-maven` takes a deployment id it could not fetch for none")
     for step in [_named_step(central, name) for name in ("sign", "bundle", "upload")] + [
@@ -6367,21 +6370,23 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "Central's upload starts unmarked": (lambda step: text.replace(step, "", 1))(
             _named_step(release_jobs(text)["publish-maven"], "mark the upload as started")),
         "Central's upload starts though its mark was not kept": _in_job(
-            text, "publish-maven", "        with:\n          name: central-deployment\n",
-            "        continue-on-error: true\n        with:\n          name: central-deployment\n"),
+            text, "publish-maven", "        with:\n          name: central-deployment-started\n",
+            "        continue-on-error: true\n        with:\n          name: central-deployment-started\n"),
+        "the deployment id is kept over the mark": _in_job(
+            text, "publish-maven", "          name: central-deployment-started\n", "          name: central-deployment\n"),
         "Central's deployment id is kept after the wait": (lambda step: text.replace(step, "", 1).replace(
             "      - name: mark the upload", step + "      - name: mark the upload", 1))(
             _named_step(release_jobs(text)["publish-maven"], "wait for Central")),
         "Central's deployment id is not kept": _in_job(text, "publish-maven", "name: central-deployment\n",
                                                        "name: x\n", last=True),
         "a re-run does not fetch Central's deployment id": _in_job(
-            text, "publish-maven", "pattern: central-deployment\n", "pattern: x\n"),
+            text, "publish-maven", "pattern: central-deployment*\n", "pattern: x\n"),
         "a first attempt without a deployment id fails": _in_job(
-            text, "publish-maven", "          pattern: central-deployment\n          merge-multiple: true\n",
+            text, "publish-maven", "          pattern: central-deployment*\n          merge-multiple: true\n",
             "          name: central-deployment\n"),
         "a deployment id that cannot be fetched counts as none": _in_job(
-            text, "publish-maven", "        with:\n          pattern: central-deployment\n",
-            "        continue-on-error: true\n        with:\n          pattern: central-deployment\n"),
+            text, "publish-maven", "        with:\n          pattern: central-deployment*\n",
+            "        continue-on-error: true\n        with:\n          pattern: central-deployment*\n"),
         "a re-run signs before it looks its deployment up": (lambda step: text.replace(step, "", 1).replace(
             "      - name: bundle\n", step + "      - name: bundle\n", 1))(
             _named_step(release_jobs(text)["publish-maven"], "is an earlier attempt's deployment under way") + "\n"),

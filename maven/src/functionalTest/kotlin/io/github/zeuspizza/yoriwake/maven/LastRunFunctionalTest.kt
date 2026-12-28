@@ -169,6 +169,31 @@ class LastRunFunctionalTest : SelectionFunctionalFixture() {
         assertEquals(listOf<Any?>("filtered", false), told(), status(project).toString())
     }
 
+    @Test
+    fun `a filter or a switch that this machine's settings give is none of the POM's`(@TempDir dir: File) {
+        val project = recorded(dir)
+        fun with(properties: String) = File(dir, "global.xml").apply {
+            writeText(
+                "<settings><profiles><profile><id>mine</id><properties>$properties</properties></profile></profiles>" +
+                    "<activeProfiles><activeProfile>mine</activeProfile></activeProfiles></settings>",
+            )
+        }.path
+        fun told(plugin: String = "surefire") = listOf("kind", "taskPassed").map(status(project, plugin)::get)
+        thing(project, "2 - 1")
+
+        mvn(project, "test", *select, "-gs", with("<excludedGroups>slow</excludedGroups>")).succeeded()
+        assertEquals(listOf<Any?>("filtered", false), told(), status(project).toString())
+        assertTrue("excludedGroups=slow in a profile of settings.xml" in status(project)["statement"].toString(), status(project).toString())
+
+        mvn(project, "test", *select, "-gs", with("<unrelated>slow</unrelated>")).succeeded()
+        assertEquals(listOf<Any?>("safe-selection", true), told(), status(project).toString())
+
+        val answers = File(dir, "answers").apply { mkdirs() }
+        mvn(project, "verify", *select, "-D${io.github.zeuspizza.yoriwake.gradle.report.RunAnswers.PROPERTY}=${answers.path}", "-gs", with("<skipITs>true</skipITs>")).succeeded()
+        val said = answers.walkTopDown().filter(File::isFile).joinToString("\n") { it.readText() }
+        assertTrue("switched-off" in said && "skipITs in a profile of settings.xml" in said, said)
+    }
+
     /** Fails, and leaves the next JVM an option it does not know: it ends before any agent starts in it. */
     private fun lastJvm(project: File, name: String, options: File) = write(
         project, "src/test/java/acme/$name.java",

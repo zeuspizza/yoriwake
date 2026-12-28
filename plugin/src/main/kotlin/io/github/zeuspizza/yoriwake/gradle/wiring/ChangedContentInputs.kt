@@ -69,7 +69,7 @@ internal fun changedContentInputs(
     buildMemo: BuildMemo?,
 ) {
     // Kept whatever an entry says, and not found by that input: a path outside the root, and one git quotes.
-    val read = paths.filterNot { ignore != null && ignore.matches(it) && it !in ignore.outsideRoot && !it.startsWith('"') }
+    val read = paths.filterNot { ignore != null && ignore.matches(it) && !ignore.liesOutside(it) && !it.startsWith('"') }
     if (read.isEmpty()) return
     val rootDir = project.rootDir
     val git = ChangeDetection.cachedRunner(project.providers, rootDir, buildMemo)

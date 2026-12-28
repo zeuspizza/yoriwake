@@ -76,7 +76,7 @@ internal class HostCoverage(
             val arguments = listOf(argLine, toolOptionsOf(configuration), launcherOptionsOf(configuration))
                 .flatMap { splitArguments(text(it)) }
             val file = EffectiveScope.agentOptions(arguments)?.let { executionFile(it, workingDirectory(project, session, configuration)) }
-            val read = session.goals.any { it.contains("jacoco") } ||
+            val read = goalsOf(session).any { it.contains("jacoco") } ||
                 session.projects.any { module -> READING_GOALS.any { JacocoAdoption.executions(module, it).isNotEmpty() } }
             return HostCoverage(file, read, CoverageDecoder.recordsDir(mapDir).list().orEmpty().toSet(), JacocoAdoption.isAdded(project))
         }

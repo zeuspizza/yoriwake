@@ -21,6 +21,20 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `a build that names no goal records and selects as one asked for the POM's default goal`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "pom.xml").edit { it.replaceFirst("<build>", "<build>\n    <defaultGoal>clean verify</defaultGoal>") }
+        git(project, "commit", "-q", "-am", "a default goal")
+        FunctionalMaven.run(maven, project).succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").edit { it.replace("n * 2", "n + n") }
+
+        val selected = FunctionalMaven.run(maven, project, "-Dyoriwake.select").succeeded().output
+
+        assertFalse("snapshot-absent" in selected, selected)
+        assertContains(selected, "[yoriwake] app surefire:test (default-test) of 1 tests discovered: skipped=1")
+    }
+
+    @Test
     fun `a change to one class runs the tests that reach it`(@TempDir dir: File) {
         val project = captured(dir)
         // Greeter, which only the second test class loads: a class loaded earlier in the shared test

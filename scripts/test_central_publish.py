@@ -42,7 +42,7 @@ def fail(message):
     return 1
 
 
-def run(command, answers, kept=DEPLOYMENT):
+def run(command, answers, kept=DEPLOYMENT, started=None):
     """`(exit status, output, what the step hands on, URLs asked, pauses)` of a command over Central's
     `answers` in turn, the last repeated."""
     asked, pauses, left = [], [], list(answers)
@@ -59,6 +59,9 @@ def run(command, answers, kept=DEPLOYMENT):
         if kept is not None:
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(kept + "\n")
+        if started is not None:
+            with open(os.path.join(root, "started"), "w", encoding="utf-8") as handle:
+                handle.write(f"upload started after {started}\n")
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed), unittest.mock.patch.dict(os.environ, {
                 "CENTRAL_USERNAME": "user", "CENTRAL_PASSWORD": "word", "GITHUB_OUTPUT": output}):
@@ -113,10 +116,33 @@ def case_an_unanswered_lookup_uploads_nothing():
     if not code or handed or asked:
         problems += fail(f"a file that holds no id: exit {code}, handed on {handed!r}, asked {asked}")
     # An upload whose answer was never kept: a deployment may be under way, and its id is unknown.
+    # The id may also have been lost as it replaced a refused one, or the refused one may still stand there.
     for command in ("lookup", "wait"):
-        code, printed, handed, asked, _ = run(command, [answer("PUBLISHING")], kept="upload started")
-        if not code or handed or asked or "Portal" not in printed:
-            problems += fail(f"{command} after an upload cut off: exit {code}, handed on {handed!r}, said {printed!r}")
+        for kept, started in ((None, "none"), (DEPLOYMENT, DEPLOYMENT), (None, DEPLOYMENT)):
+            code, printed, handed, asked, _ = run(command, [answer("PUBLISHING")], kept=kept, started=started)
+            if not code or handed or asked or "Portal" not in printed:
+                problems += fail(f"{command} after an upload cut off, {kept} kept: exit {code}, handed on {handed!r}, said {printed!r}")
+    for started in ("none", DEPLOYMENT.replace("0", "1")):
+        code, _, handed, _, _ = run("lookup", [answer("PUBLISHING")], started=started)
+        if code or handed != "in-flight=true\n":
+            problems += fail(f"an id kept since the mark: exit {code}, handed on {handed!r}")
+    return problems
+
+
+def case_the_mark_names_the_id_the_upload_replaces():
+    problems = 0
+    for kept, wanted in ((None, "upload started after none\n"), (DEPLOYMENT, f"upload started after {DEPLOYMENT}\n")):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "central-deployment", "id")
+            if kept:
+                os.makedirs(os.path.dirname(path))
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(kept + "\n")
+            code = cp.main(["mark", path])
+            with open(os.path.join(root, "central-deployment", "started"), encoding="utf-8") as handle:
+                said = handle.read()
+        if code or said != wanted:
+            problems += fail(f"{kept} kept: exit {code}, the mark says {said!r}")
     return problems
 
 
@@ -211,6 +237,7 @@ CASES = (
     case_a_deployment_under_way_or_published_is_not_uploaded_again,
     case_a_refused_or_dropped_deployment_or_none_is_uploaded,
     case_an_unanswered_lookup_uploads_nothing,
+    case_the_mark_names_the_id_the_upload_replaces,
     case_the_wait_ends_with_central_s_verdict_or_after_an_hour,
     case_the_token_is_sent_as_a_header_that_follows_no_redirect,
     case_the_credentials_are_never_printed,

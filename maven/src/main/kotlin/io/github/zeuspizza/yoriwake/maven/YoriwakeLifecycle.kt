@@ -38,11 +38,11 @@ internal class YoriwakeLifecycle @Inject constructor(
         session.repositorySession.data.set(ATTACHED, true)
         val replay = ReplayWiring.active(session)
         // Said here, before Maven resolves the goal's dependencies, which fails in a reactor without its jars.
-        if (!replay) packageWarning(session.goals, session.allProjects.size)?.let { log.warn("[yoriwake] $it") }
+        if (!replay) packageWarning(goalsOf(session), session.allProjects.size)?.let { log.warn("[yoriwake] $it") }
         // Before every return below: the goals resolve in a build yoriwake does nothing in, too. A replay names the version.
-        val asked = session.goals.ifEmpty { session.topLevelProject?.defaultGoal.orEmpty().trim().split(Regex("\\s+")) }
+        val asked = goalsOf(session)
         if (!replay && asksLookedUpGoal(asked)) manageOwnVersion(session)
-        val answering = answersWithoutTests(session.goals, session.userProperties::getProperty)
+        val answering = answersWithoutTests(asked, session.userProperties::getProperty)
         // Before every return below: the goal answers in a build yoriwake is switched off in, too.
         if (answering) session.request.executionListener = ChainedListener(session.request.executionListener, listOf(SkippedTests))
         if (replay) {

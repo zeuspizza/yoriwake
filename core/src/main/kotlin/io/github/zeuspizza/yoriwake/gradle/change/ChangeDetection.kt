@@ -749,6 +749,7 @@ internal object ChangeDetection {
         "core.trustctime=true",
         "core.checkStat=default",
         "diff.relative=false",
+        "log.showSignature=false",
         "status.showUntrackedFiles=all",
         "advice.graftFileDeprecated=false",
         "core.ignoreCase=false".takeUnless { letterCase.ignored() },
@@ -774,7 +775,8 @@ internal object ChangeDetection {
     /**
      * What git overlooks, relative to where [OVERLOOKED] was asked: a marked file that holds something else than the
      * index says, or a submodule with one in it. [leftOut] is a file that is not there and marked skip-worktree, as
-     * a sparse checkout does with all it leaves out: no edit, yet gone for a test that reads it.
+     * a sparse checkout does with all it leaves out, or a submodule that is not checked out: no edit, yet gone for a
+     * test that reads it.
      */
     internal class Overlooked(val path: String, val leftOut: Boolean)
 
@@ -884,6 +886,8 @@ internal object ChangeDetection {
             .mapNotNull { one -> runCatching { one to File(directory, one.path).toPath() }.getOrNull() }.toList()
         val (there, gone) = entries.partition { Files.exists(it.second, LinkOption.NOFOLLOW_LINKS) }
         val (submodules, marked) = there.partition { it.first.mode == SUBMODULE }
+        // git says nothing of one whose directory is empty, and nothing again once its files are there.
+        val notCheckedOut = submodules.filter { (_, path) -> !Files.exists(path.resolve(".git")) && path.toFile().list()?.isEmpty() == true }
         val changed = submodules.filter { (one, path) -> one.marked && Files.exists(path.resolve(".git")) || overlooksIn(path) ?: return null }.toMutableList()
         val other = marked.filterNot { (one, path) -> sameKind(one.mode, path) && runCatching { blobOf(path, one.blob.length) }.getOrNull() == one.blob }
         // git itself for the rest, as it may keep a file otherwise than it writes it: line endings, Git LFS.
@@ -895,6 +899,7 @@ internal object ChangeDetection {
         }
         // git reports one that is gone and carries no mark.
         return gone.filter { it.first.marked }.map { Overlooked(it.first.path, leftOut = it.first.skipped) } +
+            notCheckedOut.map { Overlooked(it.first.path, leftOut = true) } +
             changed.map { Overlooked(it.first.path, leftOut = false) }
     }
 

@@ -228,6 +228,10 @@ class ReusedCloneTest {
         said(clone, "checkout", "-q", "-b", "side")
         said(clone, "commit", "-q", "--allow-empty", "-m", "yoriwake: full")
         said(clone, "commit", "-q", "--allow-empty", "-m", "last")
+        // Signed, by nobody.
+        val signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n aaaa\n -----END PGP SIGNATURE-----\n"
+        val signed = write(".git/signed", said(clone, "cat-file", "commit", "HEAD").replaceFirst("\n\n", "\n$signature\n") + "\n")
+        said(clone, "reset", "-q", "--hard", said(clone, "hash-object", "-t", "commit", "-w", signed.path))
         val last = head
         said(clone, "checkout", "-q", "main")
         said(clone, "commit", "-q", "--allow-empty", "-m", "beside")
@@ -237,6 +241,8 @@ class ReusedCloneTest {
         write(".git/shallow", "$last\n")
 
         assertIs<ChangeDetection.CommitScan.Failed>(scan())
+        said(clone, "config", "log.showSignature", "true")
+        assertIs<ChangeDetection.CommitScan.Failed>(scan(), "where git writes what it thinks of a signature before the commit")
         // A clone of one commit, asked about from that commit on, leaves none out.
         said(other, "clone", "-q", "--depth", "1", "file://${clone.absolutePath.replace(File.separatorChar, '/')}", "one")
         val one = File(other, "one")
@@ -304,9 +310,24 @@ class ReusedCloneTest {
         assertTrue(File(lib, ".git").renameTo(File(clone, ".git/lost")))
         assertEquals(emptyList(), changedSince("HEAD"), "git's own answer")
         assertEquals(setOf("lib"), unpinned())
-        // One that was never checked out is an empty directory.
-        File(lib, "mode.txt").delete()
-        assertEquals(emptySet(), unpinned())
+    }
+
+    @Test
+    fun `a submodule whose files are gone since the capture is moved, and so is one checked out since`() {
+        val lib = embedded()
+        fun captured() = assertNotNull(WorkingTree.parse(WorkingTree.startSnapshot(clone, unpinned().toList(), null)))
+        val with = captured()
+        assertTrue(File(lib, ".git").renameTo(File(clone, ".git/lost")))
+        assertTrue(File(lib, "mode.txt").renameTo(File(clone, ".git/mode.txt")))
+        assertEquals("", said(clone, "status", "--porcelain"), "git's own answer")
+
+        assertEquals(setOf("lib"), WorkingTree.moved(clone, with, unpinned()))
+        assertEquals(emptyList(), ChangeDetection.status(ChangeDetection.directRunner(clone)), "it is no edit")
+        val without = captured()
+        assertEquals(emptySet(), WorkingTree.moved(clone, without, unpinned()), "a clone that never has it narrows")
+        assertTrue(File(clone, ".git/lost").renameTo(File(lib, ".git")))
+        assertTrue(File(clone, ".git/mode.txt").renameTo(File(lib, "mode.txt")))
+        assertEquals(setOf("lib"), WorkingTree.moved(clone, without, unpinned()))
     }
 
     @Test

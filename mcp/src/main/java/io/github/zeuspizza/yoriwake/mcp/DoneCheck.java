@@ -364,7 +364,7 @@ final class DoneCheck {
             Object by = status.get("bypass") == null ? status.get("filter") : status.get("bypass");
             judged.reasons.add(name + " did not run everything the change needs: " + kind + (by == null ? "" : " (" + UntrustedText.plain(String.valueOf(by)) + ")"));
         } else {
-            judged.reasons.add(name + ": " + (Boolean.FALSE.equals(answer.get("complete")) ? "a failure may be missing from its answer (" + kinds(answer) + ")" : "it did not pass"));
+            judged.reasons.add(name + ": " + (Boolean.FALSE.equals(answer.get("complete")) ? "a failure may be missing from its answer (" + kinds(answer) + ")" : "it did not pass (" + UntrustedText.plain(String.valueOf(status.get("statement"))) + ")"));
         }
         judged.executed += number(counts.get("executed"));
         judged.aborted += number(counts.get("aborted"));

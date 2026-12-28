@@ -36,6 +36,8 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val ownArgLine: Boolean = false,
         /** Whether the agent is one yoriwake added, to a build that did not ask for JaCoCo. */
         val agentAdded: Boolean = false,
+        /** The Java its test JVM runs; null when it cannot be told, which counts in the run alone: a goal chooses a toolchain there. */
+        val testJava: Int? = TestJvm.OLDEST,
     ) {
         /**
          * Whether the JUnit Platform runs the tests: from Surefire 3.6.0, or with an engine added to
@@ -58,7 +60,7 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
     /**
      * [failsafe] and [version] say which plugin runs the execution, whose [configuration] the POM
      * gives, and [providers] the plugin's own dependencies as `groupId:artifactId`, where a POM
-     * names a provider or an engine.
+     * names a provider or an engine. [running] says that the execution is about to start.
      */
     fun facts(
         project: MavenProject,
@@ -67,6 +69,7 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         configuration: Xpp3Dom,
         classpath: List<File>,
         providers: List<String> = emptyList(),
+        running: Boolean = false,
     ): Facts {
         // A module of this reactor that this invocation did not build comes from a repository, as
         // whatever was installed last: its bytes are not the checkout's.
@@ -94,6 +97,9 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
             namedJUnit4Provider = named,
             ownArgLine = configuration.getChild("argLine")?.value?.takeIf(String::isNotBlank)?.let { "{argLine}" !in it } == true,
             agentAdded = JacocoAdoption.isAdded(project),
+            testJava = TestJvm.java(
+                project, session, configuration, fork.resolved(project, configuration.getChild("jvm")?.value) ?: Declines.property(project, session, "jvm"),
+            ) ?: if (running) null else TestJvm.OLDEST,
         )
     }
 
@@ -152,6 +158,12 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
             val token = RefusalKind.REACTOR_MODULE_FROM_REPOSITORY.token
             return token to "$token: ${facts.fromRepository.joinToString { it.artifactId }} come(s) from a repository, " +
                 "not this build (add -am); every test runs, nothing is captured and the map is left as it was"
+        }
+        // An agent it cannot load ends the JVM before its first test.
+        if (facts.testJava == null && facts.agentAdded || facts.testJava != null && facts.testJava < TestJvm.OLDEST) {
+            val token = RefusalKind.TEST_JVM_UNSUPPORTED.token
+            val runs = facts.testJava?.let { "its test JVM runs Java $it" } ?: "which Java its test JVM runs cannot be told"
+            return token to "$token: $runs, and yoriwake's agent starts on Java ${TestJvm.OLDEST} or newer; every test runs and nothing is captured"
         }
         // Tests interleaved in one JVM share its one JaCoCo agent, and their coverage would blend.
         val covered = recordSequentially && facts.framework == Audit.TaskFacts.PLATFORM

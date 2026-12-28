@@ -119,6 +119,18 @@ class FetchMapFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an empty directory in the sibling's build logic output does not run every test in the copy`(@TempDir dir: File) {
+        val main = recorded(dir, "buildSrc/src/main/java/dev/logic/Logic.java" to "package dev.logic;\npublic class Logic {}\n")
+        File(main, "buildSrc/build/left/by/an/earlier/build").mkdirs()
+        val here = worktree(main, "y")
+
+        assertContains(run(here, "yoriwakeFetchMaps"), "fetch-copied")
+        changeBeta(here)
+        val selected = select(here)
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(here), selected)
+    }
+
+    @Test
     fun `a worktree inside the main checkout selects from the copy`(@TempDir dir: File) {
         val main = recorded(dir)
         val here = worktree(main, "foo", File(main, ".claude/worktrees/foo"))

@@ -17,6 +17,7 @@ class SelectingCommandTest {
         assertEquals("./gradlew :test -Pyoriwake.select", SelectingCommand.of(":test", onDemand = false))
         assertEquals("./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD", SelectingCommand.of(":test", onDemand = false, base = "HEAD"))
         assertEquals("./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD $off", SelectingCommand.of(":test", onDemand = true, base = "HEAD"))
+        assertEquals("./gradlew ':my app:test' -Pyoriwake.select", SelectingCommand.of(":my app:test", onDemand = false), "one argument for a shell")
     }
 
     @Test

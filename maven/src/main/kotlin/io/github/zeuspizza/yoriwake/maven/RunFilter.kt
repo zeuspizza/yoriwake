@@ -7,8 +7,8 @@ import org.codehaus.plexus.util.xml.Xpp3Dom
 
 /**
  * What narrows one run beside what the POM says of the execution: tests named for it, or a filter given
- * on the command line, in `MAVEN_ARGS` or in `.mvn/maven.config`. A filter the POM sets by itself, in a
- * profile too, is the execution as the build defines it.
+ * on the command line, in `MAVEN_ARGS`, in `.mvn/maven.config` or by a profile of this machine's
+ * `settings.xml`. A filter the POM sets by itself, in a profile too, is the execution as the build defines it.
  */
 internal object RunFilter {
 
@@ -24,6 +24,8 @@ internal object RunFilter {
     private const val PROPERTIES = "properties"
 
     private val REFERENCE = Regex("""\$\{([^}]+)}""")
+
+    private const val OF_SETTINGS = "in a profile of settings.xml"
 
     private const val DRY_RUN_PROPERTY = "junit.platform.execution.dryRun.enabled"
 
@@ -48,14 +50,15 @@ internal object RunFilter {
      * own, or one the POM puts into it. Null when the POM alone does.
      */
     fun switchedOff(session: MavenSession, project: MavenProject, artifactId: String): String? =
-        switchedOff({ given(session, it) }, session.userProperties::getProperty, configurationsIn(project, artifactId, profiles = true))
+        switchedOff(
+            { given(session, it) }, session.userProperties::getProperty, configurationsIn(project, artifactId, profiles = true),
+        ) { inSettings(session, project, it) }
 
-    internal fun switchedOff(given: (String) -> String?, user: (String) -> String?, written: List<Xpp3Dom>): String? {
+    internal fun switchedOff(given: (String) -> String?, user: (String) -> String?, written: List<Xpp3Dom>, settings: (String) -> String? = { null }): String? {
         fun on(value: String?) = value != null && (value.isBlank() || value.trim().toBoolean())
-        return (SWITCHES.values.firstOrNull { on(given(it)) } ?:
-            written.flatMap { configuration -> SWITCHES.keys.flatMap { configuration.getChildren(it).asList() } }
-                .flatMap(::texts).flatMap { text -> REFERENCE.findAll(text).map { it.groupValues[1].trim() } }.firstOrNull { on(user(it)) })
-            ?.let { "-D$it" }
+        val referenced = written.flatMap { configuration -> SWITCHES.keys.flatMap { configuration.getChildren(it).asList() } }.flatMap(::references)
+        return (SWITCHES.values.firstOrNull { on(given(it)) } ?: referenced.firstOrNull { on(user(it)) })?.let { "-D$it" }
+            ?: (SWITCHES.values + referenced).firstOrNull { on(settings(it)) }?.let { "$it $OF_SETTINGS" }
     }
 
     /** Null when nothing narrows it; [named] is [namedTests]', [lastFailed] whether it may run only what failed last time. */
@@ -63,27 +66,38 @@ internal object RunFilter {
         of(
             artifactId, named, lastFailed, { given(session, it) }, session.userProperties::getProperty,
             configurationsIn(project, artifactId, profiles = true),
-        )
+        ) { inSettings(session, project, it) }
 
     internal fun of(
         artifactId: String, named: String?, lastFailed: Boolean,
         given: (String) -> String?, user: (String) -> String?,
         /** The plugin's configurations as the POMs spell them, before a property is put in. */
         written: List<Xpp3Dom>,
+        settings: (String) -> String? = { null },
     ): String? {
         val prefix = if (artifactId == Recording.FAILSAFE) "failsafe" else "surefire"
         fun said(name: String, value: String?) = value?.trim()?.takeIf(String::isNotEmpty)?.let { "-D$name=$it" }
+        val own = TAGS + PARAMETERS.map { "$prefix.$it" }
+        val referenced = written.flatMap { configuration -> (TAGS + PARAMETERS + PROPERTIES).flatMap { configuration.getChildren(it).asList() } }.flatMap(::references)
         return named
-            ?: (TAGS + PARAMETERS.map { "$prefix.$it" }).firstNotNullOfOrNull { said(it, given(it)) }
-            ?: written.flatMap { configuration -> (TAGS + PARAMETERS + PROPERTIES).flatMap { configuration.getChildren(it).asList() } }
-                .flatMap(::texts).flatMap { text -> REFERENCE.findAll(text).map { it.groupValues[1].trim() } }
-                .firstNotNullOfOrNull { said(it, user(it)) }
+            ?: own.firstNotNullOfOrNull { said(it, given(it)) }
+            ?: referenced.firstNotNullOfOrNull { said(it, user(it)) }
+            ?: (own + referenced).firstNotNullOfOrNull { name -> settings(name)?.trim()?.takeIf(String::isNotEmpty)?.let { "$name=$it $OF_SETTINGS" } }
             ?: RunStatus.DRY_RUN.takeIf { given(DRY_RUN_PROPERTY).toBoolean() }
             ?: "runLastFailed, which may run only the tests that failed last time".takeIf { lastFailed }
     }
 
     private fun given(session: MavenSession, name: String) =
         session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name)
+
+    /** What an active profile of `settings.xml` sets [name] to: Maven puts it over what the POM says. */
+    private fun inSettings(session: MavenSession, project: MavenProject, name: String): String? {
+        val active = project.injectedProfileIds["external"].orEmpty()
+        return session.request.profiles.orEmpty().filter { it.id in active }.mapNotNull { it.properties.getProperty(name) }.lastOrNull()
+    }
+
+    private fun references(node: Xpp3Dom): List<String> =
+        texts(node).flatMap { text -> REFERENCE.findAll(text).map { it.groupValues[1].trim() } }
 
     private fun texts(node: Xpp3Dom): List<String> = listOfNotNull(node.value) + node.children.flatMap(::texts)
 

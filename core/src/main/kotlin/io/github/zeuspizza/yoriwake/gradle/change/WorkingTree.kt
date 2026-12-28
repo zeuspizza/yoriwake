@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -50,6 +51,13 @@ internal object WorkingTree {
 
     /** Stands for the stat of a file in the worktree a map was copied from; no file's token. */
     private const val TOKEN_ELSEWHERE = "elsewhere"
+
+    /** The last field of a Unix stat token: whether the file can be executed. */
+    private const val EXECUTABLE = "x"
+    private const val NOT_EXECUTABLE = "-"
+
+    /** The size, the times of the last change of content and of anything, the inode and [EXECUTABLE] or not. */
+    private const val UNIX_FIELDS = 5
     private const val FOOTER = "end"
 
     /**
@@ -228,7 +236,7 @@ internal object WorkingTree {
 
     /** What tells [state] of [path] from any other that [untouched] would: its content and its stat but its ctime. */
     private fun onceOf(path: String, state: Present): String {
-        val stat = state.stat.split(',').let { if (it.size == 4) it.filterIndexed { i, _ -> i != 2 } else it }
+        val stat = state.stat.split(',').let { if (it.size == UNIX_FIELDS) it.filterIndexed { i, _ -> i != 2 } else it }
         return ValueDigests.hmac(onceKey, path, stat.joinToString(",") + "\u0000" + state.sha)
     }
 
@@ -418,15 +426,15 @@ internal object WorkingTree {
     }
 
     /**
-     * Whether two Unix stat tokens differ by ctime alone: size, mtime and inode equal. Adding a hard
+     * Whether two Unix stat tokens differ by ctime alone: size, mtime, inode and executable bit equal. Adding a hard
      * link moves only the ctime, and such a file is judged by its content. A rewrite restored with
      * its mtime (`cp -p`) looks the same and is then trusted when its content returned.
      */
     private fun onlyCtimeMoved(startToken: String, nowToken: String): Boolean {
         val start = startToken.split(',')
         val now = nowToken.split(',')
-        return start.size == 4 && now.size == 4 &&
-            start[0] == now[0] && start[1] == now[1] && start[3] == now[3] && start[2] != now[2]
+        return start.size == UNIX_FIELDS && now.size == UNIX_FIELDS &&
+            start[0] == now[0] && start[1] == now[1] && start[3] == now[3] && start[4] == now[4] && start[2] != now[2]
     }
 
     /**
@@ -541,9 +549,13 @@ internal object WorkingTree {
      */
     fun inAnotherPlace(text: String, without: Set<String>, unknown: Set<String>): String? {
         val snapshot = parse(text) ?: return null
-        val entries = (snapshot.entries - without).mapValues { (_, state) -> if (state is Present) state.copy(stat = TOKEN_ELSEWHERE) else state }
+        val entries = (snapshot.entries - without).mapValues { (_, state) -> if (state is Present) state.copy(stat = elsewhere(state.stat)) else state }
         return render(Snapshot(snapshot.takenMillis, entries + unknown.associateWith { Unknown }))
     }
+
+    /** [TOKEN_ELSEWHERE] with what [token] says of the file rather than of the place it lies in. */
+    private fun elsewhere(token: String): String =
+        token.split(',').let { if (it.size == UNIX_FIELDS) "$TOKEN_ELSEWHERE,${it.last()}" else TOKEN_ELSEWHERE }
 
     /** Whether an untracked file at [path] is tool state, no build output, that a listing leaves out: what a snapshot never holds. */
     fun isToolState(path: String): Boolean = isExcluded(path, emptySet(), { false }, withIdeState = true)
@@ -610,9 +622,15 @@ internal object WorkingTree {
     }
 
     private fun same(a: State, b: State): Boolean = when {
-        a is Present && b is Present -> a.sha == b.sha
+        a is Present && b is Present -> a.sha == b.sha && sameExecutable(a.stat, b.stat)
         a === Absent && b === Absent -> true
         else -> false
+    }
+
+    /** Whether a program that starts both files finds them alike. A token without the bit, as on Windows and of an older map, tells nothing. */
+    private fun sameExecutable(a: String, b: String): Boolean {
+        val (before, now) = listOf(a, b).map { token -> token.substringAfterLast(',').takeIf { it == EXECUTABLE || it == NOT_EXECUTABLE } }
+        return before == null || now == null || before == now
     }
 
     /**
@@ -622,7 +640,11 @@ internal object WorkingTree {
     internal fun observe(rootDir: File, path: String, previous: Snapshot?): State {
         val file = File(rootDir, path).toPath()
         val before = stat(file) ?: return Absent
-        if (before === UNREADABLE) return Unknown
+        // The empty directory of a submodule that is not checked out holds nothing a test could read.
+        if (before === UNREADABLE) {
+            val empty = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS) && file.toFile().list()?.isEmpty() == true
+            return if (empty) Absent else Unknown
+        }
         val recorded = previous?.entries?.get(path) as? Present
         if (recorded != null && recorded.stat == before.first &&
             recorded.mtimeMillis + RACY_MILLIS < previous.takenMillis
@@ -645,14 +667,16 @@ internal object WorkingTree {
         // ctime and inode where the platform has them: `cp -p` can restore an mtime and a size,
         // not a ctime. Windows has neither and falls back to size and mtime.
         val unix = runCatching {
-            Files.readAttributes(file, "unix:isRegularFile,size,lastModifiedTime,ctime,ino")
+            Files.readAttributes(file, "unix:isRegularFile,size,lastModifiedTime,ctime,ino,mode")
         }.getOrNull()
         if (unix != null) {
             if (unix["isRegularFile"] != true) UNREADABLE else {
                 val mtime = unix["lastModifiedTime"] as FileTime
                 Pair(
                     "${unix["size"]},${mtime.to(TimeUnit.NANOSECONDS)}," +
-                        "${(unix["ctime"] as FileTime).to(TimeUnit.NANOSECONDS)},${unix["ino"]}",
+                        "${(unix["ctime"] as FileTime).to(TimeUnit.NANOSECONDS)},${unix["ino"]}," +
+                        // As git: the owner's bit.
+                        (if ((unix["mode"] as Int) and 0b001_000_000 != 0) EXECUTABLE else NOT_EXECUTABLE),
                     mtime.toMillis(),
                 )
             }
