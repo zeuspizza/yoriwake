@@ -52,6 +52,8 @@ class TreeStateTest {
         write("src/B.java", "b");
         write(".gitignore", "ignored/\n");
         git(top, "init", "-q");
+        // No such file: the machine's own list may well name `target/`.
+        git(top, "config", "core.excludesFile", new File(top, ".git/no-excludes").getAbsolutePath());
         git(top, "add", ".");
         git(top, "commit", "-q", "-m", "base");
     }
