@@ -266,6 +266,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 |---|---|
 | `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](https://zeuspizza.github.io/yoriwake/docs/reference.html#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
+| `yoriwakeSavings<Task>` | What selecting runs left out, the failures other runs found in it and an estimate of its test time, [from the runs yoriwake kept](https://zeuspizza.github.io/yoriwake/docs/reference.html#what-selection-left-out). Runs no tests; `--days` sets how far back it looks, `--runs` adds the runs of other checkouts. Registered even on a task the plugin declined. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeFetchMap<Task>` | Copies the map another git worktree of the clone holds for this task, for a new worktree's first selecting run. Compiles what the test task compiles, runs no tests and never fails the build; `yoriwakeFetchMaps` runs it for every test task of the project. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |

@@ -101,6 +101,7 @@ import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.FetchMapTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.QueryTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.SavingsTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.allProjectPackages
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.applyJacocoIncludes
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.deriveScope
@@ -236,6 +237,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 // reused entry replays the last configuring build's figure, and the verdict says so.
                 configureCost = project.provider { BuildMemo.of(project)?.configureCost() },
             )
+            SavingsTask.register(project, name) { t -> configured.getValue(t.name).mapDir }
             DoctorTask.register(
                 project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR),
                 outcome = { t -> configured.getValue(t.name).let { it.mapDir to it.outcome as? ScopeOutcome.NotApplied } },

@@ -393,6 +393,9 @@ UNFOUND_CLASSES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chan
 # with it, four columns left: the functions were members of `object Audit` and are now top level.
 AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/AuditCompute.kt"
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
+SAVINGS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Savings.kt"
+RUN_HISTORY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RunHistory.kt"
+LEFT_OUT_TIME = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LeftOutTime.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
 TASK_LOOKUPS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TaskLookups.kt"
@@ -751,6 +754,8 @@ def unit_suite():
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*", "--tests", "*McpMapFormatTest*",
+         # What the savings report may not claim, and the runs it is made from.
+         "--tests", "*report.SavingsTest*", "--tests", "*.RunHistoryTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -2542,6 +2547,34 @@ MUTATIONS = [
      "                    if (timedById.containsKey(id)) duplicatedIds += id\n"
      "                    timedById[id] = (timedById[id] ?: 0L) + nanos",
      unit_suite, "a test id recorded twice contributes one duration"),
+    # The savings report: what it may not hold against selection, nor claim for it.
+    ("the savings report holds a failure at another commit against selection", SAVINGS,
+     "one.commit != null && one.commit == other.commit", "one.commit != null && other.commit != null",
+     unit_suite, "at another commit, or on a changed tree"),
+    ("the savings report holds a failure on a changed tree against selection", SAVINGS,
+     "one.clean && other.clean && one.commit", "one.commit",
+     unit_suite, "at another commit, or on a changed tree"),
+    ("the savings report compares runs of two systems or Java versions", SAVINGS,
+     "other.refused || selecting.platform == null || selecting.platform != other.platform -> null", "other.refused -> null",
+     unit_suite, "one commit is one state only on one system"),
+    ("the savings report misses a failed set-up of tests selection had left out", SAVINGS,
+     'leftOut.count { it.startsWith("$id/[") }', "0",
+     unit_suite, "an invocation stands for its parameterized test"),
+    ("the savings report says none was found by a run that may have lost a failure", SAVINGS,
+     "other.heard && id in ranIn(other)", "id in ranIn(other)",
+     unit_suite, "a run in which a failure may be missing"),
+    ("the savings report counts time as saved that another run spent at the same state", SAVINGS,
+     "it.of(run.leftOut - again)", "it.of(run.leftOut)",
+     unit_suite, "time that another run spent at the same state"),
+    ("the savings report counts the runs whose left-out tests are not all known", SAVINGS,
+     "safe.partition { it.whole && it.plainClasses == 0 }", "safe.partition { true }",
+     unit_suite, "only safe selections whose record is whole"),
+    ("the savings report counts a test's time beside its iterations'", LEFT_OUT_TIME,
+     "if (above.any(durations::containsKey)) continue", "",
+     unit_suite, "a left-out test's time is its own"),
+    ("a kept run that was cut short reads as one", RUN_HISTORY,
+     "if (fields[HEADER] != VERSION || end != rows.toString()) return null", "if (fields[HEADER] != VERSION) return null",
+     unit_suite, "a file cut short"),
     ("the audit's headline names a native library however few tests it keeps running", AUDIT_COMPUTE,
      "widening.nativeLibraries.filter { it.tests.toDouble() / widening.tests >= NATIVE_HEADLINE_SHARE }",
      "widening.nativeLibraries",
