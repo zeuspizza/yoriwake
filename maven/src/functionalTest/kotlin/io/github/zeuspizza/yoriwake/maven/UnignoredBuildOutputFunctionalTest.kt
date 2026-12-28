@@ -24,6 +24,8 @@ class UnignoredBuildOutputFunctionalTest : SelectionFunctionalFixture() {
         project.walkTopDown().filter { it.name == "target" && it.isDirectory }.toList().forEach { it.deleteRecursively() }
         edit(project)
         git(project, "init", "-q")
+        // No such file: the machine's own list may well name `target/`.
+        git(project, "config", "core.excludesFile", File(project, ".git/no-excludes").absolutePath)
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "demo")
     }

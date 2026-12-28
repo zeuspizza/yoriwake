@@ -1812,7 +1812,7 @@ class SelectionFilterTest {
         RequestFilters().launcherDiscoveryStarted(request)
         root.accept { descriptor ->
             // The launcher asks no other filter once one has left the test out.
-            val out = "hidden" in "${descriptor.uniqueId}" || apply(descriptor).excluded()
+            val out = "hidden" in "${descriptor.uniqueId}" || apply(descriptor).excluded() || own.any { it.apply(descriptor).excluded() }
             if (!descriptor.isRoot && descriptor.children.isEmpty() && out) descriptor.removeFromHierarchy()
         }
         root.accept(TestDescriptor::prune)
@@ -1853,13 +1853,16 @@ class SelectionFilterTest {
     }
 
     @Test
-    fun `a Platform Suite the build's own filter and a library's empty stays`(@TempDir dir: File) {
-        val slow = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:slow()]"
+    fun `a Platform Suite selection left a test out of goes in a retry's round that keeps none of it`(@TempDir dir: File) {
+        val left = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val passed = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:reached()]"
         val hidden = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:hidden()]"
-        val own = PostDiscoveryFilter { FilterResult.includedIf("slow" !in "${it.uniqueId}") }
-
-        // Recorded once and unreached, so this one leaves it out before the build's filter is asked.
-        assertEquals(setOf(platformSuite), selectingInSuites(dir, slow).discoverWithoutHidden(treeOf(slow, hidden), own))
+        // The round's own filter, which keeps the failed test of another class alone.
+        val retry = PostDiscoveryFilter { FilterResult.excluded("did not fail") }
+        for ((index, order) in listOf(arrayOf(left, passed), arrayOf(passed, left), arrayOf(left, hidden)).withIndex()) {
+            val tests = order.filter { "hidden" !in it }.toTypedArray()
+            assertEquals(emptySet(), selectingInSuites(File(dir, "$index"), *tests).discoverWithoutHidden(treeOf(*order), retry), "${order.toList()}")
+        }
     }
 
     /** Filters [root] while the build's own filter, asked after this one, leaves out the ids holding `slow`; the suites and tests left. */

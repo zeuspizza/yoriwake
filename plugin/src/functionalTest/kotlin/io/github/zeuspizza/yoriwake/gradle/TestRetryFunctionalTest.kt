@@ -500,6 +500,33 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals(2, executions(dir, "FlipInsideTest\$Inner", "flips"), output)
     }
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = [TEST_RETRY, DEVELOCITY])
+    fun `a test that flips beside a Platform Suite with a test left out passes on its retry`(
+        retrying: String,
+        @TempDir dir: File,
+    ) {
+        val suite = "src/test/java/dev/sample/AllSuite.java" to """
+            package dev.sample;
+            import org.junit.platform.suite.api.*;
+            @Suite @SelectClasses({AbleTest.class, AlphaTest.class})
+            public class AllSuite { }
+        """.trimIndent()
+        sampleRetriedBy(retrying, dir, suite)
+        File(dir, "build.gradle.kts").appendText("\ndependencies { testImplementation(\"org.junit.platform:junit-platform-suite\") }\n")
+        commit(dir, "suite")
+        run(dir)
+        changeAlpha(dir)
+        arm(dir, "flips")
+
+        val output = run(dir, "-Pyoriwake.select").output
+
+        assertEquals(2, executions(dir, "FlipTest", "flips"), output)
+        val inSuite = decisionReasons(dir).filterKeys { "[suite:" in it }
+        assertEquals("SKIPPED", inSuite.entries.single { "AbleTest" in it.key }.value, output)
+        assertTrue(inSuite.entries.single { "AlphaTest" in it.key }.value != "SKIPPED", output)
+    }
+
     @Test
     fun `a selected parameterized test or test factory keeps its class, and a failed test there runs again`(
         @TempDir dir: File,
