@@ -4801,7 +4801,9 @@ nothing is installed, the line says why, and the next run records as it would ha
 - a submodule checked out in either;
 - a Git LFS file, or another one git writes otherwise than it keeps it (`ident`), whose bytes here are
   not known to be those the tests saw: they differ, or the other worktree edited the file or checked it
-  out again since. The same for the line endings of a file a test may have read, where git converts any;
+  out again since. The same for the line endings of a file a test may have read, where git converts any.
+  On Windows git does so by default, so a file written there with `\n` alone keeps the map from being
+  copied until it is checked out again and the tests recorded anew;
 - a test that read a file under `.git`, or a tool's file this worktree does not hold alike
   (`.vscode/settings.json`);
 - a class of the build that names `.git` (a linked worktree's is a file, not a directory), or a path
