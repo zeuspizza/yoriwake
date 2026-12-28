@@ -191,4 +191,37 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         assertEquals(1, committed, stillNo)
         assertContains(stillNo, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
     }
+
+    /** What the reference says a yes does not notice, last: the check has no commit to compare from. */
+    @Test
+    fun `a change committed in a module of a profile that is off is a no while one map tells its commit`(@TempDir dir: File) {
+        val project = recorded(dir)
+        fun pom(from: String, to: String) = File(project, "pom.xml").edit { it.replace(from, to) }
+        pom("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>")
+        write(project, "slow/pom.xml", module("slow", ""))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a module of a profile")
+        mvn(maven, project, "verify").succeeded()
+        write(project, "slow/src/test/java/acme/SlowTest.java", "package acme;\nclass SlowTest { @org.junit.jupiter.api.Test void one() { throw new Error(); } }\n")
+        // Every test of the modules that are built runs too.
+        pom("<properties>", "<properties><some.other>1</some.other>")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a test of the module, and the POM")
+        val reason = "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\""
+        fun maps() = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().filter { File(it, "map-digest").isFile }
+
+        val (full, first) = check(project)
+        assertEquals(1, full, first)
+        assertContains(first, reason)
+
+        maps().first { "lib" in it.name }.deleteRecursively()
+        val (missing, second) = check(project)
+        assertEquals(1, missing, second)
+        assertContains(second, reason)
+
+        maps().forEach(File::deleteRecursively)
+        val (unknown, third) = check(project)
+        assertEquals(0, unknown, third)
+        assertContains(third, "Not built, as their Maven profile is off: \"slow\".")
+    }
 }
