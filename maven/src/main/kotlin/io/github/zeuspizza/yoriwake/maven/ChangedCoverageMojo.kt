@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import java.io.File
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.MojoExecutionException
+import org.apache.maven.plugin.MojoFailureException
 import org.apache.maven.plugins.annotations.Mojo
 import org.apache.maven.plugins.annotations.Parameter
 import org.apache.maven.project.MavenProject
@@ -17,7 +18,7 @@ import org.apache.maven.project.MavenProject
  * `mvn yoriwake:changed-coverage`, after a run that compiled and tested: which lines the pending change
  * added that no recorded test executes, and which recorded tests execute each class it touches. One
  * report for the reactor, as a test of any module may run a class of any other. It runs no test and
- * compiles nothing. It never fails the build.
+ * compiles nothing. It fails the build only where a module sets `maxUncoveredChangedLines` and is over it.
  */
 @Mojo(name = "changed-coverage", aggregator = true, requiresProject = true, threadSafe = true)
 class ChangedCoverageMojo : SettingsParameters() {
@@ -68,6 +69,7 @@ class ChangedCoverageMojo : SettingsParameters() {
             return
         }
         ChangedCoverageRender.console(report, dir).forEach { log.info("[yoriwake] $it") }
+        ChangedCoverageRender.failure(report)?.let { throw MojoFailureException(it) }
     }
 
     private fun isNamed(found: TestExecutions.Found, name: String) = name == found.id || name == "${found.project.artifactId}:${found.id}"
@@ -84,7 +86,7 @@ class ChangedCoverageMojo : SettingsParameters() {
             relative(project.compileSourceRoots + project.build.resources.orEmpty().map { it.directory }),
             relative(project.testCompileSourceRoots + project.build.testResources.orEmpty().map { it.directory }),
             // The Kotlin, Groovy and Scala plugins name their source directories only as they run.
-            byLayout = true, threshold = null,
+            byLayout = true, threshold = Settings.maxUncoveredChangedLinesOf(project, session),
         )
     }
 }

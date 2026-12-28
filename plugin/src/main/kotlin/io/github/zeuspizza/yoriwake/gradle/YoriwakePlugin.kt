@@ -729,6 +729,15 @@ public abstract class YoriwakeExtension {
     public abstract val failFastOrder: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * How many changed lines of this project `yoriwakeChangedCoverage` accepts that no recorded test
+     * executes, before it fails the build: `maxUncoveredChangedLines = 0`, or
+     * `-Pyoriwake.maxUncoveredChangedLines=0` for every project. It counts only lines a recording of the
+     * checked-out commit shows no test executes, never one the map cannot tell of. Unset by default, and
+     * the report then never fails the build.
+     */
+    public abstract val maxUncoveredChangedLines: org.gradle.api.provider.Property<Int>
+
+    /**
      * After a run whose tests were named with `--tests`, says that other recorded tests ran the changed classes
      * too, and how to have yoriwake choose. `namedTestsHint = false`, or `-Pyoriwake.namedTestsHint=false`
      * for one invocation, turns the line off. It changes nothing else. On by default.

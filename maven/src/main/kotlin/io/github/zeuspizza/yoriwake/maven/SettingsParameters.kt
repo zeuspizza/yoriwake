@@ -44,6 +44,9 @@ abstract class SettingsParameters : AbstractMojo() {
     private var namedTestsHint: PlexusConfiguration? = null
 
     @Parameter
+    private var maxUncoveredChangedLines: PlexusConfiguration? = null
+
+    @Parameter
     private var fullRunBranches: PlexusConfiguration? = null
 
     @Parameter

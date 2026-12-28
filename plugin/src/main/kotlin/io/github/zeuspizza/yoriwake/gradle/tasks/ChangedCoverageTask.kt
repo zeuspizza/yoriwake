@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
@@ -10,9 +12,11 @@ import io.github.zeuspizza.yoriwake.gradle.report.ChangedCoverage
 import io.github.zeuspizza.yoriwake.gradle.report.ChangedCoverageRender
 import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.mapsHome
 import java.io.File
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.InvalidUserDataException
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
@@ -31,7 +35,7 @@ import org.gradle.api.tasks.testing.Test
  * `yoriwakeChangedCoverage`: which lines the pending change added that no recorded test executes, and
  * which recorded tests execute each class it touches. One task for the build, on the root project:
  * a test of any module may run a class of any other. It compiles what the test tasks run, and runs no
- * test. It never fails the build.
+ * test. It fails the build only where a module sets `maxUncoveredChangedLines` and is over it.
  */
 @UntrackedTask(because = "its answer depends on git and on the maps, which Gradle cannot fingerprint")
 internal abstract class ChangedCoverageTask : DefaultTask() {
@@ -106,6 +110,7 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
             return
         }
         ChangedCoverageRender.console(report, dir).forEach { logger.lifecycle("[yoriwake] $it") }
+        ChangedCoverageRender.failure(report)?.let { throw GradleException(it) }
     }
 
     internal companion object {
@@ -128,12 +133,13 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
                 task.buildDirs = facts.buildDirs.values.toList()
                 task.buildOutput = facts.buildOutput
                 val runAsTests = all.flatMapTo(HashSet()) { (_, test) -> test.testClassesDirs.files }
+                val thresholds = root.allprojects.associate { it.path to threshold(it) }
                 task.modules = facts.moduleDirs.map { (dir, path) ->
                     val sets = facts.sourceSets[dir].orEmpty()
                     val (testing, production) = sets.partition { set -> set.classes.files.any { it in runAsTests } }
                     ChangedCoverage.Module(
                         path, dir, facts.buildDirs.getValue(path), production.flatMap { it.sourceDirs }.distinct(), testing.flatMap { it.sourceDirs }.distinct(),
-                        byLayout = dir in facts.unreported, threshold = null,
+                        byLayout = dir in facts.unreported, threshold = thresholds[path],
                     )
                 }
                 task.tests = all.map { (of, test) ->
@@ -156,6 +162,14 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
         private fun judgedBy(task: ChangedCoverageTask, all: List<Test>): List<Test> {
             val named = task.testTasks.orNull.orEmpty()
             return all.filter { named.isEmpty() || it.name in named || it.path in named }
+        }
+
+        /** The project's own `maxUncoveredChangedLines`, or the flag's; null for a project without the plugin, or without either. */
+        private fun threshold(project: Project): Int? {
+            val settings = Settings.of(project)
+            // Another copy of the plugin has an extension of another class, whose values cannot be read here.
+            val extension = project.extensions.findByName("yoriwake") as? YoriwakeExtension ?: return settings.maxUncoveredChangedLines
+            return ProjectSettings.of(project, extension, settings)[SettingsCatalog.maxUncoveredChangedLines]
         }
     }
 }

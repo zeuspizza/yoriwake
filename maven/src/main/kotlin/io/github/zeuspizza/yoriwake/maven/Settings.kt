@@ -236,6 +236,14 @@ internal class Settings(
             project, session, SettingNames.NAMED_TESTS_HINT, moduleConfiguration(project, session)?.getChild("namedTestsHint"),
         ) ?: true
 
+        /** `-Dyoriwake.maxUncoveredChangedLines` over the module's `<maxUncoveredChangedLines>`; null when neither is given. */
+        fun maxUncoveredChangedLinesOf(project: MavenProject, session: MavenSession): Int? {
+            fun count(from: String, given: String) = given.trim().toIntOrNull()?.takeIf { it >= 0 }
+                ?: throw MavenExecutionException("[yoriwake] $from is '$given'; it counts lines, so it must be a whole number, 0 or more.", project.file)
+            return session.userProperties.getProperty(SettingNames.MAX_UNCOVERED_CHANGED_LINES)?.let { count("-D${SettingNames.MAX_UNCOVERED_CHANGED_LINES}", it) }
+                ?: moduleConfiguration(project, session)?.getChild("maxUncoveredChangedLines")?.value?.let { count("${project.artifactId}'s <maxUncoveredChangedLines>", it) }
+        }
+
         /** `-Dyoriwake.looseSourcesUnread` over the module's `<looseSourcesUnread>`; off when neither is given. */
         fun looseSourcesUnreadOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
             project, session, SettingNames.LOOSE_SOURCES_UNREAD, moduleConfiguration(project, session)?.getChild("looseSourcesUnread"),
