@@ -591,6 +591,26 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
+    // Track: code reading. Boundary: the Java of the test JVM is read from its JDK's `release` file, which some JDKs 8
+    // do not have. Here the JDK named says so only by the `rt.jar` it holds; its `java` is this build's.
+    @Test
+    fun `tests moved to an old Java that has no release file run without the agent`(@TempDir dir: File) {
+        val jdk = File(dir, "jdk8").apply { File(this, "bin").mkdirs(); File(this, "jre/lib").mkdirs() }
+        File(jdk, "jre/lib/rt.jar").writeText("")
+        File(jdk, "bin/java").apply {
+            writeText("#!/bin/sh\nexec '${System.getProperty("java.home")}/bin/java' \"$@\"\n")
+            setExecutable(true)
+        }
+        val project = File(dir, "project").apply { mkdirs() }
+
+        val result = attempt(project, "dev.sample.BetaTest", Aim.Forced("test-jvm-unsupported"), twoClasses) {
+            File(it, "pom.xml").edit { pom -> pom.replacing("<runOrder>", "<jvm>$jdk/bin/java</jvm><runOrder>") }
+            breakBeta(it)
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
     /** A module of [groupId]'s reactor with [dependencies] and the rest of its POM in [rest]. */
     private fun module(groupId: String, name: String, dependencies: String, rest: String = "") = """
         <?xml version="1.0" encoding="UTF-8"?>
