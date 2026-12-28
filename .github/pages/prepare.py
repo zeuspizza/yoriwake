@@ -11,7 +11,8 @@ checkout, never in a commit:
   points at its page: Jekyll rewrites neither a raw HTML `href` nor a link whose text wraps a line.
 
 `check` fails when a built page links to a file the site does not have, when a URL in llms.txt is
-not a built page, or when the site holds anything outside what it publishes.
+neither a built page nor the GitHub address of a file the site leaves out, or when the site holds
+anything outside what it publishes.
 
     python3 .github/pages/prepare.py prepare <checkout>
     python3 .github/pages/prepare.py check <checkout> <site>
@@ -170,7 +171,11 @@ def check(checkout, site):
                 problems.append(f"{page}: {link} is not in the site")
     with open(os.path.join(checkout, "llms.txt"), encoding="utf-8") as f:
         for url in re.findall(r"\]\((\S+?)\)", f.read()):
-            if not url.startswith(SITE) or missing("", url[len(SITE):] or "./"):
+            if url.startswith(GITHUB):
+                path = url[len(GITHUB):].partition("#")[0]
+                if published(path) or not os.path.exists(os.path.join(checkout, path)):
+                    problems.append(f"llms.txt: {url} is not a file that only the repository has")
+            elif not url.startswith(SITE) or missing("", url[len(SITE):] or "./"):
                 problems.append(f"llms.txt: {url} is not a page of the site")
     for problem in problems:
         print(problem)

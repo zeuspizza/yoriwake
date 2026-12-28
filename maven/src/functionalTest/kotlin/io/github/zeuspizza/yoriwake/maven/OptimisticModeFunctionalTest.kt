@@ -196,7 +196,8 @@ class OptimisticModeFunctionalTest {
         val real = listOf("/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git").first { File(it).canExecute() }
         val bin = File(dir, "bin").apply { mkdirs() }
         File(bin, "git").apply {
-            writeText("#!/bin/sh\nif [ \"\$1\" = 'diff' ]; then exit 128; fi\nexec '$real' \"\$@\"\n")
+            // Through all it is given: settings (`-c <name>=<value>`) come before the command.
+            writeText("#!/bin/sh\nfor each in \"\$@\"; do [ \"\$each\" = 'diff' ] && exit 128; done\nexec '$real' \"\$@\"\n")
             setExecutable(true)
         }
 

@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -280,14 +279,12 @@ class StopHookTest {
     void aRefusalThatCannotBeKeptIsNotMade() throws IOException {
         start();
         write("src/A.java", "a2");
+        // An id whose session can be read, while the longer name of the file that is to replace it is one no
+        // system creates. A directory made read-only would not do: Windows has none, and root writes to it.
+        String id = "s".repeat(245);
         File sessions = new File(data, "sessions");
-        assertTrue(sessions.setWritable(false));
-        try {
-            assumeFalse(Files.isWritable(sessions.toPath()));
-            assertNotHeldBecause("", stop());
-        } finally {
-            assertTrue(sessions.setWritable(true));
-        }
+        Files.copy(new File(sessions, "s-1.json").toPath(), new File(sessions, id + ".json").toPath());
+        assertNotHeldBecause("sss", hook("stop", "{\"session_id\":\"" + id + "\",\"prompt_id\":\"p\"}"));
     }
 
     private static void assertNotHeldBecause(String why, Map<String, Object> said) {
