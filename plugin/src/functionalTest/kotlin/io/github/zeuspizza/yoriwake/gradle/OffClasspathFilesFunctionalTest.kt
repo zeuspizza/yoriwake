@@ -635,10 +635,10 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptyList(), leftOut)
     }
 
-    /** Nothing tells that `gen` lies behind `mid`, which the build leaves out. */
+    /** Nothing tells that `gen` lies behind `mid`, which the build leaves out, nor what `gen` writes: said, Gradle refuses the build. */
     @Test
     fun `a file the tests only run after a task to read counts where a task between the two is excluded`(@TempDir dir: File) {
-        assertEquals(false, staleNote(dir, "outputs.file(made)", first = arrayOf(":beta:gen", "-x", ":beta:mid")))
+        assertEquals(false, staleNote(dir, "", first = arrayOf(":beta:gen", "-x", ":beta:mid")))
     }
 
     /**
