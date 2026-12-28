@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -110,7 +111,7 @@ final class TreeState {
             throw elsewhere(top);
         }
         File index = new File(places.substring(end + 1));
-        Path original = index.isAbsolute() ? index.toPath() : new File(top, index.getPath()).toPath();
+        Path original = pathOf(index.isAbsolute() ? index : new File(top, index.getPath()));
         Path copy = Files.createTempDirectory("yoriwake-index").resolve("index");
         try {
             if (Files.isRegularFile(original)) {
@@ -141,7 +142,7 @@ final class TreeState {
             if (Character.isLowerCase(entry.charAt(0)) || entry.charAt(0) == 'S') {
                 paths.add(path);
             }
-            if (entry.startsWith("160000 ", 2) && new File(new File(top, path), ".git").exists()) {
+            if (entry.startsWith("160000 ", 2) && Files.exists(pathOf(new File(top, path)).resolve(".git"))) {
                 submodules.add(path);
             }
         }
@@ -277,9 +278,9 @@ final class TreeState {
         }
         Set<String> holding = new TreeSet<>();
         for (String directory : directories) {
-            Path module = new File(root, directory).getCanonicalFile().toPath();
+            Path module = pathOf(new File(root, directory).getCanonicalFile());
             for (String path : changed) {
-                if (!path.isEmpty() && new File(top.getCanonicalFile(), path).toPath().startsWith(module)) {
+                if (!path.isEmpty() && pathOf(new File(top.getCanonicalFile(), path)).startsWith(module)) {
                     holding.add(directory);
                 }
             }
@@ -289,7 +290,7 @@ final class TreeState {
 
     private static String digest(File top, String name, List<String> output) throws IOException {
         File file = new File(top, name);
-        Path path = file.toPath();
+        Path path = pathOf(file);
         if (Files.isSymbolicLink(path)) {
             return "link " + Files.readSymbolicLink(path);
         }
@@ -307,6 +308,15 @@ final class TreeState {
                 sha.update(buffer, 0, read);
             }
             return (Files.isExecutable(path) ? "x" : "-") + hex(sha.digest());
+        }
+    }
+
+    /** Refused where Java cannot write the name, as under {@code LC_ALL=C} one with an umlaut: the file would pass for a missing one. */
+    private static Path pathOf(File file) throws IOException {
+        try {
+            return file.toPath();
+        } catch (InvalidPathException unwritable) {
+            throw new IOException("Java cannot write the name of a file here (under the locale C or POSIX, set LC_ALL=C.UTF-8)", unwritable);
         }
     }
 

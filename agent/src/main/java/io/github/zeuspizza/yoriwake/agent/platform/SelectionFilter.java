@@ -135,8 +135,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         // Read first: a suite's runner is off the tree once it is left out.
         TestDescriptor parent = descriptor.getParent().orElse(null);
         FilterResult answer = answerFor(descriptor);
-        // One the build leaves out itself does not make its suite one selection emptied.
-        if (answer.excluded() && RequestFilters.keep(descriptor)) {
+        // One the build leaves out too counts: a retry's round keeps only what failed, and a suite left
+        // with none of it fails for finding no test.
+        if (answer.excluded()) {
             RequestFilters.narrowed(PlatformSuites.around(parent));
         }
         // In every discovery pass, since each builds a new tree. The launcher ignores the exclusion

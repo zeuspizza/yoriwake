@@ -26,6 +26,8 @@ class UnignoredBuildOutputFunctionalTest : FunctionalTestSupport() {
             ".gitignore" to "", *files,
         )
         git(dir, "init")
+        // No such file: the machine's own list may well name `build/`.
+        git(dir, "config", "core.excludesFile", File(dir, ".git/no-excludes").absolutePath)
         commit(dir, "base")
     }
 
@@ -57,6 +59,8 @@ class UnignoredBuildOutputFunctionalTest : FunctionalTestSupport() {
     fun `build output git does not ignore is no change`(@TempDir dir: File) {
         unignored(dir)
         runner(dir, "test").build()
+        // Fails for a path git ignores, which would show nothing here.
+        git(dir, "add", "--dry-run", "build", ".gradle")
 
         val unedited = select(dir)
         assertEquals(setOf(alpha, beta), ranTests(dir), unedited)

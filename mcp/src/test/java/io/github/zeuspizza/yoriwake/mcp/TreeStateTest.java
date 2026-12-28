@@ -17,6 +17,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** An edit made while the tests ran must show, and what the build writes for itself must not. */
@@ -50,6 +52,8 @@ class TreeStateTest {
         write("src/B.java", "b");
         write(".gitignore", "ignored/\n");
         git(top, "init", "-q");
+        // No such file: the machine's own list may well name `target/`.
+        git(top, "config", "core.excludesFile", new File(top, ".git/no-excludes").getAbsolutePath());
         git(top, "add", ".");
         git(top, "commit", "-q", "-m", "base");
     }
@@ -180,6 +184,22 @@ class TreeStateTest {
         git(top, "config", "core.worktree", other.getAbsolutePath());
         IOException refused = assertThrows(IOException.class, () -> TreeState.of(top, List.of()));
         assertTrue(refused.getMessage().contains("core.worktree"), refused.getMessage());
+    }
+
+    /** Java takes the letters of a file name from the locale it starts in, but for macOS and Windows. */
+    @Test
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Java writes every file name there, whatever the locale")
+    void aNameTheLocaleHasNoLettersForIsRefusedAsUnreadable() throws IOException, InterruptedException {
+        write("docs/stra\u00dfe.md", "a");
+        ProcessBuilder posix = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(), "-cp", System.getProperty("java.class.path"),
+                Fingerprint.class.getName(), top.getPath()).redirectErrorStream(true);
+        posix.environment().put("LC_ALL", "C");
+
+        Process process = posix.start();
+        String told = new String(process.getInputStream().readAllBytes());
+
+        assertEquals(1, process.waitFor());
+        assertTrue(told.contains("java.io.IOException: Java cannot write the name of a file here"), told);
     }
 
     /** Prints the fingerprint of the files of the build in its argument. */
