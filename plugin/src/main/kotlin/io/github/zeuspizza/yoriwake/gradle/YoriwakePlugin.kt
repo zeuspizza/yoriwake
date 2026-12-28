@@ -738,6 +738,14 @@ public abstract class YoriwakeExtension {
     public abstract val maxUncoveredChangedLines: org.gradle.api.provider.Property<Int>
 
     /**
+     * Gives the build's own JaCoCo report, on a run that leaves tests out, what those tests covered when the
+     * map was recorded, for every class whose bytes are still the same: `carryCoverage = true`, or
+     * `-Pyoriwake.carryCoverage` for one invocation. A recording has to run with it too. The carried part
+     * is a file and a JaCoCo session of its own. JaCoCo then stays on where a run narrows. Off by default.
+     */
+    public abstract val carryCoverage: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * After a run whose tests were named with `--tests`, says that other recorded tests ran the changed classes
      * too, and how to have yoriwake choose. `namedTestsHint = false`, or `-Pyoriwake.namedTestsHint=false`
      * for one invocation, turns the line off. It changes nothing else. On by default.
@@ -925,6 +933,8 @@ public abstract class YoriwakeExtension {
         looseSourcesUnread.convention(false)
         @Suppress("LeakingThis")
         namedTestsHint.convention(true)
+        @Suppress("LeakingThis")
+        carryCoverage.convention(false)
         @Suppress("LeakingThis")
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")

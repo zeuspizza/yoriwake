@@ -108,8 +108,7 @@ internal object LineTable {
          */
         fun table(named: Set<String>, touched: (String) -> Boolean, scope: EffectiveScope?, partial: String?): Table? = runCatching {
             if (!consistent || scope == null) return null
-            val includes = matcher(scope.includes) ?: WildcardMatcher("*")
-            val excludes = matcher(scope.excludes)
+            val instrumented = instrumentedIn(scope)
             val ran = store.contents.filter { it.hasHits() }
             val names = named + ran.map { it.name.replace('/', '.') }
             val rows = sortedMapOf<String, MutableList<Row>>()
@@ -118,7 +117,7 @@ internal object LineTable {
                 val id = idOf(bytes)
                 seen += id
                 val row = when {
-                    !includes.matches(name) || excludes?.matches(name) == true -> Outside
+                    !instrumented(name) -> Outside
                     store.get(id)?.hasHits() == true -> runCatching { executed(id, bytes, analyze(bytes, name, store)) }.getOrDefault(Unread)
                     name in names -> Unread
                     touched(name) -> Loaded
@@ -147,6 +146,13 @@ internal object LineTable {
                 else -> Entered.MAYBE
             }
         })
+    }
+
+    /** Whether JaCoCo's agent instruments a class of the build, by its binary name, under [scope]. */
+    fun instrumentedIn(scope: EffectiveScope): (String) -> Boolean {
+        val includes = matcher(scope.includes) ?: WildcardMatcher("*")
+        val excludes = matcher(scope.excludes)
+        return { name -> includes.matches(name) && excludes?.matches(name) != true }
     }
 
     /** As `AbsenceEvidence` matches: JaCoCo's agent reads dots and slashes as the same text. */

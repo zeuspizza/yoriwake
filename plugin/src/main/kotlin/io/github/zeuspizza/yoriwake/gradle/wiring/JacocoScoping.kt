@@ -14,6 +14,7 @@ import org.gradle.api.tasks.testing.TestResult
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Scopes a `Test` task's JaCoCo to the build's own packages and makes Robolectric's location-less
@@ -200,12 +201,23 @@ internal object JacocoScoping {
  * As the tests begin, not where the agent is turned off: the build's own `doFirst` actions run in
  * between, and may still copy the file or move it, as they may before Gradle's action.
  */
-internal class DeleteLeftExecutionFile(private val test: Test, private val jacoco: JacocoTaskExtension) : TestListener {
+internal class DeleteLeftExecutionFile(
+    private val test: Test,
+    private val jacoco: JacocoTaskExtension,
+    /** Where the agent writes instead for this run; null where it is off. The build's own place is set again once the tests ended. */
+    private val meanwhile: File? = null,
+) : TestListener {
+
+    private var own: File? = null
+
 
     override fun beforeSuite(suite: TestDescriptor) {
         // An agent that writes no file has none of its own to replace.
         if (suite.parent != null || jacoco.output != JacocoTaskExtension.Output.FILE) return
-        val left = jacoco.destinationFile?.takeIf(File::isFile) ?: return
+        setOfNotNull(own, jacoco.destinationFile).filter(File::isFile).forEach(::delete)
+    }
+
+    private fun delete(left: File) {
         runCatching { Files.deleteIfExists(left.toPath()) }.onFailure {
             test.logger.warn(
                 "[yoriwake] ${test.path}: could not delete $left ($it). An earlier run wrote it and this run " +
@@ -214,7 +226,20 @@ internal class DeleteLeftExecutionFile(private val test: Test, private val jacoc
         }
     }
 
-    override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+        val back = own?.takeIf { suite.parent == null } ?: return
+        val now = jacoco.destinationFile
+        if (now == meanwhile) return jacoco.setDestinationFile(back)
+        // An action of the build's set another since: the file of part of the suite is there.
+        if (now?.isFile == true) runCatching { Files.move(now.toPath(), checkNotNull(meanwhile).toPath(), StandardCopyOption.REPLACE_EXISTING) }
+    }
+
+    /** Has the agent write [meanwhile], so that a file of part of the suite is never at the build's own place. */
+    fun redirect() {
+        own = jacoco.destinationFile
+        jacoco.setDestinationFile(checkNotNull(meanwhile))
+        test.addTestListener(this)
+    }
 
     override fun beforeTest(testDescriptor: TestDescriptor) {}
 

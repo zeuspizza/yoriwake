@@ -46,6 +46,14 @@ internal class StartScope(val packages: Set<String>, val effective: EffectiveSco
             val text = runCatching { file.takeIf(File::isFile)?.readText() }.getOrNull()
             runCatching { file.delete() }
             val lines = text?.removeSuffix("\n")?.split('\n') ?: return null
+            return of(lines)
+        }
+
+        /** As [take], leaving it for the decode. */
+        fun read(mapDir: File): StartScope? =
+            runCatching { file(mapDir).readText() }.getOrNull()?.removeSuffix("\n")?.split('\n')?.let(::of)
+
+        private fun of(lines: List<String>): StartScope? {
             if (lines.last() != END) return null
             val (packages, scope) = lines.dropLast(1).partition { it.startsWith(PACKAGE) }
             return StartScope(packages.mapTo(mutableSetOf()) { it.removePrefix(PACKAGE) }, EffectiveScope.parse(scope.joinToString("\n")))

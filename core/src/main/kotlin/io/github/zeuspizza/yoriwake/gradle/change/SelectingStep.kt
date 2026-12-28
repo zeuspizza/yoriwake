@@ -74,6 +74,15 @@ internal object SelectingStep {
         /** This run captures nothing: no records directory, and the host's coverage agent off. */
         fun captureNothing()
 
+        /**
+         * As [captureNothing], for a run whose report `carryCoverage` completes: [everyTest] runs, or the tests a
+         * selecting run leaves out are carried. Whether the build's JaCoCo agent stays on for it.
+         */
+        fun captureNothingButKeep(everyTest: Boolean): Boolean {
+            captureNothing()
+            return false
+        }
+
         /** A setting as this host's command line passes it: `-P<name>` on Gradle, `-D<name>` on Maven. */
         fun flag(name: String): String
 
@@ -763,9 +772,13 @@ internal object SelectingStep {
             return
         }
 
-        host.captureNothing()
-        host.lifecycle("[yoriwake] ${host.name}: ${decision.reason}")
+        val kept = host.captureNothingButKeep(decision.fullRun)
+        host.lifecycle("[yoriwake] ${host.name}: " + if (kept) keptReason(decision.fullRun) else decision.reason)
     }
+
+    private fun keptReason(everyTest: Boolean) = (if (everyTest) "running everything" else "narrowing") +
+        ", with nothing to record, so the map is left alone. JaCoCo's agent stays on: carryCoverage is, and this run's coverage report is " +
+        if (everyTest) "of every test." else "of the tests it runs and what the others covered when the map was recorded."
 
     private val OBSERVING_CAPTURE = CaptureDecision(
         capture = true, fullRun = true, mapCurrent = false,

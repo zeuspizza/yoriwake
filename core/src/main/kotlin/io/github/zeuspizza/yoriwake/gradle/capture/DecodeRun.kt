@@ -155,6 +155,8 @@ internal class DecodeRun(
     private val budgetBeside: Boolean = false,
     /** Whether the build tool left some of the task's test classes out by their files, as Surefire's `excludes` do. */
     private val leavesClassesOut: Boolean = false,
+    /** Under `carryCoverage`, how the build forks its test JVMs: a recording then keeps each record's probes. Null without it. */
+    private val keepsProbesUnder: String? = null,
     /** Whether the task is an included build's, so its path is another task's where the build was started. */
     private val includedBuild: Boolean = false,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
@@ -685,6 +687,7 @@ internal class DecodeRun(
                 // One that began since the look above cleared the records this decode was reading.
                 mainClasses = artifacts?.let { LineTable.MainClasses(it.unobservedJvmRunner(), it::visitMainClasses) },
                 leavesClassesOut = leavesClassesOut,
+                keepsProbesUnder = keepsProbesUnder,
                 requireAlone = { BuildsAtOnce.other(mapDir)?.let { throw CoverageDecoder.NotAlone(besideAnother(it)) } },
             )
         }

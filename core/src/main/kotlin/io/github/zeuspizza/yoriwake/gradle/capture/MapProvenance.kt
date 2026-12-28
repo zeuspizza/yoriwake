@@ -137,8 +137,14 @@ internal object MapProvenance {
         ),
     )
 
+    /**
+     * [DIGESTED], and the map's [ProbeStore] where it has one: what `carryCoverage` puts into a coverage
+     * report must be the trusted run's as well. A map without one keeps the digest it always had.
+     */
+    private fun digestedIn(mapDir: File) = DIGESTED + listOf(ProbeStore.FILE).filter { File(mapDir, it).isFile }
+
     /** Each file's name, length and bytes in a fixed order; an absent file contributes its name and `-`. */
-    fun digest(mapDir: File, files: List<String> = DIGESTED): String {
+    fun digest(mapDir: File, files: List<String> = digestedIn(mapDir)): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         files.forEach { name ->
@@ -228,5 +234,6 @@ internal object MapProvenance {
     /** Removes an untrusted map, so the capture that follows holds only what it observes. */
     fun clear(mapDir: File) {
         (DIGESTED + AgentContract.MAP_DIGEST_FILE).forEach { File(mapDir, it).delete() }
+        File(mapDir, ProbeStore.FILE).delete()
     }
 }
