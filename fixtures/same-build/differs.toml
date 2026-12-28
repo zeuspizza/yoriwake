@@ -759,18 +759,8 @@ names = ["app/target/failsafe-reports app.CoreIT system-out"]
 without = "absent"
 with = "something"
 projects = ["maven-reactor"]
-modes = ["observing", "selecting"]
+modes = ["selecting"]
 builds = ["S1", "S2", "S3 restored", "S4 restored"]
-reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
-
-[[differs]]
-kind = "test"
-names = ["core/target/surefire-reports core.OtherTest system-out"]
-without = "absent"
-with = "something"
-projects = ["maven-reactor"]
-modes = ["observing"]
-builds = ["S1", "S2"]
 reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]
@@ -781,16 +771,6 @@ with = "something"
 projects = ["maven-reactor"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 restored", "S4 restored"]
-reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
-
-[[differs]]
-kind = "test"
-names = ["app/target/surefire-reports app.AloneTest system-out"]
-without = "absent"
-with = "something"
-projects = ["maven-reactor", "maven-strict"]
-modes = ["observing"]
-builds = ["S1", "S2"]
 reference = "so Surefire and Failsafe write it into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]

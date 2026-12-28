@@ -625,8 +625,27 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptyList(), leftOut)
     }
 
-    /** Whether a selecting run leaves out the test that reads what a task [says] or does not say it makes. */
-    private fun staleNote(dir: File, says: String): Boolean {
+    /** `gen` runs before the tests both ways, and only as a task they depend on does it count here. */
+    @Test
+    fun `a task the tests depend on and run after counts for what it reads, though it does not say what it writes`(@TempDir root: File) {
+        val leftOut = listOf("outputs.file(made)", "").filterIndexed { index, says ->
+            staleNote(File(root, "$index").apply { mkdirs() }, says, "dependsOn(\":beta:gen\"); ")
+        }
+
+        assertEquals(emptyList(), leftOut)
+    }
+
+    /** Nothing tells that `gen` lies behind `mid`, which the build leaves out, nor what `gen` writes: said, Gradle refuses the build. */
+    @Test
+    fun `a file the tests only run after a task to read counts where a task between the two is excluded`(@TempDir dir: File) {
+        assertEquals(false, staleNote(dir, "", first = arrayOf(":beta:gen", "-x", ":beta:mid")))
+    }
+
+    /**
+     * Whether a selecting run leaves out the test that reads what a task [says] or does not say it makes, with
+     * what the test task [needs] beside its order after that task. Each build is asked for [first] before the rest.
+     */
+    private fun staleNote(dir: File, says: String, needs: String = "", vararg first: String): Boolean {
         val source = "core/src/main/java/dev/core/Core.java"
         fun core(body: String) = "package dev.core;\npublic class Core { int one() { $body } }\n"
         build(
@@ -642,9 +661,10 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                     $says
                     doLast { made.parentFile.mkdirs(); made.writeText(source.readText()) }
                 }
-                tasks.register("all") { dependsOn("gen") }
+                tasks.register("mid") { dependsOn("gen") }
+                tasks.register("all") { dependsOn("mid") }
             """.trimIndent(),
-            "app/build.gradle.kts" to minimalBuild + "\ntasks.test { mustRunAfter(\":beta:all\"); inputs.files(fileTree(\"../beta/build/gen\")) }\n",
+            "app/build.gradle.kts" to minimalBuild + "\ntasks.test { ${needs}mustRunAfter(\":beta:all\"); inputs.files(fileTree(\"../beta/build/gen\")) }\n",
             "app/${oneClass.first}" to oneClass.second,
             "app/src/test/java/dev/sample/NoteTest.java" to """
                 package dev.sample;
@@ -659,7 +679,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         committed(dir)
         fun run(vararg more: String): String {
             listOf("app", "beta").forEach { File(dir, "$it/build").deleteRecursively() }
-            return runner(dir, ":beta:all", ":app:test", *more).run().output
+            return runner(dir, *first, ":beta:all", ":app:test", *more).run().output
         }
         assertContains(run(), "BUILD SUCCESSFUL")
         File(dir, source).writeText(core("int broken = 1; return broken;"))

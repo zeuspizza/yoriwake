@@ -86,6 +86,46 @@ class EarlyFilesTest {
     }
 
     @Test
+    fun `a copy of every file counts for the modules below its root, though a file there has the pattern for its name`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        assumeTrue(runCatching { file(dir, "**") }.isSuccess, "no such name here")
+        file(dir, "a/one.txt")
+        val modules = listOf("a", "b").associateWith { it }
+        val directories = ModuleDirectories(modules.keys.map(project::file).toSet())
+        val copied = project.files(".").asFileTree.matching { it.include("**") }
+        fun held() = modulesHolding(assertNotNull(earlyFiles(copied, directories)).files, project.projectDir, modules)
+
+        assertEquals(setOf("a"), held())
+        assertFalse(directories.moved())
+        assertEquals(setOf("a"), held())
+        file(dir, "b/two.txt")
+        assertTrue(directories.moved())
+        assertEquals(modules.keys, held())
+    }
+
+    @Test
+    fun `a copy whose file the build takes away or makes a link after it was told is told again`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val license = file(dir, "LICENSE")
+        file(dir, "a/LICENSE")
+        val modules = listOf("a").associateWith { it }
+        val directories = ModuleDirectories(setOf(project.file("a")))
+        val copied = project.files(".").asFileTree.matching { it.include("LICENSE") }
+        fun held() = modulesHolding(assertNotNull(earlyFiles(copied, directories)).files, project.projectDir, modules)
+        assertEquals(emptySet(), held())
+        file(dir, "beside.txt")
+        assertFalse(directories.moved())
+        assertEquals(emptySet(), held())
+
+        assertTrue(license.delete())
+
+        assertTrue(directories.moved())
+        assertEquals(setOf("a"), held())
+        assumeTrue(runCatching { Files.createSymbolicLink(license.toPath(), Path.of("a/LICENSE")) }.isSuccess, "no links here")
+        assertEquals(setOf("a"), held())
+    }
+
+    @Test
     fun `a copy of a link in the root counts for the modules below it`(@TempDir dir: File) {
         val project = ProjectBuilder.builder().withProjectDir(dir).build()
         listOf("a/one.txt", "b/LICENSE").forEach { file(dir, it) }

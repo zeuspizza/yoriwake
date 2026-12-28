@@ -324,20 +324,20 @@ internal fun dependencyClosure(
 }
 
 /**
- * Those of [ordered], and of the tasks they depend on, with an output where [test] has an input. Tests are often
- * ordered after another module's without reading anything of them, unlike a task before the tests. What cannot
- * be listed counts, and so does a task that names no output where [test] has an input in a build directory that
- * no task of the build says it makes.
+ * Those of [ordered], and of the tasks they depend on, with an output where [test] has an input, but for what
+ * [test] depends on. Tests are often ordered after another module's without reading anything of them, unlike a
+ * task before the tests. What cannot be listed counts, and so does a task that names no output where [test] has
+ * an input in a build directory that no task of the build says it makes.
  */
 private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph, facts: ProjectFacts): Set<Task> {
     if (ordered.isEmpty()) return emptySet()
-    // A tree is told by a path in it, so that it counts before anything is there.
+    // What the test task depends on is in its closure already, whatever it writes.
+    val before = withDependencies(ordered, graph) - withDependencies(setOf(test), graph, graph::hasTask)
+    // A tree is told by a path in it, so that it counts before anything is there. Told with nothing left to
+    // compare too: the last look at the trees knows only those that were.
     val inputs = earlyFiles(test.inputs.files, facts.moduleDirectories)?.files.orEmpty()
         .map { if (it.name == ANY) it.parentFile else it }.mapNotNull { pathOf(it)?.let(::anyCase) }
     if (inputs.isEmpty()) return ordered
-    val before = ordered.toMutableSet()
-    val pending = ArrayDeque(ordered)
-    while (pending.isNotEmpty()) graph.getDependencies(pending.removeFirst()).forEach { if (before.add(it)) pending += it }
     fun touches(a: Path, b: Path) = a.startsWith(b) || b.startsWith(a)
     val madeByNobody by lazy {
         val built = facts.buildDirs.values.mapNotNull { pathOf(File(it))?.let(::anyCase) }
@@ -347,6 +347,20 @@ private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph
         val outputs = outputPaths(task) ?: return@filterTo true
         if (outputs.isEmpty()) task.actions.isNotEmpty() && madeByNobody else outputs.any { made -> inputs.any { touches(made, it) } }
     }
+}
+
+/**
+ * [tasks] and all they depend on, of those [asked]. Gradle refuses for one the [graph] does not have, such as a
+ * task left out with `-x` or an included build's: what lies behind it is then unknown.
+ */
+private fun withDependencies(tasks: Set<Task>, graph: TaskExecutionGraph, asked: (Task) -> Boolean = { true }): Set<Task> {
+    val all = tasks.toMutableSet()
+    val pending = ArrayDeque(tasks)
+    while (pending.isNotEmpty()) {
+        val task = pending.removeFirst()
+        if (asked(task)) graph.getDependencies(task).forEach { if (all.add(it)) pending += it }
+    }
+    return all
 }
 
 private fun outputPaths(task: Task): List<Path>? = earlyFiles(task.outputs.files)?.files?.mapNotNull { pathOf(it)?.let(::anyCase) }

@@ -328,7 +328,9 @@ private class EarlyWalk(
     private fun takesFilesOfItsRoots(tree: FilteredFileTree): Boolean {
         val patterns = tree.patterns
         if (patterns.includes.isEmpty() || patterns.includeSpecs.isNotEmpty()) return false
-        // A name with a path or a `*` in it is that of no file.
+        // One with a path or a `*` in it may be that of a file further down. Told before the roots are gone
+        // through, all the way down for such a name.
+        if (patterns.includes.any { name -> name.any { it in "*?/\\" } }) return false
         val names = patterns.includes.mapTo(mutableSetOf(), ::anyCase)
         var roots = 0
         var all = true
