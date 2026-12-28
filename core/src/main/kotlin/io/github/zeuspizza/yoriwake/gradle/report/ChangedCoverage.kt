@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.gradle.bytecode.LeftByException
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.LineTable
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
@@ -198,7 +199,25 @@ internal object ChangedCoverage {
             byClaim.getOrPut(claim) { sortedSetOf() } += line
             methods.getOrPut(claim) { sortedSetOf() } += said.filter { it.first.state == claim.state }.map { it.second }
         }
-        return FileReport(path, byClaim, methods, emptyList())
+        val reaching = classes.map { it.first }.distinct().filter { changed == null || touches(it, classes, changed) }.sorted().map { name ->
+            Reaching(name, tasks.mapNotNull { task -> testsOf(task, name, changedTests, build.reachingCap) })
+        }.filter { it.tasks.isNotEmpty() }
+        return FileReport(path, byClaim, methods, reaching)
+    }
+
+    /** Whether the change reaches [name]: one of its lines is among [changed], or none of its file's classes has one, as after an edit to a field or an annotation. */
+    private fun touches(name: String, classes: List<Pair<String, ByteArray>>, changed: Set<Int>): Boolean {
+        fun holds(bytes: ByteArray, of: String) = LineTable.analyze(bytes, of)?.let { shape -> changed.any { it in shape.firstLine..shape.lastLine } } == true
+        return classes.any { it.first == name && holds(it.second, name) } || classes.none { holds(it.second, it.first) }
+    }
+
+    private fun testsOf(task: RecordedCode, name: String, changedTests: Map<String, String>, cap: Int): TaskTests? {
+        val ids = task.testsOf(name).ifEmpty { return null }
+        val shown = ids.take(cap)
+        return TaskTests(
+            task.task, task.commit ?: return null, ids.size, shown,
+            shown.mapNotNull { id -> CoverageDecoder.ownersOf(id).firstNotNullOfOrNull { changedTests[it.substringBefore('$')] }?.let { id to it } }.toMap(),
+        )
     }
 
     /** A class as it is compiled now. */

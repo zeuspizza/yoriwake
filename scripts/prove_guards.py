@@ -422,6 +422,12 @@ DIGEST_VISITOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytec
 RECORDABILITY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/Recordability.kt"
 STAMPED_CONSTANTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/StampedConstants.kt"
 RUNTIME_NORMALIZATION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/RuntimeNormalization.kt"
+CHANGED_COVERAGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/ChangedCoverage.kt"
+CHANGED_COVERAGE_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/ChangedCoverageRender.kt"
+RECORDED_CODE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RecordedCode.kt"
+LINE_TABLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/LineTable.kt"
+LEFT_BY_EXCEPTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/LeftByException.kt"
+MAVEN_CHANGED_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChangedCoverageMojo.kt"
 ABSENCE_EVIDENCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/AbsenceEvidence.kt"
 PY_ISOLATION = "bench/isolation.py"
 TARGET_ORDERING = "bench/target_ordering.py"
@@ -1017,7 +1023,10 @@ def line_only_suite():
     """The line digest, what a capture records for line-only changes, and which paths the rule
     takes out of the change set."""
     done = gradle([":plugin:test", "--tests", "*LineDigestTest*", "--tests", "*LineOnlyRecordTest*",
-                   "--tests", "*LineOnlyClassifyTest*", "--rerun"])
+                   "--tests", "*LineOnlyClassifyTest*",
+                   # What the changed-coverage report says of a line, and what its gate counts.
+                   "--tests", "*LeftByExceptionTest*", "--tests", "*ChangedLinesTest*",
+                   "--tests", "*ChangedCoverageRenderTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -3906,8 +3915,8 @@ MUTATIONS = [
     # a channel the agent cannot follow is either observed or, once used, dates every class.
     # A child process runs out of sight, so it touches every class from the record it started in.
     ("a child process no longer touches every class", TOUCH_RECORDER,
-     '            touch(AgentContract.TOUCH_ALL, "a child process was started");',
-     '            if (false) touch(AgentContract.TOUCH_ALL, "a child process was started");',
+     '            touch(AgentContract.TOUCH_ALL, AgentContract.CHILD_PROCESS_STARTED);',
+     '            if (false) touch(AgentContract.TOUCH_ALL, AgentContract.CHILD_PROCESS_STARTED);',
      agent_suite, "a child process touches every class, once"),
     # Byte Buddy's attacher is the one child trusted: started by ByteBuddyAgent at a version
     # reviewed, with the reviewed command, in an environment that adds no launcher options.
@@ -13538,6 +13547,56 @@ MUTATIONS = [
     ("a query's command splits a project's name", SELECTING_COMMAND,
      "${LeftOutTests.quoted(task)}", "$task",
      unit_suite, "the command turns configure on demand off only where the build has it on"),
+    # The changed-coverage report calls a line unexecuted only when nothing speaks against it: a gate
+    # that fails a build for a line some test runs is worse than none.
+    ("the coverage gate counts what was so before the change", CHANGED_COVERAGE,
+     "count { it.state.negative && it.atHead }", "count { it.state.negative }",
+     line_only_suite, "the gate counts only what no test executes at this commit"),
+    ("the coverage gate counts what cannot be told", CHANGED_COVERAGE,
+     "count { it.state.negative && it.atHead }", "count { it.state != State.EXECUTED && (it.atHead || it.reason != null) }",
+     line_only_suite, "the gate counts only what no test executes at this commit"),
+    ("the coverage gate passes where nothing was judged", CHANGED_COVERAGE,
+     "                count { it.atHead } == 0 -> Gate.NOT_EVALUATED\n", "",
+     line_only_suite, "a gate that judged nothing at this commit is not evaluated and fails nothing"),
+    ("the tests of a changed class are listed without their commit", CHANGED_COVERAGE_RENDER,
+     "executed each changed class at ${short(commit)}:**", "executed each changed class:**",
+     line_only_suite, "the tests that executed a class are dated in the heading of their list"),
+    ("a line a call left by throwing is called unexecuted", LEFT_BY_EXCEPTION,
+     "        is MethodInsnNode -> !isHarmless(node)\n", "        is MethodInsnNode -> false\n",
+     line_only_suite, "a method whose only call throws may have run"),
+    ("a branch that throws an exception of its own is not judged", LEFT_BY_EXCEPTION,
+     '        call.name == "<init>" -> call.owner.endsWith("Exception") || call.owner.endsWith("Error")\n', "",
+     line_only_suite, "a branch that throws an exception of its own is unexecuted"),
+    ("another build of a class is judged by the recorded lines", CHANGED_COVERAGE,
+     "        val same = recorded.firstOrNull { it.id == head.id }\n", "        val same = recorded.firstOrNull()\n",
+     functional_suite, "a map recorded before the change leaves claims of the recorded commit"),
+    ("a changed test withdraws no claim of an older map", RECORDED_CODE,
+     "        testsChanged && !atHead -> Reason.TESTS_CHANGED\n", "",
+     functional_suite, "a map recorded before the change leaves claims of the recorded commit"),
+    ("a class a test only loaded is called unexecuted", LINE_TABLE,
+     "                touched(name) -> Loaded\n", "",
+     functional_suite, "what a map cannot tell is never called unexecuted"),
+    ("a process a test started is not in the line table", "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CoverageDecoder.kt",
+     "                union.childProcess = true\n", "                union.childProcess = false\n",
+     functional_suite, "what a map cannot tell is never called unexecuted"),
+    ("a filtered recording speaks for the tests it left out", RECORDED_CODE,
+     "        filtered || table.partial == LineTable.FILTERED -> Reason.TESTS_FILTERED\n", "",
+     functional_suite, "tests the build leaves out may run a line"),
+    ("a test task without a map is passed over", RECORDED_CODE,
+     "        problem?.let { return ClassState.Unknown(it) }\n", "        problem?.let { return ClassState.Absent }\n",
+     functional_suite, "a test of another module answers for a class"),
+    ("a Kotlin inline function is judged where it is declared", CHANGED_COVERAGE,
+     "        head.isInline(method) -> Claim(State.UNJUDGED, Reason.INLINED)\n", "",
+     functional_suite, "a Kotlin inline function is not judged where it is declared"),
+    ("the line table of another recording is read", LINE_TABLE,
+     '        if (lines.first() != "#!$FORMAT\\t$stamp") return null\n', "",
+     functional_suite, "no run selects by the line table, and one of another recording is not read"),
+    ("an edit nobody committed is taken for what was recorded", CHANGED_COVERAGE,
+     "?.paths?.none(places::isSource) == true", "?.paths != null",
+     functional_suite, "the gate fails for a changed line no test executes and passes once one does"),
+    ("a Maven report leaves out the executions without a map", MAVEN_CHANGED_COVERAGE,
+     ".filter { it.inVerify }\n", ".filter { it.inVerify && MapLocation.forTask(File(root, Recording.MAPS_HOME), it.key).isDirectory }\n",
+     maven_suite, "the goal reports and gates what no execution's test executes"),
     ("the deployment id takes the mark of a started upload with it", ".github/workflows/release.yml",
      "          name: central-deployment-started\n", "          name: central-deployment\n",
      ci_suite, "keeps the deployment id over its mark"),

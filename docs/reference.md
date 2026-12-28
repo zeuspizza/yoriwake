@@ -4005,7 +4005,8 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
 
 ## Changed code no recorded test executes
 
-Which lines a change adds that no test runs, as the maps recorded it. It runs no test, no run selects by it, and it is worth having where every test always
+Which lines a change adds that no test runs, and which tests run the classes it touches, as the maps
+recorded it. It runs no test, no run selects by it, and it is worth having where every test always
 runs:
 
 ```bash
@@ -4065,6 +4066,28 @@ line unexecuted. Name the tasks to judge by, and the report takes them for all t
 included: `--test-task test`, repeatable, by name or path; on Maven
 `-Dyoriwake.changedCoverage.executions=default-test`, comma-separated, each an execution id or
 `<artifactId>:<id>`.
+
+**The recorded tests of a class.** For each changed class some recorded test executes, the report lists
+those tests, per test task, 20 at most (`--reaching-cap <n>`,
+`-Dyoriwake.changedCoverage.reachingCap=<n>`), and how many there are. They executed the class at the
+commit the heading names, not necessarily the lines that changed. A test whose source the change edits
+or deletes is marked so. One the change adds is in no earlier map, which the report says.
+
+### Failing a build
+
+`maxUncoveredChangedLines = 0` in the extension, or `-Pyoriwake.maxUncoveredChangedLines=0` for one
+invocation (on Maven `<maxUncoveredChangedLines>` or `-Dyoriwake.maxUncoveredChangedLines`), fails
+`yoriwakeChangedCoverage` when a project has more such lines than that. Off by default, per project,
+and the flag, which holds for every project, wins.
+
+It counts only `not-executed`, `method-not-entered` and `class-not-executed` lines with `atHead` true:
+what a recording of this commit shows. Each project's `gate` in the JSON has a `verdict`, `passed`,
+`failed` or `not-evaluated`, with the lines `counted` and `notCounted`. `not-evaluated` never fails the
+build: no changed line could be judged at this commit, as after a selecting run, without a map, or when
+git cannot find the merge base. So a gate needs a run that records the change first.
+
+Code that runs only after the last test, as in a shutdown hook, is recorded nowhere, and its lines read
+as not executed.
 
 ## Build file edits
 
@@ -5014,6 +5037,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
   `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`, `-Dyoriwake.namedTestsHint`,
+  `-Dyoriwake.maxUncoveredChangedLines`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -5029,7 +5053,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are `<namedTestsHint>`, which its `-D` overrides, and `<failFastOrder>`, whose `false` the
+  six. So are `<namedTestsHint>` and `<maxUncoveredChangedLines>`, which their `-D` overrides, and `<failFastOrder>`, whose `false` the
   `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
