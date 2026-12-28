@@ -245,8 +245,7 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
             mvn(maven, project, "verify", "-Pslow").succeeded()
 
             val (exit, output) = check(project)
-            assertContains(output, "Not built, as their Maven profile is off: \"slow\".")
-            exit == 0
+            exit == 0 && "Not built, as their Maven profile is off: \"slow\"." in output
         }.keys
 
         assertEquals(emptySet(), stopped)

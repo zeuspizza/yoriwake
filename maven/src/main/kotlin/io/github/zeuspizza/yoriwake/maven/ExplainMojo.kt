@@ -92,7 +92,7 @@ internal class Explaining(private val session: MavenSession, private val project
     /** What narrows the current execution's run beside the POM; see [RunFilter]. */
     private var filter: String? = null
 
-    /** Whether `mvn verify` comes to the current execution, so that a run keeps its map up to date. */
+    /** Whether `mvn verify` comes to the current execution, and so keeps its map up to date. */
     private var reached = true
 
     /** The current execution's variant decisions, when its query asked for any. */
@@ -399,7 +399,7 @@ internal class Explaining(private val session: MavenSession, private val project
     ) = QueryReport.Answer(
         task = name, pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(), base = base?.ifEmpty { null },
         // Whatever settled it: the done check judges from there what a module of a profile that is off missed.
-        // Not of a map no run records again, whose commit would stay behind for good.
+        // Not of a map `mvn verify` leaves as it is, whose commit would stay behind for good.
         mapCommit = readCaptureStamp(mapDir).takeIf { selectable && reached },
         selectable = selectable, fullRun = true, fullRunKind = kind?.token(), refusalKind = refusalKind, reason = reason,
         inputs = query?.asked?.inputs ?: QueryReport.Inputs(),
