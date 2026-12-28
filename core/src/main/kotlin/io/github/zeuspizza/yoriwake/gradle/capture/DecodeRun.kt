@@ -159,6 +159,8 @@ internal class DecodeRun(
     private val includedBuild: Boolean = false,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
     private val firstToAdvise: () -> Boolean,
+    /** The feature version of the test JVMs' Java; null when the host cannot tell. */
+    private val testJava: () -> Int? = { facts.testJvm() },
     /** Told that this run wrote a dated map, and whether there was none of the current schema before. */
     private val recorded: (first: Boolean) -> Unit = {},
 ) {
@@ -869,7 +871,7 @@ internal class DecodeRun(
         runCatching {
             val record = File(mapDir, AgentContract.SELECTION_FILE).takeIf { asksSelection && it.isFile }
             val completed = complemented.takeIf { complementing && it.isFile && SelectionRecord.complemented(mapDir).mismatch == null }
-            val platform = facts.testJvm()?.let { "${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java $it" }
+            val platform = testJava()?.let { "${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java $it" }
             val at = ranMarker(CoverageDecoder.recordsDir(mapDir)).lastModified()
             RunHistory.write(RunHistory.dirFor(mapDir), RunHistory.of(last, at, asksSelection, startedClean, platform, record, completed))
         }.onFailure { logger.info("[yoriwake] $taskPath could not keep what this run did for the savings report ($it)") }
