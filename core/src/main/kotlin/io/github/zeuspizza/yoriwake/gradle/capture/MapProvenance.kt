@@ -171,17 +171,15 @@ internal object MapProvenance {
     }
 
     /** Written after every decode that writes a digested file, for a caller to list the map by. */
-    fun writeDigest(mapDir: File) {
-        writeAtomically(File(mapDir, AgentContract.MAP_DIGEST_FILE), "sha256 ${digest(mapDir)}\n")
-    }
+    fun writeDigest(mapDir: File): String = digest(mapDir).also { writeAtomically(File(mapDir, AgentContract.MAP_DIGEST_FILE), "sha256 $it\n") }
 
     /** Beside the map a recording of this clone wrote: its digest under the clone's secret, which no cache takes along. */
     const val RECORDED_HERE_FILE = "map-recorded-here"
 
-    /** Notes that this clone recorded the map in [mapDir] as it now is. Nothing in a directory that is no clone's. */
-    fun noteRecordedHere(rootDir: File, mapDir: File) {
+    /** Notes that this clone recorded the map in [mapDir] as it now is, of [digest]. Nothing in a directory that is no clone's. */
+    fun noteRecordedHere(rootDir: File, mapDir: File, digest: String = digest(mapDir)) {
         val file = File(mapDir, RECORDED_HERE_FILE)
-        val note = CloneSecret.readOrCreate(rootDir)?.let { ValueDigests.hmac(it, RECORDED_HERE_FILE, "${mapDir.name}\n${digest(mapDir)}") }
+        val note = CloneSecret.readOrCreate(rootDir)?.let { ValueDigests.hmac(it, RECORDED_HERE_FILE, "${mapDir.name}\n$digest") }
         if (note == null) file.delete() else writeAtomically(file, "$note\n")
     }
 
@@ -190,6 +188,10 @@ internal object MapProvenance {
         val secret = CloneSecret.read(rootDir) ?: return false
         File(mapDir, RECORDED_HERE_FILE).readText().trim() == ValueDigests.hmac(secret, RECORDED_HERE_FILE, "${mapDir.name}\n${digest(mapDir)}")
     }.getOrDefault(false)
+
+    /** Whether the map in [mapDir] is the one the trusted-map list names by [listed], or this clone's own. */
+    fun isVouchedFor(rootDir: File, mapDir: File, listed: String?): Boolean =
+        listed != null && verify(mapDir, listed).refusal == null || isRecordedHere(rootDir, mapDir)
 
     private val HEX = Regex("[0-9a-f]{64}")
 

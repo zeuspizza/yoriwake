@@ -578,6 +578,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 environmentReads = environment.environmentReads,
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
+                listedDigest = trustedDigest(project, settings, mapDir)?.digest,
                 leavesClassesOut = project.provider { test.includes.isNotEmpty() || test.excludes.isNotEmpty() },
                 stopsAtFirstFailure = project.provider { test.failFast },
                 retries = project.provider { retries(test) },

@@ -340,11 +340,19 @@ class ChangedCoverageFunctionalTest : FunctionalTestSupport() {
         table.writeText(recorded)
         assertTrue(File(map, "map-recorded-here").delete())
         assertEquals("failed", verdict(report(dir, gate, trust, fails = true).second), "the list names it")
-        list.writeText("")
-        assertEquals("not-judged", report(dir, gate, trust).second["status"])
+        // A run of tests named by hand marks a failure in the map, which stays as good as the list made it.
+        write(dir, calculator.first to guarded.replace("return a / b;", "return a / b + 1;"))
+        runner(dir, "test", "--tests", "*CalculatorTest", trust).buildAndFail()
+        assertFalse(digest in File(map, "map-digest").readText())
+        assertEquals("judged", report(dir, trust).second["status"])
+        assertTrue(File(map, "map-recorded-here").delete())
+        assertEquals("not-judged", report(dir, gate, trust).second["status"], "nobody vouches for it now")
+        write(dir, calculator.first to guarded.replace("return a / b;", "return a / b + 2;"))
+        runner(dir, "test", "--tests", "*CalculatorTest", trust).buildAndFail()
+        assertEquals("not-judged", report(dir, gate, trust).second["status"], "marking a failure in it vouches for nothing")
 
         // A selecting run refuses the altered map as well, and records a new one.
-        list.writeText("${map.name}\t$digest\n")
+        write(dir, calculator.first to guarded)
         table.appendText("x")
         assertContains(runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=main", trust).build().output, "the map is not what the trusted-map list vouches for")
         list.writeText("nonsense")

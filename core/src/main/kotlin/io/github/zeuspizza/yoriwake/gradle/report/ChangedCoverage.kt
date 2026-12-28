@@ -168,9 +168,7 @@ internal object ChangedCoverage {
             if (task.mapDir == null) return@map RecordedCode(task.name, null, false, Reason.NO_MAP, emptyMap(), null, false)
             RecordedCode.read(
                 task.name, task.mapDir, chosen = build.chosen,
-                vouchedFor = build.trusted.let { list ->
-                    list == null || MapProvenance.verify(task.mapDir, list[task.mapDir.name]).refusal == null || MapProvenance.isRecordedHere(build.rootDir, task.mapDir)
-                },
+                vouchedFor = build.trusted.let { it == null || MapProvenance.isVouchedFor(build.rootDir, task.mapDir, it[task.mapDir.name]) },
                 atHead = { commit ->
                     commit == head && (WorkingTree.driftOver(build.rootDir, task.mapDir, listed) as? WorkingTree.Drift.Moved)?.paths?.none(places::isSource) == true
                 },

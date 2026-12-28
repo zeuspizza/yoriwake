@@ -155,6 +155,8 @@ internal class DecodeRun(
     private val budgetBeside: Boolean = false,
     /** Whether the build tool left some of the task's test classes out by their files, as Surefire's `excludes` do. */
     private val leavesClassesOut: Boolean = false,
+    /** The digest the trusted-map list names for this map; null without a list, or when it names none. */
+    private val listedDigest: String? = null,
     /** Whether the task is an included build's, so its path is another task's where the build was started. */
     private val includedBuild: Boolean = false,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
@@ -513,14 +515,14 @@ internal class DecodeRun(
                 logger.warn("[yoriwake] $taskPath could not read the run's JUnit XML report for failures ($problem)")
                 emptySet()
             }
-            // Asked first: marking failures in a map from elsewhere does not make it this clone's.
-            val own = MapProvenance.isRecordedHere(rootDir, mapDir)
+            // Asked first: marking failures leaves a map as good as it was, and one from elsewhere no better.
+            val vouchedFor = !CoverageDecoder.carriesNothing(mapDir, reported) && MapProvenance.isVouchedFor(rootDir, mapDir, listedDigest)
             val failures = runCatching { CoverageDecoder.carryFailures(mapDir, reported) }.getOrElse { problem ->
                 logger.warn("[yoriwake] $taskPath could not mark this run's failures in the map ($problem)")
                 0
             }
             if (failures > 0) {
-                writeDigest(taskPath, recordedHere = own)
+                writeDigest(taskPath, vouchedFor)
             }
             val kept = if (failures == 0) "" else ", except that the $failures test(s) it saw fail or skip keep that outcome"
             if (reason == null) {
@@ -748,7 +750,7 @@ internal class DecodeRun(
                         runCatching { File(mapDir, IsolatedPick.STAMP_FILE).delete() }
                         logger.info("[yoriwake] $taskPath: the isolated pick could not be stamped beside the map ($it)")
                     }
-                writeDigest(taskPath, recordedHere = true)
+                writeDigest(taskPath, vouchedFor = true)
                 Audit.TaskFacts.recordCoverage(mapDir, true)
                 // A merge that worked is the only thing that clears the refusal.
                 Audit.TaskFacts.recordDecodeRefusal(mapDir, null)
@@ -930,10 +932,12 @@ internal class DecodeRun(
      * Last after any write to the map, so a caller can list exactly what this decode left. One that
      * cannot be written is removed rather than left describing an older map.
      */
-    private fun writeDigest(taskPath: String, recordedHere: Boolean) {
-        runCatching { if (recordedHere) MapProvenance.noteRecordedHere(rootDir, mapDir) }
-            .onFailure { logger.info("[yoriwake] $taskPath could not note that the map was recorded here ($it)") }
-        runCatching { MapProvenance.writeDigest(mapDir) }.onFailure {
+    private fun writeDigest(taskPath: String, vouchedFor: Boolean) {
+        runCatching {
+            val digest = MapProvenance.writeDigest(mapDir)
+            runCatching { if (vouchedFor) MapProvenance.noteRecordedHere(rootDir, mapDir, digest) }
+                .onFailure { logger.info("[yoriwake] $taskPath could not note that the map was recorded here ($it)") }
+        }.onFailure {
             runCatching { File(mapDir, AgentContract.MAP_DIGEST_FILE).delete() }
             logger.warn("[yoriwake] $taskPath could not write the map's digest ($it); a run given a trusted-map list will not narrow from it")
         }

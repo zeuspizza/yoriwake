@@ -15,8 +15,8 @@ import org.jacoco.core.runtime.WildcardMatcher
 /**
  * What the tests of one capture ran of each class of the build, as lines and methods: the union over
  * every test, since the map holds only class names per test and the records with more are cleared by
- * the next run. Read by the changed-coverage report alone. No run selects by it, so it is no part of
- * the map's digest.
+ * the next run. Read by the changed-coverage report alone. No run selects by it, but a build may fail
+ * by the report: the map's digest covers it where a map has one.
  */
 internal object LineTable {
 

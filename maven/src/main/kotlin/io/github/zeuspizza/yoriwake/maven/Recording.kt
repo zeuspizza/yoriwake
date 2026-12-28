@@ -708,6 +708,7 @@ internal class Recording(
             // user nothing they can act on. The union is still discarded (wholeTask is false).
             notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
+            listedDigest = selection.listedDigest(run.mapDir),
             leavesClassesOut = leavesClassesOut(
                 execution.configuration, execution.artifactId == FAILSAFE, { resolved(project, it) }, { Declines.property(project, session, it) },
             ),

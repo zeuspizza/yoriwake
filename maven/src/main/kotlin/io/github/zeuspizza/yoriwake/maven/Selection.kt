@@ -94,6 +94,9 @@ internal class Selection(
      */
     private val trusted: Map<String, String>? by lazy { trustedMaps(session, root) }
 
+    /** What the trusted-map list names for [mapDir]'s map; null without a list, or when it names none. */
+    fun listedDigest(mapDir: File): String? = trusted?.get(mapDir.name)
+
     /** Reads what can fail the build, so it fails when the build starts rather than at a test goal. */
     fun validate() {
         try {

@@ -2836,7 +2836,8 @@ build.
 [`yoriwakeChangedCoverage`](#changed-code-no-recorded-test-executes) takes the same list, and its gate
 with it: it judges by a map the list names, or by one this checkout recorded itself, and by no other. A
 recording notes the second in `map-recorded-here`, under a secret kept in the clone's git directory,
-which no cache of maps takes along.
+which a cache of maps does not hold. Delete that note from a restored map all the same, as yoriwake-action
+does: an entry a pull request wrote may bring files outside its paths.
 
 The list is only as good as where it comes from: write it from the digests a run on the default
 branch recorded, never from the restored directory. After an upgrade, the first default-branch run

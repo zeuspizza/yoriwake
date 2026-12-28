@@ -579,21 +579,7 @@ internal object CoverageDecoder {
      * only runs.
      */
     fun carryFailures(mapDir: File, failedClasses: Set<String> = emptySet()): Int {
-        val failed = LinkedHashMap<String, String>()
-        recordsDir(mapDir).listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
-            .orEmpty().sortedBy(File::getName).forEach { worker ->
-                File(worker, INDEX_FILE).takeIf(File::isFile)?.readLines().orEmpty().forEach { line ->
-                    // sequence, durationNanos, byteCount, outcome, testId
-                    val parts = Tsv.split(line)
-                    if (parts.size != 5) return@forEach
-                    val (outcome, testId) = parts[3] to parts[4]
-                    val attributable = !testId.startsWith(CLASS_SCOPED_RECORD_PREFIX) && testId != UNATTRIBUTED_RECORD_ID
-                    if (attributable && outcome != OUTCOME_SUCCESSFUL && outcome != OUTCOME_NOT_A_TEST) {
-                        // Skipped by an assumption of its class and failed by an outer one: it failed.
-                        failed.merge(testId, outcome) { first, next -> if (next == OUTCOME_FAILED) next else first }
-                    }
-                }
-            }
+        val failed = notPassed(mapDir)
         if (failed.isEmpty() && failedClasses.isEmpty()) return 0
         val existing = existingLines(mapDir)
         // No map of this version: every test runs anyway.
@@ -628,6 +614,29 @@ internal object CoverageDecoder {
 
     /** The outcome a test is marked with when only the host's report saw its class fail. */
     private const val REPORTED_FAILED = "FAILED"
+
+    /** Whether [carryFailures] has nothing to mark. */
+    fun carriesNothing(mapDir: File, failedClasses: Set<String>): Boolean = failedClasses.isEmpty() && notPassed(mapDir).isEmpty()
+
+    /** The tests this run's records say did not pass, each with how it ended. */
+    private fun notPassed(mapDir: File): Map<String, String> {
+        val failed = LinkedHashMap<String, String>()
+        recordsDir(mapDir).listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
+            .orEmpty().sortedBy(File::getName).forEach { worker ->
+                File(worker, INDEX_FILE).takeIf(File::isFile)?.readLines().orEmpty().forEach { line ->
+                    // sequence, durationNanos, byteCount, outcome, testId
+                    val parts = Tsv.split(line)
+                    if (parts.size != 5) return@forEach
+                    val (outcome, testId) = parts[3] to parts[4]
+                    val attributable = !testId.startsWith(CLASS_SCOPED_RECORD_PREFIX) && testId != UNATTRIBUTED_RECORD_ID
+                    if (attributable && outcome != OUTCOME_SUCCESSFUL && outcome != OUTCOME_NOT_A_TEST) {
+                        // Skipped by an assumption of its class and failed by an outer one: it failed.
+                        failed.merge(testId, outcome) { first, next -> if (next == OUTCOME_FAILED) next else first }
+                    }
+                }
+            }
+        return failed
+    }
 
     /**
      * The union of the variables this capture's workers read, beside the map for the explain task;
