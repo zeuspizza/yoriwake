@@ -92,6 +92,9 @@ internal class Explaining(private val session: MavenSession, private val project
     /** What narrows the current execution's run beside the POM; see [RunFilter]. */
     private var filter: String? = null
 
+    /** Whether `mvn verify` comes to the current execution, so that a run keeps its map up to date. */
+    private var reached = true
+
     /** The current execution's variant decisions, when its query asked for any. */
     private var variants: Map<String, QueryReport.VariantAnswer>? = null
 
@@ -132,6 +135,7 @@ internal class Explaining(private val session: MavenSession, private val project
     ) {
         val name = each.name
         variants = null
+        reached = each.inVerify
         val resolving = Recording.ForkEnvironment(session, root)
         val lastFailed = "${if (each.failsafe) "failsafe" else "surefire"}.runLastFailed"
         filter = RunFilter.of(
@@ -395,7 +399,8 @@ internal class Explaining(private val session: MavenSession, private val project
     ) = QueryReport.Answer(
         task = name, pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(), base = base?.ifEmpty { null },
         // Whatever settled it: the done check judges from there what a module of a profile that is off missed.
-        mapCommit = readCaptureStamp(mapDir),
+        // Not of a map no run records again, whose commit would stay behind for good.
+        mapCommit = readCaptureStamp(mapDir).takeIf { selectable && reached },
         selectable = selectable, fullRun = true, fullRunKind = kind?.token(), refusalKind = refusalKind, reason = reason,
         inputs = query?.asked?.inputs ?: QueryReport.Inputs(),
         variants = variants ?: query?.variants?.associate {

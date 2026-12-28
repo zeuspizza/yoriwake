@@ -224,4 +224,31 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         assertEquals(0, unknown, third)
         assertContains(third, "Not built, as their Maven profile is off: \"slow\".")
     }
+
+    /** Its map stays at the commit it was recorded at, and what changed in the module since was tested with the others. */
+    @Test
+    fun `a map left by an execution that is declined or no longer runs keeps no done check from passing`(@TempDir dir: File) {
+        val stopped = mapOf(
+            "declined" to "<configuration><forkCount>0</forkCount></configuration>",
+            "unbound" to "<executions><execution><id>default-test</id><phase>none</phase></execution></executions>",
+        ).filterNot { (name, change) ->
+            val project = recorded(File(dir, name).apply { mkdirs() })
+            File(project, "pom.xml").edit { it.replace("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>") }
+            write(project, "slow/pom.xml", module("slow", ""))
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "a module of a profile")
+            mvn(maven, project, "verify").succeeded()
+            File(project, "app/pom.xml").edit { it.replace("<build><plugins>", "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>$change</plugin>") }
+            write(project, "slow/src/test/java/acme/SlowTest.java", test("SlowTest", "Object").replace("new Object().one()", "1"))
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "app's unit tests stop, the module gets a test")
+            mvn(maven, project, "verify", "-Pslow").succeeded()
+
+            val (exit, output) = check(project)
+            assertContains(output, "Not built, as their Maven profile is off: \"slow\".")
+            exit == 0
+        }.keys
+
+        assertEquals(emptySet(), stopped)
+    }
 }
