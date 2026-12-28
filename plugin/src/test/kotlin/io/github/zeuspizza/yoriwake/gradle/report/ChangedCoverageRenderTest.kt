@@ -52,6 +52,16 @@ class ChangedCoverageRenderTest {
     }
 
     @Test
+    fun `a module nothing was judged of passes no gate`() {
+        val unread = ModuleReport(":", listOf(FileReport("src/A.java", emptyMap(), emptyMap(), emptyList(), unread = true)), 0)
+        assertEquals(ChangedCoverage.Gate.NOT_EVALUATED, unread.gate(Status.JUDGED))
+        assertEquals(ChangedCoverage.Gate.NOT_EVALUATED, ModuleReport(":", emptyList(), 0).gate(Status.NOT_JUDGED))
+        assertEquals(ChangedCoverage.Gate.PASSED, ModuleReport(":", emptyList(), 0).gate(Status.JUDGED))
+        val report = ChangedCoverage.Report(Status.JUDGED, null, head, older, listOf(task(true)), listOf(unread), emptyList(), 20)
+        assertContains(ChangedCoverageRender.markdown(report), "No compiled class with line numbers was found for `src/A.java`, so it is not judged.")
+    }
+
+    @Test
     fun `the tests that executed a class are dated in the heading of their list`() {
         val ids = (1..4).map { "[engine:junit-jupiter]/[class:dev.ATest]/[method:t$it()]" }
         val reached = ChangedCoverage.Reaching("dev.A", listOf(ChangedCoverage.TaskTests(":test", older, 30, ids, mapOf(ids[0] to "edited"))))
@@ -60,6 +70,8 @@ class ChangedCoverageRenderTest {
         assertContains(text, "| `dev.A` | `:test` | 30 | `dev.ATest.t1()` (edited in this change), `dev.ATest.t2()`, `dev.ATest.t3()`, ... |")
         assertContains(text, "<summary>dev.A, :test: the first 4 of 30 tests</summary>")
         assertFalse("%" in text)
+        // What cuts a long report to a comment's size takes out whole blocks of this shape.
+        assertContains(text, Regex("\n<details><summary>.*</summary>\n(?s:.*?)\n</details>\n"))
     }
 
     @Test

@@ -275,6 +275,7 @@ by these, in maps already recorded too, so their wording does not change:
 
 | Constant | Value | Meaning |
 |---|---|---|
+| `CHILD_PROCESS_STARTED` | `a child process was started` | The value when a test started a process off the reviewed list: what it runs is recorded nowhere |
 | `NATIVE_UNREVIEWED` | `a native library that is not on the reviewed list was loaded: ` | Opens the value for a library off the reviewed list. The file name follows |
 | `NATIVE_UNDER_STRICT` | `a native library was loaded under nativeReviewedStrict: ` | Opens it for any library under `nativeReviewedStrict`. The file name follows |
 | `NATIVE_WITHOUT_CONDITION` | `a reviewed native library was loaded without its condition: ` | Opens it for a reviewed library whose condition did not hold. The file name follows |

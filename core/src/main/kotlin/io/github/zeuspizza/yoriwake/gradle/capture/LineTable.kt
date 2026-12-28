@@ -1,10 +1,13 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
+import io.github.zeuspizza.yoriwake.gradle.bytecode.LeftByException
 import java.io.File
 import org.jacoco.core.analysis.Analyzer
 import org.jacoco.core.analysis.IClassCoverage
+import org.jacoco.core.data.ExecutionData
 import org.jacoco.core.data.ExecutionDataStore
 import org.jacoco.core.internal.data.CRC64
 import org.jacoco.core.runtime.WildcardMatcher
@@ -31,11 +34,14 @@ internal object LineTable {
     private const val OUTSIDE = "outside"
     private const val UNREAD = "unread"
 
+    /** [MAYBE]: nothing of the method was seen to run, and an exception from its first lines would leave it so. */
+    enum class Entered(val mark: Char) { YES('+'), NO('-'), MAYBE('?') }
+
     /** What the capture knows of one class. A name has more than one where the classpath holds several builds of it. */
     sealed interface Row
 
     /** Tests ran it: [id] is JaCoCo's id of the bytes, [lines] those that ran, [methods] each `name(descriptor)` and whether a test entered it. */
-    data class Executed(val id: Long, val lines: Set<Int>, val methods: Map<String, Boolean>) : Row
+    data class Executed(val id: Long, val lines: Set<Int>, val methods: Map<String, Entered>) : Row
 
     /** It was there, instrumented, and no test JVM loaded or read it. */
     data class Unexecuted(val id: Long) : Row
@@ -72,47 +78,75 @@ internal object LineTable {
         return found
     }
 
-    /**
-     * The table of a capture: [visit] hands over every class of the build, [store] holds what ran,
-     * [named] every class the map's records name, and [touched] tells those a test JVM loaded or read. Null when the walk could not finish, which is no table.
-     */
-    fun of(
-        store: ExecutionDataStore,
-        named: Set<String>,
-        touched: (String) -> Boolean,
-        scope: EffectiveScope,
-        withoutCoverage: Int,
-        unobservedJvm: String?,
-        partial: String?,
-        visit: ((String, ByteArray) -> Unit) -> Boolean,
-    ): Table? {
-        val includes = matcher(scope.includes) ?: WildcardMatcher("*")
-        val excludes = matcher(scope.excludes)
-        val rows = sortedMapOf<String, MutableList<Row>>()
-        val seen = HashSet<Long>()
-        val finished = visit { name, bytes ->
-            val id = idOf(bytes)
-            seen += id
-            val row = when {
-                !includes.matches(name) || excludes?.matches(name) == true -> Outside
-                store.get(id)?.hasHits() == true -> runCatching { executed(id, analyze(bytes, name, store)) }.getOrDefault(Unread)
-                name in named -> Unread
-                touched(name) -> Loaded
-                else -> Unexecuted(id)
+    /** The classes of the build a capture ran on, and what about the run hides some of them. */
+    class MainClasses(
+        /** A library on the test classpath that runs project code in a JVM nobody records, or null. */
+        val unobservedJvm: String?,
+        /** Hands over every class but the task's test output; false when it could not finish. */
+        val visit: ((String, ByteArray) -> Unit) -> Boolean,
+    )
+
+    /** What every record of one capture ran, together. */
+    class Capture(private val classes: MainClasses) {
+        private val store = ExecutionDataStore()
+        private var consistent = true
+
+        /** How many records ran code the map cannot name. */
+        var withoutCoverage = 0
+
+        /** Whether a test started a process, whose code no record holds. */
+        var childProcess = false
+
+        fun add(data: ExecutionData) {
+            // Two JVMs ran different probes of the same bytes: none of them can be told apart.
+            runCatching { store.put(data) }.onFailure { consistent = false }
+        }
+
+        /**
+         * The table: [named] holds every class the map's records name, and [touched] tells those a test JVM
+         * loaded or read. Null when the scope is unknown or a class could not be read, which is no table.
+         */
+        fun table(named: Set<String>, touched: (String) -> Boolean, scope: EffectiveScope?, partial: String?): Table? = runCatching {
+            if (!consistent || scope == null) return null
+            val includes = matcher(scope.includes) ?: WildcardMatcher("*")
+            val excludes = matcher(scope.excludes)
+            val ran = store.contents.filter { it.hasHits() }
+            val names = named + ran.map { it.name.replace('/', '.') }
+            val rows = sortedMapOf<String, MutableList<Row>>()
+            val seen = HashSet<Long>()
+            val finished = classes.visit { name, bytes ->
+                val id = idOf(bytes)
+                seen += id
+                val row = when {
+                    !includes.matches(name) || excludes?.matches(name) == true -> Outside
+                    store.get(id)?.hasHits() == true -> runCatching { executed(id, bytes, analyze(bytes, name, store)) }.getOrDefault(Unread)
+                    name in names -> Unread
+                    touched(name) -> Loaded
+                    else -> Unexecuted(id)
+                }
+                rows.getOrPut(name) { mutableListOf() }.let { if (row !in it) it += row }
             }
-            rows.getOrPut(name) { mutableListOf() }.let { if (row !in it) it += row }
-        }
-        // The same class as other bytes: what ran of those is known of no class file.
-        store.contents.filter { it.hasHits() && it.id !in seen }.forEach { other ->
-            rows[other.name.replace('/', '.')]?.let { if (Unread !in it && Outside !in it) it += Unread }
-        }
-        return if (finished) Table(rows, withoutCoverage, unobservedJvm, partial) else null
+            // The same class as other bytes: what ran of those is known of no class file.
+            ran.filter { it.id !in seen }.forEach { other ->
+                rows[other.name.replace('/', '.')]?.let { if (Unread !in it && Outside !in it) it += Unread }
+            }
+            if (!finished) return null
+            Table(rows, withoutCoverage, classes.unobservedJvm ?: AgentContract.CHILD_PROCESS_STARTED.takeIf { childProcess }, partial)
+        }.getOrNull()
     }
 
-    private fun executed(id: Long, found: IClassCoverage?): Row {
+    private fun executed(id: Long, bytes: ByteArray, found: IClassCoverage?): Row {
         found ?: return Executed(id, emptySet(), emptyMap())
         val lines = (found.firstLine..found.lastLine).filterTo(sortedSetOf()) { found.getLine(it).instructionCounter.coveredCount > 0 }
-        return Executed(id, lines, found.methods.associate { it.name + it.desc to (it.instructionCounter.coveredCount > 0) })
+        val left = LeftByException.lines(bytes, lines)
+        return Executed(id, lines, found.methods.associate { method ->
+            val key = method.name + method.desc
+            key to when {
+                method.instructionCounter.coveredCount > 0 -> Entered.YES
+                left[key].isNullOrEmpty() -> Entered.NO
+                else -> Entered.MAYBE
+            }
+        })
     }
 
     /** As `AbsenceEvidence` matches: JaCoCo's agent reads dots and slashes as the same text. */
@@ -130,7 +164,7 @@ internal object LineTable {
                     append(
                         when (row) {
                             is Executed -> Tsv.join(EXECUTED, name, row.id.toString(16), ranges(row.lines).ifEmpty { "-" }) +
-                                row.methods.entries.joinToString("") { (method, entered) -> "\t${if (entered) "+" else "-"}${Tsv.escape(method)}" }
+                                row.methods.entries.joinToString("") { (method, entered) -> "\t${entered.mark}${Tsv.escape(method)}" }
                             is Unexecuted -> Tsv.join(UNEXECUTED, name, row.id.toString(16))
                             Loaded -> Tsv.join(LOADED, name)
                             Outside -> Tsv.join(OUTSIDE, name)
@@ -159,7 +193,7 @@ internal object LineTable {
             rows.getOrPut(Tsv.unescape(parts[1])) { mutableListOf() } += when (parts[0]) {
                 EXECUTED -> Executed(
                     parts[2].toLong(16), if (parts[3] == "-") emptySet() else linesOf(parts[3]),
-                    parts.drop(4).associate { Tsv.unescape(it.substring(1)) to (it[0] == '+') },
+                    parts.drop(4).associate { Tsv.unescape(it.substring(1)) to Entered.values().first { of -> of.mark == it[0] } },
                 )
                 UNEXECUTED -> Unexecuted(parts[2].toLong(16))
                 LOADED -> Loaded

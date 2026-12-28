@@ -1020,13 +1020,13 @@ def dependency_suite():
 
 
 def line_only_suite():
-    """The line digest, what a capture records for line-only changes, and which paths the rule
-    takes out of the change set."""
+    """The line digest, what a capture records for line-only changes, which paths the rule takes out
+    of the change set, and what the changed-coverage report says of a changed line."""
     done = gradle([":plugin:test", "--tests", "*LineDigestTest*", "--tests", "*LineOnlyRecordTest*",
                    "--tests", "*LineOnlyClassifyTest*",
                    # What the changed-coverage report says of a line, and what its gate counts.
                    "--tests", "*LeftByExceptionTest*", "--tests", "*ChangedLinesTest*",
-                   "--tests", "*ChangedCoverageRenderTest*", "--rerun"])
+                   "--tests", "*ChangedCoverageRenderTest*", "--tests", "*RecordedCodeTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -13565,7 +13565,7 @@ MUTATIONS = [
      "        is MethodInsnNode -> !isHarmless(node)\n", "        is MethodInsnNode -> false\n",
      line_only_suite, "a method whose only call throws may have run"),
     ("a branch that throws an exception of its own is not judged", LEFT_BY_EXCEPTION,
-     '        call.name == "<init>" -> call.owner.endsWith("Exception") || call.owner.endsWith("Error")\n', "",
+     '            call.owner.startsWith("java/") && (call.owner.endsWith("Exception") || call.owner.endsWith("Error"))\n', "            false\n",
      line_only_suite, "a branch that throws an exception of its own is unexecuted"),
     ("another build of a class is judged by the recorded lines", CHANGED_COVERAGE,
      "        val same = recorded.firstOrNull { it.id == head.id }\n", "        val same = recorded.firstOrNull()\n",
@@ -13573,14 +13573,23 @@ MUTATIONS = [
     ("a changed test withdraws no claim of an older map", RECORDED_CODE,
      "        testsChanged && !atHead -> Reason.TESTS_CHANGED\n", "",
      functional_suite, "a map recorded before the change leaves claims of the recorded commit"),
+    ("a claim of an older map counts beside one of now", CHANGED_COVERAGE,
+     "claim.copy(atHead = claim.atHead && tasks.all { it.atHead })", "claim.copy(atHead = tasks.any { it.atHead })",
+     functional_suite, "tests the build leaves out may run a line"),
+    ("test classes left out by their files are taken for run", "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CoverageDecoder.kt",
+     "                    null -> if (leavesClassesOut) LineTable.FILTERED else null\n", "                    null -> null\n",
+     functional_suite, "tests the build leaves out may run a line"),
+    ("a record that ran code without a name is passed over", RECORDED_CODE,
+     "        table.withoutCoverage > 0 -> Reason.RECORDS_WITHOUT_COVERAGE\n", "",
+     line_only_suite, "a class is said to be unexecuted only when nothing speaks against it"),
     ("a class a test only loaded is called unexecuted", LINE_TABLE,
-     "                touched(name) -> Loaded\n", "",
+     "                    touched(name) -> Loaded\n", "",
      functional_suite, "what a map cannot tell is never called unexecuted"),
     ("a process a test started is not in the line table", "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CoverageDecoder.kt",
      "                union.childProcess = true\n", "                union.childProcess = false\n",
      functional_suite, "what a map cannot tell is never called unexecuted"),
     ("a filtered recording speaks for the tests it left out", RECORDED_CODE,
-     "        filtered || table.partial == LineTable.FILTERED -> Reason.TESTS_FILTERED\n", "",
+     "        table.partial == LineTable.FILTERED -> Reason.TESTS_FILTERED\n", "",
      functional_suite, "tests the build leaves out may run a line"),
     ("a test task without a map is passed over", RECORDED_CODE,
      "        problem?.let { return ClassState.Unknown(it) }\n", "        problem?.let { return ClassState.Absent }\n",

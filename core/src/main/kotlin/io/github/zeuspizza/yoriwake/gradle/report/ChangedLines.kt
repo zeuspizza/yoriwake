@@ -28,7 +28,7 @@ internal class ChangedLines(
             val base = git("merge-base", "--end-of-options", "HEAD", ref)?.lineSequence()?.firstOrNull()?.takeIf(String::isNotBlank) ?: return null
             val names = git("diff", "--name-status", "--no-renames", "--relative", "--ignore-submodules=none", "-z", "--end-of-options", base) ?: return null
             val patch = git(
-                "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative",
+                "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative",
                 "--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base,
             ) ?: return null
             val untracked = git("ls-files", "--others", "--exclude-standard", "-z")?.split('\u0000')?.filter(String::isNotEmpty) ?: return null
@@ -38,6 +38,7 @@ internal class ChangedLines(
             val deleted = status.filterValues { it == "D" }.keys - new.toSet()
             return ChangedLines(
                 base,
+                // A moved file counts by what was edited in it, and one that only moved not at all.
                 // One git calls binary has no hunks, and one whose mode alone moved has none either: only the first changed.
                 (status.keys - deleted).filter { it in hunks }.associateWith { hunks[it] } + new.associateWith { null },
                 status.filterValues { it == "A" }.keys + new,

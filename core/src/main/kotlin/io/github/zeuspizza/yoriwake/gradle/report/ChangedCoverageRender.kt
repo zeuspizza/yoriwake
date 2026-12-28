@@ -21,6 +21,13 @@ internal object ChangedCoverageRender {
     private const val LISTED_LINES = 20
     private const val FIRST_TESTS = 3
 
+    /** Judges [build] and writes the report to [dir]. Null, told to [warn], when that failed: no reason to fail a build whose tests passed. */
+    fun run(dir: File, pluginVersion: String?, say: (String) -> Unit, warn: (String) -> Unit, build: () -> ChangedCoverage.Build): Report? = runCatching {
+        clear(dir)
+        ChangedCoverage.of(build()).also { write(dir, it, pluginVersion) }
+    }.onSuccess { report -> console(report, dir).forEach { say("[yoriwake] $it") } }
+        .onFailure { warn("[yoriwake] the changed coverage report could not be written: $it") }.getOrNull()
+
     fun write(dir: File, report: Report, pluginVersion: String?) {
         dir.mkdirs()
         writeAtomically(File(dir, MARKDOWN_FILE), markdown(report))
@@ -141,7 +148,7 @@ internal object ChangedCoverageRender {
             reasons.forEach { (reason, counts) -> append("- ${counts.sum()}: ${text(reason.text)}\n") }
         }
         val unread = module.files.filter { it.unread }
-        if (unread.isNotEmpty()) append("\nNo compiled class was found for ${unread.joinToString(", ") { code(it.path) }}, so ${if (unread.size == 1) "it is" else "they are"} not judged.\n")
+        if (unread.isNotEmpty()) append("\nNo compiled class with line numbers was found for ${unread.joinToString(", ") { code(it.path) }}, so ${if (unread.size == 1) "it is" else "they are"} not judged.\n")
         append(reaching(module))
     }
 

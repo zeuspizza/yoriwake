@@ -41,7 +41,7 @@ import org.gradle.api.tasks.testing.Test
 internal abstract class ChangedCoverageTask : DefaultTask() {
 
     /** A test task of the build; [mapDir] is null for one the plugin does not watch. */
-    class Tests(val name: String, val path: String, val mapDir: File?, val filtered: Boolean, val classes: FileCollection)
+    class Tests(val name: String, val path: String, val mapDir: File?, val classes: FileCollection)
 
     @get:Input
     @get:Optional
@@ -86,31 +86,46 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
 
     @TaskAction
     fun report() {
-        val cap = reachingCap.orNull?.let { given ->
-            given.toIntOrNull()?.takeIf { it >= 1 } ?: throw InvalidUserDataException("[yoriwake] --reaching-cap is '$given'; it must be a whole number, 1 or more.")
-        } ?: ChangedCoverage.REACHING_CAP
+        val cap = ChangedCoverage.capOf(reachingCap.orNull)
+            ?: throw InvalidUserDataException("[yoriwake] --reaching-cap is '${reachingCap.get()}'; it must be a whole number, 1 or more.")
         val named = testTasks.orNull.orEmpty()
         val unknown = named.filter { name -> tests.none { it.name == name || it.path == name } }
         if (unknown.isNotEmpty()) {
             throw InvalidUserDataException("[yoriwake] --test-task ${unknown.joinToString(", ")}: the build has no such test task; it has ${tests.joinToString(", ") { it.path }}.")
         }
         val dir = outputDir.orNull?.let { File(it).let { given -> if (given.isAbsolute) given else File(rootDir, it) } } ?: defaultDir
-        val report = runCatching {
-            ChangedCoverageRender.clear(dir)
+        val report = ChangedCoverageRender.run(dir, McpJar.bundledVersion(), logger::lifecycle, logger::warn) {
             val judging = tests.filter { named.isEmpty() || it.name in named || it.path in named }.filterNot { Audit.TaskFacts.noTestClasses(it.classes.files) }
-            ChangedCoverage.of(
-                ChangedCoverage.Build(
-                    rootDir, base.orNull, modules, judging.map { ChangedCoverage.TestTask(it.path, it.mapDir, it.filtered) },
-                    TaskArtifacts(classpath.files, buildDirs), buildOutput, cap, chosen = named.isNotEmpty(),
-                ),
-            ).also { ChangedCoverageRender.write(dir, it, McpJar.bundledVersion()) }
-        }.getOrElse { failure ->
-            // A report that cannot be made is no reason to fail a build whose tests passed.
-            logger.warn("[yoriwake] the changed coverage report could not be written: $failure")
-            return
-        }
-        ChangedCoverageRender.console(report, dir).forEach { logger.lifecycle("[yoriwake] $it") }
+            ChangedCoverage.Build(
+                rootDir, base.orNull, modules, judging.map { ChangedCoverage.TestTask(it.path, it.mapDir) },
+                TaskArtifacts(classpath.files, buildDirs), buildOutput, cap, chosen = named.isNotEmpty(),
+            )
+        } ?: return
         ChangedCoverageRender.failure(report)?.let { throw GradleException(it) }
+    }
+
+    private fun judgesBy(test: Test): Boolean = testTasks.orNull.orEmpty().let { it.isEmpty() || test.name in it || test.path in it }
+
+    /** Takes in what the report needs of every project, once the whole build is wired. */
+    private fun readBuild(project: Project) {
+        val root = project.rootProject
+        val facts = projectFacts(project, BuildMemo.of(project))
+        val all = testsOf(root)
+        val runAsTests = all.flatMapTo(HashSet()) { (_, test) -> test.testClassesDirs.files }
+        val thresholds = root.allprojects.associate { it.path to threshold(it) }
+        buildDirs = facts.buildDirs.values.toList()
+        buildOutput = facts.buildOutput
+        modules = facts.moduleDirs.map { (dir, path) ->
+            val (testing, production) = facts.sourceSets[dir].orEmpty().partition { set -> set.classes.files.any { it in runAsTests } }
+            ChangedCoverage.Module(
+                path, dir, facts.buildDirs.getValue(path), production.flatMap { it.sourceDirs }.distinct(), testing.flatMap { it.sourceDirs }.distinct(),
+                byLayout = dir in facts.unreported, threshold = thresholds[path],
+            )
+        }
+        tests = all.map { (of, test) ->
+            val watched = ExplainTask.queryNameFor(test.name) in of.tasks.names
+            Tests(test.name, test.path, if (watched) MapLocation.forTask(of.mapsHome(), test.path) else null, test.testClassesDirs)
+        }
     }
 
     internal companion object {
@@ -120,48 +135,26 @@ internal abstract class ChangedCoverageTask : DefaultTask() {
         fun register(project: Project) {
             val root = project.rootProject
             if (NAME in root.tasks.names) return
-            root.tasks.register(NAME, ChangedCoverageTask::class.java) { task ->
+            val report = root.tasks.register(NAME, ChangedCoverageTask::class.java) { task ->
                 task.group = "verification"
                 task.description = "Reports the changed lines no recorded test executes, without running a test"
-                val all = root.allprojects.flatMap { each ->
-                    each.tasks.withType(Test::class.java).filter { IsolatedCompanion.sourceOf(it.name) == it.name }.map { each to it }
-                }
-                val facts = projectFacts(project, BuildMemo.of(project))
                 Settings.of(root).base?.let(task.base::set)
                 task.rootDir = root.rootDir
                 task.defaultDir = root.layout.buildDirectory.dir("reports/yoriwake").get().asFile
-                task.buildDirs = facts.buildDirs.values.toList()
-                task.buildOutput = facts.buildOutput
-                val runAsTests = all.flatMapTo(HashSet()) { (_, test) -> test.testClassesDirs.files }
-                val thresholds = root.allprojects.associate { it.path to threshold(it) }
-                task.modules = facts.moduleDirs.map { (dir, path) ->
-                    val sets = facts.sourceSets[dir].orEmpty()
-                    val (testing, production) = sets.partition { set -> set.classes.files.any { it in runAsTests } }
-                    ChangedCoverage.Module(
-                        path, dir, facts.buildDirs.getValue(path), production.flatMap { it.sourceDirs }.distinct(), testing.flatMap { it.sourceDirs }.distinct(),
-                        byLayout = dir in facts.unreported, threshold = thresholds[path],
-                    )
-                }
-                task.tests = all.map { (of, test) ->
-                    val watched = ExplainTask.queryNameFor(test.name) in of.tasks.names
-                    Tests(
-                        test.name, test.path, if (watched) MapLocation.forTask(of.mapsHome(), test.path) else null,
-                        filtered = test.includes.isNotEmpty() || test.excludes.isNotEmpty(), classes = test.testClassesDirs,
-                    )
-                }
-                task.classpath.from(root.provider { judgedBy(task, all.map { it.second }).map { it.classpath } })
-                task.dependsOn(root.provider { judgedBy(task, all.map { it.second }).map { it.classpath } })
-                all.forEach { (of, test) ->
-                    task.mustRunAfter(test)
-                    val decode = DecodeTask.nameFor(test.name)
-                    if (decode in of.tasks.names) task.mustRunAfter(of.tasks.named(decode))
-                }
+                // Asked as the task graph is built, once every project's test tasks are wired: a build that makes
+                // each task as it is registered makes this one before that.
+                val runtime = root.provider { testsOf(root).map { it.second }.filter { task.judgesBy(it) }.map { it.classpath } }
+                task.classpath.from(runtime)
+                task.dependsOn(runtime)
+                task.mustRunAfter(root.provider {
+                    testsOf(root).flatMap { (of, test) -> listOf(test) + listOf(DecodeTask.nameFor(test.name)).filter { it in of.tasks.names }.map { of.tasks.named(it) } }
+                })
             }
+            project.gradle.taskGraph.whenReady { graph -> if (graph.hasTask(root.absoluteProjectPath(NAME))) report.get().readBuild(project) }
         }
 
-        private fun judgedBy(task: ChangedCoverageTask, all: List<Test>): List<Test> {
-            val named = task.testTasks.orNull.orEmpty()
-            return all.filter { named.isEmpty() || it.name in named || it.path in named }
+        private fun testsOf(root: Project): List<Pair<Project, Test>> = root.allprojects.flatMap { each ->
+            each.tasks.withType(Test::class.java).filter { IsolatedCompanion.sourceOf(it.name) == it.name }.map { each to it }
         }
 
         /** The project's own `maxUncoveredChangedLines`, or the flag's; null for a project without the plugin, or without either. */

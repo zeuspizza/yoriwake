@@ -4016,10 +4016,12 @@ mvn verify && mvn yoriwake:changed-coverage -Dyoriwake.base=origin/main
 ```
 
 The change is what the merge base of `HEAD` and the base does not hold, uncommitted and untracked
-files included; without `yoriwake.base`, the default branch is the base, as on a selecting run. The
-report covers the whole build, one section per project or module, as a test of any module may run a
+files included; of a moved file, what was edited. Without `yoriwake.base`, the default branch is the
+base, as on a selecting run. The
+report covers the whole build, one section per module (a Gradle project), as a test of any module may run a
 class of any other. It goes to `build/reports/yoriwake/` of the root project
-(`target/reports/yoriwake/` on Maven), as `changed-coverage.md` for a person or a pull request and
+(`target/reports/yoriwake/` on Maven), or where `--output-dir <dir>`
+(`-Dyoriwake.changedCoverage.outputDir=<dir>`) says, as `changed-coverage.md` for a person or a pull request and
 `changed-coverage.json` for a tool. The Gradle task compiles what the test tasks run; the Maven goal
 compiles nothing, so call it after `verify`.
 [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) puts the report in the job summary and,
@@ -4054,7 +4056,7 @@ A line is called unexecuted only when nothing speaks against it. Otherwise it is
 | `unobserved-jvm` | A test started a process, or a library that runs builds in a JVM of its own is on the test classpath. |
 | `records-without-coverage` | A test ran code the map cannot name. |
 | `class-loaded` | A test loaded or read the class, and nothing shows whether it ran any of it. |
-| `may-have-thrown` | A call on the line, or before it, may have thrown. JaCoCo notes code as run where control leaves it at its end, so a line left by an exception looks like one nothing reached. |
+| `may-have-thrown` | An exception may have left the line, or one right after it: from a call, a division, an array, a cast, a null. JaCoCo notes code as run where control leaves it at its end, so a line left that way looks like one nothing reached. |
 | `outside-scope` | The recording did not watch the class. |
 | `class-not-matched` | The compiled class is not the one the tests ran: another variant's, or rewritten by another agent. |
 | `method-entered` | The method changed, and a recorded test ran it before. |
@@ -4073,15 +4075,26 @@ those tests, per test task, 20 at most (`--reaching-cap <n>`,
 commit the heading names, not necessarily the lines that changed. A test whose source the change edits
 or deletes is marked so. One the change adds is in no earlier map, which the report says.
 
+**`changed-coverage.json`** holds, beside `schemaVersion` and `pluginVersion`:
+
+| Field | Meaning |
+|---|---|
+| `status`, `reason` | `judged`; `not-judged` when no test task has a map to judge by or git gives no base; `failed` when the report itself could not be made. The last two never fail the build, and `reason` says why. |
+| `commit`, `base` | The checked-out commit, and the merge base it was compared with. |
+| `testTasks` | Each `task` judged by: the commit its map was `recordedAt`, whether that is `atHead`, and the `problem` that keeps it from calling a line unexecuted, as a reason above, or null. |
+| `addedTests` | The test files the change adds. |
+| `modules` | Per `module`: the count of `lines` by state, the `gate` (null without a limit) and its changed `files`. |
+| `files` | Per `path`: whether a `compiled` class of it was found; its `claims`, each a `state`, `reason`, `atHead`, the `lines` (`3-5,9`) and `methods`; and its `classes`, each with the `reachingTests` per `task`: their `count` and the first `tests`, by `id` and what the change did to them (`changed`). |
+
 ### Failing a build
 
 `maxUncoveredChangedLines = 0` in the extension, or `-Pyoriwake.maxUncoveredChangedLines=0` for one
 invocation (on Maven `<maxUncoveredChangedLines>` or `-Dyoriwake.maxUncoveredChangedLines`), fails
-`yoriwakeChangedCoverage` when a project has more such lines than that. Off by default, per project,
-and the flag, which holds for every project, wins.
+the report when a module has more such lines than that. Off by default, per module, and the flag, which
+holds for every module, wins.
 
 It counts only `not-executed`, `method-not-entered` and `class-not-executed` lines with `atHead` true:
-what a recording of this commit shows. Each project's `gate` in the JSON has a `verdict`, `passed`,
+what a recording of this commit shows. Each module's `gate` in the JSON has a `verdict`, `passed`,
 `failed` or `not-evaluated`, with the lines `counted` and `notCounted`. `not-evaluated` never fails the
 build: no changed line could be judged at this commit, as after a selecting run, without a map, or when
 git cannot find the merge base. So a gate needs a run that records the change first.
@@ -5053,8 +5066,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are `<namedTestsHint>` and `<maxUncoveredChangedLines>`, which their `-D` overrides, and `<failFastOrder>`, whose `false` the
-  `-D` does not override. So are the settings that
+  six. So are `<namedTestsHint>` and `<maxUncoveredChangedLines>`, which their `-D`
+  overrides, and `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,

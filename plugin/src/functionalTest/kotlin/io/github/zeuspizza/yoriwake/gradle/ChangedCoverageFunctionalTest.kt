@@ -193,9 +193,22 @@ class ChangedCoverageFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("executed now 4", "unjudged tests-filtered 5"), claims(report(dir).second, "Calculator"))
         assertEquals(setOf("executed now 4", "not-executed now 5"), claims(report(dir, "--test-task", "test").second, "Calculator"))
 
-        write(dir, "build.gradle.kts" to minimalBuild + "\nval slowTest by tasks.registering(Test::class) { testClassesDirs = sourceSets.test.get().output.classesDirs\nclasspath = sourceSets.test.get().runtimeClasspath }\n")
+        write(dir, "build.gradle.kts" to minimalBuild + "\nval slowTest by tasks.registering(Test::class) { useJUnitPlatform()\ntestClassesDirs = sourceSets.test.get().output.classesDirs\nclasspath = sourceSets.test.get().runtimeClasspath }\n")
         runner(dir, "test").build()
         assertEquals(setOf("executed now 4", "unjudged no-map 5"), claims(report(dir).second, "Calculator"), "a test task that never ran")
+        // One recorded at an older commit than the other: what neither ran is not told of this commit.
+        runner(dir, "slowTest").build()
+        val gate = "-Pyoriwake.maxUncoveredChangedLines=0"
+        assertEquals("failed", verdict(report(dir, gate, fails = true).second))
+        write(dir, "notes.txt" to "another commit")
+        runner(dir, "test", "--rerun").build()
+        val older = report(dir, gate).second
+        assertEquals(setOf("executed now 4", "not-executed 5"), claims(older, "Calculator"))
+        assertEquals("passed", verdict(older))
+
+        write(dir, "build.gradle.kts" to minimalBuild + "\ntasks.test { exclude(\"**/Slow*\") }\n")
+        runner(dir, "test", "--rerun").build()
+        assertEquals(setOf("executed now 4", "unjudged tests-filtered 5"), claims(report(dir).second, "Calculator"), "test classes left out by their files")
         assertContains(runner(dir, "yoriwakeChangedCoverage", "--test-task", "nope").buildAndFail().output, "the build has no such test task")
     }
 
@@ -222,6 +235,15 @@ class ChangedCoverageFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "[yoriwake] :lib: no recorded test executes 1 changed line")
         assertContains(module(both, ":lib")["files"].toString(), "task=:app:test")
         assertContains(report(dir, gate, "--parallel", fails = true).first, "Reusing configuration cache")
+
+        // A class of the same name in another module is not this one, and a file that only moved changed nothing.
+        write(dir, "app/$main/Util2.java" to "package dev.sample;\nclass Util2 {\n    int a() { return 1; }\n}\n", "lib/$main/Util2.java" to "package dev.sample;\nclass Util2 {\n    // nothing here\n    // nor here\n    int b() { return 1; }\n}\n")
+        val twins = report(dir).second
+        assertTrue(claims(twins, "Util2", ":app").all { "3" in it && "5" !in it }, claims(twins, "Util2", ":app").toString())
+        assertTrue(claims(twins, "Util2", ":lib").all { "5" in it && "3" !in it }, claims(twins, "Util2", ":lib").toString())
+        git(dir, "mv", "app/$main/App.java", "app/src/main/java/App.java")
+        assertTrue(files(report(dir).second, ":app").none { (it["path"] as String).endsWith("/App.java") })
+        git(dir, "mv", "app/src/main/java/App.java", "app/$main/App.java")
 
         // A test task yoriwake does not watch may run it too.
         write(dir, "other/build.gradle.kts" to "plugins { java }\n", "other/${tests}/OtherTest.java" to "package dev.sample;\nclass OtherTest {}\n")

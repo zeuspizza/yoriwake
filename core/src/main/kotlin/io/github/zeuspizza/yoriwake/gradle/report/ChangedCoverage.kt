@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.LeftByException
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.LineTable
+import io.github.zeuspizza.yoriwake.gradle.capture.LineTable.Entered
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.report.RecordedCode.ClassState
@@ -44,9 +45,9 @@ internal object ChangedCoverage {
 
     /**
      * A test task and where its map is; null for one yoriwake does not watch, whose tests are recorded
-     * nowhere. [filtered] when the build leaves some of its test classes out by their files.
+     * nowhere.
      */
-    class TestTask(val name: String, val mapDir: File?, val filtered: Boolean = false) : java.io.Serializable
+    class TestTask(val name: String, val mapDir: File?)
 
     class Build(
         val rootDir: File,
@@ -72,7 +73,7 @@ internal object ChangedCoverage {
     /** One changed file: its lines with code by what is known of them, or why it has none to show. */
     class FileReport(
         val path: String, val claims: Map<Claim, Set<Int>>, val methods: Map<Claim, Set<String>>, val reaching: List<Reaching>,
-        /** Set where no compiled class of the file was found, so which of its lines hold code is unknown. */
+        /** Set where no compiled class of the file with line numbers was found, so which of its lines hold code is unknown. */
         val unread: Boolean = false,
     )
 
@@ -118,6 +119,9 @@ internal object ChangedCoverage {
     private val SOURCE = Regex(""".*\.(java|kt|groovy|scala)$""")
     private val NO_CLASS = setOf("package-info.java", "module-info.java")
 
+    /** How many recorded tests to list, as [given]; null when that is no count. */
+    fun capOf(given: String?): Int? = if (given == null) REACHING_CAP else given.trim().toIntOrNull()?.takeIf { it >= 1 }
+
     fun of(build: Build): Report = try {
         compute(build)
     } catch (failure: Exception) {
@@ -135,12 +139,12 @@ internal object ChangedCoverage {
             ?: return unanswered(build, Status.NOT_JUDGED, "there is no branch to compare with; name one with yoriwake.base", head)
         val change = ChangedLines.since(build.rootDir, ref, build.buildOutput)
             ?: return unanswered(build, Status.NOT_JUDGED, "git could not compare with $ref; a shallow clone may not hold the merge base", head)
-        val tasks = read(build, git, head)
+        val places = Places(build.modules)
+        val tasks = read(build, places, git, head)
         if (tasks.isEmpty()) return unanswered(build, Status.NOT_JUDGED, "the build has no test task to judge by", head, tasks, change.base)
         if (tasks.all { it.problem != null }) {
             return unanswered(build, Status.NOT_JUDGED, tasks.first().problem!!.text.let { if (tasks.size == 1) it.replaceFirst("a test task", tasks.single().task) else it }, head, tasks, change.base)
         }
-        val places = Places(build.modules)
         val changedTests = change.lines.keys.filter(places::isTest).associateWith { "edited" } + change.deleted.filter(places::isTest).associateWith { "deleted" }
         val testNames = changedTests.filterKeys { it !in change.added }.mapNotNull { (path, kind) -> places.className(build.rootDir, path)?.let { it to kind } }.toMap()
         val modules = change.lines.filterKeys(places::isProduction).entries.groupBy { places.module(it.key)!! }.map { (module, files) ->
@@ -154,14 +158,13 @@ internal object ChangedCoverage {
         )
     }
 
-    private fun read(build: Build, git: ChangeDetection.Runner, head: String): List<RecordedCode> {
-        val places = Places(build.modules)
+    private fun read(build: Build, places: Places, git: ChangeDetection.Runner, head: String): List<RecordedCode> {
         val listed by lazy { WorkingTree.listing(build.rootDir, build.buildOutput) }
         val changedSince = HashMap<String, Boolean>()
         return build.testTasks.map { task ->
             if (task.mapDir == null) return@map RecordedCode(task.name, null, false, Reason.NO_MAP, emptyMap(), null, false)
             RecordedCode.read(
-                task.name, task.mapDir, chosen = build.chosen, filtered = task.filtered,
+                task.name, task.mapDir, chosen = build.chosen,
                 atHead = { commit ->
                     commit == head && (WorkingTree.driftOver(build.rootDir, task.mapDir, listed) as? WorkingTree.Drift.Moved)?.paths?.none(places::isSource) == true
                 },
@@ -178,7 +181,8 @@ internal object ChangedCoverage {
         build: Build, module: Module, path: String, changed: Set<Int>?, tasks: List<RecordedCode>, changedTests: Map<String, String>,
     ): FileReport {
         val classes = classesOf(build, module, path)
-        if (classes.isNullOrEmpty()) return FileReport(path, emptyMap(), emptyMap(), emptyList(), unread = true)
+        // Without line numbers nothing says which of the lines are in it.
+        if (classes.isNullOrEmpty() || classes.mapNotNull { LineTable.analyze(it.second, it.first) }.let { all -> all.isNotEmpty() && all.all { it.firstLine < 0 } }) return FileReport(path, emptyMap(), emptyMap(), emptyList(), unread = true)
         val claims = sortedMapOf<Int, MutableList<Pair<Claim, String>>>()
         val inline = inlineOf(classes)
         for ((name, bytes) in classes) {
@@ -269,12 +273,13 @@ internal object ChangedCoverage {
             return if (head.mayHaveThrown(method, line, same.lines)) Claim(State.UNJUDGED, Reason.MAY_HAVE_THROWN)
             else negative(State.NOT_EXECUTED, task, head, method, sameBytes = true)
         }
-        val entered = recorded.mapNotNull { it.methods[method] }
+        val entered = recorded.mapNotNull { it.methods[method] }.toSet()
+        val known = recorded.all { method in it.methods }
         return when {
             head.isGenerated(method) -> Claim(State.UNJUDGED, Reason.GENERATED_METHOD)
-            entered.any { it } -> Claim(State.UNJUDGED, Reason.METHOD_ENTERED)
-            entered.size < recorded.size -> Claim(State.UNJUDGED, Reason.NEW_SINCE_RECORDING)
-            head.mayHaveThrown(method, line, emptySet()) -> Claim(State.UNJUDGED, Reason.MAY_HAVE_THROWN)
+            Entered.YES in entered -> Claim(State.UNJUDGED, Reason.METHOD_ENTERED)
+            !known -> Claim(State.UNJUDGED, Reason.NEW_SINCE_RECORDING)
+            Entered.MAYBE in entered -> Claim(State.UNJUDGED, Reason.MAY_HAVE_THROWN)
             else -> negative(State.METHOD_NOT_ENTERED, task, head, method, sameBytes = false)
         }
     }
@@ -304,8 +309,7 @@ internal object ChangedCoverage {
             ?: return null
         val file = path.substringAfterLast('/')
         return packages.flatMap { each ->
-            val names = build.classes.classesCompiledFrom(module.buildDir, each, file) ?: return null
-            names.flatMap { name -> build.classes.classesFor(name).orEmpty().filter { it.first == name && build.classes.sourceFileOf(it.second) == file } }
+            build.classes.classFilesCompiledFrom(module.buildDir, each, file) ?: return null
         }.distinctBy { it.first to LineTable.idOf(it.second) }
     }
 
@@ -327,8 +331,10 @@ internal object ChangedCoverage {
         fun name(internal: String) = internal.replace('/', '.')
         for (node in nodes) {
             val functions = node.methods.filter { method ->
-                val marker = "\$i\$f\$" + method.name.removeSuffix("\$default").substringBefore('-')
-                method.localVariables.orEmpty().any { it.name == marker }
+                // The compiler writes the name now whole, now without what it added to it for a value class or a file's part.
+                val name = method.name.removeSuffix("\$default")
+                val markers = setOf(name, name.substringBefore('-'), name.substringBefore('$')).map { "\$i\$f\$$it" }
+                method.localVariables.orEmpty().any { it.name in markers }
             }
             functions.forEach { found += "${name(node.name)}.${it.name}${it.desc}" }
             val names = functions.map { it.name.removeSuffix("\$default") }

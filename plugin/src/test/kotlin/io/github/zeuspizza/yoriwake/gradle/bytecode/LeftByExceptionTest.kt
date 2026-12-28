@@ -34,7 +34,8 @@ class LeftByExceptionTest {
         runtime.startup(data)
         val instrumented = Instrumenter(runtime).instrument(bytes, "Subject")
         val loader = object : ClassLoader(URLClassLoader(emptyArray(), null)) {
-            override fun findClass(name: String): Class<*> = defineClass(name, instrumented, 0, instrumented.size)
+            override fun findClass(name: String): Class<*> =
+                (if (name == "Subject") instrumented else File(dir, "$name.class").readBytes()).let { defineClass(name, it, 0, it.size) }
         }
         val type = loader.loadClass("Subject")
         val subject = type.getDeclaredConstructor().newInstance()
@@ -97,6 +98,30 @@ class LeftByExceptionTest {
         val (ran, left) = marks("int m() {\n try {\n fail(); // a\n one(); // b\n } catch (IllegalStateException e) {\n return 2; // c\n }\n return 1; // d\n}", "m")
         assertEquals(setOf("c"), ran)
         assertEquals(setOf("a"), left)
+    }
+
+    @Test
+    fun `whatever else can throw leaves its line unknown`() {
+        val cases = mapOf(
+            "read" to "static int read(Subject other) { return other.f; } // a\nvoid m() { read(null); }",
+            "write" to "void m() {\n Subject other = null; other.f = 1; // a\n}",
+            "array" to "Object m() {\n return new int[f - 4]; // a\n}",
+            "element" to "int[] none = {};\nint m() {\n return none[0]; // a\n}",
+            "lock" to "Object lock;\nvoid m() {\n synchronized (lock) { // a\n }\n}",
+            "cast" to "Object text = \"x\";\nInteger m() {\n return (Integer) text; // a\n}",
+            "builder" to "StringBuilder b = new StringBuilder();\nvoid m() {\n b.setLength(-1); // a\n}",
+            "own exception" to "static class Bad extends RuntimeException { Bad(String s) { super(s.trim()); } }\nvoid m() {\n throw new Bad(null); // a\n}",
+            "initializer" to "static class Holder { static int v = Integer.parseInt(\"x\"); }\nint m() {\n return Holder.v; // a\n}",
+        )
+        for ((name, members) in cases) {
+            val (ran, left) = marks("int f = 3;\n$members", "m")
+            assertEquals(emptySet<String>() to setOf("a"), ran to left, name)
+        }
+    }
+
+    @Test
+    fun `a field of this written by a setter cannot throw`() {
+        assertEquals(emptySet<String>() to emptySet<String>(), marks("int f;\nvoid set(int n) {\n f = n; // a\n}", "one"))
     }
 
     @Test

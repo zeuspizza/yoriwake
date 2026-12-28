@@ -53,6 +53,10 @@ class ChangedCoverageFunctionalTest {
         assertContains(File(project, "target/reports/yoriwake/changed-coverage.json").readText(), "app surefire:test (default-test)")
         FunctionalMaven.run(maven, project, *report, named, "-Dyoriwake.maxUncoveredChangedLines=1").succeeded()
 
+        FunctionalMaven.run(maven, project, "verify", "-Dsurefire.excludes=**/Slow*").succeeded()
+        FunctionalMaven.run(maven, project, *report).succeeded()
+        assertContains(claims(project), """{"state": "unjudged", "reason": "tests-filtered", "atHead": false, "lines": "$guard"""")
+
         File(project, ".yoriwake").deleteRecursively()
         val without = FunctionalMaven.run(maven, project, *report, named, gate).succeeded().output
         assertContains(without, "changed coverage was not judged")

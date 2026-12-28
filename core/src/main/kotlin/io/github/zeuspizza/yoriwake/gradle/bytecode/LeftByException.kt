@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.bytecode
 
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.FieldInsnNode
@@ -12,7 +13,9 @@ import org.objectweb.asm.tree.LineNumberNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.MultiANewArrayInsnNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
+import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
 
 /**
@@ -27,10 +30,11 @@ internal object LeftByException {
     fun lines(bytes: ByteArray, ran: Set<Int>): Map<String, Set<Int>> {
         val node = ClassNode()
         ClassReader(bytes).accept(node, ClassReader.SKIP_FRAMES)
-        return node.methods.associate { it.name + it.desc to Method(it, ran).lines() }
+        return node.methods.associate { it.name + it.desc to Method(node.name, it, ran).lines() }
     }
 
-    private class Method(method: MethodNode, private val ran: Set<Int>) {
+    private class Method(val owner: String, method: MethodNode, private val ran: Set<Int>) {
+        val isStatic = method.access and Opcodes.ACC_STATIC != 0
         private val nodes = method.instructions.toArray()
         private val code = nodes.filter { it.opcode >= 0 }
         private val at = code.withIndex().associate { (index, node) -> node to index }
@@ -130,33 +134,55 @@ internal object LeftByException {
         }
     }
 
-    /** Whether an exception can leave [node]. Not `throw` itself, which JaCoCo notes before it runs. */
-    private fun mayThrow(node: AbstractInsnNode): Boolean = when (node) {
+    /**
+     * Whether an exception can leave [node]. Not `throw` itself, which JaCoCo notes before it runs. What
+     * is left out can throw only for want of memory or stack.
+     */
+    private fun Method.mayThrow(node: AbstractInsnNode): Boolean = when (node) {
         is MethodInsnNode -> !isHarmless(node)
-        is InvokeDynamicInsnNode -> node.bsm.owner !in HARMLESS_FACTORIES
-        is FieldInsnNode -> when (node.opcode) {
-            // Of `this`, which is never null.
-            Opcodes.GETFIELD -> (node.previous as? VarInsnNode)?.let { it.opcode == Opcodes.ALOAD && it.`var` == 0 } != true
-            else -> false
+        is InvokeDynamicInsnNode -> when (node.bsm.owner) {
+            "java/lang/invoke/LambdaMetafactory" -> false
+            // It asks each object for its text, which runs that object's code.
+            "java/lang/invoke/StringConcatFactory" -> Type.getArgumentTypes(node.desc).any(::runsCodeAsText)
+            else -> true
         }
+        is FieldInsnNode -> when (node.opcode) {
+            Opcodes.GETFIELD -> !isThis(node.previous)
+            Opcodes.PUTFIELD -> !(isPush(node.previous) && isThis(node.previous?.previous))
+            // The first use of a class runs its initializer, which can fail; one of the JDK's does not.
+            else -> node.owner != owner && !node.owner.startsWith("java/")
+        }
+        is TypeInsnNode -> when (node.opcode) {
+            Opcodes.INSTANCEOF -> false
+            Opcodes.NEW -> node.desc != owner && !node.desc.startsWith("java/")
+            else -> true
+        }
+        is MultiANewArrayInsnNode -> true
         else -> when (node.opcode) {
-            Opcodes.IDIV, Opcodes.LDIV, Opcodes.IREM, Opcodes.LREM, Opcodes.CHECKCAST, Opcodes.ARRAYLENGTH,
+            Opcodes.IDIV, Opcodes.LDIV, Opcodes.IREM, Opcodes.LREM, Opcodes.ARRAYLENGTH, Opcodes.NEWARRAY, Opcodes.MONITORENTER,
             in Opcodes.IALOAD..Opcodes.SALOAD, in Opcodes.IASTORE..Opcodes.SASTORE,
             -> true
             else -> false
         }
     }
 
-    /** What a compiler adds around the code that was written: building a text or an exception, boxing. */
+    private fun Method.isThis(node: AbstractInsnNode?) = !isStatic && node is VarInsnNode && node.opcode == Opcodes.ALOAD && node.`var` == 0
+
+    private fun isPush(node: AbstractInsnNode?) = node != null && (node.opcode in Opcodes.ACONST_NULL..Opcodes.LDC || node.opcode in Opcodes.ILOAD..Opcodes.ALOAD)
+
+    /** What a compiler adds around the code that was written: building a text or one of the JDK's exceptions, boxing. */
     private fun isHarmless(call: MethodInsnNode): Boolean = when {
-        call.owner == "java/lang/StringBuilder" || call.owner == "java/lang/Object" && call.name == "<init>" -> true
-        call.name == "<init>" -> call.owner.endsWith("Exception") || call.owner.endsWith("Error")
+        call.owner == "java/lang/StringBuilder" -> when (call.name) {
+            "<init>" -> call.desc == "()V"
+            "append" -> Type.getArgumentTypes(call.desc).let { it.size == 1 && !runsCodeAsText(it.single()) }
+            else -> call.name == "toString"
+        }
+        call.name == "<init>" -> call.owner == "java/lang/Object" ||
+            call.owner.startsWith("java/") && (call.owner.endsWith("Exception") || call.owner.endsWith("Error"))
         else -> call.name == "valueOf" && call.owner in BOXES && !call.desc.startsWith("(L")
     }
 
-    private val BOXES = listOf("Boolean", "Byte", "Character", "Short", "Integer", "Long", "Float", "Double").mapTo(HashSet()) { "java/lang/$it" }
+    private fun runsCodeAsText(type: Type) = type.sort >= Type.ARRAY && type.internalName != "java/lang/String" && type.internalName !in BOXES
 
-    private val HARMLESS_FACTORIES = setOf(
-        "java/lang/invoke/LambdaMetafactory", "java/lang/invoke/StringConcatFactory", "java/lang/runtime/ObjectMethods",
-    )
+    private val BOXES = listOf("Boolean", "Byte", "Character", "Short", "Integer", "Long", "Float", "Double").mapTo(HashSet()) { "java/lang/$it" }
 }

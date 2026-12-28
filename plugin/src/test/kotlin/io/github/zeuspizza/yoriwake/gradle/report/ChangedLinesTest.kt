@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
+import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import org.junit.jupiter.api.Test
 
@@ -36,6 +38,11 @@ class ChangedLinesTest {
     fun `a path with a space or a quote is read as git writes it`() {
         val patch = "+++ b/a b/C.java\t\n@@ -0,0 +1 @@\n+x\n+++ \"b/q\\\"\\t.java\"\n@@ -0,0 +1 @@\n+x\n"
         assertEquals(setOf("a b/C.java", "q\"\t.java"), ChangedLines.parse(patch).keys)
+    }
+
+    @Test
+    fun `a base that git would read as an option is refused`() {
+        assertFailsWith<IllegalArgumentException> { ChangedLines.since(File("."), "--output=x", emptyList()) }
     }
 
     @Test

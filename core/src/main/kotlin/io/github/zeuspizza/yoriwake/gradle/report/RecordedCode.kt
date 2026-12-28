@@ -27,8 +27,6 @@ internal class RecordedCode(
     testsChanged: Boolean,
     /** Whether the report was told to judge by this task, so a filter of the build's is no doubt. */
     chosen: Boolean = false,
-    /** Whether the build leaves some of the task's test classes out by their files, which no map says. */
-    filtered: Boolean = false,
 ) {
 
     /** Why a line or a class has no answer. [token] is public, in the report's JSON. */
@@ -43,7 +41,7 @@ internal class RecordedCode(
         TESTS_FILTERED("tests-filtered", "a test task runs under a filter of the build, so tests it leaves out may run elsewhere; name the test tasks to judge by"),
         INTEGRATION_TESTS("integration-tests", "integration tests commonly drive an application in another process; name the test tasks to judge by"),
         CLASS_LOADED("class-loaded", "a test loaded the class, and nothing shows whether it ran any of it"),
-        MAY_HAVE_THROWN("may-have-thrown", "not seen to run, but a call there may have thrown, which leaves no mark"),
+        MAY_HAVE_THROWN("may-have-thrown", "not seen to run, but an exception there would leave no mark"),
         CLASS_NOT_MATCHED("class-not-matched", "the compiled class is not the one the tests ran"),
         METHOD_ENTERED("method-entered", "a recorded test ran the method, but the method changed since"),
         GENERATED_METHOD("generated-method", "a lambda or another generated method, whose name moves with the code"),
@@ -71,7 +69,7 @@ internal class RecordedCode(
         table.unobservedJvm != null -> Reason.UNOBSERVED_JVM
         testsChanged && !atHead -> Reason.TESTS_CHANGED
         chosen -> null
-        filtered || table.partial == LineTable.FILTERED -> Reason.TESTS_FILTERED
+        table.partial == LineTable.FILTERED -> Reason.TESTS_FILTERED
         table.partial != null -> Reason.INTEGRATION_TESTS
         else -> null
     }
@@ -102,9 +100,9 @@ internal class RecordedCode(
          */
         fun read(
             task: String, mapDir: File, atHead: (String) -> Boolean, testsChangedSince: (String) -> Boolean,
-            chosen: Boolean = false, filtered: Boolean = false,
+            chosen: Boolean = false,
         ): RecordedCode {
-            fun without(reason: Reason, commit: String? = null) = RecordedCode(task, commit, false, reason, emptyMap(), null, false)
+            fun without(reason: Reason) = RecordedCode(task, null, false, reason, emptyMap(), null, false)
             val coverage = File(mapDir, AgentContract.COVERAGE_FILE)
             if (!SettingsTable.currentSchema(mapDir) || !coverage.isFile) return without(Reason.NO_MAP)
             val commit = readCaptureStamp(mapDir) ?: return without(Reason.MAP_AGE_UNKNOWN)
@@ -123,7 +121,7 @@ internal class RecordedCode(
             val current = atHead(commit)
             return RecordedCode(
                 task, commit, current, if (table == null) Reason.NO_LINE_TABLE else null,
-                tests.mapValues { (_, ids) -> ids.distinct().sorted() }, table, !current && testsChangedSince(commit), chosen, filtered,
+                tests.mapValues { (_, ids) -> ids.distinct().sorted() }, table, !current && testsChangedSince(commit), chosen,
             )
         }
     }

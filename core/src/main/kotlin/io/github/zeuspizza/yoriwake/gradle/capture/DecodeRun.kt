@@ -153,6 +153,8 @@ internal class DecodeRun(
     private val host: Doctor.Host,
     /** Whether a budget is set beside `isolatedCapture`, and so holds once that is off. */
     private val budgetBeside: Boolean = false,
+    /** Whether the build tool left some of the task's test classes out by their files, as Surefire's `excludes` do. */
+    private val leavesClassesOut: Boolean = false,
     /** Whether the task is an included build's, so its path is another task's where the build was started. */
     private val includedBuild: Boolean = false,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
@@ -681,7 +683,8 @@ internal class DecodeRun(
                 ownPackages = patterns,
                 protection = protection,
                 // One that began since the look above cleared the records this decode was reading.
-                mainClasses = artifacts?.let { CoverageDecoder.MainClasses(it.unobservedJvmRunner(), it::visitMainClasses) },
+                mainClasses = artifacts?.let { LineTable.MainClasses(it.unobservedJvmRunner(), it::visitMainClasses) },
+                leavesClassesOut = leavesClassesOut,
                 requireAlone = { BuildsAtOnce.other(mapDir)?.let { throw CoverageDecoder.NotAlone(besideAnother(it)) } },
             )
         }

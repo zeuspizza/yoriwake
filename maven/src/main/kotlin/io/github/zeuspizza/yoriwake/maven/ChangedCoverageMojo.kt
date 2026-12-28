@@ -41,10 +41,8 @@ class ChangedCoverageMojo : SettingsParameters() {
     override fun execute() {
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
         val modules = session.allProjects.map { module(root, it) }
-        val cap = reachingCap?.let { given ->
-            given.trim().toIntOrNull()?.takeIf { it >= 1 }
-                ?: throw MojoExecutionException("[yoriwake] -Dyoriwake.changedCoverage.reachingCap is '$given'; it must be a whole number, 1 or more.")
-        } ?: ChangedCoverage.REACHING_CAP
+        val cap = ChangedCoverage.capOf(reachingCap)
+            ?: throw MojoExecutionException("[yoriwake] -Dyoriwake.changedCoverage.reachingCap is '$reachingCap'; it must be a whole number, 1 or more.")
         val named = executions?.split(",")?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
         val all = TestExecutions.of(session, session.allProjects).filter { it.inVerify }
         val unknown = named.filter { name -> all.none { isNamed(it, name) } }
@@ -53,22 +51,14 @@ class ChangedCoverageMojo : SettingsParameters() {
         }
         val dir = outputDir?.let { File(it).let { given -> if (given.isAbsolute) given else File(root, it) } }
             ?: File(session.topLevelProject.build.directory, "reports/yoriwake")
-        val report = runCatching {
-            ChangedCoverageRender.clear(dir)
+        val report = ChangedCoverageRender.run(dir, McpJar.bundledVersion(), log::info, log::warn) {
             val judging = all.filter { named.isEmpty() || named.any { name -> isNamed(it, name) } }.filterNot { noTestsWritten(it.project, session, it.configuration) }
-            ChangedCoverage.of(
-                ChangedCoverage.Build(
-                    root, session.userProperties.getProperty(SettingNames.BASE), modules, judging.map { testTask(root, it) },
-                    TaskArtifacts(session.allProjects.map { File(it.build.outputDirectory) }, session.allProjects.map { it.build.directory }),
-                    Recording.buildOutput(session, root), cap, chosen = named.isNotEmpty(),
-                ),
-            ).also { ChangedCoverageRender.write(dir, it, McpJar.bundledVersion()) }
-        }.getOrElse { failure ->
-            // A report that cannot be made is no reason to fail a build whose tests passed.
-            log.warn("[yoriwake] the changed coverage report could not be written: $failure")
-            return
-        }
-        ChangedCoverageRender.console(report, dir).forEach { log.info("[yoriwake] $it") }
+            ChangedCoverage.Build(
+                root, session.userProperties.getProperty(SettingNames.BASE), modules, judging.map { testTask(root, it) },
+                TaskArtifacts(session.allProjects.map { File(it.build.outputDirectory) }, session.allProjects.map { it.build.directory }),
+                Recording.buildOutput(session, root), cap, chosen = named.isNotEmpty(),
+            )
+        } ?: return
         ChangedCoverageRender.failure(report)?.let { throw MojoFailureException(it) }
     }
 
@@ -76,7 +66,6 @@ class ChangedCoverageMojo : SettingsParameters() {
 
     private fun testTask(root: File, found: TestExecutions.Found) = ChangedCoverage.TestTask(
         found.name, MapLocation.forTask(File(root, Recording.MAPS_HOME), found.key),
-        filtered = listOf("includes", "excludes", "includesFile", "excludesFile").any { found.configuration.getChild(it) != null },
     )
 
     private fun module(root: File, project: MavenProject): ChangedCoverage.Module {

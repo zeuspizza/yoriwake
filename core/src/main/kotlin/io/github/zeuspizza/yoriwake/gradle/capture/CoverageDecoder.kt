@@ -369,7 +369,9 @@ internal object CoverageDecoder {
          */
         requireAlone: () -> Unit = {},
         /** Every class of the build, for [LineTable]. Null, or a walk that did not finish, removes its file. */
-        mainClasses: MainClasses? = null,
+        mainClasses: LineTable.MainClasses? = null,
+        /** Whether the build tool left some of the task's test classes out by their files, which [unionFilter] does not say. */
+        leavesClassesOut: Boolean = false,
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -383,7 +385,7 @@ internal object CoverageDecoder {
         val run = UUID.randomUUID().toString().substring(0, 8)
         val jvms = workers.groupBy { jvmDirectory(it.name) }
             .map { (jvm, plans) -> "$run/$jvm" to plans.sortedBy { planNumber(it.name) } }
-        val union = if (datesTheMap && mainClasses != null) Union() else null
+        val union = mainClasses?.takeIf { datesTheMap }?.let(LineTable::Capture)
         val decoded = jvms.map { (jvm, plans) ->
             decodeJvm(plans, includePackages, ownPackages, jvm, isolated, rootDir, jarModules, union)
         }
@@ -412,14 +414,18 @@ internal object CoverageDecoder {
         val retained = existingLines(mapDir).filterNot(superseded).filter { !datesTheMap || keptByDatingRun(it) }
         val merged = (retained + captured).distinct()
         // Before the version marker goes, as it takes the longest.
-        val lineTable = union?.table(
-            merged, decoded.flatMap(WorkerRecords::firstTouches), effectiveScope?.let(EffectiveScope::parse), mainClasses,
-            partial = when (unionFilter) {
-                null -> null
-                SelectingStep.UNVETTED_UNION -> LineTable.INTEGRATION
-                else -> LineTable.FILTERED
-            },
-        )
+        val lineTable = union?.let {
+            val touched = decoded.flatMap(WorkerRecords::firstTouches).mapTo(HashSet()) { Tsv.split(it).last() }
+            it.table(
+                merged.flatMapTo(HashSet()) { line -> Tsv.split(line).getOrNull(2).orEmpty().split(',') },
+                { name -> FIRST_TOUCH_ANY in touched || name in touched }, effectiveScope?.let(EffectiveScope::parse),
+                partial = when (unionFilter) {
+                    null -> if (leavesClassesOut) LineTable.FILTERED else null
+                    SelectingStep.UNVETTED_UNION -> LineTable.INTEGRATION
+                    else -> LineTable.FILTERED
+                },
+            )
+        }
         val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
         val (positions, firstTouches, namedTouches, modes, resourceTouches) = ordered
         val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = ordered.drop(5)
@@ -726,45 +732,7 @@ internal object CoverageDecoder {
         LineTable.read(mapDir, readCaptureStamp(mapDir)?.let { debugStamp(it, positions) })
     }.getOrNull()
 
-    /** The classes of the build a capture ran on, and what about the run hides some of them. */
-    class MainClasses(
-        /** A library on the test classpath that runs project code in a JVM nobody records, or null. */
-        val unobservedJvm: String?,
-        /** Hands over every class but the task's test output; false when it could not finish. */
-        val visit: ((String, ByteArray) -> Unit) -> Boolean,
-    )
-
     private const val CHILD_TOUCH = TOUCH_ALL + "\t" + AgentContract.CHILD_PROCESS_STARTED
-
-    /** What every record of a capture ran, together. */
-    private class Union {
-        private val store = ExecutionDataStore()
-        private var consistent = true
-
-        /** How many records ran code the map cannot name. */
-        var withoutCoverage = 0
-
-        /** Whether a test started a process, whose code no record holds. */
-        var childProcess = false
-
-        fun add(data: ExecutionData) {
-            // Two JVMs ran different probes of the same bytes: none of them can be told apart.
-            runCatching { store.put(data) }.onFailure { consistent = false }
-        }
-
-        fun table(
-            merged: List<String>, touches: List<String>, scope: EffectiveScope?, classes: MainClasses?, partial: String?,
-        ): LineTable.Table? = runCatching {
-            if (!consistent || scope == null || classes == null) return null
-            val named = store.contents.filter(ExecutionData::hasHits).mapTo(HashSet()) { it.name.replace('/', '.') }
-            merged.forEach { line -> named += Tsv.split(line).getOrNull(2).orEmpty().split(',') }
-            val touched = touches.mapTo(HashSet()) { Tsv.split(it).last() }
-            LineTable.of(
-                store, named, { FIRST_TOUCH_ANY in touched || it in touched }, scope, withoutCoverage,
-                classes.unobservedJvm ?: AgentContract.CHILD_PROCESS_STARTED.takeIf { childProcess }, partial, classes.visit,
-            )
-        }.getOrNull()
-    }
 
     /**
      * Whether [DEBUG_TOUCH_FILE] speaks for this map: present, and stamped with the map's capture
@@ -1333,7 +1301,7 @@ internal object CoverageDecoder {
         isolated: Boolean,
         rootDir: File?,
         jarModules: Map<String, String>?,
-        union: Union?,
+        union: LineTable.Capture?,
     ): WorkerRecords {
         val several = plans.size > 1 || planNumber(plans.first().name) > 1
         if (!several && !File(plans.single(), INDEX_FILE).isFile) {
@@ -1914,7 +1882,7 @@ internal object CoverageDecoder {
     }
 
     /** Class names with at least one executed probe; loaded-but-unexecuted does not count. */
-    private fun coveredClasses(exec: File, union: Union?): Set<String>? {
+    private fun coveredClasses(exec: File, union: LineTable.Capture?): Set<String>? {
         // Absent or empty means nothing touched; unreadable returns null.
         if (!exec.isFile || exec.length() == 0L) return emptySet()
         val store = ExecutionDataStore()
