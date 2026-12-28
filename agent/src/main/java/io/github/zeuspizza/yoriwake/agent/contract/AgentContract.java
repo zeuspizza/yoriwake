@@ -822,6 +822,9 @@ public final class AgentContract {
      */
     public static final String TOUCH_LOOKUP = "lookup";
 
+    /** The cause of a {@link #TOUCH_ALL} when a test started a process: what it ran is recorded nowhere. */
+    public static final String CHILD_PROCESS_STARTED = "a child process was started";
+
     /**
      * How the cause of a {@link #TOUCH_ALL} begins when a native library off the reviewed list was
      * loaded; the file follows, then {@link #NATIVE_LOADED_BY} and the loading class when it is known.

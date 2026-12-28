@@ -681,6 +681,7 @@ internal class DecodeRun(
                 ownPackages = patterns,
                 protection = protection,
                 // One that began since the look above cleared the records this decode was reading.
+                mainClasses = artifacts?.let { CoverageDecoder.MainClasses(it.unobservedJvmRunner(), it::visitMainClasses) },
                 requireAlone = { BuildsAtOnce.other(mapDir)?.let { throw CoverageDecoder.NotAlone(besideAnother(it)) } },
             )
         }

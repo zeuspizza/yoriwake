@@ -374,6 +374,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)); on the root project,
-`yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
+`yoriwakeMcpSetup` and `yoriwakeChangedCoverage` (see
+[Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes)); through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
 --file x` reaches every project without naming its test tasks.

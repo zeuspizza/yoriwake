@@ -96,6 +96,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.ChangedCoverageTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
@@ -213,6 +214,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        ChangedCoverageTask.register(project)
         UnwatchedTests.tell(project, names)
         FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
         names.forEach { name ->

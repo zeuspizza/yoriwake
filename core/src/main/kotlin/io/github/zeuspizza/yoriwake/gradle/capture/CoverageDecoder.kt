@@ -28,6 +28,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NAMED_TOUCH_FIL
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NO_OTHER_TOUCH
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_FLAKY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_NOT_A_TEST
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_SKIPPED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_SUCCESSFUL
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_UNKNOWN
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OPEN_TESTS_FILE
@@ -83,8 +84,10 @@ import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.bytecode.ClassFileSupport
+import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
+import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import org.jacoco.core.data.ExecutionData
 import org.jacoco.core.data.ExecutionDataReader
@@ -365,6 +368,8 @@ internal object CoverageDecoder {
          * stays without its version, which selects nothing.
          */
         requireAlone: () -> Unit = {},
+        /** Every class of the build, for [LineTable]. Null, or a walk that did not finish, removes its file. */
+        mainClasses: MainClasses? = null,
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -378,8 +383,9 @@ internal object CoverageDecoder {
         val run = UUID.randomUUID().toString().substring(0, 8)
         val jvms = workers.groupBy { jvmDirectory(it.name) }
             .map { (jvm, plans) -> "$run/$jvm" to plans.sortedBy { planNumber(it.name) } }
+        val union = if (datesTheMap && mainClasses != null) Union() else null
         val decoded = jvms.map { (jvm, plans) ->
-            decodeJvm(plans, includePackages, ownPackages, jvm, isolated, rootDir, jarModules)
+            decodeJvm(plans, includePackages, ownPackages, jvm, isolated, rootDir, jarModules, union)
         }
         val captured = markFlaky(decoded.flatMap(WorkerRecords::lines))
         if (captured.isEmpty()) return null
@@ -405,6 +411,15 @@ internal object CoverageDecoder {
         }
         val retained = existingLines(mapDir).filterNot(superseded).filter { !datesTheMap || keptByDatingRun(it) }
         val merged = (retained + captured).distinct()
+        // Before the version marker goes, as it takes the longest.
+        val lineTable = union?.table(
+            merged, decoded.flatMap(WorkerRecords::firstTouches), effectiveScope?.let(EffectiveScope::parse), mainClasses,
+            partial = when (unionFilter) {
+                null -> null
+                SelectingStep.UNVETTED_UNION -> LineTable.INTEGRATION
+                else -> LineTable.FILTERED
+            },
+        )
         val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
         val (positions, firstTouches, namedTouches, modes, resourceTouches) = ordered
         val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = ordered.drop(5)
@@ -465,6 +480,8 @@ internal object CoverageDecoder {
         // After the capture commit, which every stamp names.
         writeDebugTouches(mapDir, positions, debugTouches)
         val stamp = captureCommit?.takeIf(String::isNotBlank)?.trim()
+        if (lineTable == null || stamp == null) File(mapDir, LineTable.TABLE_FILE).delete()
+        else LineTable.write(mapDir, lineTable, debugStamp(stamp, positions))
         writeDigestTable(File(mapDir, LINE_DIGESTS_FILE), stamp?.let { lineDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeConstants(mapDir, constants, datesTheMap)
         writeDigestTable(File(mapDir, CLASS_DIGESTS_FILE), classDigests, datesTheMap)
@@ -701,6 +718,52 @@ internal object CoverageDecoder {
         val commit = readCaptureStamp(mapDir) ?: return null
         if (table[DEBUG_TOUCH_STAMP] != commit) return null
         return table - DEBUG_TOUCH_STAMP
+    }
+
+    /** The map's [LineTable], or null when it has none that was written with the records it holds now. */
+    fun readLineTable(mapDir: File): LineTable.Table? = runCatching {
+        val positions = File(mapDir, POSITIONS_FILE).readLines().filter(String::isNotBlank)
+        LineTable.read(mapDir, readCaptureStamp(mapDir)?.let { debugStamp(it, positions) })
+    }.getOrNull()
+
+    /** The classes of the build a capture ran on, and what about the run hides some of them. */
+    class MainClasses(
+        /** A library on the test classpath that runs project code in a JVM nobody records, or null. */
+        val unobservedJvm: String?,
+        /** Hands over every class but the task's test output; false when it could not finish. */
+        val visit: ((String, ByteArray) -> Unit) -> Boolean,
+    )
+
+    private const val CHILD_TOUCH = TOUCH_ALL + "\t" + AgentContract.CHILD_PROCESS_STARTED
+
+    /** What every record of a capture ran, together. */
+    private class Union {
+        private val store = ExecutionDataStore()
+        private var consistent = true
+
+        /** How many records ran code the map cannot name. */
+        var withoutCoverage = 0
+
+        /** Whether a test started a process, whose code no record holds. */
+        var childProcess = false
+
+        fun add(data: ExecutionData) {
+            // Two JVMs ran different probes of the same bytes: none of them can be told apart.
+            runCatching { store.put(data) }.onFailure { consistent = false }
+        }
+
+        fun table(
+            merged: List<String>, touches: List<String>, scope: EffectiveScope?, classes: MainClasses?, partial: String?,
+        ): LineTable.Table? = runCatching {
+            if (!consistent || scope == null || classes == null) return null
+            val named = store.contents.filter(ExecutionData::hasHits).mapTo(HashSet()) { it.name.replace('/', '.') }
+            merged.forEach { line -> named += Tsv.split(line).getOrNull(2).orEmpty().split(',') }
+            val touched = touches.mapTo(HashSet()) { Tsv.split(it).last() }
+            LineTable.of(
+                store, named, { FIRST_TOUCH_ANY in touched || it in touched }, scope, withoutCoverage,
+                classes.unobservedJvm ?: AgentContract.CHILD_PROCESS_STARTED.takeIf { childProcess }, partial, classes.visit,
+            )
+        }.getOrNull()
     }
 
     /**
@@ -1270,6 +1333,7 @@ internal object CoverageDecoder {
         isolated: Boolean,
         rootDir: File?,
         jarModules: Map<String, String>?,
+        union: Union?,
     ): WorkerRecords {
         val several = plans.size > 1 || planNumber(plans.first().name) > 1
         if (!several && !File(plans.single(), INDEX_FILE).isFile) {
@@ -1364,7 +1428,10 @@ internal object CoverageDecoder {
                 // An unreadable blob makes a test UNKNOWN, which always runs, rather than leaving its
                 // older record standing. A window no test owns has no outcome to spend, so it yields
                 // no record and the older ones survive; see decode.
-                val classes = coveredClasses(exec) ?: if (attributable) emptySet() else {
+                val covered = coveredClasses(exec, union)
+                // A skipped test ran nothing. Any other test ran at least its own class.
+                if (covered == null || attributable && covered.isEmpty() && parts[3] != OUTCOME_SKIPPED) union?.let { it.withoutCoverage++ }
+                val classes = covered ?: if (attributable) emptySet() else {
                     unreadUnowned += testId
                     firstRanProjectCode = minOf(firstRanProjectCode, sequence)
                     return@mapNotNullTo null
@@ -1394,6 +1461,10 @@ internal object CoverageDecoder {
                 reach = { value, sequence -> reached.merge(value, timeline.touched(sequence), ::minOf) },
                 miss = { value, sequence -> missed.merge(value, timeline.touched(sequence), ::minOf) },
             )
+            // Asked of the file itself: the reader keeps the earliest cause alone, which may be another.
+            if (union != null && File(worker, TOUCHES_FILE).isFile && File(worker, TOUCHES_FILE).useLines { all -> all.any { it.endsWith("\t$CHILD_TOUCH") } }) {
+                union.childProcess = true
+            }
             // A lookup that can reach every class reaches every jar too.
             val touchNamedAndJars = { name: String, sequence: Int ->
                 touchNamed(name, sequence)
@@ -1843,7 +1914,7 @@ internal object CoverageDecoder {
     }
 
     /** Class names with at least one executed probe; loaded-but-unexecuted does not count. */
-    private fun coveredClasses(exec: File): Set<String>? {
+    private fun coveredClasses(exec: File, union: Union?): Set<String>? {
         // Absent or empty means nothing touched; unreadable returns null.
         if (!exec.isFile || exec.length() == 0L) return emptySet()
         val store = ExecutionDataStore()
@@ -1855,6 +1926,7 @@ internal object CoverageDecoder {
                     read()
                 }
             }
+            union?.let { store.contents.forEach(it::add) }
             store.contents.filter(ExecutionData::hasHits).map { it.name.replace('/', '.') }.toSet()
         }.getOrNull()
     }

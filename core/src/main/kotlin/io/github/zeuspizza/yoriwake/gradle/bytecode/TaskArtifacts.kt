@@ -1120,6 +1120,29 @@ internal class TaskArtifacts(
         (testOutputs + directories.filter(::isOwnOutput)).filter(File::isDirectory).distinct()
 
     /**
+     * Hands [visit] every class of this build's own output but the task's test output: its binary
+     * name and bytes, a multi-release variant under the name of the class it overlays. False when the
+     * walk could not finish, and what was not handed over is then unknown.
+     */
+    fun visitMainClasses(visit: (name: String, bytes: ByteArray) -> Unit): Boolean {
+        val roots = directories.filter(::isOwnOutput).filterNot { it in testOutputs }.distinct()
+        walkOwnClasses(roots) { root, entry ->
+            visit(binaryNameOf(root, entry), entry.readBytes())
+            null
+        }?.let { return false }
+        for (jar in ownJars) {
+            ZipFile(jar).use { zip ->
+                for (entry in zip.entries()) {
+                    if (entry.isDirectory || !entry.name.endsWith(".class")) continue
+                    if (entry.size > MAX_RESOURCE_BYTES) return false
+                    visit(binaryNameOf(entry.name), zip.getInputStream(entry).use { it.readBytes() })
+                }
+            }
+        }
+        return true
+    }
+
+    /**
      * Visits every `.class` under [roots] within the file and size budgets; null when it finished.
      * [visit] answers null to carry on or a reason to stop. An unlistable directory stops the walk.
      */

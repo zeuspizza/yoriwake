@@ -4003,6 +4003,69 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
 - A run of JUnit 4 or TestNG that a test starts on another thread than its own cannot be told from the
   task's: its failures are listed too.
 
+## Changed code no recorded test executes
+
+Which lines a change adds that no test runs, as the maps recorded it. It runs no test, no run selects by it, and it is worth having where every test always
+runs:
+
+```bash
+./gradlew test                                                # records
+./gradlew yoriwakeChangedCoverage -Pyoriwake.base=origin/main # reports
+mvn verify && mvn yoriwake:changed-coverage -Dyoriwake.base=origin/main
+```
+
+The change is what the merge base of `HEAD` and the base does not hold, uncommitted and untracked
+files included; without `yoriwake.base`, the default branch is the base, as on a selecting run. The
+report covers the whole build, one section per project or module, as a test of any module may run a
+class of any other. It goes to `build/reports/yoriwake/` of the root project
+(`target/reports/yoriwake/` on Maven), as `changed-coverage.md` for a person or a pull request and
+`changed-coverage.json` for a tool. The Gradle task compiles what the test tasks run; the Maven goal
+compiles nothing, so call it after `verify`.
+[yoriwake-action](https://github.com/zeuspizza/yoriwake-action) puts the report in the job summary and,
+when asked, in a comment on the pull request.
+
+Only lines that hold code in the compiled classes count: no comment, blank line, import or test source.
+Each has one state:
+
+| `state` | The line |
+|---|---|
+| `executed` | A recorded test runs it. |
+| `not-executed` | Its class ran, and this line did not. |
+| `method-not-entered` | The class changed since the recording, and no recorded test ran the method then. |
+| `class-not-executed` | No recorded test ran any of the class. |
+| `unjudged` | The maps cannot tell, for the `reason` beside it. |
+
+`atHead` is true where the recording is of the checked-out commit, with no source edited since, and ran
+the very class that is compiled now. Everything else is dated by the commit the map was recorded at: it
+was so before the change. A pull request whose run selected records nothing, so its report speaks of the
+default branch's recording. For an answer line by line, record the change itself: with
+[`observe`](#observing-before-you-select), or a run without `yoriwake.select`. A test task Gradle takes
+from its build cache, or finds up to date, records nothing either.
+
+A line is called unexecuted only when nothing speaks against it. Otherwise it is `unjudged`:
+
+| `reason` | Why |
+|---|---|
+| `no-map`, `map-age-unknown`, `no-line-table` | A test task of the build has no map, one without a capture commit, or one recorded before 0.15.0. Its tests may run the line. |
+| `tests-changed` | A test source changed since the recording. |
+| `tests-filtered` | The build leaves tests out by a filter or by their class files; they may run elsewhere. |
+| `integration-tests` | Failsafe's tests commonly drive an application in another process. |
+| `unobserved-jvm` | A test started a process, or a library that runs builds in a JVM of its own is on the test classpath. |
+| `records-without-coverage` | A test ran code the map cannot name. |
+| `class-loaded` | A test loaded or read the class, and nothing shows whether it ran any of it. |
+| `may-have-thrown` | A call on the line, or before it, may have thrown. JaCoCo notes code as run where control leaves it at its end, so a line left by an exception looks like one nothing reached. |
+| `outside-scope` | The recording did not watch the class. |
+| `class-not-matched` | The compiled class is not the one the tests ran: another variant's, or rewritten by another agent. |
+| `method-entered` | The method changed, and a recorded test ran it before. |
+| `new-since-recording`, `generated-method` | The recording knows no such class or method, or it is a lambda, whose name moves with the code. |
+| `inlined` | A Kotlin `inline` function runs where it is called, not where it is declared. |
+
+**Test tasks that never run here.** A build with a test task this checkout does not record calls no
+line unexecuted. Name the tasks to judge by, and the report takes them for all there is, their filters
+included: `--test-task test`, repeatable, by name or path; on Maven
+`-Dyoriwake.changedCoverage.executions=default-test`, comma-separated, each an execution id or
+`<artifactId>:<id>`.
+
 ## Build file edits
 
 A changed build file is judged by what it does to the test task. Every capture records what the
@@ -5094,7 +5157,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   is `yoriwakeExplain`, `mvn package -DskipTests yoriwake:doctor` is
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
-  ([For coding agents](../llms.txt)), and `mvn yoriwake:replay` is `yoriwakeReplay`
+  ([For coding agents](../llms.txt)), `mvn yoriwake:changed-coverage` is `yoriwakeChangedCoverage`
+  ([Changed code no recorded test executes](#changed-code-no-recorded-test-executes)), and `mvn yoriwake:replay` is `yoriwakeReplay`
   ([Replaying on Maven](#replaying-on-maven)). They resolve, to the version the build declares, also in
   modules that do not inherit the plugin's entry; with `-pl` or `-f`, one of the modules built must
   declare or inherit it, or yoriwake is not loaded. `package` gives `explain`, `query` and `doctor` the
