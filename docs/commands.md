@@ -373,7 +373,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM, where the test task cannot run them itself; skipped elsewhere. A finalizer of the test task; you do not call it. |
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
-`yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)); on the root project,
+`yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)), with `--html` also
+as [a page](reference.md#the-answer-as-a-page); on the root project,
 `yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
 --file x` reaches every project without naming its test tasks.

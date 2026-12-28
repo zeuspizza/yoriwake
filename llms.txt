@@ -272,7 +272,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM, where the test task cannot run them itself; skipped elsewhere. A finalizer of the test task; you do not call it. |
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
-`yoriwakeQuery<Task>` (see [For coding agents](https://zeuspizza.github.io/yoriwake/llms.txt)); on the root project,
+`yoriwakeQuery<Task>` (see [For coding agents](https://zeuspizza.github.io/yoriwake/llms.txt)), with `--html` also
+as [a page](https://zeuspizza.github.io/yoriwake/docs/reference.html#the-answer-as-a-page); on the root project,
 `yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](https://zeuspizza.github.io/yoriwake/docs/reference.html#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
 --file x` reaches every project without naming its test tasks.
@@ -299,10 +300,10 @@ opens no connection.
 Options, each repeatable where it names a list: `--file` (a path, relative to the build's root, to
 the repository, or absolute), `--class` (a class; its source file in any project of the build),
 `--patch` (a unified diff file; both sides of each file it touches), `--test-task`, `--output-dir`,
-`--limit`, `--variants` (see `variants` below), or `--request`, a file holding all but the last two,
-which is how the MCP server passes them. On Maven:
-`-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, `variants`, or
-`request`; there a `narrowDependencies` variant decides as the build's own settings do, since a query
+`--limit`, `--variants` (see `variants` below), `--html` (also a page for a person to open), or
+`--request`, a file holding all but the last three, which is how the MCP server passes them. On Maven:
+`-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, `variants`,
+`html`, or `request`; there a `narrowDependencies` variant decides as the build's own settings do, since a query
 on Maven judges no dependency bump. What they name only joins the pending change, every edit since the map's capture: the run
 executes the whole working tree, so an answer for one file alone would name fewer tests than it
 runs. A class no project's sources hold is listed in `inputs.unresolved`. Ask after editing where

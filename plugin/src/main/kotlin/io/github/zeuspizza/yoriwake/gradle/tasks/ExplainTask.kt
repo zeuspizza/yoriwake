@@ -60,6 +60,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.testIdsOf
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
 import io.github.zeuspizza.yoriwake.gradle.wiring.AdvisedOnce
+import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
@@ -74,6 +75,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
+import io.github.zeuspizza.yoriwake.gradle.wiring.QuerySections
 import io.github.zeuspizza.yoriwake.gradle.wiring.isAgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.modulePathOf
 import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
@@ -319,6 +321,9 @@ internal abstract class ExplainTask : DefaultTask() {
         /** The build's `alwaysRun` patterns, which the run hands its test JVM. */
         val alwaysRun: List<String>,
         val classGranularity: Boolean,
+        /** `--html`: whether the answer is asked for as a page too, and who holds its part of one. */
+        val html: org.gradle.api.provider.Provider<Boolean>,
+        val sections: org.gradle.api.provider.Provider<QuerySections>,
     )
 
     /**
@@ -843,7 +848,8 @@ internal abstract class ExplainTask : DefaultTask() {
                     answerEverything(base, null, offPlatformReason(), null)
                     return
                 }
-                answerDecided(options, base, stamp, strictness, scoped, QueryAnswer.of(inputs, decision, ids))
+                val answer = QueryAnswer.of(inputs, decision, ids)
+                answerDecided(options, base, stamp, strictness, scoped, answer) { QueryHtml.changed(scoped, established, widening, decision, answer) }
                 return
             }
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
@@ -947,6 +953,8 @@ internal abstract class ExplainTask : DefaultTask() {
         strictness: Strictness,
         scoped: io.github.zeuspizza.yoriwake.gradle.change.ScopedChange,
         answer: QueryAnswer,
+        /** What the page says of each changed class; asked only where there is one. */
+        classes: () -> List<QueryHtml.ChangedClass>,
     ) {
         val common = QueryReport.Answer(
             task = taskPath.get(), pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(),
@@ -964,14 +972,22 @@ internal abstract class ExplainTask : DefaultTask() {
                 common, answer, scoped, facts.testOutputs.files, facts.classpath.files, ::isAgentJar, options.alwaysRun,
                 scopedDependsOn = scopedDeclared.map { it.second },
                 platform = onPlatform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
-            )
+            ),
+            classes,
         )
     }
 
-    private fun writeQuery(answer: QueryReport.Answer) {
+    private fun writeQuery(answer: QueryReport.Answer, classes: (() -> List<QueryHtml.ChangedClass>)? = null) {
         val outputDir = query?.outputDir?.orNull?.let(::File)
         val file = QueryReport.fileFor(mapDir, outputDir, MapLocation.sanitize(answer.task))
         QueryReport.write(file, answer, filter = namedTestsReason.orNull)
+        query?.takeIf { it.html.getOrElse(false) }?.let { options ->
+            val git = ChangeDetection.directRunner(rootDir)
+            // The answer is written: a page that cannot say it must not turn it into a full run.
+            runCatching { QueryHtml.section(answer, namedTestsReason.orNull, classes?.invoke()) { ChangeDetection.commitOf(git, it) } }
+                .onSuccess { options.sections.get().leave(it) }
+                .onFailure { logger.warn("[yoriwake] ${answer.task}: the page cannot show this answer: $it") }
+        }
         logger.lifecycle("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 
@@ -1157,6 +1173,7 @@ internal abstract class ExplainTask : DefaultTask() {
             // No group: run through the project's `yoriwakeQuery`, which carries the options.
             project.tasks.register(queryNameFor(testName), ExplainTask::class.java) { task ->
                 task.description = "Answers which tests a selecting run of $testName would run, into query.json"
+                val sections = QuerySections.of(project)
                 task.query = QueryOptions(
                     files = query.flatMap { it.askedFiles },
                     classes = query.flatMap { it.askedClasses },
@@ -1166,7 +1183,10 @@ internal abstract class ExplainTask : DefaultTask() {
                     variants = query.flatMap { it.variants },
                     alwaysRun = ProjectSettings.alwaysRun(values, settings),
                     classGranularity = settings.classGranularity,
+                    html = query.flatMap { it.html },
+                    sections = sections,
                 )
+                task.usesService(sections)
                 configure(task)
             }
         }

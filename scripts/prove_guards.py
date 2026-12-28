@@ -446,6 +446,7 @@ REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring
 AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
 QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
 QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
+QUERY_HTML = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryHtml.kt"
 UNWATCHED_TESTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/UnwatchedTests.kt"
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
@@ -750,7 +751,7 @@ def unit_suite():
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
-         "--tests", "*QueryReportTest*", "--tests", "*McpMapFormatTest*",
+         "--tests", "*QueryReportTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -12182,6 +12183,31 @@ MUTATIONS = [
      "            if (!everything) {\n",
      "            if (true) {\n",
      unit_suite, "a full run carries no list at all"),
+    # The page a person reads the answer on, which must not look narrower than it either.
+    ("the query's page lists tests where every test runs", QUERY_HTML,
+     "            if (!everything) {\n",
+     "            if (true) {\n",
+     unit_suite, "a full run lists no test, whatever its answer holds"),
+    ("the query's page does not name the map's commit", QUERY_HTML,
+     "            fact(\"Map recorded at\", answer.mapCommit?.let(::code) ?: \"not read for this answer\")\n",
+     "",
+     unit_suite, "a section names what it was compared with and the map's commit, and the page its moment"),
+    ("the query's page takes a test's name as markup", QUERY_HTML,
+     "            c == '<' -> append(\"&lt;\")\n",
+     "            c == '<' -> append(c)\n",
+     unit_suite, "nothing the build or a test names reaches the page as markup"),
+    ("the query's page takes a task that left no answer for a narrowed one", QUERY_HTML,
+     "                    task, outcome, false,\n",
+     "                    task, outcome, true,\n",
+     unit_suite, "a task without an answer reads as every test running"),
+    ("the query's page says that the tests of a helper or of moved lines run", QUERY_HTML,
+     "                name in own && ownTests.any { it == name || it.startsWith(\"$name$\") } -> State.OWN_TEST_CLASS\n",
+     "                name in own -> State.OWN_TEST_CLASS\n",
+     unit_suite, "only a test class whose own tests run is said to run them"),
+    ("the query's page calls a class untested that opened a shared JVM's window", QUERY_HTML,
+     "                name in untested && !sharesJvm -> State.UNTESTED\n",
+     "                name in untested -> State.UNTESTED\n",
+     unit_suite, "a class no coverage holds is not called untested where a test runs for sharing a JVM"),
     ("Maven's query does not say which commit the map was recorded at", MAVEN_EXPLAIN,
      "        mapCommit = readCaptureStamp(mapDir),\n",
      "",
