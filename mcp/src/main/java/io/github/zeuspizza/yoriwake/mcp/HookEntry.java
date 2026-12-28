@@ -60,7 +60,7 @@ final class HookEntry implements Entry {
             said = answer.get(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException slow) {
             ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
-            said = failure("git took too long");
+            said = failure("it took longer than " + timeoutMillis / 1000 + " seconds");
         } catch (ExecutionException failed) {
             said = failure(failed.getCause() instanceof IOException ? failed.getCause().getMessage() : String.valueOf(failed.getCause()));
         } catch (InterruptedException e) {

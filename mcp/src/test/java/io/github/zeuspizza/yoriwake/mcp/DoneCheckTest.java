@@ -162,7 +162,7 @@ class DoneCheckTest {
         ran(":b:test", status("complement", true, 0));
         assertNo("complement");
         ran(":b:test", status("safe-selection", false, 0));
-        assertNo(":b:test: it did not pass");
+        assertNo(":b:test: it did not pass (s)");
         ran(":b:test", PASSED + ",\"failures\":[{\"id\":\"x\",\"passedOnRetry\":false}]");
         assertNo(":b:test: 1 failure");
         didNotRun(":b:test", "a word to come", null);

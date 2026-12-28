@@ -15,6 +15,7 @@ import org.gradle.api.execution.TaskExecutionGraph
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.testing.Test
 import java.io.File
+import java.nio.file.Path
 
 // What a task's classpath says about which modules a change can reach, held in
 // configuration-cache-safe form.
@@ -310,7 +311,7 @@ internal fun dependencyClosure(
                     transformed += inputs.projects
                 }
                 lookups.dependencies(task, graph) +
-                    if (task == test) behind + writersFor(test, facts.closures.orderedBefore(test, graph), graph, facts.moduleDirectories)
+                    if (task == test) behind + writersFor(test, facts.closures.orderedBefore(test, graph), graph, facts)
                     else facts.closures.orderedBefore(task, graph)
             } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
         }.getOrNull()
@@ -325,22 +326,30 @@ internal fun dependencyClosure(
 /**
  * Those of [ordered], and of the tasks they depend on, with an output where [test] has an input. Tests are often
  * ordered after another module's without reading anything of them, unlike a task before the tests. What cannot
- * be listed counts.
+ * be listed counts, and so does a task that names no output where [test] has an input in a build directory that
+ * no task of the build says it makes.
  */
-private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph, modules: ModuleDirectories): Set<Task> {
+private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph, facts: ProjectFacts): Set<Task> {
     if (ordered.isEmpty()) return emptySet()
     // A tree is told by a path in it, so that it counts before anything is there.
-    val inputs = earlyFiles(test.inputs.files, modules)?.files.orEmpty()
+    val inputs = earlyFiles(test.inputs.files, facts.moduleDirectories)?.files.orEmpty()
         .map { if (it.name == ANY) it.parentFile else it }.mapNotNull { pathOf(it)?.let(::anyCase) }
     if (inputs.isEmpty()) return ordered
     val before = ordered.toMutableSet()
     val pending = ArrayDeque(ordered)
     while (pending.isNotEmpty()) graph.getDependencies(pending.removeFirst()).forEach { if (before.add(it)) pending += it }
+    fun touches(a: Path, b: Path) = a.startsWith(b) || b.startsWith(a)
+    val madeByNobody by lazy {
+        val built = facts.buildDirs.values.mapNotNull { pathOf(File(it))?.let(::anyCase) }
+        inputs.any { input -> built.any(input::startsWith) && !facts.closures.isMade(input, graph) }
+    }
     return before.filterTo(mutableSetOf()) { task ->
-        val outputs = earlyFiles(task.outputs.files) ?: return@filterTo true
-        outputs.files.mapNotNull { pathOf(it)?.let(::anyCase) }.any { made -> inputs.any { made.startsWith(it) || it.startsWith(made) } }
+        val outputs = outputPaths(task) ?: return@filterTo true
+        if (outputs.isEmpty()) task.actions.isNotEmpty() && madeByNobody else outputs.any { made -> inputs.any { touches(made, it) } }
     }
 }
+
+private fun outputPaths(task: Task): List<Path>? = earlyFiles(task.outputs.files)?.files?.mapNotNull { pathOf(it)?.let(::anyCase) }
 
 /**
  * The closures of a build's test tasks, each told as its own listener of the task graph runs. The last of
@@ -354,6 +363,18 @@ internal class DependencyClosures(private val modules: ModuleDirectories, privat
 
     private val asked = mutableListOf<One>()
     private var waiting = 0
+
+    /** What the tasks of the graph say they make, and every directory above it; listed once, as each test task asks. */
+    private var made: Pair<Set<Path>, Set<Path>>? = null
+
+    /** Whether a task of [graph] says it makes [path], a file below it or a directory above it. */
+    fun isMade(path: Path, graph: TaskExecutionGraph): Boolean {
+        fun upwards(from: Path) = generateSequence(from) { it.parent }
+        val (outputs, above) = synchronized(this) {
+            made ?: graph.allTasks.flatMapTo(HashSet()) { outputPaths(it).orEmpty() }.let { it to it.flatMapTo(HashSet(), ::upwards) }.also { made = it }
+        }
+        return path in above || upwards(path).any(outputs::contains)
+    }
 
     /** Each finalizer in the graph to the tasks it finalizes. */
     private var finalized: Map<Task, Set<Task>>? = null

@@ -195,8 +195,9 @@ recording it as a known limitation, as above.
    attempt's deployment waits for that one and uploads nothing; one whose deployment Central refused,
    or that was dropped in the Portal, uploads again. A re-run after an upload
    that ended without Central's answer stops, since a deployment may be under way: look at the Portal's
-   deployments and, once none of this version is there, delete the run's `central-deployment` artifact
-   and re-run. A refusal that repeats on a re-run leaves the
+   deployments and, once none of this version is there, delete the run's `central-deployment` and
+   `central-deployment-started` artifacts and re-run. An answer of Central's in the upload's log, such as a 401
+   over an expired token, says that there is none. A refusal that repeats on a re-run leaves the
    other registry holding the version for good, since neither takes a version back: the fix ships as
    the next patch, on both. While the Portal reviews the new version, merge only documentation
    changes.

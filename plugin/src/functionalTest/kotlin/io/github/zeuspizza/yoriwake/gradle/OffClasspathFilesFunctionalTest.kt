@@ -617,9 +617,16 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptyList(), leftOut.map { it.first })
     }
 
-    /** The input lies in `beta`, but what `gen` makes there comes of `core`, which nothing else brings. */
+    /** The input lies in `beta`, but what `gen` makes there comes of `core`, which nothing else brings. `gen` may not say that it makes it. */
     @Test
-    fun `a file the test task only runs after another module's task to read keeps what that task reads`(@TempDir dir: File) {
+    fun `a file the test task only runs after another module's task to read keeps what that task reads`(@TempDir root: File) {
+        val leftOut = listOf("outputs.file(made)", "").filterIndexed { index, says -> staleNote(File(root, "$index").apply { mkdirs() }, says) }
+
+        assertEquals(emptyList(), leftOut)
+    }
+
+    /** Whether a selecting run leaves out the test that reads what a task [says] or does not say it makes. */
+    private fun staleNote(dir: File, says: String): Boolean {
         val source = "core/src/main/java/dev/core/Core.java"
         fun core(body: String) = "package dev.core;\npublic class Core { int one() { $body } }\n"
         build(
@@ -632,7 +639,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                     val source = file("../core/src/main/java/dev/core/Core.java")
                     val made = layout.buildDirectory.file("gen/note.txt").get().asFile
                     inputs.file(source)
-                    outputs.file(made)
+                    $says
                     doLast { made.parentFile.mkdirs(); made.writeText(source.readText()) }
                 }
                 tasks.register("all") { dependsOn("gen") }
@@ -657,7 +664,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertContains(run(), "BUILD SUCCESSFUL")
         File(dir, source).writeText(core("int broken = 1; return broken;"))
 
-        assertContains(run("-Pyoriwake.select", "-Pyoriwake.base=HEAD"), "NoteTest > passes() FAILED")
+        return "NoteTest > passes() FAILED" !in run("-Pyoriwake.select", "-Pyoriwake.base=HEAD")
     }
 
     @Test

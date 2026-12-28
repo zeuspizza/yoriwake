@@ -268,7 +268,7 @@ NO_SUITE_READS_PREFIXES = ("bench/",)
 NO_SUITE_READS_FILES = {"scripts/prove_guards.py", "scripts/test_prove_guards.py", "scripts/guard_costs.py",
                         "scripts/guard_costs.json", "scripts/test_guard_costs.py", ".github/test_ci.py",
                         "_config.yml"}
-VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py",
+VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py", ".github/try_done_check.py",
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
                 ".github/run_warnings.py", ".github/recorded-warnings.txt",
                 ".github/check_release_signing.sh", ".github/progress.init.gradle",

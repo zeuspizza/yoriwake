@@ -424,4 +424,16 @@ class DeclineToAttachAttempts : DeclinedAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: the flag is read from the build's start parameters. Here no command line names it: the
+    // project's gradle.properties does, beside a parallel build, on the recording and the selecting run alike.
+    @Test
+    fun `configure on demand set in gradle properties beside a parallel build runs every test`(@TempDir dir: File) {
+        val result = declinedAttempt(
+            dir, "dev.sample.AlphaTest", Aim.Forced("configure-on-demand"),
+            listOf(oneClass, oneTest, secondClass, secondTest, "gradle.properties" to "org.gradle.configureondemand=true\norg.gradle.parallel=true\n"),
+        ) { File(it, oneClass.first).run { writeText(readText().replace("n * 2", "n * 2 + 1")) } }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

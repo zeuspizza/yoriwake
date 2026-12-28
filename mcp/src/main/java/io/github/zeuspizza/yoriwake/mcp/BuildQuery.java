@@ -253,8 +253,14 @@ final class BuildQuery {
         if (host == Host.MAVEN) {
             return "mvn verify -Dyoriwake.select" + (base == null ? "" : " -Dyoriwake.base=" + base);
         }
-        return "./gradlew " + String.join(" ", tasks) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base)
+        return "./gradlew " + tasks.stream().map(BuildQuery::quoted).collect(java.util.stream.Collectors.joining(" ")) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base)
                 + (answers.tasks.stream().anyMatch(task -> String.valueOf(task.get("runCommand")).endsWith(" " + WHOLE_BUILD)) ? " " + WHOLE_BUILD : "");
+    }
+
+    /** As a shell takes it for one argument, a project's name may hold a space; as the plugin's {@code LeftOutTests.quoted}. */
+    static String quoted(String argument) {
+        return argument.chars().allMatch(c -> Character.isLetterOrDigit(c) || "_.:,-/".indexOf(c) >= 0) ? argument
+                : "'" + argument.replace("'", "'\\''") + "'";
     }
 
     /** Forgets an earlier call's cancel, before the next call starts. */

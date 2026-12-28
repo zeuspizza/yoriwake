@@ -198,7 +198,7 @@ internal class Recording(
 
     init {
         // Anything else (`mvn compile`, `mvn clean`) leaves no file here.
-        if (start != null && wired.isNotEmpty() && reachesTests(session.goals)) startTree()
+        if (start != null && wired.isNotEmpty() && reachesTests(goalsOf(session))) startTree()
     }
 
 
@@ -340,7 +340,7 @@ internal class Recording(
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val facts = declines.facts(
             project, execution.artifactId == FAILSAFE, execution.version, configuration, classpath,
-            execution.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
+            execution.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" }, running = true,
         )
         val inJvm = facts.parallelism
         val agentMissing = facts.agentMissing

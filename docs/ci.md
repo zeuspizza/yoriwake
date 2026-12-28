@@ -103,7 +103,7 @@ select)
     echo "yoriwake: fetching $target failed; going on with what the clone holds" >&2
   for commit in "$maps"/*/capture-commit; do
     git merge-base --is-ancestor "$(cat "$commit")" "refs/remotes/origin/$target" >&2 ||
-      everything "the clone does not show $commit as a commit of $target"
+      everything "the clone does not show $(cat "$commit") as a commit of $target"
   done
   echo "${flag}yoriwake.select ${flag}yoriwake.base=origin/$target ${flag}yoriwake.trustedMaps=$list"
   ;;

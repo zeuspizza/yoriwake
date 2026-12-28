@@ -591,6 +591,26 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
+    // Track: code reading. Boundary: the Java of the test JVM is read from its JDK's `release` file, which some JDKs 8
+    // do not have. Here the JDK named says so only by the `rt.jar` it holds; its `java` is this build's.
+    @Test
+    fun `tests moved to an old Java that has no release file run without the agent`(@TempDir dir: File) {
+        val jdk = File(dir, "jdk8").apply { File(this, "bin").mkdirs(); File(this, "jre/lib").mkdirs() }
+        File(jdk, "jre/lib/rt.jar").writeText("")
+        File(jdk, "bin/java").apply {
+            writeText("#!/bin/sh\nexec '${System.getProperty("java.home")}/bin/java' \"$@\"\n")
+            setExecutable(true)
+        }
+        val project = File(dir, "project").apply { mkdirs() }
+
+        val result = attempt(project, "dev.sample.BetaTest", Aim.Forced("test-jvm-unsupported"), twoClasses) {
+            File(it, "pom.xml").edit { pom -> pom.replacing("<runOrder>", "<jvm>$jdk/bin/java</jvm><runOrder>") }
+            breakBeta(it)
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
     /** A module of [groupId]'s reactor with [dependencies] and the rest of its POM in [rest]. */
     private fun module(groupId: String, name: String, dependencies: String, rest: String = "") = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -1874,5 +1894,79 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         ) { File(it, "added/dev/gen/Extra.java").writeText("package dev.gen;\npublic class Extra { public int one() { return 1; } }\n") }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** [minimalPom] without JaCoCo, so yoriwake brings the agent; every class shares one test JVM. */
+    private val withoutJacoco = minimalPom
+        .replace(Regex("\\n *<plugin>\\s*<groupId>org\\.jacoco</groupId>.*?</plugin>", RegexOption.DOT_MATCHES_ALL), "")
+        .also { check("jacoco" !in it) { "the POM still names JaCoCo" } }
+        .replacing(surefireConfiguration, "<runOrder>alphabetical</runOrder><forkCount>1</forkCount><reuseForks>true</reuseForks>")
+
+    private val otherFirst = listOf(
+        source("src/main/java/dev/sample/Other.java", "package dev.sample;\npublic class Other { public int one() { return 1; } }"),
+        source(
+            "src/test/java/dev/sample/A0OtherTest.java",
+            "package dev.sample;\nclass A0OtherTest { @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, new Other().one()); } }",
+        ),
+    )
+
+    // Track: code reading. Boundary: the POM has no JaCoCo, so the record comes of the agent yoriwake adds; the target meets the
+    // changed class only in what an earlier test left in the JVM they share.
+    @Test
+    fun `a test that shares its JVM with the change is held where yoriwake brings the agent`(@TempDir dir: File) {
+        val kept = listOf(
+            source("src/main/java/dev/sample/Kept.java", "package dev.sample;\npublic class Kept { public static int last; public int last() { return last; } }"),
+            source("src/test/java/dev/sample/A1FillsTest.java", "package dev.sample;\nclass A1FillsTest { @org.junit.jupiter.api.Test void fills() { Kept.last = new Beta().thrice(1); } }"),
+            source(
+                "src/test/java/dev/sample/A2KeptTest.java",
+                "package dev.sample;\nclass A2KeptTest { @org.junit.jupiter.api.Test void isKept() { org.junit.jupiter.api.Assertions.assertEquals(3, new Kept().last()); } }",
+            ),
+        )
+        val result = attempt(
+            dir, "dev.sample.A2KeptTest", Aim.Row("shares-jvm-changed-class"), otherFirst + secondClass + kept, withoutJacoco,
+        ) { breakBeta(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the directory is named as Maven's own output, lies in no module's, and is not ignored by git.
+    @Test
+    fun `a new file below a directory named target that is no module's output runs the test that counts it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.CountTest", Aim.Forced("unmappable-paths"),
+            otherFirst + oneClass + oneTest + listOf(
+                ".gitignore" to "/target/\n", "data/target/one.txt" to "1\n",
+                source(
+                    "src/test/java/dev/sample/CountTest.java",
+                    "package dev.sample;\nclass CountTest { @org.junit.jupiter.api.Test void counts() { org.junit.jupiter.api.Assertions.assertEquals(1, new java.io.File(\"data\", \"tar\" + \"get\").list().length); } }",
+                ),
+            ),
+        ) { File(it, "data/target/two.txt").writeText("2\n") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the map is of the agent yoriwake adds, a selecting run has passed over the first edit, and git
+    // names the same file after the second.
+    @Test
+    fun `a second edit of a file the tests read by path runs every test where yoriwake brings the agent`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.LimitTest", Aim.Forced("unmappable-paths"),
+            otherFirst + listOf(
+                "limits/most.txt" to "10",
+                source(
+                    "src/test/java/dev/sample/LimitTest.java",
+                    "package dev.sample;\nimport java.nio.file.*;\nclass LimitTest { @org.junit.jupiter.api.Test void atMostTen() throws Exception {\n" +
+                        "org.junit.jupiter.api.Assertions.assertTrue(Integer.parseInt(Files.readString(Path.of(\"limits\", \"most\" + \".txt\"))) <= 10); } }",
+                ),
+            ),
+            withoutJacoco,
+            primer = Primer(selecting) { project, output ->
+                assertTrue("Failures: 1" !in output, output)
+                File(project, "limits/most.txt").writeText("11")
+            },
+        ) { File(it, "limits/most.txt").writeText("9") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 }

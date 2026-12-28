@@ -113,7 +113,8 @@ class DeclineFunctionalTest : FunctionalTestSupport() {
             "org.gradle.unsafe.isolated-projects=true\norg.gradle.isolated-projects=true\n"
         )
 
-        val output = runner(dir, ":alpha:yoriwakeAuditTest", ":beta:yoriwakeAuditTest").build().output
+        val output = runner(dir, ":alpha:test", ":alpha:yoriwakeFetchMaps", ":alpha:yoriwakeAuditTest", ":beta:yoriwakeAuditTest").build().output
+        assertContains(output, "[yoriwake] :alpha:test: declined, isolated-projects: ")
 
         // It configures. That is the whole point: the decline must not be delivered by dying.
         assertContains(output, "[yoriwake] :alpha declined, isolated-projects: Isolated Projects is enabled")
@@ -257,6 +258,14 @@ class DeclineFunctionalTest : FunctionalTestSupport() {
         val whole = runner(dir, ":alpha:test", "-Dorg.gradle.configureondemand=false").build().output
         assertContains(whole, "[yoriwake] :alpha:test map updated")
         assertFalse("declined" in whole, whole)
+
+        // What that run answered speaks for no other one, and a new worktree's setup does not fail.
+        fun answers() = File(dir, ".gradle/yoriwake").walkTopDown().filter { it.name == "last-run.json" }.toList()
+        assertEquals(1, answers().size)
+        val later = runner(dir, ":alpha:test", "--rerun", ":alpha:yoriwakeFetchMaps").build().output
+        assertEquals(emptyList(), answers(), later)
+        assertContains(later, "[yoriwake] :alpha:test: declined, configure-on-demand: ")
+        assertContains(later, "Or accept full runs, so it has no map to copy")
         assertFalse("declined" in runner(dir, ":alpha:test", "-Pyoriwake.disabled").build().output)
     }
 

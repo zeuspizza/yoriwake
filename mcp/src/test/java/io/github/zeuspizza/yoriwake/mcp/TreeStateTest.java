@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** An edit made while the tests ran must show, and what the build writes for itself must not. */
@@ -116,6 +117,97 @@ class TreeStateTest {
         git(top, "commit", "-q", "-m", "a submodule");
         assertEquals(Set.of("sub"), movedBy(() -> write("sub/x", "x2")));
         assertEquals(Set.of("sub"), movedBy(() -> write("sub/x", "x3")));
+    }
+
+    private void repositoryAt(File directory) throws IOException {
+        Files.createDirectories(directory.toPath());
+        Files.writeString(new File(directory, "x").toPath(), "x");
+        git(directory, "init", "-q");
+        git(directory, "add", ".");
+        git(directory, "commit", "-q", "-m", "base");
+    }
+
+    @Test
+    void anEditGitSaysNothingOfInASubmoduleShows() throws IOException {
+        File inner = new File(top, "ignored/inner");
+        File middle = new File(top, "ignored/middle");
+        repositoryAt(inner);
+        repositoryAt(middle);
+        git(middle, "submodule", "--quiet", "add", inner.getAbsolutePath(), "inner");
+        git(middle, "config", "--file", ".gitmodules", "submodule.inner.ignore", "all");
+        git(middle, "commit", "-q", "-a", "-m", "a submodule");
+        git(top, "submodule", "--quiet", "add", middle.getAbsolutePath(), "mid");
+        git(top, "submodule", "--quiet", "update", "--init", "--recursive");
+        git(top, "commit", "-q", "-m", "a submodule");
+        TreeState clean = TreeState.of(top, List.of());
+        assertEquals(Set.of(), clean.changedIn(top, List.of("mid", "src"), List.of(clean.commit())));
+
+        assertEquals(Set.of("mid"), movedBy(() -> write("mid/inner/x", "x2")));
+        assertEquals(Set.of("mid"), TreeState.of(top, List.of()).changedIn(top, List.of("mid", "src"), List.of()));
+        write("mid/inner/x", "x");
+        git(new File(top, "mid"), "update-index", "--assume-unchanged", "x");
+        assertEquals(Set.of("mid"), movedBy(() -> write("mid/x", "x2")));
+    }
+
+    /** git passes over a `.git` that is no repository, and answers for the one around it. */
+    @Test
+    @Timeout(60)
+    void aSubmoduleWithoutARepositoryOfItsOwnEndsTheReading() throws IOException {
+        File fresh = new File(top, "ignored/fresh");
+        repositoryAt(new File(top, "ignored/other"));
+        assertTrue(fresh.mkdirs());
+        git(fresh, "init", "-q");
+        git(fresh, "submodule", "--quiet", "add", new File(top, "ignored/other").getAbsolutePath(), "sub");
+        assertTrue(new File(fresh, "sub/.git").delete() && new File(fresh, "sub/.git").mkdir());
+
+        assertThrows(IOException.class, () -> TreeState.of(fresh, List.of()));
+    }
+
+    @Test
+    void whatTheBuildWritesInAModuleThatIsASubmoduleIsNoEdit() throws IOException {
+        repositoryAt(new File(top, "ignored/other"));
+        git(top, "submodule", "--quiet", "add", new File(top, "ignored/other").getAbsolutePath(), "sub");
+        git(top, "commit", "-q", "-m", "a submodule");
+        TreeState before = TreeState.of(top, List.of("sub/build"));
+        write("sub/build/report.txt", "1");
+        assertEquals(Set.of(), TreeState.of(top, List.of("sub/build")).movedSince(before));
+        write("sub/builder.txt", "1");
+        assertEquals(Set.of("sub"), TreeState.of(top, List.of("sub/build")).movedSince(before));
+    }
+
+    @Test
+    void whereGitComparesAnotherDirectoryThereIsNoState(@TempDir File other) throws IOException {
+        git(top, "config", "core.worktree", other.getAbsolutePath());
+        IOException refused = assertThrows(IOException.class, () -> TreeState.of(top, List.of()));
+        assertTrue(refused.getMessage().contains("core.worktree"), refused.getMessage());
+    }
+
+    /** Prints the fingerprint of the files of the build in its argument. */
+    static final class Fingerprint {
+        public static void main(String[] args) throws IOException {
+            System.out.print(TreeState.of(new File(args[0]), List.of()).fingerprint());
+        }
+    }
+
+    /** git gives a hook in a linked worktree a {@code GIT_DIR}, by which it answers for the directory it is asked in alone. */
+    @Test
+    void startedByAHookInALinkedWorktreeTheWholeRepositoryIsSeen() throws IOException, InterruptedException {
+        write("service/pom.xml", "<project/>");
+        git(top, "add", ".");
+        git(top, "commit", "-q", "-m", "service");
+        git(top, "worktree", "add", "-q", "ignored/linked");
+        File linked = new File(top, "ignored/linked");
+        File service = new File(linked, "service");
+        Files.writeString(new File(linked, "src/A.java").toPath(), "a2");
+        ProcessBuilder hook = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(), "-cp", System.getProperty("java.class.path"),
+                Fingerprint.class.getName(), service.getPath()).redirectError(ProcessBuilder.Redirect.INHERIT);
+        hook.environment().put("GIT_DIR", new File(top, ".git/worktrees/linked").getPath());
+
+        Process process = hook.start();
+        String told = new String(process.getInputStream().readAllBytes());
+
+        assertEquals(0, process.waitFor());
+        assertEquals(TreeState.of(service, List.of()).fingerprint(), told);
     }
 
     @Test

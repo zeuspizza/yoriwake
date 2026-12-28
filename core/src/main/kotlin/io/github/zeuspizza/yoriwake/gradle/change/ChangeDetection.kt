@@ -749,6 +749,7 @@ internal object ChangeDetection {
         "core.trustctime=true",
         "core.checkStat=default",
         "diff.relative=false",
+        "log.showSignature=false",
         "status.showUntrackedFiles=all",
         "advice.graftFileDeprecated=false",
         "core.ignoreCase=false".takeUnless { letterCase.ignored() },
@@ -774,7 +775,8 @@ internal object ChangeDetection {
     /**
      * What git overlooks, relative to where [OVERLOOKED] was asked: a marked file that holds something else than the
      * index says, or a submodule with one in it. [leftOut] is a file that is not there and marked skip-worktree, as
-     * a sparse checkout does with all it leaves out: no edit, yet gone for a test that reads it.
+     * a sparse checkout does with all it leaves out, or a submodule that is not checked out: no edit, yet gone for a
+     * test that reads it.
      */
     internal class Overlooked(val path: String, val leftOut: Boolean)
 
@@ -884,7 +886,12 @@ internal object ChangeDetection {
             .mapNotNull { one -> runCatching { one to File(directory, one.path).toPath() }.getOrNull() }.toList()
         val (there, gone) = entries.partition { Files.exists(it.second, LinkOption.NOFOLLOW_LINKS) }
         val (submodules, marked) = there.partition { it.first.mode == SUBMODULE }
-        val changed = submodules.filter { (one, path) -> one.marked && Files.exists(path.resolve(".git")) || overlooksIn(path) ?: return null }.toMutableList()
+        // git says nothing of one whose directory is empty, and nothing again once its files are there.
+        val notCheckedOut = submodules.filter { (_, path) -> !Files.exists(path.resolve(".git")) && path.toFile().list()?.isEmpty() == true }
+        val inside = submodules.associate { (one, path) -> one to (overlookedInside(path) ?: return null) }
+        val changed = submodules.filter { (one, path) ->
+            one.marked && Files.exists(path.resolve(".git")) || inside.getValue(one).any { !it.leftOut }
+        }.toMutableList()
         val other = marked.filterNot { (one, path) -> sameKind(one.mode, path) && runCatching { blobOf(path, one.blob.length) }.getOrNull() == one.blob }
         // git itself for the rest, as it may keep a file otherwise than it writes it: line endings, Git LFS.
         val (converted, others) = other.partition { (one, path) -> sameKind(one.mode, path) && Files.isRegularFile(path) }
@@ -895,19 +902,22 @@ internal object ChangeDetection {
         }
         // git reports one that is gone and carries no mark.
         return gone.filter { it.first.marked }.map { Overlooked(it.first.path, leftOut = it.first.skipped) } +
+            notCheckedOut.map { Overlooked(it.first.path, leftOut = true) } +
+            // Named by itself, as the submodule that holds it would read as changed for ever.
+            inside.flatMap { (one, found) -> found.filter { it.leftOut }.map { Overlooked("${one.path}/${it.path}", leftOut = true) } } +
             changed.map { Overlooked(it.first.path, leftOut = false) }
     }
 
     /**
-     * Whether git overlooks anything in the submodule at [path]: a marked file, or all of it where its files stand
+     * What git overlooks in the submodule at [path]: its marked files, or all of it where its files stand
      * without a repository, of which git says nothing. Null when it cannot be told.
      */
-    private fun overlooksIn(path: Path): Boolean? {
+    private fun overlookedInside(path: Path): List<Overlooked>? {
         val directory = path.toFile()
-        if (!Files.exists(path.resolve(".git"))) return directory.list()?.isNotEmpty() == true
+        if (!Files.exists(path.resolve(".git"))) return if (directory.list()?.isNotEmpty() == true) listOf(Overlooked("", leftOut = false)) else emptyList()
         // A hook's variables name the index of the repository it runs in, which is not this one's.
         if (looksElsewhere(directory, ofItsOwn()) { top -> Files.isSameFile(top, path) }) return null
-        return overlookedOf(directory, ofItsOwn())?.any { !it.leftOut }
+        return overlookedOf(directory, ofItsOwn())
     }
 
     /**

@@ -29,7 +29,8 @@ guess.
   commit (the merge base with your branch's upstream by default, then with `origin/HEAD`;
   `origin/main`, `origin/master`, `main`, `master` as fallbacks) and widens that base back to the
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
-  so an edited ignored fixture runs every test, as a tracked one does. A changed git submodule counts as its
+  so an edited ignored fixture runs every test, as a tracked one does; from 0.14.0 on also by whether the file can be
+  executed (not on Windows, not with a map from before, and not a file a map [keeps as a secret](#secrets-in-a-map)). A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
   included, its own build output too; a `dependsOn` glob or `yoriwake-depends-on:` tag below a
   submodule (`/specs/*.yaml`) therefore matches nothing, and the warning says to name the
@@ -51,8 +52,8 @@ guess.
   exception: it counts by content, compared with the capture's just before the tests start, so one
   generated from git state, the clock or the environment (a `git.properties`, a build date or
   revision in a manifest) runs everything when it changed; see [Generated files on the test
-  classpath](#generated-files-on-the-test-classpath). A build-directory file off the classpath,
-  put there by hand or by a build step, is never seen as a change, unless
+  classpath](#generated-files-on-the-test-classpath). A file off the classpath that git does not track,
+  put into a build directory by hand or by a build step, is never seen as a change, the cases above aside, unless
   [`buildOutputStrict`](#closing-the-known-gaps) is set.
 - **A clone that is used again.** A CI machine's clone, or a developer's, keeps what an earlier build left in
   it, and git obeys some of that in a way that hides a change. yoriwake asks git for the commits and files that
@@ -62,7 +63,8 @@ guess.
   - A file marked `--assume-unchanged` or `--skip-worktree` counts by its content, in a submodule too: an edit
     of it is a change like any other uncommitted one. So is one a sparse checkout leaves out and the map was
     recorded with: with a map from a full checkout every test runs, until you record once in the sparse one.
-  - A submodule whose files stand there without its `.git` counts as changed.
+  - A submodule whose files stand there without its `.git` counts as changed. So does one that is checked out where the
+    map was recorded without it, or the other way round, until you record once more. New in 0.14.0.
   - `core.fsmonitor` is not asked, `core.trustctime` and `core.checkStat` are at git's defaults,
     `status.showUntrackedFiles` is `all`, and `diff.relative` and, on a file system that tells letter case
     apart, `core.ignoreCase` are off.
@@ -143,7 +145,8 @@ guess.
   leads into it, or when the test task depends on a task
   of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it, or that runs after a task of it
   in the same build by their order alone (`mustRunAfter`, `shouldRunAfter`, `finalizedBy`), or when the
-  test task itself runs after one so and declares its output as an input; a source added on a compile
+  test task itself runs after one so and declares its output as an input (or a file in a build directory that no
+  task of the build says it makes, where that one names no output); a source added on a compile
   task alone (`tasks.compileJava { source(...) }`) is not read.
 
   A copy or an archive from a directory above modules reads each of them, unless every name it includes is
@@ -454,7 +457,7 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   [Who can write the map you restore](#who-can-write-the-map-you-restore).
 - a class of the task's own output compiled for a newer Java than the plugin reads, or than the
   project's JaCoCo officially instruments (`class-file-unsupported`), or a test JVM newer than the
-  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks);
+  agent reads or, on Maven, older than it starts on (`test-jvm-unsupported`); see [New JDKs](#new-jdks);
 - under `javaAgentStrict`, a test JVM that starts with a Java agent besides yoriwake's, JaCoCo's and
   the reviewed ones (`java-agent`); see [Closing the known gaps](#closing-the-known-gaps);
 - under `nestedLauncherStrict`, a build that switches yoriwake's JUnit Platform listener off
@@ -1523,7 +1526,9 @@ everything as `environment-changed` ([The environment fingerprint](#the-environm
   asks for JVM 21, so the build fails. Gradle before 8.5 cannot run on JDK 21 (Gradle's
   compatibility matrix), so it always takes this path.
 - **Daemon JDK.** The plugin's classes are compiled for Java 21, so 21 is the floor.
-- **Test JVM JDK.** The agent is compiled with `release = 11`, so 11 is the floor. A test JVM on 25
+- **Test JVM JDK.** The agent is compiled with `release = 11`, so 11 is the floor. On Maven an
+  execution whose tests run on an older one (`<jvm>`, `<jdkToolchain>`, maven-toolchains-plugin) is declined
+  (`test-jvm-unsupported`) and runs every test. A test JVM on 25
   is tested with Gradle 9.8.0 only: Gradle runs Java 25 toolchains from 9.1.
 - **Not in the table, so not tested on a release:** Android hosts (below), and Kotlin Multiplatform
   until a release's matrix run has run its functional test; Kotest and plain TestNG (`useTestNG()`), which
@@ -1557,7 +1562,7 @@ newest version (or the test JVM's Java version), each reader it is above, and wh
   than any yoriwake knows is held to the newest one it does, and an older or unreadable one to the
   oldest; the run says so in one line. A build that swaps the JaCoCo agent artifact is judged by the
   `toolVersion` it sets. A multi-release jar entry counts only where the test JVM would load it.
-- **`test-jvm-unsupported`**: a newer yoriwake, or a test toolchain of an older Java. When Gradle
+- **`test-jvm-unsupported`**: a newer yoriwake, or a test toolchain of an older Java, from 11 on. When Gradle
   cannot report the test JVM's version (an `executable` it cannot probe), the agent checks the JVM
   it runs in: the run is a full run of that kind, and a recording run marks every class touched.
 
@@ -1675,6 +1680,13 @@ unit suites on every pull request, from a checkout with Windows line endings. A 
 operating system: one recorded on Linux or macOS makes a selecting run on Windows run every test
 as `environment-changed`, and the reverse, so a CI job that tests on several keeps one map per
 operating system, with the OS in its cache key.
+
+[The done check](#the-done-check) and the [agents' hook](../integrations/README.md) run there with
+each release, and with a change to more than the Maven half of the plugin: on one Gradle build through `gradlew.bat`, on one Maven build through `mvn.cmd`, and the hook under
+the `sh` of Git for Windows, each with a yes, a no and a build that does not start. Not tried on Windows, as those tests
+stand in a shell script for the wrapper: a filter, a skipped or declined task, and the other cases that turn a yes into
+a no. They run on Linux and macOS, over the same code. `mvnw.cmd` was not tried either.
+
 Three things differ:
 
 - **Paths longer than 260 characters.** Git for Windows lists them only with long paths enabled
@@ -2702,7 +2714,8 @@ Every round is recorded:
   test that passed or was skipped after a retry, and such a test is `FLAKY`.
 - On a selecting run, a retry round decides as the first round did, so every test that round ran
   and saw fail runs again, one its class alone selected included. `decisions.tsv` lists each test
-  once. A test that flipped there is kept as failed, as any failure on a selecting run is.
+  once. A selecting run that leaves tests out records nothing, so the map does not learn that a test flipped there:
+  it runs again while the change stands, and not once you undo it.
 - What failed in a test JVM is never left out in a later one of the same run, so a retry repeats every failed
   test, also one that ran only for another test's sake: a [TestNG test](#testng-on-the-junit-platform) that a test
   of another class depends on (`depended-on`), or a test under a JUnit 4 runner that runs its class whole. New in 0.14.0:
@@ -3960,7 +3973,7 @@ that nobody, and no coding agent, takes a run of some tests for one of all the c
 
 | `kind` | Meaning |
 |---|---|
-| `filtered` | Tests were named or left out for this run: `--tests`, patterns an IDE adds, `-Dtest`, `-Dit.test`, `-Dgroups` or another filter of Surefire's or Failsafe's given on Maven's command line or in `.mvn/maven.config`, by the plugin's property or by one the POM puts into its filter, `runLastFailed`, a dry run, Develocity running or choosing the tests, a budgeted recording whose isolated task `-x` excludes, or a filter that cannot be read. One the build script or the POM sets is the task as the build defines it, and is not counted, even where a `-P` property or a Maven profile of this run switches it on; nor is one an init script sets before the build script is done |
+| `filtered` | Tests were named or left out for this run: `--tests`, patterns an IDE adds, `-Dtest`, `-Dit.test`, `-Dgroups` or another filter of Surefire's or Failsafe's given on Maven's command line, in `.mvn/maven.config` or by a profile of `settings.xml`, by the plugin's property or by one the POM puts into its filter, `runLastFailed`, a dry run, Develocity running or choosing the tests, a budgeted recording whose isolated task `-x` excludes, or a filter that cannot be read. One the build script or the POM sets is the task as the build defines it, and is not counted, even where a `-P` property or a Maven profile of this run switches it on; nor is one an init script sets before the build script is done |
 | `full-run` | It left nothing out: a recording or observing run, or a selecting or complement run that ran everything |
 | `bypass` | It selected in [optimistic mode](#optimistic-mode) |
 | `complement` | It [left out what a selecting run had run](#running-what-a-selection-skipped); the two together cover the task |
@@ -4748,7 +4761,8 @@ git worktree add ../feature-x -b feature-x && cd ../feature-x
 ```
 
 Coding agents that work in worktrees can run the command as the worktree's setup step. It needs no
-network, compiles the test classes, runs no test and never fails the build. It prints one line per
+network, compiles the test classes, runs no test and never fails the build over a map it cannot copy: only an
+unusable [`YORIWAKE_FINGERPRINT_KEY`](#secrets-in-a-map) fails it. It prints one line per
 test task:
 
 ```
@@ -4773,7 +4787,7 @@ nothing is installed, the line says why, and the next run records as it would ha
 | `fetch-no-worktree-map` | No other worktree has a map of this task, of this map version and of the same user. |
 | `fetch-worktree-writing` | A build runs those tests in the other worktree, or was stopped before its map was whole. |
 | `fetch-environment-differs` | The [environment](#the-environment-fingerprint) differs, or the machine's time zone, locale, `os.version`, `user.name` or `user.home`: a container over the same clone is another place. |
-| `fetch-environment-unknown` | The map does not say where it was recorded, as one from before this release (record again there), or [withholds it](#secrets-in-a-map). |
+| `fetch-environment-unknown` | The map does not say where it was recorded, as one from before this release (record again there), or [withholds it](#secrets-in-a-map); or how the task starts its test JVM could not be read here. |
 | `fetch-checkout-differs` | git hides a difference, or a test may ask for one: see below. |
 | `fetch-tests-in-build` | The same build runs the tests. It was configured without the map, so they all run and record. |
 | `fetch-in-ci` | `CI`, or another variable a CI system sets, is set: there another worktree can be a pull request's. |
@@ -4781,6 +4795,7 @@ nothing is installed, the line says why, and the next run records as it would ha
 
 `fetch-checkout-differs` is any of these:
 
+- the build's classes could not all be searched for a path that is another one here;
 - a path marked skip-worktree (a sparse checkout) or assume-unchanged in either worktree, or
   `core.fileMode` off outside Windows;
 - a submodule checked out in either;
@@ -5132,9 +5147,10 @@ before, the POM had to bring it).
   of the module's own.
 - **It is left out where it buys nothing**: a build that runs no test (`mvn compile`,
   `mvn install -DskipTests`), a module whose test execution is [declined](#maven) or whose own
-  `<argLine>` leaves the agent out, and the test JVMs of
+  `<argLine>` leaves the agent out, which is then declined too (`no-jacoco-plugin`), and the test JVMs of
   an execution that records nothing: one declined as it starts (tests that run concurrently in one JVM,
-  TestNG off the JUnit Platform), and a selecting run that narrows.
+  TestNG off the JUnit Platform, a test JVM older than Java 11 or whose version cannot be told), and a selecting
+  run that narrows.
 - **A module with a JaCoCo of its own keeps it as configured, and gets no second agent**:
   `jacoco-maven-plugin` among its build plugins, with whatever goals; a JaCoCo goal on the command line
   (`mvn org.jacoco:jacoco-maven-plugin:prepare-agent verify`); a dependency on `org.jacoco` or
@@ -5652,6 +5668,29 @@ purge the cache. In these cases there is something to do or to know:
 - **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.13.0`, one ordinary cache miss.
 - **What you added for a limitation of 0.12.0 that is fixed** can go, such as an `alwaysRun` entry for a test other
   TestNG tests depend on, unless your build [retries failed tests](#retrying-failed-tests). The changelog lists [what is still open](../CHANGELOG.md#known-limitations-of-0130).
+
+### From 0.13.0 to 0.14.0
+
+Your map is left alone: the format stays at 7, and a map recorded on 0.13.0 keeps narrowing. Pull requests with a
+[trusted-map list](#who-can-write-the-map-you-restore), yoriwake-action's included, narrow from it too, so do not
+purge the cache. In these cases there is something to do or to know:
+
+- **Gradle, `org.gradle.configureondemand=true` or `--configure-on-demand`:** every run is a full run now, as it says. Give
+  the runs that record or select `-Dorg.gradle.configureondemand=false`.
+- **Maven, a module without JaCoCo** now runs its tests with JaCoCo's agent and records a map
+  ([JaCoCo on Maven](#jacoco-on-maven)). Where its tests do not stand an agent, set `jacoco.skip` in the module. A CI
+  that builds offline needs the plugin once; without it the module stays declined.
+- **yoriwake-action `v0.14.0` selects in a merge queue.** To keep every test running there, add `gh-readonly-queue/*` to
+  `fullRunBranches` before you upgrade the action ([Merge queues](#merge-queues)).
+- **`isolatedCaptureBudget`, Gradle 8.14 and 9.0 to 9.9:** the results of the picked classes are among the test task's own.
+  A CI step that collects those of `<task>YoriwakeIsolated` finds none.
+- **A linked git worktree with a `--project-cache-dir` outside it** keeps its maps in a directory of its own there
+  ([where](#several-worktrees-of-one-clone)). It records once more, and a CI cache of the old path misses.
+- **A sparse checkout, or a clone without its submodules,** that uses the map of a full one runs every test until it
+  records its own. So does a clone with submodules that uses the map of one without, such as CI's.
+- **A branch still on 0.13.0** that restores a map from 0.14.0 runs every test until it takes the upgrade, as 0.13.0
+  does not know what the map says of its machine.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.14.0`, one ordinary cache miss.
 
 ## Prior art
 

@@ -91,3 +91,7 @@ internal object Declines {
             ?: session.systemProperties.getProperty(name)
             ?: project.properties.getProperty(name)
 }
+
+/** What [session] was asked to run: its goals, or where it names none the POM's `<defaultGoal>`, which Maven does not list there. */
+internal fun goalsOf(session: MavenSession): List<String> =
+    session.goals.ifEmpty { session.topLevelProject?.defaultGoal.orEmpty().trim().split(Regex("\\s+")) }

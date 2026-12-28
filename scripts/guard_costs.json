@@ -5,6 +5,7 @@
  ],
  "estimated": [
   "maven/AddedAgentFunctionalTest",
+  "maven/LastRunFunctionalTest",
   "functional/FailFastOrderFunctionalTest",
   "functional/FetchMapFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
@@ -174,6 +175,7 @@
   "maven/FailsafeFunctionalTest": {"baseline": 45, "guard": 47},
   "maven/ForkingFunctionalTest": {"baseline": 23, "guard": 22},
   "maven/HostCoverageFunctionalTest": {"baseline": 28, "guard": 30},
+  "maven/LastRunFunctionalTest": {"baseline": 55, "guard": 50},
   "maven/LicenceGoalFunctionalTest": {"baseline": 80, "guard": 34},
   "maven/LineOnlyChangeFunctionalTest": {"baseline": 35, "guard": 34},
   "maven/MapProvenanceFunctionalTest": {"baseline": 78, "guard": 63},

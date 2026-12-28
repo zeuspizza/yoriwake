@@ -63,6 +63,19 @@ class IntegrationsTest {
         }
     }
 
+    /** Else an agent is told to leave alone what no build has, and nothing of what there is. */
+    @Test
+    void theSettingsTheRulesForbidAreThere() throws IOException {
+        String rules = rules();
+        String names = read(new File("../core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/SettingNames.kt"));
+        Matcher setting = Pattern.compile("\\(yoriwake\\.mode, yoriwake\\.complement, one named\\s+narrow\\.\\.\\. or \\.\\.\\.Unread\\)").matcher(rules);
+        assertTrue(setting.find(), rules);
+        for (String name : List.of("\"yoriwake.mode\"", "\"yoriwake.complement\"")) {
+            assertTrue(names.contains(name), name);
+        }
+        assertTrue(Pattern.compile("\"yoriwake\\.narrow\\w+\"").matcher(names).find() && Pattern.compile("\"yoriwake\\.\\w+Unread\"").matcher(names).find(), names);
+    }
+
     /** The command an agent reads from a configuration, in the project it is for. */
     @Test
     void eachConfigurationStartsTheServerOfTheProject() throws IOException, InterruptedException {
@@ -241,6 +254,12 @@ class IntegrationsTest {
         assertTrue(script("session-start", project, "true", block).contains("yoriwakeMcpSetup"));
         assertEquals("", script("stop", project, "true", block));
         assertFalse(started.exists());
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the test's stand-in for java is a shell script")
+    void anAnswerOfAWindowsJavaHoldsAnAgentToo() throws IOException, InterruptedException {
+        assertEquals("{\"decision\":\"block\"}\n", script("stop", project(".gradle"), "true", "printf '{\"decision\":\"block\"}\\r\\n'"));
     }
 
     @Test

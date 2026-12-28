@@ -21,7 +21,7 @@ internal object UntrackedUnread {
      * from, [bases] every commit it was taken against. Null when there is no base or no snapshot, or
      * git cannot say what it tracks, so that every path stays. Left out of [Judged.seen] is a file
      * whose reads the map holds by class name rather than by path (a source, a class file, an
-     * archive), one that shares its outermost untracked directory with sources, a link, and a
+     * archive), one outside the root, of which it holds none, one that shares its outermost untracked directory with sources, a link, and a
      * directory git lists as one path.
      */
     fun judge(
@@ -35,7 +35,7 @@ internal object UntrackedUnread {
     ): Judged? {
         if (bases.isEmpty()) return null
         val snapshot = File(mapDir, WorkingTree.SNAPSHOT_FILE).takeIf(File::isFile)?.readText()?.let(WorkingTree::parse) ?: return null
-        val captured = candidates.filter { it in snapshot.entries && readByPath(rootDir, it) }
+        val captured = candidates.filter { it in snapshot.entries && !it.startsWith("../") && readByPath(rootDir, it) }
         if (captured.isEmpty()) return null
         val tree = ForcingPaths.TrackedTree.list(bases, git) ?: return null
         val name = { path: String -> ForcingPaths.name(path, tree::holds) }

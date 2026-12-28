@@ -412,6 +412,22 @@ class PathIgnoreTest {
     }
 
     @Test
+    fun `a file git was told to overlook beside the build is kept, whatever build or project it lies in`(@TempDir dir: File) {
+        val root = File(dir, "service").apply { mkdirs() }
+        for (name in listOf("web/package.json", "other/settings.gradle")) File(dir, name).apply { parentFile.mkdirs() }.writeText("{}")
+        val paths = listOf("../docs/guide.md", "../web/src.txt", "../other/notes.txt")
+        val declared = PathIgnore.Declaration(
+            listOf("**/*.txt"), root, emptyList(), emptyList(), emptySet(), defaults = PathIgnore.DEFAULTS, includedBuildDirs = emptyList(),
+        )
+
+        val applied = PathIgnore.apply(paths, declared, { emptyList() }, namesNothing)
+
+        assertEquals(paths, applied.kept)
+        assertEquals(setOf(Protection.OUTSIDE_ROOT), applied.notIgnored.map { it.protection }.toSet())
+        for (path in paths) assertNull(PathIgnore.nestedBuildRoot(path, declared) ?: PathIgnore.nodeProjectRoot(path, declared), path)
+    }
+
+    @Test
     fun `a path a compiled class names is kept as named-in-classes`(@TempDir root: File) {
         val applied = PathIgnore.apply(
             listOf("README.md", "docs/guide.md"), declaration(root, "**/*.md"), handsUnknown, { setOf("README.md") },

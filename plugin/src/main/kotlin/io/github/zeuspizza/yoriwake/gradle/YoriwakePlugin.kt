@@ -5,8 +5,10 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.FetchMapTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.McpSetupTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
@@ -157,7 +159,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             "Gradle $running is older than $MINIMUM_GRADLE, the oldest this plugin supports",
             ScopeOutcome.NotApplied.Kind.GRADLE_TOO_OLD,
         )
-        project.tasks.withType(Test::class.java).names.toList().forEach { name ->
+        val names = project.tasks.withType(Test::class.java).names.toList()
+        names.forEach { name ->
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
@@ -165,6 +168,21 @@ public abstract class YoriwakePlugin : Plugin<Project> {
                 MapLocation.forTask(project.mapsHome(), test.path) to refusal
             })
         }
+        leaveNoAnswer(project, names, refusal)
+    }
+
+    /**
+     * What no declined build may do: leave an earlier run's `last-run.json` to speak for the tests it runs, or
+     * fail for want of the command that fetches a map, which a new worktree's setup may call.
+     */
+    private fun leaveNoAnswer(project: Project, names: List<String>, refusal: ScopeOutcome.NotApplied) {
+        names.forEach { name ->
+            project.tasks.named(name, Test::class.java).configure { test ->
+                val left = LastRun.fileIn(MapLocation.forTask(project.mapsHome(), test.path))
+                test.doFirst { left.delete() }
+            }
+        }
+        FetchMapTask.registerDeclined(project, names, refusal)
     }
 
     /**
@@ -237,7 +255,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
 
     /** The two diagnostic tasks of each test task of [project], which answer with [refusal], and read no other project. */
     private fun registerDeclined(project: Project, refusal: ScopeOutcome.NotApplied) {
-        project.tasks.withType(Test::class.java).names.toList().forEach { name ->
+        val names = project.tasks.withType(Test::class.java).names.toList()
+        names.forEach { name ->
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
@@ -245,6 +264,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
                 MapLocation.forTask(project.mapsHome(), test.path) to refusal
             }, crossProject = false)
         }
+        leaveNoAnswer(project, names, refusal)
     }
 
     private fun isDisabled(extension: YoriwakeExtension): Boolean =

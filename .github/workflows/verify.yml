@@ -1011,7 +1011,8 @@ jobs:
     needs: [changes, capture-on-windows]
     if: ${{ !cancelled() && needs.changes.outputs.gradle != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 15
+    # About 6 minutes for the selection, and as many for the two done checks.
+    timeout-minutes: 25
     steps:
       - name: allow long paths, and check out with the repository's LF line endings
         run: |
@@ -1042,7 +1043,16 @@ jobs:
 
       - name: publish the plugin locally
         shell: bash
-        run: ./gradlew :plugin:publishToMavenLocal --build-cache --console=plain
+        run: ./gradlew :plugin:publishToMavenLocal :maven:publishToMavenLocal --build-cache --console=plain
+
+      # The done check and the agents' hook as a Windows user has them: `gradlew.bat`, `mvn.cmd`, Git's own
+      # sh. The functional suites skip theirs here. Before the sample is broken, which it copies.
+      - name: a done check of a Gradle build
+        shell: bash
+        run: python .github/try_done_check.py gradle
+      - name: a done check of a Maven build
+        shell: bash
+        run: python .github/try_done_check.py maven
 
       - name: break Alpha so its tests fail
         shell: bash

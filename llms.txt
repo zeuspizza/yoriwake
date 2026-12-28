@@ -434,8 +434,8 @@ run: "everything" means the whole suite; read reason first.
 When a test fails, read changedClasses in its entry under failures, in raw/last-run.json of the task's
 map directory (below .gradle/yoriwake/, on Maven .yoriwake/yoriwake/): the changed code it ran when the
 map was recorded. An empty list does not clear the change.
-Never add a setting that leaves out tests the change needs (yoriwake.mode, yoriwake.onlyFailures,
-yoriwake.nextFailure) unless the user names it; then say so in your report.
+Never add a setting that leaves out tests the change needs (yoriwake.mode, yoriwake.complement, one named
+narrow... or ...Unread) unless the user names it; then say so in your report.
 Never report tests as passing unless yoriwake_done_check (or done-check on its jar) said done: true
 after your last edit; pass on its statement. On done: false, report its reasons, or fix them and check
 again. On ran: false, say that the tests were not checked.

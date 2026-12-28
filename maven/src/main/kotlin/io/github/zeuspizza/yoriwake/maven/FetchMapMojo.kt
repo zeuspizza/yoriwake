@@ -81,7 +81,7 @@ class FetchMapMojo : AbstractMojo() {
         override fun mapIn(top: File, linked: Boolean) = MapLocation.forTask(File(top, Recording.MAPS_HOME), each.key)
         override val excluded = WorkingTree.excluded(rootDir, session.allProjects.map { it.build.directory }) + Recording.BUILD_STATE
         override val workingDir: File get() = workingDirectory(project, session, configuration)
-        override val runsTests: Boolean get() = runsTests(session.goals, session.userProperties::getProperty)
+        override val runsTests: Boolean get() = runsTests(goalsOf(session), session.userProperties::getProperty)
         override val testWrittenPathsUnread: Boolean get() = module[SettingsCatalog.testWrittenPathsUnread]
 
         override fun environment(): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> =

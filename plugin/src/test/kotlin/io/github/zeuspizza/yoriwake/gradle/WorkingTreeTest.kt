@@ -109,6 +109,30 @@ class WorkingTreeTest {
     }
 
     @Test
+    fun `an ignored script that can no longer be executed is reported, also by a copy of the map, and an older map tells nothing of it`(
+        @TempDir dir: File,
+    ) {
+        Assumptions.assumeTrue(File.separatorChar == '/', "Windows has no such bit")
+        val root = repo(dir)
+        val (run, plain) = listOf("run.local", "plain.local").map { File(root, it).apply { writeText("x\n") } }
+        assertTrue(run.setExecutable(true))
+        val snapshot = captured(root)
+        val copied = assertNotNull(WorkingTree.inAnotherPlace(snapshot, emptySet(), emptySet()))
+        val again = assertNotNull(WorkingTree.inAnotherPlace(copied, emptySet(), emptySet()))
+        val older = snapshot.replace(Regex(",[-x]\t"), "\t")
+        for (each in listOf(snapshot, copied, again, older)) assertEquals(emptySet(), moved(root, each))
+
+        assertTrue(run.setExecutable(false) && plain.setExecutable(true))
+
+        assertEquals(setOf("run.local", "plain.local"), moved(root, snapshot))
+        assertEquals(setOf("run.local", "plain.local"), moved(root, copied))
+        assertEquals(setOf("run.local", "plain.local"), moved(root, again), "a copy of the copy")
+        assertEquals(emptySet(), moved(root, older))
+        val during = WorkingTree.reobserve(root, snapshot, WorkingTree.startStats(root, listOf("src/main/java/A.java"), emptyList()))
+        assertEquals(setOf("run.local", "plain.local"), assertNotNull(WorkingTree.parseMoves(assertNotNull(during).moved)).paths.keys)
+    }
+
+    @Test
     fun `build output and gradle state are not snapshotted`(@TempDir dir: File) {
         val root = repo(dir)
         File(root, "build/classes/A.class").also { it.parentFile.mkdirs() }.writeText("x")
@@ -384,7 +408,8 @@ class WorkingTreeTest {
     }
 
     /** Whether this platform's stat token carries a ctime, which only a hard link moves alone. */
-    private fun ctimeInToken(file: File) = WorkingTree.statToken(file.toPath())?.split(',')?.size == 4
+    /** Windows has the size and the time of the last write alone. */
+    private fun ctimeInToken(file: File) = WorkingTree.statToken(file.toPath()).orEmpty().split(',').size > 2
 
     private fun hardLink(root: File, source: File) {
         // Late enough to move the ctime; a second name for the same file, as Maven 4 installs a POM.

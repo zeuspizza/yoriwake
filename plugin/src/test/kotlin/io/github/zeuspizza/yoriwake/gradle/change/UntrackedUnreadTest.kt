@@ -155,6 +155,18 @@ class UntrackedUnreadTest {
         assertStays(applied(root, bases = emptyList()), null, case = "no base")
     }
 
+    /** As git names one it was told to overlook there. */
+    @Test
+    fun `a file beside the build stays, as no map holds its reads`(@TempDir dir: File) {
+        val root = repository(File(dir, "build").apply { mkdirs() })
+        write(dir, "beside.log")
+        val held = map(root, mapOf("../beside.log" to WorkingTree.Unknown), reads = emptyList())
+
+        val judged = UntrackedUnread.judge(root, held, listOf("HEAD"), listOf("../beside.log"), listOf("../beside.log"))
+
+        assertTrue("../beside.log" !in judged?.seen.orEmpty())
+    }
+
     @Test
     fun `a file a test JVM read stays, by itself, above it, below it or as every file`(@TempDir root: File) {
         repository(root)

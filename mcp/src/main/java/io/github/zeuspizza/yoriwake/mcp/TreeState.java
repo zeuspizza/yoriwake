@@ -18,6 +18,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -32,13 +36,20 @@ final class TreeState {
 
     private static final long GIT_SECONDS = 120;
 
+    /** How many submodules are read at once. */
+    private static final int SIDE_BY_SIDE = 8;
+
     private final String commit;
     /** By path from the repository's top level. */
     private final Map<String, String> digests;
 
-    private TreeState(String commit, Map<String, String> digests) {
+    /** The submodules among them that are as the commit has them. */
+    private final Set<String> unchanged;
+
+    private TreeState(String commit, Map<String, String> digests, Set<String> unchanged) {
         this.commit = commit;
         this.digests = digests;
+        this.unchanged = unchanged;
     }
 
     /**
@@ -55,7 +66,7 @@ final class TreeState {
      * has that commit.
      */
     static TreeState of(File root, Collection<String> buildOutput, String commit) throws IOException {
-        File top = new File(line(root, "rev-parse", "--show-toplevel"));
+        File top = topOf(root);
         // Where the build is in it: `service/`, or nothing at the top.
         String prefix = line(root, "rev-parse", "--show-prefix");
         List<String> output = new ArrayList<>();
@@ -65,11 +76,40 @@ final class TreeState {
         return read(top, output, commit);
     }
 
+    /** Refused where a {@code core.worktree} left in the clone makes git answer for the files of another directory. */
+    private static File topOf(File directory) throws IOException {
+        File top = new File(line(directory, "rev-parse", "--show-toplevel"));
+        for (File each = directory.getCanonicalFile(); each != null; each = each.getParentFile()) {
+            if (same(each, top)) {
+                return top;
+            }
+        }
+        throw elsewhere(directory);
+    }
+
+    private static boolean same(File directory, File top) throws IOException {
+        return top.isDirectory() && Files.isSameFile(directory.toPath(), top.toPath());
+    }
+
+    private static IOException elsewhere(File directory) {
+        return new IOException("git compares the files of another directory than " + directory + " (core.worktree)");
+    }
+
     private static TreeState read(File top, List<String> output, String against) throws IOException {
         // git writes what it learnt of the files back into its index, under a lock that a user's own command
         // would run into, and that stays when git is stopped. So it gets a copy, with the time that says which
         // files it must look at again.
-        File index = new File(line(top, "rev-parse", "--git-path", "index"));
+        String places = line(top, "rev-parse", "--show-toplevel", "--git-path", "index");
+        // Two lines, but for a name with a line end in it. Another top where a submodule's own repository is
+        // none, which git then passes over.
+        int end = places.indexOf('\n');
+        while (end >= 0 && !same(top, new File(places.substring(0, end)))) {
+            end = places.indexOf('\n', end + 1);
+        }
+        if (end < 0) {
+            throw elsewhere(top);
+        }
+        File index = new File(places.substring(end + 1));
         Path original = index.isAbsolute() ? index.toPath() : new File(top, index.getPath()).toPath();
         Path copy = Files.createTempDirectory("yoriwake-index").resolve("index");
         try {
@@ -93,10 +133,16 @@ final class TreeState {
         }
         TreeSet<String> paths = new TreeSet<>(commit.isEmpty() ? names(top, index, "ls-files", "-z")
                 : names(top, index, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", commit, "--"));
-        for (String tagged : names(top, index, "ls-files", "-v", "-z")) {
+        List<String> submodules = new ArrayList<>();
+        // `<tag> <mode> <blob> <stage>\t<path>` each.
+        for (String entry : names(top, index, "ls-files", "-v", "--stage", "-z")) {
+            String path = entry.substring(entry.indexOf('\t') + 1);
             // Files git was told to take as unchanged, or to leave out of the checkout: its diff names neither.
-            if (Character.isLowerCase(tagged.charAt(0)) || tagged.charAt(0) == 'S') {
-                paths.add(tagged.substring(2));
+            if (Character.isLowerCase(entry.charAt(0)) || entry.charAt(0) == 'S') {
+                paths.add(path);
+            }
+            if (entry.startsWith("160000 ", 2) && new File(new File(top, path), ".git").exists()) {
+                submodules.add(path);
             }
         }
         for (String path : names(top, index, "ls-files", "-z", "--others", "--exclude-standard")) {
@@ -106,10 +152,69 @@ final class TreeState {
             }
         }
         Map<String, String> digests = new TreeMap<>();
-        for (String path : paths) {
-            digests.put(path, digest(new File(top, path)));
+        // Each submodule, whatever git says of it: an edit marked as none in it, or in one nested below a
+        // `.gitmodules` that ignores it, is in no answer about this repository.
+        Set<String> unchanged = new TreeSet<>();
+        for (Map.Entry<String, TreeState> each : insides(top, submodules, output).entrySet()) {
+            TreeState inside = each.getValue();
+            digests.put(each.getKey(), inside.told());
+            if (!paths.contains(each.getKey()) && inside.unchanged.containsAll(inside.digests.keySet())) {
+                unchanged.add(each.getKey());
+            }
         }
-        return new TreeState(commit, digests);
+        for (String path : paths) {
+            if (!digests.containsKey(path)) {
+                digests.put(path, digest(top, path, output));
+            }
+        }
+        return new TreeState(commit, digests, unchanged);
+    }
+
+    /** The repository checked out in {@code path}, whose build output is what {@code output} names below it. */
+    private static TreeState inside(File top, String path, List<String> output) throws IOException {
+        String prefix = path.endsWith("/") ? path : path + "/";
+        List<String> below = new ArrayList<>();
+        for (String directory : output) {
+            if (directory.startsWith(prefix) && directory.length() > prefix.length()) {
+                below.add(directory.substring(prefix.length()));
+            }
+        }
+        return read(new File(top, path), below, null);
+    }
+
+    /** Side by side, as each takes a few git commands and an agent that stops waits for all of them. */
+    private static Map<String, TreeState> insides(File top, List<String> submodules, List<String> output) throws IOException {
+        Map<String, TreeState> found = new TreeMap<>();
+        if (submodules.isEmpty()) {
+            return found;
+        }
+        ExecutorService threads = Executors.newFixedThreadPool(Math.min(SIDE_BY_SIDE, submodules.size()), task -> {
+            // One a late git holds must not keep the program from ending.
+            Thread thread = new Thread(task, "yoriwake-submodule");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            Map<String, Future<TreeState>> asked = new TreeMap<>();
+            for (String path : submodules) {
+                asked.put(path, threads.submit(() -> inside(top, path, output)));
+            }
+            for (Map.Entry<String, Future<TreeState>> each : asked.entrySet()) {
+                found.put(each.getKey(), each.getValue().get());
+            }
+            return found;
+        } catch (ExecutionException failed) {
+            throw new IOException(failed.getCause().getMessage(), failed.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("git was interrupted");
+        } finally {
+            threads.shutdownNow();
+        }
+    }
+
+    private String told() {
+        return commit + digests;
     }
 
     /**
@@ -160,8 +265,9 @@ final class TreeState {
         if (directories.isEmpty()) {
             return Set.of();
         }
-        File top = new File(line(root, "rev-parse", "--show-toplevel"));
+        File top = topOf(root);
         Set<String> changed = new TreeSet<>(digests.keySet());
+        changed.removeAll(unchanged);
         for (String other : commits) {
             byte[] names = other.matches("[0-9a-f]+") ? git(top, true, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", other, "--") : null;
             if (names == null) {
@@ -181,18 +287,15 @@ final class TreeState {
         return holding;
     }
 
-    private static String digest(File file) throws IOException {
+    private static String digest(File top, String name, List<String> output) throws IOException {
+        File file = new File(top, name);
         Path path = file.toPath();
         if (Files.isSymbolicLink(path)) {
             return "link " + Files.readSymbolicLink(path);
         }
         if (Files.isDirectory(path)) {
-            // A submodule, or a repository inside this one, of which git names the directory alone.
-            if (!new File(file, ".git").exists()) {
-                return "directory";
-            }
-            TreeState inside = read(file, List.of(), null);
-            return inside.commit + inside.digests;
+            // A repository inside this one, of which git names the directory alone.
+            return new File(file, ".git").exists() ? inside(top, name, output).told() : "directory";
         }
         if (!Files.isRegularFile(path)) {
             return "none";

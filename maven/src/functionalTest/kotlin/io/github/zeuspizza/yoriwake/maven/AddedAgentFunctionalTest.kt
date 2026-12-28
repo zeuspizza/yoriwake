@@ -394,4 +394,70 @@ class AddedAgentFunctionalTest : SelectionFunctionalFixture() {
         assertEquals(recorded, File(libMap(project), "capture-commit").readText())
         assertContains(run(project, "verify", "-pl", "lib"), "[yoriwake] lib surefire:test (default-test) map updated: ")
     }
+
+    /** A JDK that runs this one's tools and says it is [version], or nothing of it. */
+    private fun jdk(dir: File, version: String?): File = File(dir, "jdk-$version").also { home ->
+        File(home, "bin").mkdirs()
+        for (tool in listOf("java", "javac")) File(home, "bin/$tool").apply {
+            writeText("#!/bin/sh\nexec '${System.getProperty("java.home")}/bin/$tool' \"$@\"\n")
+            setExecutable(true)
+        }
+        if (version != null) File(home, "release").writeText("IMPLEMENTOR=\"x\"\nJAVA_VERSION=\"$version\"\n")
+    }
+
+    /**
+     * yoriwake's agent starts on Java 11 and newer: a test JVM below it would end before its first
+     * test, in a build that passed before the plugin came.
+     */
+    @Test
+    fun `tests on a Java older than the agent's run without any agent`(@TempDir dir: File) {
+        val toolchains = File(dir, "toolchains.xml").apply {
+            writeText(
+                "<toolchains>" + listOf("1.8" to jdk(dir, "1.8.0_402"), "17" to jdk(dir, "17.0.9")).joinToString("") { (version, home) ->
+                    "<toolchain><type>jdk</type><provides><version>$version</version></provides><configuration><jdkHome>$home</jdkHome></configuration></toolchain>"
+                } + "</toolchains>",
+            )
+        }
+        val chosen = { version: String ->
+            "<build><plugins><plugin><artifactId>maven-toolchains-plugin</artifactId><version>3.2.0</version><executions><execution><goals><goal>toolchain</goal></goals>" +
+                "</execution></executions><configuration><toolchains><jdk><version>$version</version></jdk></toolchains></configuration></plugin></plugins></build>"
+        }
+        val asked = { version: String ->
+            "<build><plugins><plugin><artifactId>$surefire</artifactId><configuration><jdkToolchain><version>$version</version></jdkToolchain></configuration></plugin></plugins></build>"
+        }
+        val named = { home: File ->
+            "<build><plugins><plugin><artifactId>$surefire</artifactId><configuration><jvm>$home/bin/java</jvm></configuration></plugin></plugins></build>"
+        }
+        val old = "test-jvm-unsupported: its test JVM runs Java 8, and yoriwake's agent starts on Java 11 or newer"
+        val unknown = "test-jvm-unsupported: which Java its test JVM runs cannot be told"
+        for ((index, case) in listOf(
+            asked("1.8") to old, named(jdk(dir, "1.8.0_402")) to old, named(jdk(dir, null)) to unknown,
+            asked("17") to null, named(jdk(dir, "17.0.9")) to null,
+        ).withIndex()) {
+            val (pom, decline) = case
+            val project = withoutJacoco(File(dir, "$index").apply { mkdirs() }) { intoPom(it, "lib", pom) }
+
+            val output = run(project, "verify", "-pl", "lib", "-t", toolchains.path)
+
+            if (decline != null) declined(output, decline) else assertContains(output, "[yoriwake] lib surefire:test (default-test) map updated: ")
+            assertEquals(if (decline != null) 0 else 1, jacocoAgents(project), output)
+            val arguments = File(project, "lib/target/surefire-reports").walkTopDown().filter { it.extension == "xml" }.toList()
+            assertTrue(arguments.isNotEmpty(), "the tests did not run: $output")
+        }
+        // A goal of the build chooses it, after yoriwake has given the module its agent; compiling takes it too.
+        val project = withoutJacoco(File(dir, "goal").apply { mkdirs() }) { intoPom(it, "lib", chosen("1.8")) }
+        declined(run(project, "verify", "-pl", "lib", "-t", toolchains.path), old)
+        assertEquals(0, jacocoAgents(project))
+    }
+
+    @Test
+    fun `a JaCoCo of the POM's own does not take yoriwake's agent into an old Java`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<build><plugins><plugin><artifactId>$surefire</artifactId><configuration><jvm>${jdk(dir, "1.8.0_402")}/bin/java</jvm></configuration></plugin></plugins></build>",
+        )
+
+        declined(run(project, "verify", "-pl", "lib"), "test-jvm-unsupported: its test JVM runs Java 8")
+    }
 }

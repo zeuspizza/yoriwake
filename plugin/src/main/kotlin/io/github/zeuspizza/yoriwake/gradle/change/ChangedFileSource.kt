@@ -25,8 +25,10 @@ internal abstract class ChangedFileSource : ValueSource<String, ChangedFileSourc
         private const val MAX_READ_BYTES = 64L * 1024 * 1024
         private const val BUFFER_BYTES = 64 * 1024
 
-        /** The state of [file], as the class says. */
-        fun stateOf(file: File): String {
+        /** The state of [file], as the class says, and whether it can be executed, which Windows tells of every file. */
+        fun stateOf(file: File): String = contentOf(file) + if (File.separatorChar == '/' && file.canExecute()) " executable" else ""
+
+        private fun contentOf(file: File): String {
             val stat = "${file.length()} ${file.lastModified()}"
             if (file.length() > MAX_READ_BYTES) return stat
             return runCatching {

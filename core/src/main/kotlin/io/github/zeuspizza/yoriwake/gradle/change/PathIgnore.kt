@@ -226,6 +226,9 @@ internal object PathIgnore {
         fun mayBeLoose(path: String): Boolean =
             !maven && ClasspathScope.looseDir(path, moduleDirs.associateWith { it }, emptyMap()) != null
 
+        /** Whether [path] lies outside the root: as git's difference names it, or as one git was told to overlook there, from the root. */
+        fun liesOutside(path: String) = path in outsideRoot || path.startsWith("../")
+
         /** This declaration with [outside] as [outsideRoot]. */
         fun withOutsideRoot(outside: Set<String>) = copy(outsideRoot = outside)
 
@@ -577,7 +580,7 @@ internal object PathIgnore {
      */
     fun nestedBuildRoot(path: String, declaration: Declaration): String? {
         val included = declaration.includedBuildDirs ?: return null
-        if (path in declaration.outsideRoot || path.startsWith("\"")) return null
+        if (declaration.liesOutside(path) || path.startsWith("\"")) return null
         val directories = path.split('/').dropLast(1)
         for (depth in directories.indices) {
             val segments = directories.subList(0, depth + 1)
@@ -607,7 +610,7 @@ internal object PathIgnore {
     fun nodeProjectRoot(path: String, declaration: Declaration): String? {
         val included = declaration.includedBuildDirs ?: return null
         if (declaration.defaults.isEmpty()) return null
-        if (path in declaration.outsideRoot || path.startsWith("\"")) return null
+        if (declaration.liesOutside(path) || path.startsWith("\"")) return null
         val directories = path.split('/').dropLast(1)
         for (depth in directories.indices) {
             val segments = directories.subList(0, depth + 1)
@@ -649,7 +652,7 @@ internal object PathIgnore {
         val directories = if (isDirectory) segments else segments.dropLast(1)
         fun holds(dirs: List<String>) = dirs.any { it == whole || it.startsWith("$whole/") }
         return when {
-            path in declaration.outsideRoot -> Protection.OUTSIDE_ROOT
+            declaration.liesOutside(path) -> Protection.OUTSIDE_ROOT
             path.startsWith("\"") -> Protection.GIT_QUOTED
             // Gradle's names stay build files on Maven too, so a repository that builds both ways
             // keeps either build's files; a Gradle build treats a pom.xml as any other file.
