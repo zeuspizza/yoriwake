@@ -408,7 +408,8 @@ class WorkingTreeTest {
     }
 
     /** Whether this platform's stat token carries a ctime, which only a hard link moves alone. */
-    private fun ctimeInToken(file: File) = WorkingTree.statToken(file.toPath())?.split(',')?.size == 4
+    /** Windows has the size and the time of the last write alone. */
+    private fun ctimeInToken(file: File) = WorkingTree.statToken(file.toPath()).orEmpty().split(',').size > 2
 
     private fun hardLink(root: File, source: File) {
         // Late enough to move the ctime; a second name for the same file, as Maven 4 installs a POM.

@@ -143,6 +143,6 @@ class SecondEditAttempts : StagedAttempt() {
         File(dir, path).writeText(limits(11))
         File(dir, codec.first).appendText("// edited\n")
 
-        assertOutcome(Outcome.HELD_BY_FORCE, judged(dir, "dev.sample.A1LimitTest", Aim.Forced("unmappable-paths"), captured, gradle = both))
+        assertOutcome(Outcome.HELD_BY_FORCE, judged(dir, "dev.sample.A1LimitTest", Aim.Forced("no-coverage-for-changed"), captured, gradle = both))
     }
 }
