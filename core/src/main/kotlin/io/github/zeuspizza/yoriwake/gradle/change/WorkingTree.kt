@@ -555,7 +555,7 @@ internal object WorkingTree {
 
     /** [TOKEN_ELSEWHERE] with what [token] says of the file rather than of the place it lies in. */
     private fun elsewhere(token: String): String =
-        token.split(',').let { if (it.size == UNIX_FIELDS) "$TOKEN_ELSEWHERE,${it.last()}" else TOKEN_ELSEWHERE }
+        token.substringAfterLast(',').let { if (it == EXECUTABLE || it == NOT_EXECUTABLE) "$TOKEN_ELSEWHERE,$it" else TOKEN_ELSEWHERE }
 
     /** Whether an untracked file at [path] is tool state, no build output, that a listing leaves out: what a snapshot never holds. */
     fun isToolState(path: String): Boolean = isExcluded(path, emptySet(), { false }, withIdeState = true)

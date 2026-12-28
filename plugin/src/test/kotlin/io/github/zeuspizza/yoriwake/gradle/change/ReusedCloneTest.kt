@@ -331,6 +331,29 @@ class ReusedCloneTest {
     }
 
     @Test
+    fun `a submodule nested in another that is gone since the capture is moved, and a clone that never had it narrows`(@TempDir other: File) {
+        val (inner, middle) = listOf("inner", "middle").map { name ->
+            File(other, name).apply { mkdirs() }.also { said(it, "init", "-q"); File(it, "mode.txt").writeText("strict\n"); said(it, "add", "-A"); said(it, "commit", "-q", "-m", name) }
+        }
+        said(middle, "submodule", "--quiet", "add", inner.path, "inner")
+        said(middle, "commit", "-q", "-m", "inner")
+        said(clone, "submodule", "--quiet", "add", middle.path, "mid")
+        said(clone, "submodule", "--quiet", "update", "--init", "--recursive")
+        said(clone, "commit", "-q", "-am", "mid")
+        fun captured() = assertNotNull(WorkingTree.parse(WorkingTree.startSnapshot(clone, unpinned().toList(), null)))
+        val with = captured()
+
+        said(File(clone, "mid"), "submodule", "--quiet", "deinit", "-f", "inner")
+
+        assertEquals("", said(clone, "status", "--porcelain"), "git's own answer")
+        assertEquals(setOf("mid/inner"), WorkingTree.moved(clone, with, unpinned()))
+        val without = captured()
+        assertEquals(emptySet(), WorkingTree.moved(clone, without, unpinned()))
+        said(File(clone, "mid"), "submodule", "--quiet", "update", "--init")
+        assertEquals(setOf("mid/inner"), WorkingTree.moved(clone, without, unpinned()))
+    }
+
+    @Test
     fun `a new file in a submodule counts whatever its configuration shows, and one compared elsewhere has no answer`(@TempDir other: File) {
         val lib = embedded()
         said(lib, "config", "status.showUntrackedFiles", "no")

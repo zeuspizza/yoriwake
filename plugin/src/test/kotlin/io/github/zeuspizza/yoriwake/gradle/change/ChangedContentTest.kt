@@ -40,6 +40,18 @@ class ChangedContentTest {
     }
 
     @Test
+    fun `a file that can no longer be executed is another state of it`() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(File.separatorChar == '/', "Windows has no such bit")
+        val script = write("run.sh", "#!/bin/sh")
+        assertTrue(script.setExecutable(true))
+        val before = digest("run.sh")
+
+        assertTrue(script.setExecutable(false))
+
+        assertNotEquals(before, digest("run.sh"))
+    }
+
+    @Test
     fun `an empty file, an empty directory and nothing at all are three states`() {
         val absent = digest("a")
         write("a", "")

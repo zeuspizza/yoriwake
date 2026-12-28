@@ -232,6 +232,7 @@ REAL_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/Rea
 CLASSPATH_VIEW = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathView.kt"
 NOT_READ = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/NotRead.kt"
 DECLARATIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/Declarations.kt"
+CHANGED_FILE_SOURCE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangedFileSource.kt"
 PATH_IGNORE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PathIgnore.kt"
 AFTER_TEST = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AfterTest.kt"
 LEFT_OUT_EVERYTHING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/LeftOutEverything.kt"
@@ -979,11 +980,12 @@ def maven_unit_suite():
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
     reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, of the
     goals that scope reaches, of the warnings a goal prints before its tests, of what a POM's
-    values were made from, of what a goal's failure says of its forks, and of what narrows one run."""
+    values were made from, of what a goal's failure says of its forks, of what narrows one run, and of
+    the Java a launcher starts."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
                    "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*",
                    "--tests", "*AgentScopeTest*", "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*",
-                   "--tests", "*ExpressionsTest*", "--tests", "*ForkFailuresTest*", "--tests", "*RunFilterTest*", "--rerun"])
+                   "--tests", "*ExpressionsTest*", "--tests", "*ForkFailuresTest*", "--tests", "*RunFilterTest*", "--tests", "*TestJvmTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -2384,10 +2386,10 @@ MUTATIONS = [
      "if (Files.isExecutable(path)) \"100755\" else \"100644\"", "if (Files.isExecutable(path)) mode else \"100644\"",
      unit_suite, "an overlooked file that can be executed now is listed"),
     ("an edit overlooked in a submodule is no change", CHANGE_DETECTION,
-     "        return overlookedOf(directory, ofItsOwn())?.any { !it.leftOut }", "        return false",
+     "        return overlookedOf(directory, ofItsOwn())\n", "        return emptyList()\n",
      unit_suite, "an edit overlooked in a submodule, or a submodule overlooked itself, is told as the submodule"),
     ("a submodule whose repository is gone holds no change", CHANGE_DETECTION,
-     "return directory.list()?.isNotEmpty() == true", "return false",
+     "return if (directory.list()?.isNotEmpty() == true) listOf(Overlooked(\"\", leftOut = false)) else emptyList()", "return emptyList()",
      unit_suite, "an edit is overlooked in a submodule gitmodules does not name, and in one that lost its repository"),
     ("git's answers of a submodule are of another directory and believed", CHANGE_DETECTION,
      "        if (looksElsewhere(directory, ofItsOwn()) { top -> Files.isSameFile(top, path) }) return null\n", "",
@@ -13464,7 +13466,7 @@ MUTATIONS = [
      "a.sha == b.sha && sameExecutable(a.stat, b.stat)\n        a === Absent", "a.sha == b.sha\n        a === Absent",
      unit_suite, "an ignored script that can no longer be executed is reported, also by a copy of the map"),
     ("a copied map forgets which files can be executed", WORKING_TREE,
-     "if (it.size == UNIX_FIELDS) \"$TOKEN_ELSEWHERE,${it.last()}\" else TOKEN_ELSEWHERE", "TOKEN_ELSEWHERE",
+     "if (it == EXECUTABLE || it == NOT_EXECUTABLE) \"$TOKEN_ELSEWHERE,$it\" else TOKEN_ELSEWHERE", "TOKEN_ELSEWHERE",
      unit_suite, "an ignored script that can no longer be executed is reported, also by a copy of the map"),
     ("git writes a signature's verdict before a commit", CHANGE_DETECTION,
      "        \"log.showSignature=false\",\n", "",
@@ -13476,7 +13478,7 @@ MUTATIONS = [
      "        FetchMapTask.registerDeclined(project, names, refusal)\n", "",
      functional_suite, "a build configured on demand gets a named decline and an audit, and its tests run"),
     ("a fetch counts build output the run that uses the copy leaves out", FETCH_MAP_TASK,
-     "task.excludedPaths = projects.excludedPaths", "task.excludedPaths = WorkingTree.excluded(project.rootDir, projects.buildDirs.values)",
+     "task.excludedPaths = projects.excludedPaths", "task.excludedPaths = io.github.zeuspizza.yoriwake.gradle.change.WorkingTree.excluded(project.rootDir, projects.buildDirs.values)",
      functional_suite, "an empty directory in the sibling's build logic output does not run every test in the copy"),
     ("a task before the tests that names no output counts for nothing", CLASSPATH_FACTS,
      "task.actions.isNotEmpty() && madeByNobody", "false",
@@ -13485,7 +13487,7 @@ MUTATIONS = [
      "task.actions.isNotEmpty() && madeByNobody", "task.actions.isNotEmpty()",
      functional_suite, "an unrelated module's edit runs no test of a task that runs after that module's tests or is finalized elsewhere"),
     ("a done check misses an edit git says nothing of in a submodule", MCP_TREE_STATE,
-     "entry.startsWith(\"160000 \") && ", "false && ",
+     "entry.startsWith(\"160000 \", 2) && ", "false && ",
      mcp_unit_suite, "anEditGitSaysNothingOfInASubmoduleShows"),
     ("every submodule reads as changed", MCP_TREE_STATE,
      "        changed.removeAll(unchanged);\n", "",
@@ -13494,11 +13496,29 @@ MUTATIONS = [
      "if (directory.startsWith(prefix) && directory.length() > prefix.length()) {", "if (false) {",
      mcp_unit_suite, "whatTheBuildWritesInAModuleThatIsASubmoduleIsNoEdit"),
     ("a done check believes a git that compares another directory", MCP_TREE_STATE,
-     "if (top.isDirectory() && Files.isSameFile(each.toPath(), top.toPath())) {", "if (true) {",
+     "return top.isDirectory() && Files.isSameFile(directory.toPath(), top.toPath());", "return true;",
      mcp_unit_suite, "whereGitComparesAnotherDirectoryThereIsNoState"),
     ("a done check a git hook starts looks at the hook's repository", GIT_COMMAND,
      "        git.environment().keySet().removeAll(OF_ONE_WORKTREE);\n", "",
      mcp_unit_suite, "startedByAHookInALinkedWorktreeTheWholeRepositoryIsSeen"),
+    ("the stop hook's script passes on no answer that ends as Windows ends a line", STOP_HOOK_SCRIPT,
+     "  out=${out%\"$(printf '\\r')\"}\n", "",
+     mcp_unit_suite, "anAnswerOfAWindowsJavaHoldsAnAgentToo"),
+    ("a file beside the build counts as one the capture could judge", UNTRACKED_UNREAD,
+     "!it.startsWith(\"../\") && ", "",
+     unit_suite, "a file beside the build stays, as no map holds its reads"),
+    ("a JDK 8 that has no release file is not told", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/TestJvm.kt",
+     "?: 8.takeIf {", "?: 8.takeIf { false }?.takeIf {",
+     maven_unit_suite, "the Java of a launcher is told by its JDK"),
+    ("a submodule nested in another is gone unseen", CHANGE_DETECTION,
+     "found.filter { it.leftOut }.map {", "found.filter { false }.map {",
+     unit_suite, "a submodule nested in another that is gone since the capture is moved, and a clone that never had it narrows"),
+    ("a file that can no longer be executed leaves the test task up to date", CHANGED_FILE_SOURCE,
+     "contentOf(file) + if (File.separatorChar == '/' && file.canExecute()) \" executable\" else \"\"", "contentOf(file)",
+     unit_suite, "a file that can no longer be executed is another state of it"),
+    ("a value of the POM's own counts as one of settings.xml", RUN_FILTER,
+     "own.filter { name -> written.none { it.getChild(name.removePrefix(\"$prefix.\")) != null } }", "own",
+     maven_unit_suite, "a profile of the settings filters only what the POM leaves open"),
     ("a failed build's words reach an agent as the server's own", MCP_SELECT_TESTS,
      "UntrustedText.fence(Arrays.asList(lines).subList(1, lines.length))", "String.join(\"\\n\", Arrays.asList(lines).subList(1, lines.length))",
      mcp_unit_suite, "aFailedBuildIsAToolErrorWithItsLastLines"),

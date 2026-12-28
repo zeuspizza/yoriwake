@@ -338,18 +338,18 @@ private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph
     val before = ordered.toMutableSet()
     val pending = ArrayDeque(ordered)
     while (pending.isNotEmpty()) graph.getDependencies(pending.removeFirst()).forEach { if (before.add(it)) pending += it }
-    fun Task.outputPaths(): List<Path>? = earlyFiles(outputs.files)?.files?.mapNotNull { pathOf(it)?.let(::anyCase) }
     fun touches(a: Path, b: Path) = a.startsWith(b) || b.startsWith(a)
     val madeByNobody by lazy {
         val built = facts.buildDirs.values.mapNotNull { pathOf(File(it))?.let(::anyCase) }
-        val made = graph.allTasks.flatMap { it.outputPaths().orEmpty() }
-        inputs.any { input -> built.any(input::startsWith) && made.none { touches(it, input) } }
+        inputs.any { input -> built.any(input::startsWith) && !facts.closures.isMade(input, graph) }
     }
     return before.filterTo(mutableSetOf()) { task ->
-        val outputs = task.outputPaths() ?: return@filterTo true
+        val outputs = outputPaths(task) ?: return@filterTo true
         if (outputs.isEmpty()) task.actions.isNotEmpty() && madeByNobody else outputs.any { made -> inputs.any { touches(made, it) } }
     }
 }
+
+private fun outputPaths(task: Task): List<Path>? = earlyFiles(task.outputs.files)?.files?.mapNotNull { pathOf(it)?.let(::anyCase) }
 
 /**
  * The closures of a build's test tasks, each told as its own listener of the task graph runs. The last of
@@ -363,6 +363,18 @@ internal class DependencyClosures(private val modules: ModuleDirectories, privat
 
     private val asked = mutableListOf<One>()
     private var waiting = 0
+
+    /** What the tasks of the graph say they make, and every directory above it; listed once, as each test task asks. */
+    private var made: Pair<Set<Path>, Set<Path>>? = null
+
+    /** Whether a task of [graph] says it makes [path], a file below it or a directory above it. */
+    fun isMade(path: Path, graph: TaskExecutionGraph): Boolean {
+        fun upwards(from: Path) = generateSequence(from) { it.parent }
+        val (outputs, above) = synchronized(this) {
+            made ?: graph.allTasks.flatMapTo(HashSet()) { outputPaths(it).orEmpty() }.let { it to it.flatMapTo(HashSet(), ::upwards) }.also { made = it }
+        }
+        return path in above || upwards(path).any(outputs::contains)
+    }
 
     /** Each finalizer in the graph to the tasks it finalizes. */
     private var finalized: Map<Task, Set<Task>>? = null

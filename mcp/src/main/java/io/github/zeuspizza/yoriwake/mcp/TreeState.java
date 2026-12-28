@@ -18,6 +18,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -31,6 +35,9 @@ final class TreeState {
     private static final Set<String> OWN_STATE = Set.of(".gradle", ".yoriwake", ".kotlin", ".intellijPlatform");
 
     private static final long GIT_SECONDS = 120;
+
+    /** How many submodules are read at once. */
+    private static final int SIDE_BY_SIDE = 8;
 
     private final String commit;
     /** By path from the repository's top level. */
@@ -73,18 +80,36 @@ final class TreeState {
     private static File topOf(File directory) throws IOException {
         File top = new File(line(directory, "rev-parse", "--show-toplevel"));
         for (File each = directory.getCanonicalFile(); each != null; each = each.getParentFile()) {
-            if (top.isDirectory() && Files.isSameFile(each.toPath(), top.toPath())) {
+            if (same(each, top)) {
                 return top;
             }
         }
-        throw new IOException("git compares the files of another directory than " + directory + " (core.worktree)");
+        throw elsewhere(directory);
+    }
+
+    private static boolean same(File directory, File top) throws IOException {
+        return top.isDirectory() && Files.isSameFile(directory.toPath(), top.toPath());
+    }
+
+    private static IOException elsewhere(File directory) {
+        return new IOException("git compares the files of another directory than " + directory + " (core.worktree)");
     }
 
     private static TreeState read(File top, List<String> output, String against) throws IOException {
         // git writes what it learnt of the files back into its index, under a lock that a user's own command
         // would run into, and that stays when git is stopped. So it gets a copy, with the time that says which
         // files it must look at again.
-        File index = new File(line(top, "rev-parse", "--git-path", "index"));
+        String places = line(top, "rev-parse", "--show-toplevel", "--git-path", "index");
+        // Two lines, but for a name with a line end in it. Another top where a submodule's own repository is
+        // none, which git then passes over.
+        int end = places.indexOf('\n');
+        while (end >= 0 && !same(top, new File(places.substring(0, end)))) {
+            end = places.indexOf('\n', end + 1);
+        }
+        if (end < 0) {
+            throw elsewhere(top);
+        }
+        File index = new File(places.substring(end + 1));
         Path original = index.isAbsolute() ? index.toPath() : new File(top, index.getPath()).toPath();
         Path copy = Files.createTempDirectory("yoriwake-index").resolve("index");
         try {
@@ -108,10 +133,16 @@ final class TreeState {
         }
         TreeSet<String> paths = new TreeSet<>(commit.isEmpty() ? names(top, index, "ls-files", "-z")
                 : names(top, index, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", commit, "--"));
-        for (String tagged : names(top, index, "ls-files", "-v", "-z")) {
+        List<String> submodules = new ArrayList<>();
+        // `<tag> <mode> <blob> <stage>\t<path>` each.
+        for (String entry : names(top, index, "ls-files", "-v", "--stage", "-z")) {
+            String path = entry.substring(entry.indexOf('\t') + 1);
             // Files git was told to take as unchanged, or to leave out of the checkout: its diff names neither.
-            if (Character.isLowerCase(tagged.charAt(0)) || tagged.charAt(0) == 'S') {
-                paths.add(tagged.substring(2));
+            if (Character.isLowerCase(entry.charAt(0)) || entry.charAt(0) == 'S') {
+                paths.add(path);
+            }
+            if (entry.startsWith("160000 ", 2) && new File(new File(top, path), ".git").exists()) {
+                submodules.add(path);
             }
         }
         for (String path : names(top, index, "ls-files", "-z", "--others", "--exclude-standard")) {
@@ -124,14 +155,11 @@ final class TreeState {
         // Each submodule, whatever git says of it: an edit marked as none in it, or in one nested below a
         // `.gitmodules` that ignores it, is in no answer about this repository.
         Set<String> unchanged = new TreeSet<>();
-        for (String entry : names(top, index, "ls-files", "--stage", "-z")) {
-            String path = entry.substring(entry.indexOf('\t') + 1);
-            if (entry.startsWith("160000 ") && new File(new File(top, path), ".git").exists()) {
-                TreeState inside = inside(top, path, output);
-                digests.put(path, inside.told());
-                if (!paths.contains(path) && inside.unchanged.containsAll(inside.digests.keySet())) {
-                    unchanged.add(path);
-                }
+        for (Map.Entry<String, TreeState> each : insides(top, submodules, output).entrySet()) {
+            TreeState inside = each.getValue();
+            digests.put(each.getKey(), inside.told());
+            if (!paths.contains(each.getKey()) && inside.unchanged.containsAll(inside.digests.keySet())) {
+                unchanged.add(each.getKey());
             }
         }
         for (String path : paths) {
@@ -151,8 +179,38 @@ final class TreeState {
                 below.add(directory.substring(prefix.length()));
             }
         }
-        File directory = new File(top, path);
-        return read(topOf(directory), below, null);
+        return read(new File(top, path), below, null);
+    }
+
+    /** Side by side, as each takes a few git commands and an agent that stops waits for all of them. */
+    private static Map<String, TreeState> insides(File top, List<String> submodules, List<String> output) throws IOException {
+        Map<String, TreeState> found = new TreeMap<>();
+        if (submodules.isEmpty()) {
+            return found;
+        }
+        ExecutorService threads = Executors.newFixedThreadPool(Math.min(SIDE_BY_SIDE, submodules.size()), task -> {
+            // One a late git holds must not keep the program from ending.
+            Thread thread = new Thread(task, "yoriwake-submodule");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            Map<String, Future<TreeState>> asked = new TreeMap<>();
+            for (String path : submodules) {
+                asked.put(path, threads.submit(() -> inside(top, path, output)));
+            }
+            for (Map.Entry<String, Future<TreeState>> each : asked.entrySet()) {
+                found.put(each.getKey(), each.getValue().get());
+            }
+            return found;
+        } catch (ExecutionException failed) {
+            throw new IOException(failed.getCause().getMessage(), failed.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("git was interrupted");
+        } finally {
+            threads.shutdownNow();
+        }
     }
 
     private String told() {

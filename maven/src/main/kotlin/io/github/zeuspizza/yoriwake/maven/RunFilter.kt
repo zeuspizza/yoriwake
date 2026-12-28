@@ -58,7 +58,7 @@ internal object RunFilter {
         fun on(value: String?) = value != null && (value.isBlank() || value.trim().toBoolean())
         val referenced = written.flatMap { configuration -> SWITCHES.keys.flatMap { configuration.getChildren(it).asList() } }.flatMap(::references)
         return (SWITCHES.values.firstOrNull { on(given(it)) } ?: referenced.firstOrNull { on(user(it)) })?.let { "-D$it" }
-            ?: (SWITCHES.values + referenced).firstOrNull { on(settings(it)) }?.let { "$it $OF_SETTINGS" }
+            ?: (SWITCHES.filterKeys { parameter -> written.none { it.getChild(parameter) != null } }.values + referenced).firstOrNull { on(settings(it)) }?.let { "$it $OF_SETTINGS" }
     }
 
     /** Null when nothing narrows it; [named] is [namedTests]', [lastFailed] whether it may run only what failed last time. */
@@ -82,7 +82,8 @@ internal object RunFilter {
         return named
             ?: own.firstNotNullOfOrNull { said(it, given(it)) }
             ?: referenced.firstNotNullOfOrNull { said(it, user(it)) }
-            ?: (own + referenced).firstNotNullOfOrNull { name -> settings(name)?.trim()?.takeIf(String::isNotEmpty)?.let { "$name=$it $OF_SETTINGS" } }
+            // Only what the POM leaves open: its own value outranks the property.
+            ?: (own.filter { name -> written.none { it.getChild(name.removePrefix("$prefix.")) != null } } + referenced).firstNotNullOfOrNull { name -> settings(name)?.trim()?.takeIf(String::isNotEmpty)?.let { "$name=$it $OF_SETTINGS" } }
             ?: RunStatus.DRY_RUN.takeIf { given(DRY_RUN_PROPERTY).toBoolean() }
             ?: "runLastFailed, which may run only the tests that failed last time".takeIf { lastFailed }
     }

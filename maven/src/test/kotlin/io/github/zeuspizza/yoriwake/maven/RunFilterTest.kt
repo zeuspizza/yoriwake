@@ -45,6 +45,20 @@ class RunFilterTest {
     }
 
     @Test
+    fun `a profile of the settings filters only what the POM leaves open`() {
+        val set = mapOf("groups" to "fast", "skipITs" to "true")
+        fun configuration(written: String) = listOf<Xpp3Dom>(Xpp3DomBuilder.build(StringReader("<configuration>$written</configuration>")))
+        fun of(written: String) = RunFilter.of(Recording.SUREFIRE, null, false, { null }, { null }, configuration(written), set::get)
+        fun off(written: String) = RunFilter.switchedOff({ null }, { null }, configuration(written), set::get)
+
+        assertEquals("groups=fast in a profile of settings.xml", of(""))
+        assertEquals("groups=fast in a profile of settings.xml", of("<includes><include>\${groups}</include></includes>"))
+        assertNull(of("<groups>slow</groups>"))
+        assertEquals("skipITs in a profile of settings.xml", off(""))
+        assertNull(off("<skipITs>false</skipITs>"))
+    }
+
+    @Test
     fun `a filter the POM spells with a property is the run's where the run gives that property`() {
         for (written in listOf(
             "<excludedGroups>\${tags}</excludedGroups>", "<includes><include>**/\${tags}*.java</include></includes>",

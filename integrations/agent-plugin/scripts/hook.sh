@@ -52,6 +52,8 @@ if ! untracked; then
 fi
 
 if out=$(java -jar "$jars/yoriwake-mcp.jar" hook "$1" --jar "$jars/yoriwake-mcp.jar" --project "$CLAUDE_PROJECT_DIR" --data "$CLAUDE_PLUGIN_DATA" 2>/dev/null); then
+  # On Windows Java ends its line with a carriage return, which the shell leaves on.
+  out=${out%"$(printf '\r')"}
   case $out in
     '{'*'}') printf '%s\n' "$out" ;;
   esac

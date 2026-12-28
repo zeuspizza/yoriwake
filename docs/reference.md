@@ -30,7 +30,7 @@ guess.
   `origin/main`, `origin/master`, `main`, `master` as fallbacks) and widens that base back to the
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
   so an edited ignored fixture runs every test, as a tracked one does; from 0.14.0 on also by whether the file can be
-  executed (not on Windows, nor with a map from before). A changed git submodule counts as its
+  executed (not on Windows, not with a map from before, and not a file a map [keeps as a secret](#secrets-in-a-map)). A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
   included, its own build output too; a `dependsOn` glob or `yoriwake-depends-on:` tag below a
   submodule (`/specs/*.yaml`) therefore matches nothing, and the warning says to name the
@@ -1562,7 +1562,7 @@ newest version (or the test JVM's Java version), each reader it is above, and wh
   than any yoriwake knows is held to the newest one it does, and an older or unreadable one to the
   oldest; the run says so in one line. A build that swaps the JaCoCo agent artifact is judged by the
   `toolVersion` it sets. A multi-release jar entry counts only where the test JVM would load it.
-- **`test-jvm-unsupported`**: a newer yoriwake, or a test toolchain of an older Java, but no older than 11. When Gradle
+- **`test-jvm-unsupported`**: a newer yoriwake, or a test toolchain of an older Java, from 11 on. When Gradle
   cannot report the test JVM's version (an `executable` it cannot probe), the agent checks the JVM
   it runs in: the run is a full run of that kind, and a recording run marks every class touched.
 
@@ -1681,8 +1681,8 @@ operating system: one recorded on Linux or macOS makes a selecting run on Window
 as `environment-changed`, and the reverse, so a CI job that tests on several keeps one map per
 operating system, with the OS in its cache key.
 
-[The done check](#the-done-check) and the [agents' hook](../integrations/README.md) run there on every pull request
-that touches them: on one Gradle build through `gradlew.bat`, on one Maven build through `mvn.cmd`, and the hook under
+[The done check](#the-done-check) and the [agents' hook](../integrations/README.md) run there with
+each release, and with a change to more than the Maven half of the plugin: on one Gradle build through `gradlew.bat`, on one Maven build through `mvn.cmd`, and the hook under
 the `sh` of Git for Windows, each with a yes, a no and a build that does not start. Not tried on Windows, as those tests
 stand in a shell script for the wrapper: a filter, a skipped or declined task, and the other cases that turn a yes into
 a no. They run on Linux and macOS, over the same code. `mvnw.cmd` was not tried either.
@@ -5687,7 +5687,7 @@ purge the cache. In these cases there is something to do or to know:
 - **A linked git worktree with a `--project-cache-dir` outside it** keeps its maps in a directory of its own there
   ([where](#several-worktrees-of-one-clone)). It records once more, and a CI cache of the old path misses.
 - **A sparse checkout, or a clone without its submodules,** that uses the map of a full one runs every test until it
-  records its own.
+  records its own. So does a clone with submodules that uses the map of one without, such as CI's.
 - **A branch still on 0.13.0** that restores a map from 0.14.0 runs every test until it takes the upgrade, as 0.13.0
   does not know what the map says of its machine.
 - **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.14.0`, one ordinary cache miss.

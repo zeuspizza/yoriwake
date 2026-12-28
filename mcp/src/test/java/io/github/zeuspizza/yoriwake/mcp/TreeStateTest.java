@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** An edit made while the tests ran must show, and what the build writes for itself must not. */
@@ -146,6 +147,20 @@ class TreeStateTest {
         write("mid/inner/x", "x");
         git(new File(top, "mid"), "update-index", "--assume-unchanged", "x");
         assertEquals(Set.of("mid"), movedBy(() -> write("mid/x", "x2")));
+    }
+
+    /** git passes over a `.git` that is no repository, and answers for the one around it. */
+    @Test
+    @Timeout(60)
+    void aSubmoduleWithoutARepositoryOfItsOwnEndsTheReading() throws IOException {
+        File fresh = new File(top, "ignored/fresh");
+        repositoryAt(new File(top, "ignored/other"));
+        assertTrue(fresh.mkdirs());
+        git(fresh, "init", "-q");
+        git(fresh, "submodule", "--quiet", "add", new File(top, "ignored/other").getAbsolutePath(), "sub");
+        assertTrue(new File(fresh, "sub/.git").delete() && new File(fresh, "sub/.git").mkdir());
+
+        assertThrows(IOException.class, () -> TreeState.of(fresh, List.of()));
     }
 
     @Test

@@ -22,7 +22,11 @@ internal object TestJvm {
     fun java(project: MavenProject, session: MavenSession, configuration: Xpp3Dom, jvm: String?): Int? {
         if (!jvm.isNullOrBlank()) return versionOf(File(jvm))
         val asked = configuration.getChild("jdkToolchain")?.children.orEmpty().associate { it.name to it.value.orEmpty() }
-        val chosen = runCatching { toolchain(project, session, asked) }.getOrElse { return null }
+        val chosen = runCatching { toolchain(project, session, asked) }.getOrElse {
+            // Maven 4 hands out no toolchains this way. A build that names none runs its tests as it runs itself.
+            if (asked.isNotEmpty() || project.getPlugin("org.apache.maven.plugins:maven-toolchains-plugin") != null) return null
+            null
+        }
         if (chosen == null) return Runtime.version().feature()
         return chosen.findTool("java")?.let { versionOf(File(it)) }
     }
@@ -35,10 +39,15 @@ internal object TestJvm {
         return manager.getToolchainFromBuildContext("jdk", session.clone().apply { currentProject = project })
     }
 
-    /** By the `release` file of the JDK [java] is the launcher of, also where it is the `jre` inside one. */
+    /**
+     * By the `release` file of the JDK [java] is the launcher of, also where it is the `jre` inside one. Some JDKs 8
+     * have none, but the `rt.jar` that no later one has.
+     */
     internal fun versionOf(java: File): Int? = runCatching {
-        generateSequence(java.canonicalFile.parentFile?.parentFile) { it.parentFile }.take(2).map { File(it, "release") }.firstOrNull(File::isFile)
+        val homes = generateSequence(java.canonicalFile.parentFile?.parentFile) { it.parentFile }.take(2).toList()
+        homes.map { File(it, "release") }.firstOrNull(File::isFile)
             ?.let { file -> Properties().apply { file.inputStream().use(::load) }.getProperty("JAVA_VERSION") }
             ?.trim('"')?.removePrefix("1.")?.takeWhile(Char::isDigit)?.toIntOrNull()
+            ?: 8.takeIf { homes.any { home -> listOf("lib/rt.jar", "jre/lib/rt.jar").any { File(home, it).isFile } } }
     }.getOrNull()
 }

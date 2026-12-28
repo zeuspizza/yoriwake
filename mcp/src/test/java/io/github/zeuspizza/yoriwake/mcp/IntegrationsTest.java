@@ -258,6 +258,12 @@ class IntegrationsTest {
 
     @Test
     @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the test's stand-in for java is a shell script")
+    void anAnswerOfAWindowsJavaHoldsAnAgentToo() throws IOException, InterruptedException {
+        assertEquals("{\"decision\":\"block\"}\n", script("stop", project(".gradle"), "true", "printf '{\"decision\":\"block\"}\\r\\n'"));
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the test's stand-in for java is a shell script")
     void aJarThatFailsHoldsNobody() throws IOException, InterruptedException {
         File project = project(".gradle");
         for (String java : List.of("echo 'Unknown entry: hook' >&2\nexit 2", "echo '{\"decision\":\"block\"}'\nexit 1", "exit 127")) {

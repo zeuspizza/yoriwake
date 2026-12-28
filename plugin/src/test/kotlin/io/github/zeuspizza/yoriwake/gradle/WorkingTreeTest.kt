@@ -118,13 +118,15 @@ class WorkingTreeTest {
         assertTrue(run.setExecutable(true))
         val snapshot = captured(root)
         val copied = assertNotNull(WorkingTree.inAnotherPlace(snapshot, emptySet(), emptySet()))
+        val again = assertNotNull(WorkingTree.inAnotherPlace(copied, emptySet(), emptySet()))
         val older = snapshot.replace(Regex(",[-x]\t"), "\t")
-        for (each in listOf(snapshot, copied, older)) assertEquals(emptySet(), moved(root, each))
+        for (each in listOf(snapshot, copied, again, older)) assertEquals(emptySet(), moved(root, each))
 
         assertTrue(run.setExecutable(false) && plain.setExecutable(true))
 
         assertEquals(setOf("run.local", "plain.local"), moved(root, snapshot))
         assertEquals(setOf("run.local", "plain.local"), moved(root, copied))
+        assertEquals(setOf("run.local", "plain.local"), moved(root, again), "a copy of the copy")
         assertEquals(emptySet(), moved(root, older))
         val during = WorkingTree.reobserve(root, snapshot, WorkingTree.startStats(root, listOf("src/main/java/A.java"), emptyList()))
         assertEquals(setOf("run.local", "plain.local"), assertNotNull(WorkingTree.parseMoves(assertNotNull(during).moved)).paths.keys)
