@@ -4801,7 +4801,9 @@ nothing is installed, the line says why, and the next run records as it would ha
 - a submodule checked out in either;
 - a Git LFS file, or another one git writes otherwise than it keeps it (`ident`), whose bytes here are
   not known to be those the tests saw: they differ, or the other worktree edited the file or checked it
-  out again since. The same for the line endings of a file a test may have read, where git converts any;
+  out again since. The same for the line endings of a file a test may have read, where git converts any.
+  On Windows git does so by default: such a file, written with `\n` alone in the worktree that holds the
+  map, keeps the map from being copied until you check the file out again there and record once more;
 - a test that read a file under `.git`, or a tool's file this worktree does not hold alike
   (`.vscode/settings.json`);
 - a class of the build that names `.git` (a linked worktree's is a file, not a directory), or a path
@@ -5356,7 +5358,9 @@ place to start from than the working directory.
 - a module only a Maven profile that is off adds. The project leaves it out of its own `mvn verify`, and
   two profiles may exclude each other, so its presence alone is no reason for a no. A change in it since
   a map was recorded, or not yet committed, is one: name the profile in `.mvn/maven.config` or
-  `MAVEN_ARGS` to have it tested;
+  `MAVEN_ARGS` to have it tested. A change already committed there is not noticed without a map, with
+  one recorded after the change, or where the only maps are of executions yoriwake declines or
+  `mvn verify` does not come to: the yes names the module, but not that it changed;
 - tests of included builds and of `buildSrc`, and Kotlin Multiplatform's test tasks for JavaScript, Native
   and Wasm, which did not run. Where nothing else ran either, that is a no;
 - selected tests that did not execute, tests an assumption ended, and tests a retry passed.

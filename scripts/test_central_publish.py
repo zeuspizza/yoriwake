@@ -215,12 +215,14 @@ def case_the_credentials_are_never_printed():
                              ("lookup", [OSError(f"Authorization: Bearer {token} word")] * 3),
                              ("wait", [OSError(f"Authorization: Bearer {token} word")] * 120)):
         _, printed, handed, _, _ = run(command, answers)
-        for secret in (token, "word", "user", "add-mask"):
-            if secret in printed + handed:
-                problems += fail(f"{command} printed {secret!r}: {printed[:200]!r}")
+        # Which one, and never the text: a failure must not print what it found.
+        found = {"the token": token in printed + handed, "the password": "word" in printed + handed,
+                 "the user name": "user" in printed + handed, "an add-mask line": "add-mask" in printed + handed}
+        for name in [name for name, there in found.items() if there]:
+            problems += fail(f"{command} printed {name}")
     _, printed, _, _, _ = run("lookup", [OSError("TimeoutError")] * 3)
     if "TimeoutError" not in printed:
-        problems += fail(f"the fault's kind is not printed: {printed!r}")
+        problems += fail("the fault's kind is not printed")
     if cp.scrub(f"{token} user word", token) != "*** *** ***":
         problems += fail("scrub leaves a credential")
     # The request's own fault names no header.
@@ -229,7 +231,7 @@ def case_the_credentials_are_never_printed():
             cp.post("https://central.sonatype.com/x", token)
         except OSError as error:
             if token in str(error) or error.__cause__ is not None or error.__context__ is not None and not error.__suppress_context__:
-                problems += fail(f"the fault carries the header: {error!r}")
+                problems += fail(f"a fault of type {type(error).__name__} carries the header")
     return problems
 
 

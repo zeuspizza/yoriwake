@@ -21,8 +21,11 @@ class FetchMapFunctionalTest : SelectionFunctionalFixture() {
 
     private fun recorded(dir: File): File = committed(dir.canonicalFile).also { run(it, "verify") }
 
-    private fun worktree(main: File, name: String): File =
-        File(main.parentFile, name).also { git(main, "worktree", "add", "-q", "-b", name, it.path) }
+    private fun worktree(main: File, name: String): File = File(main.parentFile, name).also {
+        // Git for Windows converts by default: the worktree would then hold other line endings than the files written here.
+        git(main, "config", "core.autocrlf", "false")
+        git(main, "worktree", "add", "-q", "-b", name, it.path)
+    }
 
     private fun maps(at: File) = File(at, ".yoriwake/yoriwake").listFiles().orEmpty().filter(File::isDirectory).filter { File(it, "map-digest").isFile }
 

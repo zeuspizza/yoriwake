@@ -182,5 +182,72 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         assertContains(no, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
         assertContains(output, "Skipped by the build: \"app failsafe:integration-test (default)\".")
         assertContains(output, "Not part of `mvn verify`: \"app surefire:test (default-test)\".")
+
+        // Committed, so only the map's commit still tells that no run tested it.
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a test of the module")
+        lib(project, "3 - 2")
+        val (committed, stillNo) = check(project)
+        assertEquals(1, committed, stillNo)
+        assertContains(stillNo, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
+    }
+
+    /** What the reference says a yes does not notice, last: the check has no commit to compare from. */
+    @Test
+    fun `a change committed in a module of a profile that is off is a no while one map tells its commit`(@TempDir dir: File) {
+        val project = recorded(dir)
+        fun pom(from: String, to: String) = File(project, "pom.xml").edit { it.replace(from, to) }
+        pom("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>")
+        write(project, "slow/pom.xml", module("slow", ""))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a module of a profile")
+        mvn(maven, project, "verify").succeeded()
+        write(project, "slow/src/test/java/acme/SlowTest.java", "package acme;\nclass SlowTest { @org.junit.jupiter.api.Test void one() { throw new Error(); } }\n")
+        // Every test of the modules that are built runs too.
+        pom("<properties>", "<properties><some.other>1</some.other>")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a test of the module, and the POM")
+        val reason = "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\""
+        fun maps() = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().filter { File(it, "map-digest").isFile }
+
+        val (full, first) = check(project)
+        assertEquals(1, full, first)
+        assertContains(first, reason)
+
+        maps().first { "lib" in it.name }.deleteRecursively()
+        val (missing, second) = check(project)
+        assertEquals(1, missing, second)
+        assertContains(second, reason)
+
+        maps().forEach(File::deleteRecursively)
+        val (unknown, third) = check(project)
+        assertEquals(0, unknown, third)
+        assertContains(third, "Not built, as their Maven profile is off: \"slow\".")
+    }
+
+    /** Its map stays at the commit it was recorded at, and what changed in the module since was tested with the others. */
+    @Test
+    fun `a map left by an execution that is declined or no longer runs keeps no done check from passing`(@TempDir dir: File) {
+        val stopped = mapOf(
+            "declined" to "<configuration><forkCount>0</forkCount></configuration>",
+            "unbound" to "<executions><execution><id>default-test</id><phase>none</phase></execution></executions>",
+        ).filterNot { (name, change) ->
+            val project = recorded(File(dir, name).apply { mkdirs() })
+            File(project, "pom.xml").edit { it.replace("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>") }
+            write(project, "slow/pom.xml", module("slow", ""))
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "a module of a profile")
+            mvn(maven, project, "verify").succeeded()
+            File(project, "app/pom.xml").edit { it.replace("<build><plugins>", "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>$change</plugin>") }
+            write(project, "slow/src/test/java/acme/SlowTest.java", test("SlowTest", "Object").replace("new Object().one()", "1"))
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "app's unit tests stop, the module gets a test")
+            mvn(maven, project, "verify", "-Pslow").succeeded()
+
+            val (exit, output) = check(project)
+            exit == 0 && "Not built, as their Maven profile is off: \"slow\"." in output
+        }.keys
+
+        assertEquals(emptySet(), stopped)
     }
 }

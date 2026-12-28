@@ -52,6 +52,8 @@ class FetchMapFunctionalTest : FunctionalTestSupport() {
         )
         File(main, ".gitignore").writeText("build/\n.gradle/\nlocal.properties\n.claude/\n")
         git(main, "init", "--initial-branch=main")
+        // Git for Windows converts by default: a worktree would then hold other line endings than the files written here.
+        git(main, "config", "core.autocrlf", "false")
         commit(main, "first")
         run(main, "test")
         return main
@@ -195,6 +197,22 @@ class FetchMapFunctionalTest : FunctionalTestSupport() {
         assertContains(fetched, "fetch-checkout-differs")
         assertContains(fetched, "names '.git'")
         assertFalse(File(here, ".gradle/yoriwake").listFiles().orEmpty().any(File::isDirectory))
+    }
+
+    @Test
+    fun `a file a test may read gets no copy where git gives the new worktree other line endings`(@TempDir dir: File) {
+        val main = recorded(dir)
+        git(main, "config", "core.autocrlf", "true")
+        val here = worktree(main, "y")
+
+        val fetched = run(here, "yoriwakeFetchMaps")
+
+        assertContains(fetched, "fetch-checkout-differs")
+        assertContains(fetched, "the line endings src/test/resources/junit-platform.properties has here")
+        assertFalse(File(here, ".gradle/yoriwake").listFiles().orEmpty().any(File::isDirectory))
+        changeBeta(here)
+        val full = select(here)
+        assertEquals(everyTest(), ranTests(here), full)
     }
 
     @Test

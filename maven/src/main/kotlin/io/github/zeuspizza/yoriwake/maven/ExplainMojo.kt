@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
+import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -91,6 +92,9 @@ internal class Explaining(private val session: MavenSession, private val project
     /** What narrows the current execution's run beside the POM; see [RunFilter]. */
     private var filter: String? = null
 
+    /** Whether `mvn verify` comes to the current execution, and so keeps its map up to date. */
+    private var reached = true
+
     /** The current execution's variant decisions, when its query asked for any. */
     private var variants: Map<String, QueryReport.VariantAnswer>? = null
 
@@ -131,6 +135,7 @@ internal class Explaining(private val session: MavenSession, private val project
     ) {
         val name = each.name
         variants = null
+        reached = each.inVerify
         val resolving = Recording.ForkEnvironment(session, root)
         val lastFailed = "${if (each.failsafe) "failsafe" else "surefire"}.runLastFailed"
         filter = RunFilter.of(
@@ -270,12 +275,12 @@ internal class Explaining(private val session: MavenSession, private val project
             val strictness = Strictness.of(properties.getProperty(AgentContract.MODE_PROPERTY))
             query?.let { asked ->
                 if (runsEverything != null) {
-                    answer(mapDir, everything(name, base, null, runsEverything, null))
+                    answer(mapDir, everything(mapDir, name, base, null, runsEverything, null))
                     return
                 }
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
                     MapReader.read(copy, unionFilter).entries().map { it.testId() })
-                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }))
+                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }))
                 return
             }
             val safe = decision.safe()
@@ -379,11 +384,12 @@ internal class Explaining(private val session: MavenSession, private val project
         selectable: Boolean = true,
         kind: Selector.Decision.FullRunKind = Selector.Decision.FullRunKind.DAEMON_REFUSED,
     ) {
-        if (query != null) answer(mapDir, everything(name, base, kind, reason, refusalKind, selectable))
+        if (query != null) answer(mapDir, everything(mapDir, name, base, kind, reason, refusalKind, selectable))
         else writeUnanswered(mapDir, name, base.orEmpty(), kind, reason, refusalKind = refusalKind)
     }
 
     private fun everything(
+        mapDir: File,
         name: String,
         base: String?,
         kind: Selector.Decision.FullRunKind?,
@@ -392,6 +398,9 @@ internal class Explaining(private val session: MavenSession, private val project
         selectable: Boolean = true,
     ) = QueryReport.Answer(
         task = name, pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(), base = base?.ifEmpty { null },
+        // Whatever settled it: the done check judges from there what a module of a profile that is off missed.
+        // Not of a map `mvn verify` leaves as it is, whose commit would stay behind for good.
+        mapCommit = readCaptureStamp(mapDir).takeIf { selectable && reached },
         selectable = selectable, fullRun = true, fullRunKind = kind?.token(), refusalKind = refusalKind, reason = reason,
         inputs = query?.asked?.inputs ?: QueryReport.Inputs(),
         variants = variants ?: query?.variants?.associate {
@@ -400,6 +409,7 @@ internal class Explaining(private val session: MavenSession, private val project
     )
 
     private fun decided(
+        mapDir: File,
         name: String,
         base: String,
         asked: Query,
@@ -413,9 +423,9 @@ internal class Explaining(private val session: MavenSession, private val project
         /** The execution's `dependsOn` entries scoped to tests, as written: judged when the tests run. */
         scopedDependsOn: List<String>,
     ): QueryReport.Answer {
-        val everything = everything(name, base, null, "", null)
+        val everything = everything(mapDir, name, base, null, "", null)
         val common = QueryReport.Answer(
-            task = name, pluginVersion = everything.pluginVersion, runCommand = everything.runCommand, base = base,
+            task = name, pluginVersion = everything.pluginVersion, runCommand = everything.runCommand, base = base, mapCommit = everything.mapCommit,
             mode = strictness.token(), fullRun = false, inputs = asked.asked.inputs.withUnedited(unedited),
             variants = variants,
         )
