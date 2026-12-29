@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
+import io.github.zeuspizza.yoriwake.gradle.report.RunHistory
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.parallelRefusalMarker
@@ -70,6 +71,27 @@ class LastRunBeforeReturnTest {
         executed("left-alone").let { declinedLeftAloneMarker(CoverageDecoder.recordsDir(it)).writeText("recorded alone"); assertLeft(it, "recorded alone") }
         executed("narrowed").let { worker(it); assertLeft(it, "selected part of the suite", selecting = true) }
         executed("nothing").let { assertLeft(it, "selected no tests", selecting = true) }
+    }
+
+    @Test
+    fun `the run is kept for the savings report, not called clean where its start is not known, and a history that cannot be written costs nothing else`() {
+        val mapDir = red("kept")
+        decode(mapDir)
+        val kept = RunHistory.read(RunHistory.dirFor(mapDir), emptyList(), RunHistory.ownerOf(mapDir, dir), since = 0).runs.single()
+        assertEquals(null to LastRun.RECORD, kept.clean to kept.kind)
+        assertEquals(1 to 2, kept.failed.size to kept.ran.size)
+
+        val beside = beside("kept-beside")
+        journal(beside, "ATest", "FAILED")
+        decode(beside)
+        val overlapped = RunHistory.read(RunHistory.dirFor(beside), emptyList(), RunHistory.ownerOf(beside, dir), since = 0).runs.single()
+        assertTrue(overlapped.ran.isEmpty() && overlapped.failed.isEmpty() && !overlapped.whole && !overlapped.heard)
+
+        val blocked = red("blocked")
+        RunHistory.dirFor(blocked).apply { parentFile.mkdirs() }.writeText("no directory")
+        decode(blocked)
+        assertContains(said.joinToString("\n"), "could not keep what this run did")
+        assertTrue(LastRun.fileIn(blocked).isFile)
     }
 
     @Test

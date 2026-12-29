@@ -11,6 +11,7 @@ import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.FetchMapTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.MapReportTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.McpSetupTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.SavingsTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
@@ -166,6 +167,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
                 Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
             MapReportTask.registerAll(project, name) { test -> MapLocation.forTask(project.mapsHome(), test.path) to refusal }
+            SavingsTask.register(project, name) { test -> MapLocation.forTask(project.mapsHome(), test.path) }
             DoctorTask.register(project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR), { test ->
                 MapLocation.forTask(project.mapsHome(), test.path) to refusal
             })
@@ -263,6 +265,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
                 Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
             MapReportTask.registerAll(project, name) { test -> MapLocation.forTask(project.mapsHome(), test.path) to refusal }
+            SavingsTask.register(project, name) { test -> MapLocation.forTask(project.mapsHome(), test.path) }
             DoctorTask.register(project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR), { test ->
                 MapLocation.forTask(project.mapsHome(), test.path) to refusal
             }, crossProject = false)
@@ -320,6 +323,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
                 Triple(MapLocation.forTask(project.mapsHome(), test.path), refusal, null)
             })
             MapReportTask.registerAll(project, name) { test -> MapLocation.forTask(project.mapsHome(), test.path) to refusal }
+            SavingsTask.register(project, name) { test -> MapLocation.forTask(project.mapsHome(), test.path) }
             DoctorTask.register(project, name, File(project.mapsHome(), AgentContract.MAP_ROOT_DIR), { test ->
                 MapLocation.forTask(project.mapsHome(), test.path) to refusal
             })

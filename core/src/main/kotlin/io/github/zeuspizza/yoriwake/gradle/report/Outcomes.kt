@@ -34,6 +34,8 @@ internal class Outcomes(
     val jvms: Set<String>,
     /** Those that ran tests on a plain runner. */
     val plainJvms: Set<String>,
+    /** Those of [tests] that passed or failed: not one an assumption ended, nor one its JVM took down. */
+    val settled: Set<String> = tests,
 ) {
     class Failure(
         val id: String,
@@ -121,6 +123,7 @@ internal class Outcomes(
 
     companion object {
         const val FAILED = "FAILED"
+        private val SETTLED = setOf(AgentContract.OUTCOME_SUCCESSFUL, FAILED)
         const val JVM_DID_NOT_FINISH = "jvm-did-not-finish"
         const val JOURNAL_UNREADABLE = "journal-unreadable"
         const val STOPPED_EARLY = "stopped-early"
@@ -207,7 +210,8 @@ internal class Outcomes(
             return Outcomes(listed, count(byId, listed), incomplete, journals.isNotEmpty(), anyRun = ran.isNotEmpty(), plainFailures,
                 declared = ran.map { if (it.runner.isEmpty()) null else it.declared }.distinct().singleOrNull(),
                 tests = byId.filterValues { it.last().test }.keys, started = withParents(byId.keys),
-                jvms = jvmsOf(ran.filter { it.runner.isEmpty() }), plainJvms = jvmsOf(ran.filter { it.runner.isNotEmpty() }))
+                jvms = jvmsOf(ran.filter { it.runner.isEmpty() }), plainJvms = jvmsOf(ran.filter { it.runner.isNotEmpty() }),
+                settled = byId.filterValues { it.last().test && it.last().status in SETTLED }.keys)
         }
 
         private fun jvmsOf(journals: List<Journal>) = journals.mapTo(HashSet()) { nameOf(it.name).removeSuffix(AgentContract.JOURNAL_SUFFIX) }

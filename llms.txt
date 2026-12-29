@@ -8,7 +8,7 @@
 ## What it does
 
 - **Records** a coverage map per test task on a full run (`.gradle/yoriwake/`, on Maven
-  `.yoriwake/`; local state, not source, cached in CI without `raw/`).
+  `.yoriwake/`; local state, not source, cached in CI without `raw/` and `yoriwake-runs/`).
 - **Selects** on a later run: only tests whose recorded coverage reaches the change run, plus
   every test it cannot place. Nothing is skipped unless the run carries the select flag.
 - **Refuses** when it cannot prove skipping safe: the run executes every test and the console
@@ -272,6 +272,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
 | `yoriwakeSurvey<Task>` | Which tests share every class they run, which have no coverage recorded, and which classes one test or only slow tests ran, [from the map](https://zeuspizza.github.io/yoriwake/docs/reference.html#test-suite-survey). Runs no tests; `--top` sets the rows of each list. Registered even on a task the plugin declined. |
 | `yoriwakeRank<Task>` | The slowest tests and test classes by recorded duration, and the tests that failed, [from the map](https://zeuspizza.github.io/yoriwake/docs/reference.html#slowest-and-failed-tests). Runs no tests; `--top` as above. Registered even on a task the plugin declined. |
+| `yoriwakeSavings<Task>` | What selecting runs left out, the failures other runs found in it and an estimate of its test time, [from the runs yoriwake kept](https://zeuspizza.github.io/yoriwake/docs/reference.html#what-selection-left-out). Runs no tests; `--days` sets how far back it looks, `--runs` adds the runs of other checkouts. Registered even on a task the plugin declined. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeFetchMap<Task>` | Copies the map another git worktree of the clone holds for this task, for a new worktree's first selecting run. Compiles what the test task compiles, runs no tests and never fails the build; `yoriwakeFetchMaps` runs it for every test task of the project. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |

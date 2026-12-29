@@ -10,7 +10,7 @@ import java.io.IOException
  * Where a suite's test time goes, by the durations its map recorded, and which of its tests failed. A
  * report; nothing reads it to decide what runs.
  *
- * yoriwake keeps a test's latest outcome and no history, so nothing here says how often one failed.
+ * It reads each test's latest outcome alone, no earlier run, so nothing here says how often one failed.
  */
 internal class Rank(
     /** Each timed test, a parameterized test's invocations one by one, the slowest first. */

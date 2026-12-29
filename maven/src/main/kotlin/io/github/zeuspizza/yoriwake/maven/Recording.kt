@@ -779,6 +779,12 @@ internal class Recording(
             host = Doctor.Host.MAVEN,
             firstToAdvise = { AdvisedOnce.first(session) },
             recorded = { first -> tableTask?.let { recorded += SettingsTable.Recorded(it, first) } },
+            testJava = {
+                val configuration = execution.configuration
+                // Surefire's own default is the property `jvm`; any other left as its name is a Java nobody can look up.
+                if (configuration?.getChild("jvm")?.value.orEmpty().trim().let { it.startsWith("\${") && it != "\${jvm}" }) null
+                else configuration?.let { TestJvm.java(project, session, it, parameter(project, it, "jvm", "jvm")) }
+            },
             noTestRan = {
                 succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
             },

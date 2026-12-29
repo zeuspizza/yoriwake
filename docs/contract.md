@@ -101,6 +101,10 @@ at `<reactor root>/.yoriwake/yoriwake/<execution key>-<hash>/`, the key being
 `<groupId>:<artifactId>:<plugin artifactId>:<execution id>` with each `:` written `-`. Plain text,
 UTF-8, one entry per line unless stated.
 
+Beside the directory that holds the maps, `yoriwake-runs/<the same name>/` keeps a file per run for the
+[savings report](reference.md#what-selection-left-out). Its format is the plugin's own and may change with
+any version; `savings/<task>.json` is what to read.
+
 | Constant | Name | Written by | Read by | Format |
 |---|---|---|---|---|
 | `MAP_ROOT_DIR` | `yoriwake` | plugin | plugin | The directory under the project cache dir holding every task's map |
