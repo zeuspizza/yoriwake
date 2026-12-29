@@ -46,4 +46,5 @@ internal object SettingNames {
     const val LOOSE_SOURCES_UNREAD = "yoriwake.looseSourcesUnread"
     const val NAMED_TESTS_HINT = "yoriwake.namedTestsHint"
     const val FAIL_FAST_ORDER = "yoriwake.failFastOrder"
+    const val MAX_UNCOVERED_CHANGED_LINES = "yoriwake.maxUncoveredChangedLines"
 }

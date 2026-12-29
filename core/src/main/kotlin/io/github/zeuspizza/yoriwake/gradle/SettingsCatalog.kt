@@ -288,6 +288,11 @@ internal object SettingsCatalog {
         "namedTestsHint", Type.Flag, true, SettingNames.NAMED_TESTS_HINT, narrowing = false, Read.ALWAYS,
         extension = "namedTestsHint", mavenElement = "namedTestsHint", mavenProperty = SettingNames.NAMED_TESTS_HINT,
     )
+    /** Unset by default: the changed-coverage report then judges, and never fails the build. */
+    val maxUncoveredChangedLines = Entry<Int?>(
+        "maxUncoveredChangedLines", Type.Count, null, SettingNames.MAX_UNCOVERED_CHANGED_LINES, narrowing = false, Read.ALWAYS,
+        extension = "maxUncoveredChangedLines", mavenElement = "maxUncoveredChangedLines", mavenProperty = SettingNames.MAX_UNCOVERED_CHANGED_LINES,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -632,7 +637,8 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines,
+        measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,

@@ -37,6 +37,8 @@ class MapFilesReadTest {
         "TIME_FILE" to "the scheduled full run's time, as COUNT_FILE",
         "STAMP_FILE" to "the classes a budgeted recording picked, read only by the next recording's pick and the " +
             "explain output; a selecting run never reads it",
+        "TABLE_FILE" to "which lines a recording's tests ran, read by the changed-coverage report alone, and digested where present",
+        "RECORDED_HERE_FILE" to "this clone's note of the map it recorded, which holds the map's digest itself",
         "DOCTOR_FILE" to "the doctor's report, read only by the trial's verdict",
         "RUN_FILE" to "a trial run's test counts, read only by the trial's verdict",
         "CLASSES_FILE" to "a trial run's test class count, read only by the trial's verdict",

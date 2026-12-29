@@ -90,6 +90,14 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Input
     abstract val unionFilter: Property<String>
 
+    /** What the trusted-map list names for the map; see [DecodeRun]. */
+    @get:Internal
+    abstract val listedDigest: Property<String>
+
+    /** Whether the test task leaves test classes out by their files, which [unionFilter] does not say. */
+    @get:Internal
+    abstract val leavesClassesOut: Property<Boolean>
+
     @get:Input
     abstract val datesTheMap: Property<Boolean>
 
@@ -305,6 +313,8 @@ internal abstract class DecodeTask : DefaultTask() {
             notWholeTask = if (scope == null && wholeTask.getOrElse(false)) "the scope its test JVMs started with was not recorded"
             else notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
+            leavesClassesOut = leavesClassesOut.getOrElse(false),
+            listedDigest = listedDigest.orNull,
             mergesDecisions = true,
             buildOutput = buildOutput.getOrElse(emptyList()),
             taskFailed = ownFailed || isolatedFailed,
@@ -371,6 +381,8 @@ internal abstract class DecodeTask : DefaultTask() {
         val notWholeTask: Provider<String>? = null,
         /** The digest of the build-script filter the run runs under; empty when unfiltered. */
         val unionFilter: Provider<String>? = null,
+        val leavesClassesOut: Provider<Boolean>? = null,
+        val listedDigest: String? = null,
         /** Whether this run may record the classes a budget picked in JVMs of their own. */
         val isolatedWithinBudget: Boolean = false,
         /** Whether `ideStateStrict` is on. */
@@ -432,6 +444,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.loadedScope.set(wired.loadedScope)
                 wired.notWholeTask?.let(task.notWholeTask::set) ?: task.notWholeTask.set("")
                 wired.unionFilter?.let(task.unionFilter::set) ?: task.unionFilter.set("")
+                wired.leavesClassesOut?.let(task.leavesClassesOut::set)
+                wired.listedDigest?.let(task.listedDigest::set)
                 task.datesTheMap.set(wired.datesTheMap)
                 task.undatedReason.set(wired.undatedReason)
                 wired.stopsAtFirstFailure?.let(task.stopsAtFirstFailure::set)

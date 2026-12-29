@@ -96,6 +96,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.ChangedCoverageTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
@@ -174,7 +175,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             SettingsCatalog.notReadByTests, SettingsCatalog.recordSequentially, SettingsCatalog.narrowDependencies,
             SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
             SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold, SettingsCatalog.testWrittenPathsUnread,
-            SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder,
+            SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder, SettingsCatalog.maxUncoveredChangedLines,
         ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
@@ -214,6 +215,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        ChangedCoverageTask.register(project)
         UnwatchedTests.tell(project, names)
         FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
         names.forEach { name ->
@@ -486,7 +488,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // parallelism check can throw, so `yoriwakeAudit` can name the cause; the isolation after
         // that check, which may switch capture off.
         isolateWhileCapturing(test, runPlan, mapDir)
-        isolateWithinBudget(project, test, runPlan, mapDir, fromBuildScript, buildMemo)
+        // The scan patterns this run's own pick excludes, for the companion to run: no test is left out by them.
+        val pickedOut = HashSet<String>()
+        isolateWithinBudget(project, test, runPlan, mapDir, fromBuildScript, buildMemo, pickedOut)
         refuseInJvmParallelism(
             test, mapDir, runPlan.declines.firstOrNull()?.kind, runPlan.observing,
             values[SettingsCatalog.recordSequentially], recording = runPlan.asked == RunPlan.Kind.RECORD,
@@ -578,6 +582,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 environmentReads = environment.environmentReads,
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
+                listedDigest = trustedDigest(project, settings, mapDir)?.digest,
+                leavesClassesOut = project.provider { test.includes.isNotEmpty() || (test.excludes - pickedOut).isNotEmpty() },
                 stopsAtFirstFailure = project.provider { test.failFast },
                 retries = project.provider { retries(test) },
                 failsOnRetryPass = project.provider { failsOnRetryPass(test) },
@@ -1033,6 +1039,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      */
     private fun isolateWithinBudget(
         project: Project, test: Test, runPlan: RunPlan, mapDir: File, fromBuildScript: TestPatterns, buildMemo: BuildMemo?,
+        pickedOut: MutableSet<String>,
     ) {
         // Whatever this build asks for, under a budget or not: once a recording left classes to a companion that did not run
         // them, or failed, this task's own outputs are complete, and it would pass without those classes.
@@ -1150,7 +1157,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 return@doFirst
             }
             // Scan patterns, not the filter: a filtered run would not date the map.
-            pick.classes.keys.forEach { test.exclude(IsolatedPick.scanPatterns(it, pick.nested)) }
+            pickedOut += pick.classes.keys.flatMap { IsolatedPick.scanPatterns(it, pick.nested) }
+            test.exclude(pickedOut)
             // Again once every action has run, so the arguments are those the JVMs start with.
             test.addTestListener(object : TestListener {
                 override fun beforeSuite(suite: TestDescriptor) {

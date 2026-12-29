@@ -201,7 +201,11 @@ internal class TaskArtifacts(
      * class there could not be read: a refusal, not "none". For a Scala file a class there that names
      * no source is one too: nothing else would name the file's class.
      */
-    fun classesCompiledFrom(buildDir: String, packageName: String, fileName: String): List<String>? = runCatching {
+    fun classesCompiledFrom(buildDir: String, packageName: String, fileName: String): List<String>? =
+        classFilesCompiledFrom(buildDir, packageName, fileName)?.map { it.first }?.distinct()?.sorted()
+
+    /** The classes [classesCompiledFrom] names, each with its bytes: more than one where the outputs hold it as different ones. */
+    fun classFilesCompiledFrom(buildDir: String, packageName: String, fileName: String): List<Pair<String, ByteArray>>? = runCatching {
         val beneath = anyCase(buildDir.trimEnd(File.separatorChar) + File.separator)
         val below = { file: File -> anyCase(file.absolutePath).startsWith(beneath) }
         val roots = (directories + testOutputs).filter { it.isDirectory && below(it) }.distinct()
@@ -209,14 +213,15 @@ internal class TaskArtifacts(
         if (roots.isEmpty() && jars.isEmpty()) return null
         val packageDir = packageName.replace('.', '/')
         val prefix = if (packageName.isEmpty()) "" else "$packageName."
-        val found = sortedSetOf<String>()
+        val found = mutableListOf<Pair<String, ByteArray>>()
         for (root in roots) {
             for (dir in packageDirs(root, packageDir)) {
                 for (candidate in dir.listFiles().orEmpty()) {
                     if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
-                    val source = sourceFileOf(candidate.readBytes()) ?: return null
+                    val bytes = candidate.readBytes()
+                    val source = sourceFileOf(bytes) ?: return null
                     if (source.isEmpty() && fileName.endsWith(".scala")) return null
-                    if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
+                    if (source == fileName) found += prefix + candidate.name.removeSuffix(".class") to bytes
                 }
             }
         }
@@ -225,13 +230,14 @@ internal class TaskArtifacts(
                 for (entry in zip.entries()) {
                     val name = entry.name.replace(VERSIONED_ENTRY, "")
                     if (entry.isDirectory || !name.endsWith(".class") || name.substringBeforeLast('/', "") != packageDir) continue
-                    val source = sourceFileOf(zip.getInputStream(entry).use { it.readBytes() }) ?: return null
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    val source = sourceFileOf(bytes) ?: return null
                     if (source.isEmpty() && fileName.endsWith(".scala")) return null
-                    if (source == fileName) found += name.removeSuffix(".class").replace('/', '.')
+                    if (source == fileName) found += name.removeSuffix(".class").replace('/', '.') to bytes
                 }
             }
         }
-        found.toList()
+        found
     }.getOrNull()
 
     /**
@@ -1118,6 +1124,29 @@ internal class TaskArtifacts(
     /** The class and resource directories this build's own modules and this task's tests are compiled to. */
     fun ownRoots(): List<File> =
         (testOutputs + directories.filter(::isOwnOutput)).filter(File::isDirectory).distinct()
+
+    /**
+     * Hands [visit] every class of this build's own output but the task's test output: its binary
+     * name and bytes, a multi-release variant under the name of the class it overlays. False when the
+     * walk could not finish, and what was not handed over is then unknown.
+     */
+    fun visitMainClasses(visit: (name: String, bytes: ByteArray) -> Unit): Boolean {
+        val roots = directories.filter(::isOwnOutput).filterNot { it in testOutputs }.distinct()
+        walkOwnClasses(roots) { root, entry ->
+            visit(binaryNameOf(root, entry), entry.readBytes())
+            null
+        }?.let { return false }
+        for (jar in ownJars) {
+            ZipFile(jar).use { zip ->
+                for (entry in zip.entries()) {
+                    if (entry.isDirectory || !entry.name.endsWith(".class")) continue
+                    if (entry.size > MAX_RESOURCE_BYTES) return false
+                    visit(binaryNameOf(entry.name), zip.getInputStream(entry).use { it.readBytes() })
+                }
+            }
+        }
+        return true
+    }
 
     /**
      * Visits every `.class` under [roots] within the file and size budgets; null when it finished.
