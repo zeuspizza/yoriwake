@@ -42,6 +42,7 @@ internal class YoriwakeLifecycle @Inject constructor(
         // Before every return below: the goals resolve in a build yoriwake does nothing in, too. A replay names the version.
         val asked = goalsOf(session)
         if (!replay && asksLookedUpGoal(asked)) manageOwnVersion(session)
+        if (!skipsEveryTest(session.userProperties::getProperty)) Recording.forgetCarried(session, asked)
         val answering = answersWithoutTests(asked, session.userProperties::getProperty)
         // Before every return below: the goal answers in a build yoriwake is switched off in, too.
         if (answering) session.request.executionListener = ChainedListener(session.request.executionListener, listOf(SkippedTests))

@@ -47,6 +47,9 @@ abstract class SettingsParameters : AbstractMojo() {
     private var maxUncoveredChangedLines: PlexusConfiguration? = null
 
     @Parameter
+    private var carryCoverage: PlexusConfiguration? = null
+
+    @Parameter
     private var fullRunBranches: PlexusConfiguration? = null
 
     @Parameter

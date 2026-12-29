@@ -1197,6 +1197,16 @@ private class GradleSelectingHost(
         if (test.systemProperties[SELECT_PROPERTY]?.toString() == "true") noteCounted(counted)
     }
 
+    override fun captureNothingButKeep(everyTest: Boolean): Boolean {
+        val kind = test.systemProperties[REFUSED_KIND_PROPERTY]?.toString()
+        val selects = kind == null && test.systemProperties[SELECT_PROPERTY]?.toString() == "true"
+        // Off on the task already: there is nothing to keep.
+        val kept = jacoco?.isEnabled == true && CarryWiring.keepsAgent(test, mapDir, everyTest && kind !in NAMED_TESTS_REFUSALS, selects, optimistic)
+        if (!everyTest && selects) CarryWiring.narrows(test, jacoco?.takeIf { kept })
+        if (!kept) captureNothing() else test.systemProperty(RECORDS_DIR_PROPERTY, "")
+        return kept
+    }
+
     override fun captureNothing() {
         test.systemProperty(RECORDS_DIR_PROPERTY, "")
         runCatching {

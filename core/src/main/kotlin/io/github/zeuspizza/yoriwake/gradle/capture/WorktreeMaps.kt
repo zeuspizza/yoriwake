@@ -448,7 +448,7 @@ internal object WorktreeMaps {
     private val COPIED = MapProvenance.DIGESTED + SCHEDULE + listOf(
         WorkingTree.MOVED_FILE, AgentContract.PROPERTY_READS_FILE, CoverageDecoder.JVM_SECONDS_FILE, CoverageDecoder.DISCOVERY_TOUCH_FILE,
         CoverageDecoder.UNOBSERVED_CAUSE_FILE, CoverageDecoder.JDK_INTERNALS_FILE, IsolatedPick.STAMP_FILE,
-        LineTable.TABLE_FILE,
+        LineTable.TABLE_FILE, ProbeStore.FILE,
     )
 
     /** What a task that runs no test writes into a map's directory. */

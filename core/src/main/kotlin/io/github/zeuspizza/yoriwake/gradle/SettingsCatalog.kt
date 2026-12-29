@@ -293,6 +293,11 @@ internal object SettingsCatalog {
         "maxUncoveredChangedLines", Type.Count, null, SettingNames.MAX_UNCOVERED_CHANGED_LINES, narrowing = false, Read.ALWAYS,
         extension = "maxUncoveredChangedLines", mavenElement = "maxUncoveredChangedLines", mavenProperty = SettingNames.MAX_UNCOVERED_CHANGED_LINES,
     )
+    /** Off by default: it changes the numbers of the build's own coverage report. */
+    val carryCoverage = Entry(
+        "carryCoverage", Type.Flag, false, SettingNames.CARRY_COVERAGE, narrowing = false, Read.ALWAYS,
+        extension = "carryCoverage", mavenElement = "carryCoverage", mavenProperty = SettingNames.CARRY_COVERAGE,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -637,7 +642,7 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines, carryCoverage,
         measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,

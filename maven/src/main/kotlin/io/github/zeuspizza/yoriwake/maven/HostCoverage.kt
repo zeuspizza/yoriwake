@@ -31,6 +31,8 @@ internal class HostCoverage(
     private val stale: Set<String> = emptySet(),
     /** Whether yoriwake added the agent itself: the build has no JaCoCo file, and reads none. */
     private val added: Boolean = false,
+    /** Whether the agent adds to a file it finds, as by default. */
+    private val appends: Boolean = true,
 ) {
 
     /** Called once the execution [name] has ended, its tests passed or not; [mapDir] holds its run's records. */
@@ -63,6 +65,14 @@ internal class HostCoverage(
         }
     }
 
+    val path: String get() = file?.path.orEmpty()
+
+    /** Whether the file was there before [start], of what an earlier build wrote. */
+    fun olderThan(start: Long): Boolean = appends && file?.let(::forkFile)?.let { it.isFile && it.lastModified() < start } == true
+
+    /** The file the run's agent wrote, or null when it wrote none [since] the run began, or the build has no JaCoCo of its own. */
+    fun written(since: Long): File? = file?.takeUnless { added }?.let(::forkFile)?.takeIf { it.isFile && it.lastModified() >= since }
+
     companion object {
         /** The JaCoCo goals that read an execution file. */
         private val READING_GOALS = listOf("check", "report", "report-integration", "report-aggregate", "merge")
@@ -75,10 +85,11 @@ internal class HostCoverage(
             fun text(value: String?) = forkText(project, session, value)
             val arguments = listOf(argLine, toolOptionsOf(configuration), launcherOptionsOf(configuration))
                 .flatMap { splitArguments(text(it)) }
-            val file = EffectiveScope.agentOptions(arguments)?.let { executionFile(it, workingDirectory(project, session, configuration)) }
+            val options = EffectiveScope.agentOptions(arguments)
+            val file = options?.let { executionFile(it, workingDirectory(project, session, configuration)) }
             val read = goalsOf(session).any { it.contains("jacoco") } ||
                 session.projects.any { module -> READING_GOALS.any { JacocoAdoption.executions(module, it).isNotEmpty() } }
-            return HostCoverage(file, read, CoverageDecoder.recordsDir(mapDir).list().orEmpty().toSet(), JacocoAdoption.isAdded(project))
+            return HostCoverage(file, read, CoverageDecoder.recordsDir(mapDir).list().orEmpty().toSet(), JacocoAdoption.isAdded(project), options?.get("append") != "false")
         }
     }
 }

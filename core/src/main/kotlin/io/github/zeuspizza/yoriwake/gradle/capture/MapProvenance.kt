@@ -138,16 +138,17 @@ internal object MapProvenance {
     )
 
     /**
-     * What a report reads and no selecting run does: part of the digest only where the map has it, so that
-     * a map without one keeps the digest it always had, and a list that names it stays good. One left behind by
-     * another recording, as by a version that does not know the file, is read by nothing and so counts as none.
+     * What a report reads, or `carryCoverage` puts into one, and no run selects by: part of the digest only
+     * where the map has it, so that a map without one keeps the digest it always had, and a list that names
+     * it stays good. One left behind by another recording, as by a version that does not know the file, is
+     * read by nothing and so counts as none.
      */
-    private val WHERE_PRESENT = listOf(LineTable.TABLE_FILE)
+    private val WHERE_PRESENT = listOf(LineTable.TABLE_FILE, ProbeStore.FILE)
 
     private fun digestedIn(mapDir: File) = DIGESTED + WHERE_PRESENT.filter { File(mapDir, it).exists() && isCurrent(mapDir, it) }
 
     private fun isCurrent(mapDir: File, name: String): Boolean = CoverageDecoder.recordsStamp(mapDir).let { stamp ->
-        name == LineTable.TABLE_FILE && LineTable.isCurrent(mapDir, stamp)
+        if (name == ProbeStore.FILE) ProbeStore.isCurrent(mapDir, stamp) else LineTable.isCurrent(mapDir, stamp)
     }
 
     /** Each file's name, length and bytes in a fixed order; an absent file contributes its name and `-`. */
