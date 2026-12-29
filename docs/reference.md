@@ -21,7 +21,8 @@ guess.
   the map could not be written, stays up to date until an input changes; `--rerun` records it.
   Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and what the working tree held when
   a recording started (`.gradle/yoriwake-capture-snapshot.pending`,
-  `.gradle/yoriwake-capture-stats.pending`). With the configuration cache on, Gradle also writes its
+  `.gradle/yoriwake-capture-stats.pending`), and a file per run for [a report](#what-selection-left-out)
+  (`.gradle/yoriwake-runs/`). With the configuration cache on, Gradle also writes its
   own report under the root's `build/reports/configuration-cache/` in every run that is not disabled,
   because of what yoriwake reads while the build is configured. Newer Gradle versions (seen on 9.8, not
   on 8.14) write one with `-Pyoriwake.disabled` too, since they list each Gradle property a plugin asks for.
@@ -3249,7 +3250,7 @@ the map shows: the classes that [widen selection](#what-widens-selection), how m
 one changed class reaches, how many test classes shared a JVM, and the size of a cache entry. It
 builds the test classpath to scan it, runs no test, and writes nothing but `doctor.json` beside each
 task's map. `yoriwakeDoctor<Task>` checks one test task. On Maven it is
-`mvn package -DskipTests yoriwake:doctor`, and the map directory to cache is `.yoriwake`.
+`mvn package -DskipTests yoriwake:doctor`, and the map directory to cache is `.yoriwake`, without `yoriwake-runs/`.
 
 It also names what the map holds a guessable digest of although its name is a secret's
 (`secret-digested`), up to five, with the line that keeps it out: see
@@ -4156,7 +4157,7 @@ nothing to list.
   ran.
 - **Tests that failed**: those in the last run's [`last-run.json`](#after-a-run-with-failing-tests),
   set-ups included, and those the map holds as failed or flaky. A failure stands in the map until a
-  recording sees the test pass. yoriwake keeps each test's latest outcome and no history, so the list
+  recording sees the test pass. Only each test's latest outcome is read, no earlier run, so the list
   does not say how often one failed, and its order is by where the failure stands, then by name. A
   last run that is not known, or whose list may lack a failure, is said to be so.
 
@@ -4259,6 +4260,61 @@ git cannot find the merge base. So a gate needs a run that records the change fi
 
 Code that runs only after the last test, as in a shutdown hook, is recorded nowhere, and its lines read
 as not executed.
+
+## What selection left out
+
+`./gradlew yoriwakeSavingsTest` (`mvn yoriwake:savings`) reports what the selecting runs of a task left
+out, from what yoriwake kept of each run. It runs no test, and nothing yoriwake decides depends on it.
+It writes `build/reports/yoriwake/savings/test.md`, named for the test task, and the same as `.json`; on
+Maven `target/reports/yoriwake/savings/<execution id>.md` in each module, the id preceded by `surefire-`
+or `failsafe-` where both plugins have an execution of that name. `-Dyoriwake.execution=<id>` picks one
+execution. It looks 30 days back, or as many as `--days=<n>` (`-Dyoriwake.days`) says.
+
+| Section | Holds | What it cannot say |
+|---|---|---|
+| Failures in tests selection had left out | Each test a selecting run left out and another run at the same state saw fail; never cut | Whether selection is at fault: a flaky test, which is marked where a run or a retry saw it pass there, or one that already failed before the change, looks the same |
+| Failures whose cause is not known | The first failure of a left-out test at another commit, on a changed tree, or on another system, Java version or configuration; 50 in the Markdown | Whether selection, a later change or the machine is the reason |
+| Runs | Runs by kind, and why a run asked to select ran every test | Runs yoriwake had no part in |
+| Tests left out | How many tests selecting runs left out, and an estimate of their test time | How much sooner a build ended |
+
+- **The same state** is a [complement run](#running-what-a-selection-skipped) that completed that very
+  selecting run, or any run that started from the same commit on a clean tree, on the same system and
+  Java version. A file git ignores leaves a tree clean. The second compares neither class path nor the task's configuration, and the report says so.
+- **"None found"** stands beside how many selecting runs were looked at and how many of their left-out
+  tests ran again. A run in which a failure may be missing, such as one whose test JVM died, checks nothing.
+  A complement run in the pull request's pipeline checks each selecting run; without one the
+  answer is mostly "not known".
+- **The time** is the sum of the durations the map holds now for the tests left out, as if each selecting
+  run had run every test. They were measured while recording, tests that run at once are added up, and
+  the start of a test JVM, a class's set-up and compiling are not in them, so the build may have gained
+  more or less. Tests that another run ran at the same state are not in the sum. What yoriwake's own work
+  took is not subtracted.
+- **Only the safe rule's runs count.** Runs in [optimistic mode](#optimistic-mode), of tests named for that
+  run, or that left out whole JUnit 4 classes (`narrowPlainRunners`) are counted as runs, and in no figure.
+- **What is kept:** one small compressed file per run of the task, with the commit, the kind of run and the
+  names of the tests it left out, ran and saw fail. It lies beside the maps, in `.gradle/yoriwake-runs/`
+  (Maven: `.yoriwake/yoriwake-runs/`), for 90 days, at most 1,000 runs and 50 MB a task, the oldest deleted
+  first. Deleting the directory costs only the report.
+
+**On CI** each job starts without the runs of the others. Upload them, and hand the report what you
+download; it reads every run of the task below the directory, each once:
+
+```yaml
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoriwake-runs-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: .gradle/yoriwake-runs
+          include-hidden-files: true
+```
+
+```bash
+gh run download "$RUN_ID" --pattern 'yoriwake-runs-*' --dir .gradle/ci-runs   # once per workflow run
+./gradlew yoriwakeSavingsTest --runs=.gradle/ci-runs                          # -Dyoriwake.runs=... on Maven
+```
+
+Runs of other checkouts are compared at one commit only: their order says nothing of which change came
+first. The time needs a map in the checkout that reports.
 
 ## Build file edits
 
@@ -5332,7 +5388,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   when Maven is started elsewhere, without being selected for it. A complement run still compares
   it.
 - **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
-  out `.yoriwake/yoriwake/*/raw` and `.yoriwake/yoriwake/*/selection.tsv`. yoriwake-action runs
+  out `.yoriwake/yoriwake/*/raw`, `.yoriwake/yoriwake/*/selection.tsv` and `.yoriwake/yoriwake-runs`,
+  the runs kept for [a report](#what-selection-left-out). yoriwake-action runs
   Gradle only.
 - **Other modules**: an execution reaches a reactor module its build names anywhere: a dependency
   of any scope, an annotation processor path, a plugin, extension or plugin dependency, coordinates
@@ -5367,7 +5424,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   with a `.mvn/` directory at the reactor root the maps stay the root's and each other module, with
   a POM of its own, is a build this one does not include, whose files are left out
   (`default:nested-build`); without one, the module's directory is the root, with maps of its own.
-- **Goals**: `mvn yoriwake:audit` is `yoriwakeAuditTest`, `mvn package -DskipTests yoriwake:explain`
+- **Goals**: `mvn yoriwake:audit` is `yoriwakeAuditTest`, `mvn yoriwake:savings` is `yoriwakeSavingsTest`, `mvn package -DskipTests yoriwake:explain`
   is `yoriwakeExplain`, `mvn package -DskipTests yoriwake:doctor` is
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`

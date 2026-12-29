@@ -68,7 +68,14 @@ internal object LastRun {
     const val COMPLEMENT = "complement"
 
     /** What [write] read of the run, and what it says of it; [whole] when no failure can be missing. */
-    class Written(val outcomes: Outcomes, val status: RunStatus, val whole: Boolean)
+    class Written(val run: Run, val outcomes: Outcomes, val status: RunStatus, val whole: Boolean, val decided: Decided)
+
+    /** What the test JVMs' decision record says of the run. */
+    class Decided(
+        val notes: Map<String, String>,
+        /** Every test left out, with the verdict that did; null when the record does not hold the whole task. */
+        val leftOut: Map<String, Verdict>?,
+    )
 
     /** What a failing test has to do with the change; the first that holds. */
     enum class Link(val token: String) {
@@ -122,7 +129,7 @@ internal object LastRun {
         val incomplete = outcomes.incomplete + unseen(mapDir, run, outcomes, since)
         val status = statusOf(mapDir, run, outcomes, record, incomplete)
         writeAtomically(file) { json(mapDir, run, outcomes, record, incomplete, status, it) }
-        return Written(outcomes, status, incomplete.isEmpty())
+        return Written(run, outcomes, status, incomplete.isEmpty(), Decided(record.notes, wholeOf(mapDir, outcomes, record)?.filterValues { !it.included() }))
     }
 
     private fun statusOf(mapDir: File, run: Run, outcomes: Outcomes, record: Record, incomplete: List<Outcomes.Incomplete>): RunStatus {
@@ -131,8 +138,7 @@ internal object LastRun {
         val leftNothingOut = run.leftNothingOut || outcomes.jvms.isEmpty() && framework in HEARD &&
             !(framework == Audit.TaskFacts.JUNIT4 && run.narrowsPlainRunners)
         val plainLeftOut = record.notes[AgentContract.PLAIN_LEFT_OUT_NOTE]?.toIntOrNull()
-        val ran = if (plainLeftOut == null) outcomes.jvms else outcomes.jvms + outcomes.plainJvms
-        val whole = record.decided != null && ran.all(DecisionParts.jvmsIn(mapDir)::contains)
+        val whole = wholeOf(mapDir, outcomes, record) != null
         val notRun = record.decided?.takeIf { whole && plainLeftOut == null }?.let { verdicts ->
             val left = verdicts.values.mapNotNull(RunStatus.Reason::of).groupingBy { it }.eachCount()
             // A test the build's or the run's own filter drops is judged before that filter is asked.
@@ -148,6 +154,13 @@ internal object LastRun {
                 record.notes[AgentContract.OUTCOME_NOTE].takeIf { whole }, record.notes[AgentContract.MODE_NOTE], notRun, plainLeftOut.takeIf { whole },
             ),
         )
+    }
+
+    /** What became of each test, or null when the record lacks one, or a test JVM that ran tests. */
+    private fun wholeOf(mapDir: File, outcomes: Outcomes, record: Record): Map<String, Verdict>? {
+        val ran = if (AgentContract.PLAIN_LEFT_OUT_NOTE in record.notes) outcomes.jvms + outcomes.plainJvms else outcomes.jvms
+        val whole = record.decided != null && ran.all(DecisionParts.jvmsIn(mapDir)::contains)
+        return record.decided.takeIf { whole }
     }
 
     private fun json(

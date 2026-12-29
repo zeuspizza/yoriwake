@@ -43,8 +43,8 @@ internal object RankRender {
         val run = rank.lastRun
         section(
             "Tests that failed",
-            "In the last run, or as the map holds them: a failure stands there until a recording sees the test pass. yoriwake keeps " +
-                "no history of outcomes, so how often a test failed is not known, and the order does not say it.",
+            "In the last run, or as the map holds them: a failure stands there until a recording sees the test pass. No earlier run " +
+                "is read, so how often a test failed is not known here, and the order does not say it.",
         )
         when {
             run.unknown != null -> append("What failed in the last run is not known: ${run.unknown}.\n\n")

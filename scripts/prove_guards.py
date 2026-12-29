@@ -398,6 +398,10 @@ RANK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Rank.kt"
 RECORDED_MAP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RecordedMap.kt"
 COVERAGE_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CoverageRecords.kt"
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
+SAVINGS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Savings.kt"
+RUN_HISTORY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RunHistory.kt"
+CLEAN_START = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CleanStart.kt"
+LEFT_OUT_TIME = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/LeftOutTime.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
 TASK_LOOKUPS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TaskLookups.kt"
@@ -767,6 +771,8 @@ def unit_suite():
          "--tests", "*QueryReportTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
          # What the reports of the map may not claim.
          "--tests", "*.SurveyTest*", "--tests", "*report.RankTest*", "--tests", "*.MapReportFilesTest*",
+         # What the savings report may not claim, and the runs it is made from.
+         "--tests", "*report.SavingsTest*", "--tests", "*.RunHistoryTest*", "--tests", "*.CleanStartTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -2603,6 +2609,40 @@ MUTATIONS = [
     ("a declined task's report describes the map an earlier run left", RECORDED_MAP,
      "asked.declined?.let { return None(", "asked.declined?.takeIf { !File(mapDir, AgentContract.COVERAGE_FILE).isFile }?.let { return None(",
      unit_suite, "a declined task's report gives the decline"),
+    # The savings report: what it may not hold against selection, nor claim for it.
+    ("the savings report holds a failure at another commit against selection", SAVINGS,
+     "one.commit != null && one.commit == other.commit", "one.commit != null && other.commit != null",
+     unit_suite, "at another commit, or on a changed tree"),
+    ("the savings report holds a failure on a changed tree against selection", SAVINGS,
+     "one.clean == true && other.clean == true && one.commit", "one.commit",
+     unit_suite, "at another commit, or on a changed tree"),
+    ("the savings report compares runs of two systems or Java versions", SAVINGS,
+     "other.refused || selecting.platform == null || selecting.platform != other.platform -> null", "other.refused -> null",
+     unit_suite, "one commit is one state only on one system"),
+    ("the savings report misses a failed set-up of tests selection had left out", SAVINGS,
+     "return run.leftOut.count { it.startsWith(beneath) }", "return 0",
+     unit_suite, "an invocation stands for its parameterized test"),
+    ("a pass that compared less excuses a failure the savings report found where more was compared", SAVINGS,
+     "how <= match && id in other.reached", "id in other.reached",
+     unit_suite, "a pass excuses a failure only"),
+    ("the savings report says none was found by a run that may have lost a failure", SAVINGS,
+     "other.heard && id in other.reached", "id in other.reached",
+     unit_suite, "a run in which a failure may be missing"),
+    ("the savings report counts time as saved that another run spent at the same state", SAVINGS,
+     "(run.leftOut - again).partition", "run.leftOut.partition",
+     unit_suite, "time that another run spent at the same state"),
+    ("the savings report counts the runs whose left-out tests are not all known", SAVINGS,
+     "safe.partition { it.whole && it.plainClasses == 0 }", "safe.partition { true }",
+     unit_suite, "only safe selections whose record is whole"),
+    ("the savings report counts a test's time beside its iterations'", LEFT_OUT_TIME,
+     "if (above.any(durations::containsKey)) continue", "",
+     unit_suite, "a left-out test's time is its own"),
+    ("the savings report takes a changed tree for a clean one", CLEAN_START,
+     "return ignored.split('\\u0000').toHashSet().containsAll(paths)", "return true",
+     unit_suite, "a tree is clean when git ignores every file"),
+    ("a kept run that was cut short reads as one", RUN_HISTORY,
+     "if (fields[HEADER] != VERSION || end != rows.toString()) return null", "if (fields[HEADER] != VERSION) return null",
+     unit_suite, "a file cut short"),
     ("the audit's headline names a native library however few tests it keeps running", AUDIT_COMPUTE,
      "widening.nativeLibraries.filter { it.tests.toDouble() / widening.tests >= NATIVE_HEADLINE_SHARE }",
      "widening.nativeLibraries",

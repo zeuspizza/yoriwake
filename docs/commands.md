@@ -58,8 +58,19 @@ It reads the map, runs no test, and writes Markdown and JSON under `build/report
 - **Gradle:** `./gradlew yoriwakeRankTest`. **Maven:** `mvn yoriwake:rank`.
 
 It reads the map and the last run's failures, runs no test, and writes Markdown and JSON under
-`build/reports/yoriwake/rank/` (`target/` on Maven). yoriwake keeps no history of outcomes, so it does
-not say how often a test failed. [Slowest and failed tests](reference.md#slowest-and-failed-tests).
+`build/reports/yoriwake/rank/` (`target/` on Maven). It reads each test's latest outcome alone, so it
+does not say how often a test failed. [Slowest and failed tests](reference.md#slowest-and-failed-tests).
+
+## Savings
+
+- **Answers:** what selecting runs left out over the last weeks, which failures another run found in
+  it, and about how much test time that is.
+- **Use it:** to show what selection does for a team, and to see what it may have missed.
+- **Gradle:** `./gradlew yoriwakeSavingsTest`. **Maven:** `mvn yoriwake:savings`.
+
+It reads what yoriwake kept of each run, runs no test, and writes Markdown and JSON under
+`build/reports/yoriwake/savings/` (`target/` on Maven), failures first. The time is an estimate, not
+how much sooner a build ended. [What selection left out](reference.md#what-selection-left-out).
 
 ## Changed coverage
 
@@ -405,6 +416,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. With several in one build, the last adds what the whole build's audits say of the payback. |
 | `yoriwakeSurvey<Task>` | Which tests share every class they run, which have no coverage recorded, and which classes one test or only slow tests ran, [from the map](reference.md#test-suite-survey). Runs no tests; `--top` sets the rows of each list. Registered even on a task the plugin declined. |
 | `yoriwakeRank<Task>` | The slowest tests and test classes by recorded duration, and the tests that failed, [from the map](reference.md#slowest-and-failed-tests). Runs no tests; `--top` as above. Registered even on a task the plugin declined. |
+| `yoriwakeSavings<Task>` | What selecting runs left out, the failures other runs found in it and an estimate of its test time, [from the runs yoriwake kept](reference.md#what-selection-left-out). Runs no tests; `--days` sets how far back it looks, `--runs` adds the runs of other checkouts. Registered even on a task the plugin declined. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeFetchMap<Task>` | Copies the map another git worktree of the clone holds for this task, for [a new worktree's first selecting run](reference.md#several-worktrees-of-one-clone). Compiles what the test task compiles, runs no tests and never fails the build; `yoriwakeFetchMaps` runs it for every test task of the project. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |

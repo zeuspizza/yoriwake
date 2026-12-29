@@ -14,6 +14,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.BuildsAtOnce
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
+import io.github.zeuspizza.yoriwake.gradle.change.CleanStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
@@ -30,6 +31,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
+import io.github.zeuspizza.yoriwake.gradle.report.RunHistory
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
@@ -163,6 +165,8 @@ internal class DecodeRun(
     private val includedBuild: Boolean = false,
     /** Whether nothing in this build printed [SharedJvmAdvice]'s line yet; asked only by a task about to. */
     private val firstToAdvise: () -> Boolean,
+    /** The feature version of the test JVMs' Java; null when the host cannot tell. */
+    private val testJava: () -> Int? = { facts.testJvm() },
     /** Told that this run wrote a dated map, and whether there was none of the current schema before. */
     private val recorded: (first: Boolean) -> Unit = {},
 ) {
@@ -393,6 +397,8 @@ internal class DecodeRun(
         }
         // Before any marker below, which may be the other build's. A complement run marks no failure alone either.
         val complemented = ChangeSetFile.complementRecord(mapDir)
+        // After the selection record, which says whether a complement run can complete this one.
+        if (lastRun != null) keepRun(lastRun, startedClean(datedSnapshot, pending), complemented)
         if (other != null && !BuildsAtOnce.passed(mapDir) && !(complementing && complemented.isFile)) return forgetMap(other)
         // First: Develocity ran or chose this run's tests, and nothing of ours acted on it.
         if (develocityDeclined.delete()) {
@@ -862,6 +868,26 @@ internal class DecodeRun(
             logger.warn("[yoriwake] $taskPath could not write ${AgentContract.LAST_RUN_FILE} ($it)")
         }.getOrNull()
 
+    /** Whether the tree was clean where the run started, as git calls it; null when nobody could say. */
+    private fun startedClean(snapshot: File, pending: CaptureStart.Pending?): Boolean? {
+        val id = pending?.snapshotId ?: return null
+        // The build's test tasks share the snapshot.
+        cleanStart?.takeIf { it.first == id }?.let { return it.second }
+        val paths = runCatching { WorkingTree.readStart(snapshot, id)?.let(WorkingTree::parse)?.entries?.keys }.getOrNull() ?: return null
+        return CleanStart.of(paths, buildOutput) { ChangeDetection.rawGit(rootDir, it) }.also { cleanStart = id to it }
+    }
+
+    /** Only for a report to compare with other runs: one that cannot be kept is missing there, and costs nothing else. */
+    private fun keepRun(last: LastRun.Written, startedClean: Boolean?, complemented: File) {
+        runCatching {
+            val record = File(mapDir, AgentContract.SELECTION_FILE).takeIf { asksSelection && it.isFile }
+            val completed = complemented.takeIf { complementing && it.isFile && SelectionRecord.complemented(mapDir).mismatch == null }
+            val platform = testJava()?.let { "${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java $it" }
+            val at = ranMarker(CoverageDecoder.recordsDir(mapDir)).lastModified()
+            RunHistory.write(RunHistory.dirFor(mapDir), RunHistory.of(last, RunHistory.ownerOf(mapDir, rootDir), at, asksSelection, startedClean, platform, record, completed))
+        }.onFailure { logger.info("[yoriwake] $taskPath could not keep what this run did for the savings report ($it)") }
+    }
+
     /** After a run of tests somebody named: that others ran the changed classes too. Only a report, like the last run's. */
     private fun reportLeftOut(run: LastRun.Written) {
         val command = selectCommand ?: return
@@ -947,6 +973,10 @@ internal class DecodeRun(
     }
 
     companion object {
+        /** Of the last build decoded here: whether the tree its snapshot of this id holds was clean. */
+        @Volatile
+        private var cleanStart: Pair<String, Boolean?>? = null
+
         private const val NO_WORK = "the test task did no work"
 
         /** Where the reference says what a record is, and what becomes of one no class could be matched to. */

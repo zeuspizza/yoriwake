@@ -343,8 +343,8 @@ On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-a
 the map, fetches the history selection needs, records on the default branch and selects on pull
 requests, on Gradle or Maven. On GitLab CI, Jenkins, Azure Pipelines and CircleCI, use
 [their recipes](docs/ci.md). Elsewhere, delete each map's `raw/` and
-`selection.tsv`, then cache `.gradle/yoriwake` (on Maven, `.yoriwake/`), and fetch enough history to
-reach the diff base: [the CI recipe](docs/reference.md#without-the-action). Measured entries for one test task were 0.07 to 2.76 MB:
+`selection.tsv`, then cache `.gradle/yoriwake` (on Maven, `.yoriwake/` without
+`yoriwake-runs/`), and fetch enough history to reach the diff base: [the CI recipe](docs/reference.md#without-the-action). Measured entries for one test task were 0.07 to 2.76 MB:
 [how much cache it takes](docs/reference.md#how-much-cache-it-takes).
 
 ## Documentation
