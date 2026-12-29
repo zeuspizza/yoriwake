@@ -616,7 +616,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             if (outer && ReviewedChildren.reviewed(ReviewedChildren.caller(), command)) {
                 return;
             }
-            touch(AgentContract.TOUCH_ALL, "a child process was started");
+            touch(AgentContract.TOUCH_ALL, AgentContract.CHILD_PROCESS_STARTED);
         } catch (Throwable t) {
             incomplete = "a child process could not be recorded: " + t;
         } finally {

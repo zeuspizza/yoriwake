@@ -92,19 +92,10 @@ internal class Selection(
      * with a list, a map narrows only when the list names its digest. A list that cannot be read or
      * holds a malformed line fails the build, as on Gradle.
      */
-    private val trusted: Map<String, String>? by lazy {
-        val path = session.userProperties.getProperty(SettingNames.TRUSTED_MAPS) ?: return@lazy null
-        val flag = "-D${SettingNames.TRUSTED_MAPS}=$path"
-        val file = File(path).let { if (it.isAbsolute) it else File(root, path) }
-        val text = runCatching { file.readText() }.getOrElse {
-            throw MavenExecutionException("[yoriwake] $flag: $file cannot be read.", null as Throwable?)
-        }
-        try {
-            MapProvenance.parseTrustedList(text, flag)
-        } catch (malformed: IllegalArgumentException) {
-            throw MavenExecutionException(malformed.message, null as Throwable?)
-        }
-    }
+    private val trusted: Map<String, String>? by lazy { trustedMaps(session, root) }
+
+    /** What the trusted-map list names for [mapDir]'s map; null without a list, or when it names none. */
+    fun listedDigest(mapDir: File): String? = trusted?.get(mapDir.name)
 
     /** Reads what can fail the build, so it fails when the build starts rather than at a test goal. */
     fun validate() {
@@ -636,5 +627,20 @@ internal class Selection(
         // The run file's answer, so the fork and this step cannot disagree.
         override val optimistic: Boolean
             get() = properties.getProperty(AgentContract.MODE_PROPERTY) == Strictness.OPTIMISTIC.token()
+    }
+}
+
+/** `-Dyoriwake.trustedMaps=<file>`'s digests by map directory name, or null when it is not set; see [Selection.trusted]. */
+internal fun trustedMaps(session: MavenSession, root: File): Map<String, String>? {
+    val path = session.userProperties.getProperty(SettingNames.TRUSTED_MAPS) ?: return null
+    val flag = "-D${SettingNames.TRUSTED_MAPS}=$path"
+    val file = File(path).let { if (it.isAbsolute) it else File(root, path) }
+    val text = runCatching { file.readText() }.getOrElse {
+        throw MavenExecutionException("[yoriwake] $flag: $file cannot be read.", null as Throwable?)
+    }
+    return try {
+        MapProvenance.parseTrustedList(text, flag)
+    } catch (malformed: IllegalArgumentException) {
+        throw MavenExecutionException(malformed.message, null as Throwable?)
     }
 }

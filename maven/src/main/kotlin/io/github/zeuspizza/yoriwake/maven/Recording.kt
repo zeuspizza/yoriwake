@@ -708,6 +708,10 @@ internal class Recording(
             // user nothing they can act on. The union is still discarded (wholeTask is false).
             notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
+            listedDigest = selection.listedDigest(run.mapDir),
+            leavesClassesOut = leavesClassesOut(
+                execution.configuration, execution.artifactId == FAILSAFE, { resolved(project, it) }, { Declines.property(project, session, it) },
+            ),
             stampedConstants = settingsOf(project)[SettingsCatalog.stampedConstants],
             ideStateStrict = settingsOf(project)[SettingsCatalog.ideStateStrict],
             secretNames = settingsOf(project)[SettingsCatalog.secretNames],
@@ -1329,6 +1333,14 @@ internal class Recording(
                 property = { given(property(it)) },
             )
         }
+
+        /** Whether the execution picks its test classes by their files (`includes`, `excludes`), which [unionFilterOf] does not say. */
+        fun leavesClassesOut(configuration: Xpp3Dom?, failsafe: Boolean, resolve: (String?) -> String?, property: (String) -> String?): Boolean =
+            listOf("includes", "excludes").any { name ->
+                val written = configuration?.getChild(name)
+                (listOf(written?.value) + written?.children.orEmpty().map { it.value }).any { !resolve(it?.trim()).isNullOrBlank() } ||
+                    !property("${if (failsafe) "failsafe" else "surefire"}.$name").isNullOrBlank()
+            }
 
         /** A command line's arguments; see [splitArguments]. */
         fun arguments(line: String): List<String> = splitArguments(line)

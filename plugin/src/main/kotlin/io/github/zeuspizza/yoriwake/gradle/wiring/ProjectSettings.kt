@@ -77,6 +77,13 @@ internal object ProjectSettings {
         SettingsCatalog.namedTestsHint to { s: Source ->
             s.settings.namedTestsHint ?: s.extension { it.namedTestsHint.getOrElse(true) } ?: true
         },
+        SettingsCatalog.maxUncoveredChangedLines to { s: Source ->
+            val build = s.extension { it.maxUncoveredChangedLines.orNull }
+            if (s.validate && build != null && build < 0) {
+                throw InvalidUserDataException("[yoriwake] ${s.project.path}: maxUncoveredChangedLines is $build; it counts lines, so it must be 0 or more.")
+            }
+            s.settings.maxUncoveredChangedLines ?: build
+        },
         SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
         SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
         SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },

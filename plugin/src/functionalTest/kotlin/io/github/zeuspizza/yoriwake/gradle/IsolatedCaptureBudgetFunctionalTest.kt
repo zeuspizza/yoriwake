@@ -659,7 +659,10 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", secondTask).build()
         val first = picked(dir)
 
-        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "--rerun", secondTask).build().output
+        // Without the cache the decode sees the test task as its actions left it, the picked classes excluded.
+        val output = runner(dir)
+            .withArguments("test", "-Pyoriwake.isolatedCaptureBudget=100x", "--rerun", secondTask, "--no-configuration-cache", "--stacktrace", "--no-watch-fs")
+            .build().output
 
         assertContains(first, "dev.sample.E2LaterTest")
         assertEquals(first, picked(dir))
@@ -667,6 +670,8 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         // Recorded again, each in its own JVM, not left out of the map.
         val alone = classesByMode(dir).getValue("isolated")
         first.forEach { assertContains(alone, setOf(it.removePrefix("dev.sample.")), "$it was not recorded alone") }
+        val lines = File(mapDir(dir), "line-coverage.tsv").readText()
+        assertFalse("#!partial" in lines, "the companion ran what the test task left to it:\n$lines")
     }
 
     /**

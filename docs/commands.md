@@ -61,6 +61,17 @@ It reads the map and the last run's failures, runs no test, and writes Markdown 
 `build/reports/yoriwake/rank/` (`target/` on Maven). yoriwake keeps no history of outcomes, so it does
 not say how often a test failed. [Slowest and failed tests](reference.md#slowest-and-failed-tests).
 
+## Changed coverage
+
+- **Answers:** which changed lines no recorded test executes, and which recorded tests run each changed class.
+- **Use it:** on a pull request, after a run that records it.
+- **Gradle:** `./gradlew yoriwakeChangedCoverage`. **Maven:** `mvn yoriwake:changed-coverage`, after `mvn verify`.
+
+It reads the maps, runs no test, and writes `changed-coverage.md` and `.json` under
+`build/reports/yoriwake/` of the root project (`target/` on Maven). It can
+[fail a build](reference.md#failing-a-build) when asked.
+[Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes).
+
 ## Start a new git worktree from another one's map
 
 - **Does:** copies the map another worktree of the clone recorded, so that a new worktree's first
@@ -185,6 +196,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.looseSourcesUnread` | Let a selecting run leave out a tracked source file in no source set, such as a `.jbang/` script, that no class or build script names. Overrides the build's `looseSourcesUnread`; `=false` turns it off. See [Source files in no source set](reference.md#source-files-in-no-source-set). |
 | `yoriwake.failFastOrder` | Have a selecting run start with the JUnit Jupiter tests that reach the change, the shortest first; the same tests run. A build that sets `failFastOrder = false` is not overridden. See [Fail-fast order](reference.md#fail-fast-order). |
 | `yoriwake.namedTestsHint` | `=false` leaves out the line that says, after a run of tests named with `--tests`, that other recorded tests ran the changed classes too. Overrides the build's `namedTestsHint`. `-D` on Maven. See [After a run of tests you named](reference.md#after-a-run-of-tests-you-named). |
+| `yoriwake.maxUncoveredChangedLines` | `=<n>` fails `yoriwakeChangedCoverage` when a module has more changed lines than this that a recording of the checked-out commit shows no test executes. Overrides the build's `maxUncoveredChangedLines`. `-D` on Maven. See [Failing a build](reference.md#failing-a-build). |
 | `yoriwake.isolatedCapture` | Record the map with a fresh test JVM per test class. Slower to record, narrower to select; a selecting run is unchanged. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. With `yoriwake.isolatedCaptureBudget`: on how many the picked classes run, 4 by default. Off by default, and does nothing without one of the two. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureBudget=<n>x` | Let a recording run take up to n times a shared recording, wall clock, and record the test classes the previous map ranks widest each in its own JVM. `1x` (the default) is off; `isolatedCapture` wins. See [Isolating only the widest classes, within a budget](reference.md#isolating-only-the-widest-classes-within-a-budget). |
@@ -255,6 +267,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `looseSourcesUnread` | `Boolean` | `false` | Let a selecting run leave out a tracked source file in no source set that no class or build script names. See [Source files in no source set](reference.md#source-files-in-no-source-set). |
 | `failFastOrder` | `Boolean` | unset | Have a selecting run start with the JUnit Jupiter tests that reach the change; the same tests run. `false` holds against the command line. See [Fail-fast order](reference.md#fail-fast-order). |
 | `namedTestsHint` | `Boolean` | `true` | Say, after a run of tests named with `--tests`, that other recorded tests ran the changed classes too. It changes nothing else. See [After a run of tests you named](reference.md#after-a-run-of-tests-you-named). |
+| `maxUncoveredChangedLines` | `Int` | unset | Fail `yoriwakeChangedCoverage` above this many changed lines of the project that no recorded test executes. See [Failing a build](reference.md#failing-a-build). |
 | `loadedClassesStrict` | `Boolean` | `false` | Record no list of the classes the test JVMs loaded, for a class only a process outside them loads. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `normalizationStrict` | `Boolean` | `false` | Count a change to what the build's runtime classpath normalization ignores, for a test that reads it. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `nativeReviewedStrict` | `Boolean` | `false` | Judge every native library load as unreviewed, for a reviewed library handed a class file, a jar or a generated file as data. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
@@ -397,6 +410,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)); on the root project,
-`yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
+`yoriwakeMcpSetup` and `yoriwakeChangedCoverage` (see
+[Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes)); through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
 --file x` reaches every project without naming its test tasks.

@@ -106,7 +106,7 @@ UTF-8, one entry per line unless stated.
 | `MAP_ROOT_DIR` | `yoriwake` | plugin | plugin | The directory under the project cache dir holding every task's map |
 | `COVERAGE_FILE` | `coverage.tsv` | plugin | agent | `outcome \t durationNanos \t class,class \t record-id` |
 | `MAP_SCHEMA_VERSION_FILE` | `schema-version` | plugin | agent, plugin | The map version, one integer. Written last |
-| `MAP_DIGEST_FILE` | `map-digest` | plugin | callers | `sha256 <hex>`: the SHA-256 of the map's files, rewritten after every decode that writes them. A content hash for a caller to list; the plugin compares the recomputed digest with `-Pyoriwake.trustedMaps`, never with this file |
+| `MAP_DIGEST_FILE` | `map-digest` | plugin | callers | `sha256 <hex>`: the SHA-256 of the map's files, `line-coverage.tsv` among them where there is one, rewritten after every decode that writes them. A content hash for a caller to list; the plugin compares the recomputed digest with `-Pyoriwake.trustedMaps`, never with this file |
 | `CAPTURE_COMMIT_FILE` | `capture-commit` | plugin | plugin, callers | The full hash of the commit the map was last captured at. Absent means unknown, never current. [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) reads it to check that each restored map was captured on the pull request's base branch |
 | `SCOPE_FILE` | `scope` | plugin | agent | One package prefix per line |
 | `EFFECTIVE_SCOPE_FILE` | `effective-scope` | plugin | agent | The scope JaCoCo instrumented under, compared as opaque text |
@@ -275,6 +275,7 @@ by these, in maps already recorded too, so their wording does not change:
 
 | Constant | Value | Meaning |
 |---|---|---|
+| `CHILD_PROCESS_STARTED` | `a child process was started` | The value when a test started a process off the reviewed list: what it runs is recorded nowhere |
 | `NATIVE_UNREVIEWED` | `a native library that is not on the reviewed list was loaded: ` | Opens the value for a library off the reviewed list. The file name follows |
 | `NATIVE_UNDER_STRICT` | `a native library was loaded under nativeReviewedStrict: ` | Opens it for any library under `nativeReviewedStrict`. The file name follows |
 | `NATIVE_WITHOUT_CONDITION` | `a reviewed native library was loaded without its condition: ` | Opens it for a reviewed library whose condition did not hold. The file name follows |
