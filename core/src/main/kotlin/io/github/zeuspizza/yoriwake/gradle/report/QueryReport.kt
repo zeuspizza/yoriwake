@@ -189,6 +189,9 @@ internal object QueryReport {
         /** Each `--variants` setting's decision by its name; null when none was asked for. */
         val variants: Map<String, VariantAnswer>? = null,
     ) {
+        /** [tests] as far as [limit] lets them be listed. */
+        val listedTests: List<QueryAnswer.Test> get() = if (limit == null) tests else tests.take(limit)
+
         val truncated get() = !fullRun && limit != null && tests.size > limit
 
         /** Why the selecting run may run more than this answer lists; empty means it lists all of it. */
@@ -239,7 +242,7 @@ internal object QueryReport {
             if (!everything) {
                 field("selected", tests.size.toString())
                 append("  \"tests\": [")
-                val listed = if (limit == null) tests else tests.take(limit)
+                val listed = listedTests
                 append(listed.joinToString(",") { test ->
                     "\n    { \"id\": ${Json.string(test.id)}, \"className\": ${Json.string(test.className)}, " +
                         "\"verdict\": ${Json.string(test.verdict.reasonToken())}, \"rules\": ${Json.string(test.rules)} }"

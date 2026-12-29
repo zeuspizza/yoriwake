@@ -1,16 +1,22 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
+import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.QuerySections
 import io.github.zeuspizza.yoriwake.gradle.wiring.UnwatchedTests
 import java.io.File
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
@@ -72,6 +78,11 @@ internal abstract class QueryTask : DefaultTask() {
     )
     abstract val variants: Property<String>
 
+    @get:Input
+    @get:Optional
+    @get:Option(option = "html", description = "Also writes the answers as a page to open")
+    abstract val html: Property<Boolean>
+
     /**
      * A request file instead of the options above (see [QueryInputs.readRequest]): the MCP server's
      * channel, so no value an agent passes reaches the command line, where `gradlew.bat`'s `cmd.exe`
@@ -114,6 +125,16 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Internal("the project's test tasks, read at configuration")
     var testTasks: List<Triple<String, String, Boolean>> = emptyList()
 
+    @get:Internal("where the page goes")
+    abstract val buildDir: DirectoryProperty
+
+    @get:Internal("what each test task's query leaves for the page")
+    abstract val sections: Property<QuerySections>
+
+    /** The project's test tasks that start no JVM tests, by path. */
+    @get:Internal("named on the page, as no answer speaks for them; read at configuration")
+    var otherTestTasks: List<String> = emptyList()
+
     @get:Internal("what the project files say of the build beside the answers, read at configuration")
     lateinit var beside: QueryReport.Beside
 
@@ -122,6 +143,7 @@ internal abstract class QueryTask : DefaultTask() {
         val dir = askedOutputDir.orNull?.let(::File)
         val only = askedTestTask.orNull
         val asked = testTasks.filter { (name, _, _) -> only == null || only == name }
+        val page = html.getOrElse(false)
         asked.filterNot { it.third }.forEach { (_, path, _) ->
             val answer = QueryReport.Answer(
                 task = path, pluginVersion = McpJar.bundledVersion(),
@@ -130,12 +152,28 @@ internal abstract class QueryTask : DefaultTask() {
             )
             if (dir == null) logger.lifecycle("[yoriwake] $path: every test runs: ${answer.reason}")
             else QueryReport.write(File(dir, "${MapLocation.sanitize(path)}.json"), answer)
+            if (page) sections.get().leave(QueryHtml.section(answer))
         }
-        dir ?: return
-        QueryReport.writeProject(
+        if (dir != null) QueryReport.writeProject(
             dir, MapLocation.sanitize(projectPath), projectPath, projects,
             asked.map { (_, path, _) -> path to "${MapLocation.sanitize(path)}.json" }, beside,
         )
+        // Last, so that a page that cannot be written costs no answer.
+        if (page && asked.isNotEmpty()) {
+            val file = QueryHtml.fileFor(buildDir.get().asFile, dir, MapLocation.sanitize(projectPath))
+            val head = beside.root?.let { ChangeDetection.head(ChangeDetection.directRunner(it)) }
+            QueryHtml.write(
+                file,
+                QueryHtml.page(
+                    projectPath, McpJar.bundledVersion(), head, Instant.now().truncatedTo(ChronoUnit.SECONDS),
+                    asked.map { (_, path, _) -> sections.get().of(path) },
+                    without = (testTasks - asked.toSet()).map { it.second to QueryHtml.NOT_ASKED } +
+                        beside.unwatched.map { (path, _) -> path to "not watched by yoriwake: every test runs" } +
+                        otherTestTasks.map { it to "starts no JVM tests, so yoriwake has no part in it" },
+                ),
+            )
+            logger.lifecycle("[yoriwake] $projectPath: the answers as a page: ${file.toURI()}")
+        }
     }
 
     internal companion object {
@@ -176,6 +214,12 @@ internal abstract class QueryTask : DefaultTask() {
                     .filter { it.tasks.withType(Test::class.java).isNotEmpty() }
                     .map { it.path }.sorted()
                 task.beside = besideOf(project, testNames)
+                task.buildDir.set(project.layout.buildDirectory)
+                task.otherTestTasks = (project.tasks.withType(AbstractTestTask::class.java).names - project.tasks.withType(Test::class.java).names)
+                    .map(project::absoluteProjectPath).sorted()
+                val sections = QuerySections.of(project)
+                task.usesService(sections)
+                task.sections.set(sections)
                 task.testTasks = testNames.map { name -> Triple(name, project.tasks.named(name).get().path, wired(name)) }
                 task.dependsOn(project.provider {
                     val only = task.askedTestTask.orNull

@@ -5621,6 +5621,49 @@ tests of a class to read, from the map and without a build; it never says which 
 [Integrations](../integrations/README.md) holds a plugin and recipes that bring these tools, and the rules
 for using them, to the agents most in use.
 
+### The answer as a page
+
+For a person, the same answer can be written as a page to open in a browser:
+
+```bash
+./gradlew yoriwakeQuery --html
+mvn package -DskipTests yoriwake:query -Dyoriwake.query.html
+```
+
+Each project (on Maven, each module) writes `reports/yoriwake/query/index.html` below its build directory
+and prints where it is. With `--output-dir` (`-Dyoriwake.query.outputDir`) the page goes there instead, as
+`project-<name>.html`. It is one file without a script, which loads nothing.
+
+Each test task has a section that begins with its outcome:
+
+| It begins with | Meaning |
+|---|---|
+| `Narrowed: N of M known tests` | A selecting run would leave tests out. The section lists each changed class with the selected tests that ran it, each selected test with its verdict and rules, and what only a real run can add |
+| `Full run: every test runs` | It would not, for the reason below it. No test is listed |
+| `Declined: every test runs` | yoriwake does not select for this task, for the reason below it |
+| `Not answered` | The build made no answer for the task, as with `-x` on Gradle, so take it that every test runs |
+
+`in optimistic mode` or `then filtered` after the outcome says that the run leaves out more than the safe rule does.
+Below the outcomes the page names the test tasks it has no answer of: those `--test-task` (`-Dyoriwake.execution`)
+left out, and those yoriwake does not watch.
+
+What a changed class did to the run:
+
+| State | Meaning |
+|---|---|
+| `reached` | The recorded coverage of the selected tests listed with it holds it |
+| `own-test-class` | It is a test class of this task, whose known tests run |
+| `line-only` | Only its line numbers changed ([line-only changes](#line-only-changes)) |
+| `inlined` | It holds only inline functions; the classes that copied them stand in for it |
+| `test-output` | It is of this task's test output, a helper for one, and no selected test's own coverage holds it. A test it declares that the map does not know runs |
+| `untested` | No recorded test used it, as far as the build and the map can tell |
+| `not-covered` | No selected test's own coverage holds it. A test that shared a JVM with it runs by a `shares-jvm-…` rule |
+| `runs-everything` | Every test runs. Where this class is a reason for it, that is said |
+
+**The page is a snapshot.** It names `HEAD`, the commit the change was compared with, the map's commit and when it
+was written; after another edit or commit, ask again. It says what a run *would* do: which tests ran
+and passed is in the run's own report. It lists at most 50 tests for each changed class.
+
 ### The done check
 
 `java -jar .gradle/yoriwake-mcp/yoriwake-mcp.jar done-check` (`.yoriwake/yoriwake-mcp/` on Maven; the
