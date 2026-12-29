@@ -13,6 +13,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.INLINE_REFUSAL_KEY
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.CarriedCoverage
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.wiring.FilterVerdict
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
@@ -70,6 +71,8 @@ class PublishedTokensTest {
                 AgentContract.CLASS_RUNS_WHOLE_JUNIT4_NOT_FILTERABLE,
             ),
         )
+        add("carry-refusal", CarriedCoverage.Refusal.entries.map { it.token })
+        add("carry-left-out", CarriedCoverage.LeftOut.entries.map { it.token } + CarriedCoverage.CLASS_NOT_MATCHED + CarriedCoverage.NOT_INSTRUMENTED + CarriedCoverage.NOT_RECORDED)
         add("refusal-kind", RefusalKind.entries.map { it.token })
         add("decline-kind", ScopeOutcome.NotApplied.Kind.entries.map { it.token })
         add("audit-blocker", Audit.BlockerKind.entries.map { it.token })

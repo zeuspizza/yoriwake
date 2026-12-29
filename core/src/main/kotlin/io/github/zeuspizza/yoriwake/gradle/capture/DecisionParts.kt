@@ -115,7 +115,8 @@ internal object DecisionParts {
         file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
     }.orEmpty().toList()
 
-    private fun read(mapDir: File, token: String?, warn: (String) -> Unit): Merged? {
+    /** As [merge], writing nothing. */
+    fun read(mapDir: File, token: String?, warn: (String) -> Unit): Merged? {
         // As the test JVMs ended: a retry's round follows the one it repeats.
         val files = partsIn(mapDir).map { it to it.lastModified() }.sortedWith(compareBy({ it.second }, { it.first.name })).map { it.first }
         if (files.isEmpty()) return null

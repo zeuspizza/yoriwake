@@ -30,6 +30,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.completeRecords
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
@@ -43,6 +44,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.CarriedCoverage
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
@@ -126,6 +128,10 @@ internal class Recording(
         val unionFilter: String?,
         /** The build's own JaCoCo file, which this run's coverage is added to. */
         val hostCoverage: HostCoverage,
+        /** Whether that file already held an earlier build's coverage, as JaCoCo appends without `clean`. */
+        val afterEarlierCoverage: Boolean,
+        /** Whether the build itself gives each test class a JVM of its own, in one word for a later run to compare. */
+        val forking: String,
         /** The environment its test JVMs start with, for the variables their tests read; null when unreadable. */
         val environment: EnvironmentFingerprint.Handed?,
         /** The reports there before it ran, a crashed test JVM's dumps included; null when the reports cannot say what ran. */
@@ -141,6 +147,8 @@ internal class Recording(
     )
 
     private val recorded = ConcurrentLinkedQueue<SettingsTable.Recorded>()
+    /** By JaCoCo file: whether an earlier build's coverage was in it when this build's first run on it began. */
+    private val coveredBefore = ConcurrentHashMap<String, Boolean>()
     private val recordedNothing = ConcurrentLinkedQueue<SettingsTable.Task>()
 
     /** What each setting would change here, once every execution ended, after a first recording; see [SettingsTable.afterRecording]. */
@@ -277,6 +285,7 @@ internal class Recording(
         val run = running.remove(key) ?: return
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
+        carryCoverage(event.project, execution, run)
         BuildsAtOnce.ended(run.mapDir, passed = succeeded && run.successMeansPassed)
         decode(event.project, execution, key, run, succeeded, event.exception)
     }
@@ -316,6 +325,7 @@ internal class Recording(
         val configuration = execution.configuration ?: Xpp3Dom("configuration")
         // As the POM set it, before any edit below: a selecting run compares it with the capture's.
         val pomConfiguration = ForkEnvironment.canonical(configuration, fork.origins(project), BUILD_CONTROL.keys) { value -> fork.resolved(project, value) ?: value }
+        val forking = "reuseForks=" + (parameter(project, configuration, "reuseForks", "reuseForks")?.trim() != "false")
         val host = fork.argLine(project, configuration)
         // Before any decline: the build's coverage check reads what a declined execution ran too.
         val compiledClasses = compiledScope.compiled(project, log::warn)
@@ -550,7 +560,7 @@ internal class Recording(
             RunFilter.of(session, project, execution.artifactId, named, lastFailed = runsOnlyLastFailed(project, execution, configuration, knownReports)),
             classpath, reports, isolated && kind != RunPlan.Kind.SELECT, kind, patterns,
             InstrumentationScope.ownedPackages(reactorPackages, compiledClasses.packages), scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
-            hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
+            hostCoverage, coveredBefore.computeIfAbsent(hostCoverage.path) { hostCoverage.olderThan(session.request.startTime.time) }, forking, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
             reportsNow(project, session, configuration, knownReports),
             Outcomes.Policy(
                 stopsAfter = count("skipAfterFailureCount"), retries = count("rerunFailingTestsCount") > 0,
@@ -662,9 +672,38 @@ internal class Recording(
         InnerDirectories.record(mapDir, classpath, session.allProjects.map { it.build.directory }, root, dependencyHomes(session))?.let { log.debug("[yoriwake] ${project.artifactId}: the directories of its classpath could not be listed ($it)") }
     }
 
+    private fun carriedDir(project: MavenProject, execution: MojoExecution) =
+        File(carriedDirs(project).first { (it.name == "failsafe") == (execution.artifactId == FAILSAFE) }, execution.executionId)
+
+    /** Under `carryCoverage`, writes what the tests a selecting run left out covered, beside the build's own JaCoCo file. */
+    private fun carryCoverage(project: MavenProject, execution: MojoExecution, run: Run) {
+        // The safe rule's alone, and only for a build that has a report to complete.
+        if (run.kind != RunPlan.Kind.SELECT || selection.optimistic || JacocoAdoption.isAdded(project) || !settingsOf(project)[SettingsCatalog.carryCoverage]) return
+        // It recorded, so it ran every test.
+        if (completeRecords(CoverageDecoder.recordsDir(run.mapDir)).isNotEmpty() && BuildsAtOnce.other(run.mapDir) == null) return
+        val name = nameOf(project, execution)
+        val dir = carriedDir(project, execution)
+        runCatching {
+            CarriedCoverage.write(
+                CarriedCoverage.Run(
+                    run.mapDir, SelectionRecord.runToken(run.mapDir), run.hostCoverage.written(ranMarker(CoverageDecoder.recordsDir(run.mapDir)).lastModified()),
+                    view(project, execution, run.classpath, execution.configuration).capturingJacocoVersion(), run.unionFilter, run.forking,
+                    run.effectiveScope?.let(EffectiveScope::parse),
+                    listOf(File(project.build.testOutputDirectory)),
+                    holdsEarlier = run.afterEarlierCoverage,
+                    classes = artifactsOf(project, run)::visitMainClasses,
+                ),
+                dir,
+            )
+        }.onSuccess { outcome -> CarriedCoverage.line(name, outcome, dir)?.let(log::info) }
+            .onFailure { log.warn("[yoriwake] $name: could not carry the coverage of the tests this run left out ($it)") }
+    }
+
+    private fun artifactsOf(project: MavenProject, run: Run) =
+        TaskArtifacts(run.classpath, session.allProjects.map { it.build.directory }, listOf(File(project.build.testOutputDirectory)))
+
     private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run, succeeded: Boolean, failure: Throwable?) {
         val patterns = run.patterns.map(EffectiveScope::prefixOf).filter(String::isNotEmpty).distinct()
-        val buildDirs = session.allProjects.map { it.build.directory }
         val classpath = run.classpath
         // For the table of settings alone: what cannot be read of the execution costs the table, not the map.
         val tableTask = runCatching {
@@ -691,7 +730,8 @@ internal class Recording(
             mapDir = run.mapDir,
             projectDir = project.basedir.relativeTo(root).invariantSeparatorsPath,
             facts = view(project, execution, classpath, execution.configuration),
-            taskArtifacts = { TaskArtifacts(classpath, buildDirs, listOf(File(project.build.testOutputDirectory))) },
+            taskArtifacts = { artifactsOf(project, run) },
+            keepsProbesUnder = run.forking.takeIf { settingsOf(project)[SettingsCatalog.carryCoverage] && !JacocoAdoption.isAdded(project) },
             junitXml = run.reports,
             unionDiscarded = if (execution.artifactId == FAILSAFE) "Changes to code no test executes run its integration tests."
             else "Changes to code no test executes will force a full run until a capture of the whole execution keeps one.",
@@ -1332,6 +1372,17 @@ internal class Recording(
                 platformProperty = { given(properties[it]) },
                 property = { given(property(it)) },
             )
+        }
+
+        private fun carriedDirs(project: MavenProject) = listOf("surefire", "failsafe").map { File(project.build.directory, "yoriwake/$it") }
+
+        /**
+         * Removes what an earlier build carried, as this one's tests run, with yoriwake or without: a merge the POM
+         * declares reads whatever is there.
+         */
+        fun forgetCarried(session: MavenSession, goals: List<String>) {
+            if (!reachesTests(goals)) return
+            session.projects.flatMap(::carriedDirs).flatMap { it.listFiles().orEmpty().asList() }.forEach { runCatching { CarriedCoverage.clear(it) } }
         }
 
         /** Whether the execution picks its test classes by their files (`includes`, `excludes`), which [unionFilterOf] does not say. */

@@ -372,6 +372,8 @@ internal object CoverageDecoder {
         mainClasses: LineTable.MainClasses? = null,
         /** Whether the build tool left some of the task's test classes out by their files, which [unionFilter] does not say. */
         leavesClassesOut: Boolean = false,
+        /** How the build forks its test JVMs, to keep each record's probes with; see [ProbeStore]. Null keeps none, and its file is removed. */
+        keepsProbesUnder: String? = null,
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -386,8 +388,9 @@ internal object CoverageDecoder {
         val jvms = workers.groupBy { jvmDirectory(it.name) }
             .map { (jvm, plans) -> "$run/$jvm" to plans.sortedBy { planNumber(it.name) } }
         val union = mainClasses?.takeIf { datesTheMap }?.let(LineTable::Capture)
+        val probes = if (keepsProbesUnder != null && union != null) ProbeStore.Builder() else null
         val decoded = jvms.map { (jvm, plans) ->
-            decodeJvm(plans, includePackages, ownPackages, jvm, isolated, rootDir, jarModules, union)
+            decodeJvm(plans, includePackages, ownPackages, jvm, isolated, rootDir, jarModules, union, probes)
         }
         val captured = markFlaky(decoded.flatMap(WorkerRecords::lines))
         if (captured.isEmpty()) return null
@@ -488,6 +491,10 @@ internal object CoverageDecoder {
         val stamp = captureCommit?.takeIf(String::isNotBlank)?.trim()
         if (lineTable == null || stamp == null) File(mapDir, LineTable.TABLE_FILE).delete()
         else LineTable.write(mapDir, lineTable, debugStamp(stamp, positions))
+        // Its classes are the table's: a test class is in no report of the build's code.
+        if (probes == null || keepsProbesUnder == null || lineTable == null || stamp == null ||
+            runCatching { probes.write(mapDir, debugStamp(stamp, positions), jacocoVersion, unionFilter, keepsProbesUnder, { it in lineTable.rows }) }.isFailure
+        ) File(mapDir, ProbeStore.FILE).delete()
         writeDigestTable(File(mapDir, LINE_DIGESTS_FILE), stamp?.let { lineDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeConstants(mapDir, constants, datesTheMap)
         writeDigestTable(File(mapDir, CLASS_DIGESTS_FILE), classDigests, datesTheMap)
@@ -737,6 +744,12 @@ internal object CoverageDecoder {
 
     /** The map's [LineTable], or null when it has none that was written with the records it holds now. */
     fun readLineTable(mapDir: File): LineTable.Table? = LineTable.read(mapDir, recordsStamp(mapDir))
+
+    /** The map's [ProbeStore], or null when it has none that was written with the records it holds now. */
+    fun readProbeStore(mapDir: File): ProbeStore.Store? = ProbeStore.read(mapDir, recordsStamp(mapDir))
+
+    /** Whether [readProbeStore] would find one. */
+    fun hasProbeStore(mapDir: File): Boolean = ProbeStore.isCurrent(mapDir, recordsStamp(mapDir))
 
     /** What a table written with the records the map holds now is stamped with; null for a map without a commit. */
     internal fun recordsStamp(mapDir: File): String? = runCatching {
@@ -1314,6 +1327,7 @@ internal object CoverageDecoder {
         rootDir: File?,
         jarModules: Map<String, String>?,
         union: LineTable.Capture?,
+        probes: ProbeStore.Builder?,
     ): WorkerRecords {
         val several = plans.size > 1 || planNumber(plans.first().name) > 1
         if (!several && !File(plans.single(), INDEX_FILE).isFile) {
@@ -1408,7 +1422,7 @@ internal object CoverageDecoder {
                 // An unreadable blob makes a test UNKNOWN, which always runs, rather than leaving its
                 // older record standing. A window no test owns has no outcome to spend, so it yields
                 // no record and the older ones survive; see decode.
-                val covered = coveredClasses(exec, union)
+                val covered = coveredClasses(exec, union, probes?.let { { data -> it.add(testId, data) } })
                 // A skipped test ran nothing. Any other test ran at least its own class.
                 if (covered == null || attributable && covered.isEmpty() && parts[3] != OUTCOME_SKIPPED) union?.let { it.withoutCoverage++ }
                 val classes = covered ?: if (attributable) emptySet() else {
@@ -1894,9 +1908,9 @@ internal object CoverageDecoder {
     }
 
     /** Class names with at least one executed probe; loaded-but-unexecuted does not count. */
-    private fun coveredClasses(exec: File, union: LineTable.Capture?): Set<String>? {
+    private fun coveredClasses(exec: File, union: LineTable.Capture?, keep: ((Collection<ExecutionData>) -> Unit)?): Set<String>? {
         // Absent or empty means nothing touched; unreadable returns null.
-        if (!exec.isFile || exec.length() == 0L) return emptySet()
+        if (!exec.isFile || exec.length() == 0L) return emptySet<String>().also { keep?.invoke(emptyList()) }
         val store = ExecutionDataStore()
         return runCatching {
             exec.inputStream().buffered().use { input ->
@@ -1907,6 +1921,7 @@ internal object CoverageDecoder {
                 }
             }
             union?.let { store.contents.forEach(it::add) }
+            keep?.invoke(store.contents)
             store.contents.filter(ExecutionData::hasHits).map { it.name.replace('/', '.') }.toSet()
         }.getOrNull()
     }

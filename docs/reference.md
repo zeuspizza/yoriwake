@@ -295,6 +295,7 @@ Files in the map directory that are meant to be read:
   [changed-coverage report](#changed-code-no-recorded-test-executes) alone.
 - `map-recorded-here`: this clone's note that it recorded the map, for that report; see
   [who can write the map](#who-can-write-the-map-you-restore).
+- `test-probes.gz`: what each recorded test covered, under [`carryCoverage`](#the-coverage-of-left-out-tests) alone.
 - `map-digest`: the map's digest, which [`-Pyoriwake.trustedMaps`](#who-can-write-the-map-you-restore)
   lists.
 
@@ -1388,7 +1389,8 @@ same.
     JaCoCo's agent starts with, those a `doFirst` of the build sets among them. Where the build adds
     an action that runs after yoriwake last looks at the task, the map records none, and a change to
     a class no test ran runs every test.
-- **On Gradle, a run yoriwake does not instrument** leaves no execution file, with or without `clean`:
+- **On Gradle, a run yoriwake does not instrument** leaves no execution file, with or without `clean`, unless
+  [`carryCoverage`](#the-coverage-of-left-out-tests) is on:
   the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So
   `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data. A skipped
   verification has checked nothing. These runs are:
@@ -1431,10 +1433,94 @@ same.
   covers the commit, or one declined over in-JVM parallelism) leaves the file as JaCoCo wrote it,
   complete.
 - **A job whose coverage report matters** runs without the select flag (`-Pyoriwake.select`, on
-  Maven `-Dyoriwake.select`). It records, so it reports everything it ran.
+  Maven `-Dyoriwake.select`). It records, so it reports everything it ran. Or it adds
+  [what the left-out tests covered](#the-coverage-of-left-out-tests).
 - **A test JVM newer than Gradle's default JaCoCo** (see [New JDKs](#new-jdks)) gets the plugin's
   bundled JaCoCo agent. `jacocoTestReport` keeps `jacoco.toolVersion` and reads that agent's
   execution file as it reads its own.
+
+### The coverage of left-out tests
+
+A coverage gate or an upload reads a narrowed run as a drop, though the left-out tests still cover what
+they did. With `carryCoverage = true` in the extension (`-Pyoriwake.carryCoverage` for one invocation; on Maven
+`<carryCoverage>` or `-Dyoriwake.carryCoverage`), a recording also keeps what each test covered, and a
+run that leaves tests out adds it to the build's JaCoCo report. Off by default, because it changes
+that report's numbers. It changes no selection.
+
+**Carried coverage was not measured by the run.** It stays apart from what was, on Gradle in
+`build/yoriwake/<task>/`. The next run removes it, with the setting or without:
+
+- `ran.exec`: what the tests this run ran covered. JaCoCo's usual place stays empty, so that no other
+  report takes part of the suite for the whole.
+- `carried.exec`: what the left-out tests covered when the map was recorded, as one session named
+  `yoriwake-carried-<commit>`. JaCoCo's Sessions page and XML report list it.
+- `carried.tsv`: the commit, each test carried, and whatever was not, with the reason. The run prints the counts.
+
+`jacocoTestReport` reads both files. **A verification does not, and is skipped after a narrowed run, as
+without the setting**, until the build says that it may pass on carried coverage. So is any other report:
+
+```kotlin
+tasks.jacocoTestCoverageVerification {
+    executionData(fileTree(layout.buildDirectory.dir("yoriwake/test")) { include("*.exec") })
+}
+```
+
+What is carried is what the tests the safe rule left out covered, of classes whose bytes are still the
+recorded ones. In `carried.tsv`:
+
+| Reason | Not carried |
+|---|---|
+| `class-not-matched` | A class whose bytes changed since the recording |
+| `not-instrumented` | A class JaCoCo's `includes` or `excludes` leave out now |
+| `not-recorded` | A class JaCoCo did not instrument when the map was recorded and does now |
+| `class-partly-run` | The setup of a test class of which this run ran some tests |
+| `not-decided` | A recorded test this run neither ran nor left out, such as a deleted one |
+| `no-owner` | Code run before a test or between two that the engine names no class for, such as a JUnit 4 class's `@BeforeClass` |
+| `no-coverage-recorded` | A left-out test whose coverage the recording could not read |
+
+A run that cannot carry is as without the setting (on Gradle it leaves no file), and its line names why:
+
+| Reason | Why |
+|---|---|
+| `no-recorded-coverage` | The map was recorded without the setting: record with it. A Gradle test task that is up to date or comes from the build cache records nothing: add `--rerun` |
+| `recorded-in-isolation` | The map comes from an [isolated recording](#recording-each-test-class-in-its-own-jvm), where a test can cover code it never reaches beside the others |
+| `jacoco-version-changed`, `filter-changed`, `forking-changed`, `scope-unknown` | JaCoCo, the build's test filter or whether each test class has a JVM of its own is not as at the recording, or what JaCoCo instruments cannot be told |
+| `decisions-partial` | Which tests were left out, or by which rules, is not fully known, as after a test JVM that was killed |
+| `not-measured` | JaCoCo left no file for the tests that ran |
+| `earlier-coverage` | On Maven, JaCoCo's file already held an earlier build's coverage: run with `clean` |
+| `classes-unreadable`, `not-written` | A file could not be read or written |
+
+- **Where it differs from a full run's report.** It assumes that a left-out test runs the same code
+  again: one that depends on time or chance may not. A selected test that starts without the tests before it
+  can run code a full run would not, and what only the pieces in the first table covered is missing.
+- **What it costs.** JaCoCo stays on in a narrowed run, and in a selecting run that runs every test
+  without recording, whose report is then whole. The recorded coverage is part of the map, its CI cache and its
+  [digest](#who-can-write-the-map-you-restore).
+- **Never carried:** on a run in [optimistic mode](#optimistic-mode), a complement run, or one with `--tests`.
+- **On Maven** `jacoco:report` and `jacoco:check` read one file each, so nothing is added by itself.
+  The carried file is `target/yoriwake/surefire/<execution>/carried.exec` (`failsafe` for Failsafe's), and JaCoCo's own
+  stays as it is. Merge the two into a third, and have the report read that:
+
+```xml
+<execution>
+  <id>merge-carried</id>
+  <phase>verify</phase>
+  <goals><goal>merge</goal></goals>
+  <configuration>
+    <destFile>${project.build.directory}/jacoco-all.exec</destFile>
+    <fileSets><fileSet>
+      <directory>${project.build.directory}</directory>
+      <includes><include>jacoco.exec</include><include>yoriwake/**/carried.exec</include></includes>
+    </fileSet></fileSets>
+  </configuration>
+</execution>
+<execution>
+  <id>report-carried</id>
+  <phase>verify</phase>
+  <goals><goal>report</goal></goals>
+  <configuration><dataFile>${project.build.directory}/jacoco-all.exec</dataFile></configuration>
+</execution>
+```
 
 ## GraalVM native tests
 
@@ -5141,7 +5227,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
   `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`, `-Dyoriwake.namedTestsHint`,
-  `-Dyoriwake.maxUncoveredChangedLines`,
+  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -5157,7 +5243,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are `<namedTestsHint>` and `<maxUncoveredChangedLines>`, which their `-D`
+  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>` and `<carryCoverage>`, which their `-D`
   overrides, and `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,

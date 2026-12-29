@@ -53,6 +53,10 @@ internal fun skipsAnswerTests(name: String, value: String?): Boolean =
 internal fun runsTests(goals: List<String>, userProperty: (String) -> String?): Boolean =
     !answersWithoutTests(goals, userProperty) && reachesTests(goals)
 
+/** Whether the command itself asks for no test: what an earlier build's tests left is then still the last word on them. */
+internal fun skipsEveryTest(userProperty: (String) -> String?): Boolean =
+    (ANSWER_SKIPS + "maven.test.skip").any { name -> userProperty(name).let { it != null && (it.isEmpty() || it.equals("true", ignoreCase = true)) } }
+
 /** Whether [goals] name a phase of the build, whose plugins then set the `argLine`; `clean` sets none. */
 internal fun hasPhase(goals: List<String>): Boolean = goals.any { ':' !in it && it != "clean" }
 

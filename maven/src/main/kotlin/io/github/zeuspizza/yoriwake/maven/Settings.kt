@@ -236,6 +236,11 @@ internal class Settings(
             project, session, SettingNames.NAMED_TESTS_HINT, moduleConfiguration(project, session)?.getChild("namedTestsHint"),
         ) ?: true
 
+        /** `-Dyoriwake.carryCoverage` over the module's `<carryCoverage>`; off when neither is given. */
+        fun carryCoverageOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
+            project, session, SettingNames.CARRY_COVERAGE, moduleConfiguration(project, session)?.getChild("carryCoverage"),
+        ) ?: false
+
         /** `-Dyoriwake.maxUncoveredChangedLines` over the module's `<maxUncoveredChangedLines>`; null when neither is given. */
         fun maxUncoveredChangedLinesOf(project: MavenProject, session: MavenSession): Int? {
             fun count(from: String, given: String) = given.trim().toIntOrNull()?.takeIf { it >= 0 }

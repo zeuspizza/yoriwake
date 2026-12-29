@@ -79,6 +79,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.head
 import io.github.zeuspizza.yoriwake.gradle.change.validated
 import io.github.zeuspizza.yoriwake.gradle.facts.TaskLookups
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.SettingsTableService
 import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.memo
@@ -161,6 +162,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             names.forEach { name ->
                 project.tasks.named(name, Test::class.java).configure { test ->
                     test.doFirst(YORIWAKE_ACTION) { test.logger.lifecycle("[yoriwake] ${test.path} disabled; not configured") }
+                    CarryWiring.clearAlways(test, CarryWiring.dirOf(project, name))
                 }
             }
             return
@@ -175,7 +177,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             SettingsCatalog.notReadByTests, SettingsCatalog.recordSequentially, SettingsCatalog.narrowDependencies,
             SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
             SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold, SettingsCatalog.testWrittenPathsUnread,
-            SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder, SettingsCatalog.maxUncoveredChangedLines,
+            SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder, SettingsCatalog.maxUncoveredChangedLines, SettingsCatalog.carryCoverage,
         ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
@@ -266,6 +268,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 }
             }
         }
+        if (values[SettingsCatalog.carryCoverage] && wiredTasks["test"] == true) CarryWiring.wireReport(project)
     }
 
     /**
@@ -307,6 +310,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // For the tasks that report on this one, such as the owner's `yoriwakeAudit<Task>`: they then
             // give the refusal instead of "task not found".
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
+            CarryWiring.clearAlways(test, CarryWiring.dirOf(project, test.name))
             val runAnswers = Settings.raw(project, RunAnswers.PROPERTY)
             val ownPatterns = TestPatterns.of(test.filter)
             val answerName = MapLocation.sanitize(TaskFailures.treePath(project, test.name))
@@ -449,12 +453,19 @@ internal class TestTaskWiring(internal val settings: Settings) {
         )
         discardPreviousRecords(test, recordsDir)
         recordWhetherTheRunDates(test, recordsDir, fromBuildScript)
+        val execution: Provider<File> = project.provider { (test.extensions.findByName("jacoco") as? JacocoTaskExtension)?.destinationFile }
+        val carries = values[SettingsCatalog.carryCoverage]
+        // The safe rule's alone: what another run leaves out says nothing of what it would cover now.
+        val carriesNow = carries && selecting && !runPlan.observing && settings.mode != Strictness.OPTIMISTIC
+        val carriedDir = CarryWiring.dirOf(project, test.name)
+        if (carries) CarryWiring.declare(test, mapDir, carriedDir, asked = runPlan.asked == RunPlan.Kind.SELECT) else CarryWiring.clearAlways(test, carriedDir)
+        val forking = project.provider { "forkEvery=${test.forkEvery}" }
         val afterTest = AfterTest(
             afterTestPending(recordsDir),
-            listOf(
-                RestoreHostCoverage(
-                    recordsDir,
-                    project.provider { (test.extensions.findByName("jacoco") as? JacocoTaskExtension)?.destinationFile },
+            listOfNotNull(
+                RestoreHostCoverage(recordsDir, execution),
+                if (!carriesNow) null else CarryWiring.Step(
+                    mapDir, carriedDir, test.temporaryDir, execution, project.provider { unionFilterOf(test).orEmpty() }, forking, classpathFacts(project, test, changedPaths = emptyList()),
                 ),
             ),
         )
@@ -577,6 +588,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 fullRunPolicy = values[SettingsCatalog.fullRunBranches].isNotEmpty() || schedule.set,
                 ideStateStrict = values[SettingsCatalog.ideStateStrict],
                 namedTestsHint = values[SettingsCatalog.namedTestsHint],
+                keepsProbesUnder = if (carries) forking else null,
                 secretNames = environment.secretNames,
                 secretFiles = secretFiles(project),
                 environmentReads = environment.environmentReads,

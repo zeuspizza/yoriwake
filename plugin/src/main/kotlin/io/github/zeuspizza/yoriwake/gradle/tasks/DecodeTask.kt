@@ -129,6 +129,11 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Optional
     abstract val sourceRoots: ListProperty<String>
 
+    /** Under the project's `carryCoverage`, how the build forks its test JVMs; unset without it. */
+    @get:Input
+    @get:Optional
+    abstract val keepsProbesUnder: Property<String>
+
     /** Whether the project's `namedTestsHint` is on. */
     @get:Input
     @get:Optional
@@ -315,6 +320,7 @@ internal abstract class DecodeTask : DefaultTask() {
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
             leavesClassesOut = leavesClassesOut.getOrElse(false),
             listedDigest = listedDigest.orNull,
+            keepsProbesUnder = keepsProbesUnder.orNull,
             mergesDecisions = true,
             buildOutput = buildOutput.getOrElse(emptyList()),
             taskFailed = ownFailed || isolatedFailed,
@@ -387,6 +393,8 @@ internal abstract class DecodeTask : DefaultTask() {
         val isolatedWithinBudget: Boolean = false,
         /** Whether `ideStateStrict` is on. */
         val ideStateStrict: Boolean = false,
+        /** Under `carryCoverage`, how the build forks its test JVMs. */
+        val keepsProbesUnder: Provider<String>? = null,
         /** Whether `namedTestsHint` is on. */
         val namedTestsHint: Boolean = true,
         /** The project's `secretNames`. */
@@ -465,6 +473,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.fullRunPolicy.set(wired.fullRunPolicy)
                 task.ideStateStrict.set(wired.ideStateStrict)
                 task.namedTestsHint.set(wired.namedTestsHint)
+                wired.keepsProbesUnder?.let(task.keepsProbesUnder::set)
                 task.buildOutput.set(project.provider { projectFacts(project, BuildMemo.of(project)).buildOutput })
                 if (wired.namedTestsHint) {
                     task.sourceRoots.set(project.provider { projectFacts(project, BuildMemo.of(project)).ownSourceRoots })

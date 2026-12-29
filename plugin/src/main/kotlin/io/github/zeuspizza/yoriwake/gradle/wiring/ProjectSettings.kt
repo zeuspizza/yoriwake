@@ -84,6 +84,9 @@ internal object ProjectSettings {
             }
             s.settings.maxUncoveredChangedLines ?: build
         },
+        SettingsCatalog.carryCoverage to { s: Source ->
+            s.settings.carryCoverage ?: s.extension { it.carryCoverage.getOrElse(false) } ?: false
+        },
         SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
         SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
         SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },

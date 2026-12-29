@@ -432,6 +432,8 @@ CHANGED_COVERAGE_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gra
 RECORDED_CODE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RecordedCode.kt"
 LINE_TABLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/LineTable.kt"
 LEFT_BY_EXCEPTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/LeftByException.kt"
+CARRIED_COVERAGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CarriedCoverage.kt"
+CARRY_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/CarryWiring.kt"
 MAVEN_CHANGED_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChangedCoverageMojo.kt"
 ABSENCE_EVIDENCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/AbsenceEvidence.kt"
 PY_ISOLATION = "bench/isolation.py"
@@ -1028,12 +1030,15 @@ def dependency_suite():
 
 def line_only_suite():
     """The line digest, what a capture records for line-only changes, which paths the rule takes out
-    of the change set, and what the changed-coverage report says of a changed line."""
+    of the change set, what the changed-coverage report says of a changed line, and what carryCoverage
+    carries."""
     done = gradle([":plugin:test", "--tests", "*LineDigestTest*", "--tests", "*LineOnlyRecordTest*",
                    "--tests", "*LineOnlyClassifyTest*",
                    # What the changed-coverage report says of a line, and what its gate counts.
                    "--tests", "*LeftByExceptionTest*", "--tests", "*ChangedLinesTest*",
-                   "--tests", "*ChangedCoverageRenderTest*", "--tests", "*RecordedCodeTest*", "--rerun"])
+                   "--tests", "*ChangedCoverageRenderTest*", "--tests", "*RecordedCodeTest*",
+                   # What carryCoverage gives a report of the tests a run left out.
+                   "--tests", "*CarriedCoverageTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -13687,6 +13692,88 @@ MUTATIONS = [
     ("a Maven report leaves out the executions without a map", MAVEN_CHANGED_COVERAGE,
      ".filter { it.inVerify }\n", ".filter { it.inVerify && MapLocation.forTask(File(root, Recording.MAPS_HOME), it.key).isDirectory }\n",
      maven_suite, "the goal reports and gates what no execution's test executes"),
+    # Coverage a report counts for tests that did not run is never more than a full run would show.
+    ("coverage of a class whose bytes changed is carried", CARRIED_COVERAGE,
+     "else if (each.id in now) carried.put", "else if (each.id in now || true) carried.put",
+     line_only_suite, "a class that changed since, or that JaCoCo leaves out now, is not carried and is listed"),
+    ("coverage of a class JaCoCo leaves out now is carried", CARRIED_COVERAGE,
+     "if (!instrumented(each.name)) outside", "if (false && !instrumented(each.name)) outside",
+     line_only_suite, "a class that changed since, or that JaCoCo leaves out now, is not carried and is listed"),
+    ("what a test that ran covered at the recording is carried", CARRIED_COVERAGE,
+     "return if (test in left) Fate(test, null) else null", "return Fate(test, null)",
+     line_only_suite, "what a test that ran covered at the recording is not carried"),
+    ("the setup of a class that partly ran is carried", CARRIED_COVERAGE,
+     "scopes.any { it in aboveRan } ->", "false ->",
+     line_only_suite, "what a test that ran covered at the recording is not carried"),
+    ("a test only a looser mode left out is carried", CARRIED_COVERAGE,
+     "verdict == Verdict.SKIPPED.inclusionToken() && reason == Verdict.SKIPPED.reasonToken()", "verdict == Verdict.SKIPPED.inclusionToken()",
+     line_only_suite, "a test decided twice, or left out by a looser mode, counts as run"),
+    ("a map recorded in isolation is carried into a shared run's report", CARRIED_COVERAGE,
+     "        if (CoverageDecoder.captureMode(run.mapDir) != AgentContract.MODE_SHARED) return Outcome.Refused(Refusal.ISOLATED)\n", "",
+     line_only_suite, "a doubt about the whole run carries nothing"),
+    ("probes of another JaCoCo are carried", CARRIED_COVERAGE,
+     "store.jacocoVersion.isEmpty() || store.jacocoVersion != run.jacocoVersion", "store.jacocoVersion.isEmpty()",
+     line_only_suite, "a doubt about the whole run carries nothing"),
+    ("coverage recorded under another test filter is carried", CARRIED_COVERAGE,
+     "!sameSuite && decided.left.isNotEmpty()", "false",
+     line_only_suite, "a doubt about the whole run carries nothing"),
+    ("coverage is carried beside an earlier build's in one file", CARRIED_COVERAGE,
+     "        if (run.holdsEarlier) return Outcome.Refused(Refusal.EARLIER_COVERAGE)\n", "",
+     line_only_suite, "a doubt about the whole run carries nothing"),
+    ("a run whose tests were lost carries as if whole", CARRIED_COVERAGE,
+     "            if (store.windows.any { decided.lost(", "            if (store.windows.none() && store.windows.any { decided.lost(",
+     line_only_suite, "a recorded test the run did not decide is listed, and one whose class was lost stops the carry"),
+    ("a cut decision record reads as a run that left nothing out", CARRIED_COVERAGE,
+     "?.takeIf { it.whole } ?: return", "?: return",
+     line_only_suite, "a decision record that is cut short carries nothing, whatever it still says"),
+    ("a run that left whole plain JUnit 4 classes out reads as one that left nothing out", CARRIED_COVERAGE,
+     "merged.partial == null && named", "merged.partial == null",
+     line_only_suite, "classes left out whole on a plain runner are in no row"),
+    ("tests a run left out by no complete rule are carried", CARRIED_COVERAGE,
+     "        if (!decided.byRules) return Outcome.Refused(Refusal.DECISIONS_PARTIAL)\n", "",
+     line_only_suite, "a decision record that is cut short carries nothing, whatever it still says"),
+    ("a run that left nothing out is refused its own file", CARRIED_COVERAGE,
+     "        if (decided.left.isEmpty()) return Outcome.NothingLeftOut\n", "",
+     line_only_suite, "a run that left nothing out writes nothing"),
+    ("coverage is carried beside a run JaCoCo did not measure", CARRIED_COVERAGE,
+     "        if (run.execution?.isFile != true) return Outcome.Refused(Refusal.NOT_MEASURED)\n", "",
+     line_only_suite, "a doubt about the whole run carries nothing"),
+    ("a left-out test without recorded coverage is not listed", CARRIED_COVERAGE,
+     "        (decided.left - tests).forEach { leaveOut(it, LeftOut.NO_COVERAGE) }\n", "",
+     line_only_suite, "a left-out test whose coverage the recording could not read is listed"),
+    ("an optimistic run keeps JaCoCo's agent", CARRY_WIRING,
+     '?.toString() == "true" && !optimistic &&', '?.toString() == "true" &&',
+     functional_suite, "named tests, an optimistic run and a complement carry nothing and leave no file"),
+    ("a trusted map does not vouch for the coverage beside it", "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MapProvenance.kt",
+     "listOf(LineTable.TABLE_FILE, ProbeStore.FILE)", "listOf(LineTable.TABLE_FILE)",
+     line_only_suite, "a torn store reads as none, and the map's digest covers the one it has"),
+    ("a narrowed run leaves its part at JaCoCo's own place", CARRY_WIRING,
+     "File(test.temporaryDir, RAN_FILE)).redirect()", "File(test.temporaryDir, RAN_FILE))",
+     functional_suite, "the build's own action after the tests finds no file of part of the suite"),
+    ("what an earlier run carried outlives the setting", CARRY_WIRING,
+     "            clear(dir)\n            true\n", "            true\n",
+     functional_suite, "a run without the setting removes what an earlier one carried, its tests restored from the cache or not"),
+    ("what an earlier run carried outlives yoriwake", "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TestTaskWiring.kt",
+     "                    CarryWiring.clearAlways(test, CarryWiring.dirOf(project, name))\n", "",
+     functional_suite, "a run with yoriwake off removes what an earlier one carried, so no gate passes on it"),
+    ("coverage recorded with other forking is carried", CARRIED_COVERAGE,
+     "        if (store.forking != run.forking) return Outcome.Refused(Refusal.FORKING_CHANGED)\n", "",
+     line_only_suite, "a doubt about the whole run carries nothing"),
+    ("what an earlier build carried outlives yoriwake on Maven", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/YoriwakeLifecycle.kt",
+     "        if (!skipsEveryTest(session.userProperties::getProperty)) Recording.forgetCarried(session, asked)\n", "",
+     maven_suite, "a failing test, a map recorded without the setting, and the setting turned off"),
+    ("a Maven build that runs no test takes the carried coverage away", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/YoriwakeLifecycle.kt",
+     "if (!skipsEveryTest(session.userProperties::getProperty)) Recording", "Recording",
+     maven_suite, "the merged report of a narrowed run is a full run's"),
+    ("a run beside another build carries by that one's records", CARRIED_COVERAGE,
+     "        if (BuildsAtOnce.other(run.mapDir) != null) return Outcome.Refused(Refusal.DECISIONS_PARTIAL)\n", "",
+     line_only_suite, "without a decision record, or beside another build, nothing is known of what was left out"),
+    ("a build file edit is judged by the recorded coverage", CARRY_WIRING,
+     'test.inputs.property("yoriwake.probes", ', 'test.inputs.property("probes", ',
+     functional_suite, "a build file edit that reaches no test narrows with the setting as without it"),
+    ("on Maven coverage is carried beside an earlier build's", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
+     "                    holdsEarlier = run.afterEarlierCoverage,\n", "",
+     maven_suite, "the merged report of a narrowed run is a full run's"),
     ("the deployment id takes the mark of a started upload with it", ".github/workflows/release.yml",
      "          name: central-deployment-started\n", "          name: central-deployment\n",
      ci_suite, "keeps the deployment id over its mark"),
