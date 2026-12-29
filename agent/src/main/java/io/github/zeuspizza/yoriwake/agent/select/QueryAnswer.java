@@ -306,7 +306,7 @@ public final class QueryAnswer {
      * a class of another package inherits a package-private method. A {@code #} of the method's own name,
      * as Kotlin allows, stays.
      */
-    static String undeclared(String method) {
+    public static String undeclared(String method) {
         int hash = method.indexOf('#');
         return hash > 0 && BINARY_NAME.matcher(method.substring(0, hash)).matches() ? method.substring(hash + 1) : method;
     }
