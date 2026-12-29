@@ -1774,7 +1774,8 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   [query](../llms.txt) lists them as pinned only on JUnit 5.14.5 or 6.2 and later, whose test ids name
   the declaring class. A test that relies on the order of same-named members
   (`getDeclaredConstructors()[0]`) is flaky by itself: reflection's order is not specified, and
-  JaCoCo's added method can move it.
+  JaCoCo's added method can move it. Every recording attaches JaCoCo's agent, so a build without
+  JaCoCo can show such a test only once yoriwake records.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM
   writes and a later one reads. The agent sees only its own JVM, and a socket or a database
   connection says nothing about which classes the other side depends on; forcing on them would run
@@ -2263,7 +2264,7 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
-      - uses: zeuspizza/yoriwake-action@v0.13.0
+      - uses: zeuspizza/yoriwake-action@v0.14.0
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
@@ -2305,7 +2306,7 @@ allprojects {
 
 ```yaml
 env:
-  YORIWAKE_VERSION: 0.13.0      # the version your build applies
+  YORIWAKE_VERSION: 0.14.0      # the version your build applies
 
 jobs:
   test:
@@ -4903,7 +4904,10 @@ default. It pays off with a run that stops at the first failure:
   the methods are ordered.
 - **A run that records is never reordered,** so the map holds the order the suite has by itself: a
   recording run, and a selecting run that runs everything and records.
-- **Tests that depend on their order** can pass or fail differently, as in any reordering.
+- **The same tests run, but a test whose result depends on what ran before it** in the same JVM can
+  pass, fail or hang in this order when it does not in the usual one. A hang ends at the build's
+  time limit, if it has one, and the build is then red. If a run differs, repeat it without
+  `failFastOrder`.
   `failFastOrder = false` in the module's build keeps its order whatever the command line says, unlike
   the other settings, where the command line wins.
 - A run whose tests are up to date or come from the build cache runs none, with the setting or without:
@@ -4912,11 +4916,28 @@ default. It pays off with a run that stops at the first failure:
 The build prints one line per test task that leaves tests out by name, `fail-fast order: …` or `fail-fast order off:` and why, and the
 decision record holds it as the note `order`.
 
-How much sooner is an estimate, not a timed run. On 165 generated edits that break a test, in 26
-open-source projects, the recorded times of the selected Jupiter tests up to the end of the first failing
-one add up to a median of 10.8 s in the suite's order and 0.10 s in this one. Class setup and the start of
-the build and the test JVM are not in either figure, and on about one edit in nine no failing test reached
-the change by its own coverage.
+How much sooner, timed at 0.14.0 (`a27686a`): on 78 generated edits that break a test, in 17
+open-source projects, each selected twice from the same map, once in each order. From the start of
+the first test class to the end of the first failing one took a median of 14.1 s in the suite's
+order and 2.2 s in this one, on GitHub's shared runners. Configuration, compilation and the start of
+the test JVM are not in it.
+
+- **It pays off where the first failure is late:** on the 22 edits whose first failure took 30 s or
+  more, the median went from 117 s to 3.9 s.
+- **It is not always sooner:** sooner on 63 edits, later on 15, by a median of 1.2 s there and 58 s
+  at most.
+- **Timed, but left out:** 16 edits of mockk, opentelemetry-java and spring-boot. Gradle runs the
+  classes that failed in the build before first, and there we had not put its list of them back
+  between the two runs, so their times may be off. With them the median goes from 11.1 s to 2.1 s,
+  on 94 edits in 20 projects.
+- **Not timed:** on 37 edits JUnit ordered no test by it, and the build said so. On 26 the two runs
+  did not list the same test names, mostly as names of parameterized tests hold a memory address. On
+  4 no first failure could be timed; 6 are of Maven projects, whose reports do not say when a test
+  ran.
+- **8 of mockk's 14 runs in this order ended early:** a test of mockk's shuts coroutines down for
+  the whole JVM, the next test that uses them waits forever, and the build failed at the project's
+  10-minute limit. In that order it hangs without yoriwake too. In the suite's own order that test
+  comes late.
 
 ## Several worktrees of one clone
 
@@ -5038,30 +5059,27 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured at 0.13.0 (`510b74f`): replayed offline, with the release's own selector
-over the maps and per-test records kept of 388 narrowed generated edits in 39 open-source projects,
-it would have missed 41 of the 4,019 failures the two windows put at risk (1.02%), 25 of them in one
-Spring Boot application, realworld-springboot-java (of its 88). With it, dubbo, kafka, micrometer
-and opentelemetry-java are the suites over 5%: suites not to use it on. How far it narrows: on 44 of
-the edits it ran the whole suite. Over all 388 it ran 338,442 tests where the safe rule ran 702,458
-(51.8% fewer). On the 243 of them in single-JVM suites the median ran 44.3 percentage points less of
-the suite, but the answer is per suite: 62 to 93 points on grpc-java, spring-test, spring-boot,
-dubbo, spring-security, moshi, realworld-springboot-java, mockito, camel and spring-framework; at
-most 6 on kestra, micronaut-core, jsoup, conductor, armeria, iceberg, junit5, kotlinx-serialization,
-spring-boot-webmvc-test and spring-petclinic. Shares of tests, not of time. On 15 of the 17 real
-commits measured, 1 failure was at risk and the mode would have run that test, which says little: few
-real commits break a test. [What each setting buys](#what-each-setting-buys-measured) sets it beside
-the other settings.
+What it misses, measured at 0.14.0 (`a27686a`): replayed offline, with the release's own selector
+over the maps and per-test records kept of 384 narrowed generated edits in 39 open-source projects,
+it would have missed 40 of the 4,045 failures the two windows put at risk (0.99%), 25 of them in one
+Spring Boot application, realworld-springboot-java (of its 88). The other 9 of the 4,054 failures in
+the table [there](#what-each-setting-buys-measured) were in tests neither window had selected. That
+application, dubbo, kafka and opentelemetry-java are the four suites over 5%: suites not to use it
+on. How far it narrows: on 44 of the edits it ran the whole suite. Over all 384 it ran 328,829 tests
+where the safe rule ran 659,968 (50.2% fewer). On the 242 of them in single-JVM suites the median
+ran 44.3 percentage points less of the suite, but the answer is per suite: 63 to 94 points on
+grpc-java, spring-test, spring-boot, dubbo, spring-security, moshi, realworld-springboot-java,
+mockito, camel and spring-framework; at most 6 on kestra, micronaut-core, jsoup, conductor, armeria,
+iceberg, junit5, kotlinx-serialization, spring-boot-webmvc-test and spring-petclinic. Shares of
+tests, not of time. On the 28 real commits measured, 2 failures were at risk and the mode would have
+run both tests, which says little: few real commits break a test. [What each setting
+buys](#what-each-setting-buys-measured) sets it beside the other settings.
 
-**It skips less than at 0.12.0** ([its figures](history.md#what-each-setting-bought-at-0120)): the
-median edit ran 38.5% of the suite, 35.3% then. Part of that is the sample. On the 374 edits
-measured at both, 7 run more tests now and none fewer. All 7 rename a class: since 0.13.0 a moved,
-renamed or deleted class also runs the tests that listed the project's classes, and the mode keeps
-that rule. Six of them are mockk's, where the mode ran a median 87.1 points less of the suite at
-0.12.0 and 11.4 now.
+**It decides as at 0.13.0** ([its figures](history.md#what-each-setting-bought-at-0130)): on the 374
+edits measured at both, 2 run more tests now, both of spring-petclinic, and none fewer.
 
 One thing the records leave open: some JUnit 4 and TestNG runners cannot leave out a single test of
-a class. Of the 370,587 tests the mode left out, up to 68,719 are such tests, and may run after all
+a class. Of the 331,139 tests the mode left out, up to 67,201 are such tests, and may run after all
 beside another test of their class.
 
 What the run says and keeps:
@@ -5348,142 +5366,166 @@ before, the POM had to bring it).
 
 ## What each setting buys, measured
 
-Measured at 0.13.0 (`510b74f`) on two samples, on GitHub's shared runners. Generated edits: 515
-single-file changes, 236 of which broke a test, in 42 open-source Gradle and Maven projects, the
-same 42 as at 0.12.0, each selected against a map recorded with each setting. Real commits: 17
-commits of 6 projects, chosen by [kind of change](#real-commits-per-project) and the same as at
-0.12.0, each selected against its parent's map and checked against its own full run. Rows of one
-sample, not rates; [0.12.0's](history.md#what-each-setting-bought-at-0120).
+Measured at 0.14.0 (`a27686a`) on two samples, on GitHub's shared runners. Generated edits: 512
+single-file changes, 234 of which broke a test, in 42 open-source Gradle and Maven projects, the
+same 42 as at 0.13.0, each selected against a map recorded with each setting. Real commits: 28
+commits of 22 projects, chosen by [kind of change](#real-commits-per-project), each selected against
+its parent's map and checked against its own full run. Rows of one sample, not rates;
+[0.13.0's](history.md#what-each-setting-bought-at-0130).
 
-That commit holds all the code of the release; only documentation changed after it.
+The release differs from that commit in one place: on Maven, a query also names the commit its map
+was recorded at. No run that records or selects executes it.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
-| Default (shared recording) | 42 | 515 (388 narrowed) | 0 of 5,305 | 1,523 | 100.0% | 1x | 79.2% | 0 of 1 |
-| Isolated recording (`isolatedCapture`), forks 2, 4 | 35 | 431 (375 narrowed) | 4 of 4,861 | 676 | 51.8% | 3.71x (median of 35 projects) | not measured | not measured |
-| &nbsp;&nbsp;default on the same rows |  | 431 (341 narrowed) | 0 of 4,861 | 1,523 | 100.0% |  |  |  |
-| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 32 | 403 (369 narrowed) | 1 of 4,770 | 1,011 | 76.9% | 1.65x (median of 32 projects) | not measured | not measured |
-| &nbsp;&nbsp;default on the same rows |  | 403 (339 narrowed) | 0 of 4,770 | 1,464 | 100.0% |  |  |  |
-| Optimistic mode (`mode=optimistic`) | 39 | 388 (344 narrowed) | 41 of 4,028 | 293 | 38.5% | same as default (records nothing of its own) | 80.3% (15 of the 17) | 0 of 1 |
-| &nbsp;&nbsp;default on the same rows |  | 388 (388 narrowed) | 0 of 4,028 | 1,220 | 100.0% |  |  |  |
+| Default (shared recording) | 42 | 512 (384 narrowed) | 0 of 5,333 | 1,480 | 100.0% | 1x | 81.4% | 0 of 2 |
+| Isolated recording (`isolatedCapture`), forks 2, 4 | 36 | 441 (385 narrowed) | 10 of 4,929 | 507 | 51.7% | 3.48x (median of 36 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 441 (349 narrowed) | 0 of 4,929 | 1,292 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x; the build's own number of JVMs, 1 to 4, fourth recording | 32 | 400 (360 narrowed) | 1 of 4,796 | 1,108 | 86.2% | 1.17x (median of 32 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 400 (334 narrowed) | 0 of 4,796 | 1,221 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x, **at 0.13.0**; 4 JVMs, first recording | 32 | 403 (369 narrowed) | 1 of 4,770 | 1,011 | 76.9% | 1.65x (median of 32 projects) | not measured | not measured |
+| Optimistic mode (`mode=optimistic`) | 39 | 384 (384 narrowed) | 40 of 4,054 | 282 | 39.6% | same as default (records nothing of its own) | 70.6% | 0 of 2 |
+| &nbsp;&nbsp;default on the same rows |  | 384 (384 narrowed) | 0 of 4,054 | 1,168 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
   the same changes; only a change that narrowed could miss one. A test that failed in the full run
   and passes alone on the same change still counts as missed.
-- **The default missed 0;** at 0.12.0 it missed 4 of 5,332. Those 4 were tests that failed for a
-  reason of their own, such as a time limit ([each of
-  them](history.md#what-each-setting-bought-at-0120)). Nothing in 0.13.0 is about them, so do not
-  read 4 and 0 as an improvement.
+- **The default missed 0,** as at 0.13.0. In each release one more test failed that the default had
+  left out, and the sweep does not count it, as the test also failed in only some of its repeats
+  alone: at 0.14.0 duckduckgo-android's
+  `ShowOnAppLaunchViewModelTest.whenTimeoutRowClickedThenEmitsShowTimeoutDialogCommand`, which waits
+  up to a limit and passed on the retry in the same run (for isolated recording the same test is
+  counted, below); at 0.13.0 micrometer's `JettyClientMetricsWithObservationTest.activeTimer`, which
+  these pages did not say then.
 - **Where a miss was possible:** over the whole run, seven test set-ups of this project's included,
-  the default's selections left out tests on 93 changes that broke tests. 838 failures were induced
+  the default's selections left out tests on 92 changes that broke tests. 883 failures were induced
   there and none was missed; 2 could not be judged, since two tests share the failing test's name.
-  At 0.12.0: 101 changes, 1,029 failures, 4 missed, 2 not judged.
-- **The default runs a little more than at 0.12.0:** 169 of the 515 changes ran less than the whole
-  suite (176 of 513 then), and the median of those ran 92.5% of it, as then. Of the 503 changes
-  measured at both, 5 run more tests now and none fewer. Two rename a class, which now also runs the
-  tests that listed the project's classes ([a new class](#a-new-class)). Three are
-  duckduckgo-android's: 197 generated classes came out of the build different from the recording's,
-  with no source changed behind them, so every test ran. Why the generator did that was not looked
-  into.
-- **The isolated recording missed 4 and the budget 1.** They are flaky tests with timing races, not
-  failures of the change: in all five the test cannot reach the changed code, and it passed alone 3
-  of 3 times with the change in place. Two of them also failed on the unchanged code. The other
-  three are explained from their code; we did not see them fail there:
-  - kafka, `Tls12SelectorTest.testCloseOldestConnection`: it closes an idle connection while the TLS
-    handshake may still be running. It failed on the unchanged code too.
-  - kafka, `Tls12SelectorTest.testBytesBufferedChannelAfterMute`: it waits up to 2 seconds for a state
-    that passes quickly.
-  - kafka, `ApplicationEventHandlerTest.testRecordApplicationEventQueueSize`: a thread it starts has 50
-    ms to answer. 0.12.0 missed it as well, on another change.
-  - kestra, `PurgeKVTest.should_delete_every_keys_matching_pattern`: two entries have to expire within 1
-    ms.
-  - micrometer, with the budget, `GrpcCoroutinesTest`, "unary rpc should propagate observation": it
-    reads a name that is set only when the server is done. It failed on the unchanged code too.
-- **Optimistic mode's 41 misses** are the cost it is chosen for; 25 are in one Spring Boot
+  At 0.13.0: 93 changes, 838 failures, none missed, 2 not judged.
+- **The default runs as much as at 0.13.0:** 164 of the 512 changes ran less than the whole suite
+  (169 of 515 then), and the median of those ran 92.7% of it (92.5%). Of the 501 changes measured at
+  both, 6 run more tests now and 5 fewer, in duckduckgo-android, micrometer, spring-framework and
+  spring-petclinic. In duckduckgo-android the generated classes differ from the recording's on some
+  runs and not on others, so an edit then runs every test; the others were not looked into one by
+  one.
+- **The isolated recording missed 10 and the budget 1.** None is a test yoriwake should have picked
+  and did not:
+  - mockk, 3 of `TimeoutTest`: they were picked, but the build hung before them and **failed** at the
+    project's own limit of 10 minutes. Another of mockk's tests shuts coroutines down for the whole
+    JVM, and the next one that uses them waits forever. These two classes run in that order hang
+    without yoriwake too, on the unchanged code, 9 of 9 times; Gradle had put the class first
+    because it failed in the build before.
+  - spring-framework,
+    `ConstructorResolverAotTests.beanDefinitionWithClassArrayConstructorArgAndStringValueType` on 3
+    changes: it takes `getDeclaredConstructors()[0]`, and [JaCoCo's agent changes that
+    order](#other-limits). With JaCoCo alone, without yoriwake and without a change, it failed in 7
+    of 8 builds, without JaCoCo in none.
+  - kafka, `ApplicationEventHandlerTest.testAddThrowsWhenBackgroundThreadDead`: a thread it starts has
+    50 ms to answer. Another test of the class was missed at 0.12.0 and 0.13.0 for the same limit.
+    We did not see it fail on the unchanged code.
+  - kafka-core, `SslProducerSendTest.testSendNonCompressedMessageWithCreateTime`: its broker read a
+    temporary trust store that was still empty.
+  - kestra, `FlowServiceTest.update`, with the isolated recording and with the budget: it waits for an
+    event up to a limit.
+  - duckduckgo-android, the test named above.
+  The tests of kafka, kafka-core and kestra passed in other runs of the same sweep with the same
+  change in place; duckduckgo-android's passed on its retry, and in 5 of 6 repeats alone. All 11
+  still count as missed.
+- **Optimistic mode's 40 misses** are the cost it is chosen for; 25 are in one Spring Boot
   application, and the default missed none of them. It is replayed offline from each change the
   default narrowed: the release's own selector decides again over the kept map and record. [More on
   its figures](#optimistic-mode).
-- **Real commits:** 0.13.0 changes nothing on these: each commit ran as many tests as at 0.12.0. 1
-  failure was at risk on the 17, in jsoup, on a commit that ran every test, so "0 missed" there says
-  next to nothing; the generated edits stay the figure for what a setting misses. The isolated
-  recording was not measured on them. Optimistic mode's 80.3% is over 15 of the 17: on two commits
-  of jsoup that edit its POM, what the mode would do could not be told. On those 15 it runs as many
-  tests as at 0.12.0, whose 77.9% was over all 17.
+- **Real commits:** 2 failures were at risk on the 28, in jsoup and micrometer, each on a commit
+  that ran every test, so "0 missed" there says next to nothing; the generated edits stay the figure
+  for what a setting misses. The set is new: its total does not compare with 0.13.0's 79.2%. On the
+  12 commits measured at both, each ran as many tests as then. The isolated recording was not
+  measured on them.
 - **Each setting is compared on the changes both it and the default measured**, with the default's
   figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
   camel, dubbo, jsoup and spring-petclinic-maven are Maven projects.
-- **No result for isolated recording:** micrometer, whose recording our benchmark ended when a round
-  of [test retries](#retrying-failed-tests) printed nothing for 10 minutes; bitwarden-android, whose
-  test classes, each in a JVM of its own, need more time than the job has; and kotest, one of whose
-  tests hangs in a JVM of its own. The last two were not tried. One of kafka's 21 parts is missing,
-  in the budget too: its one change stalled.
+- **Asked, not run:** since this sweep a change that broke no test under the default is only asked
+  about with the other recordings, as nothing could be missed on it: 171 of the 441 with the
+  isolated recording, 162 of the 400 with the budget. So tests and shares of these two rows count
+  what the selection decided. Counted so, 0.13.0's rows were 51.9% and 78.3%.
+- **No result for isolated recording:** bitwarden-android, whose test classes, each in a JVM of its
+  own, need more time than the job has; and kotest, one of whose tests hangs in a JVM of its own.
+  Neither was tried. micrometer is measured again; at 0.13.0 it was not.
 - **No result for the budget:** anki-android, duckduckgo-android and iceberg, for want of time in
-  the job; kafka-core, not tried; kotest and okhttp, where it picked no class to isolate. The budget
-  row is the first budgeted recording after a shared one.
+  the job; kafka-core, not tried; kotest and okhttp.
+- **The budget's two rows are not a trend.** At 0.14.0 it recorded with as many JVMs at once as the
+  build allows, 1 in most builds, and four times per project; the row is the fourth recording. At
+  0.13.0 it was the first one, with 4 JVMs. With fewer JVMs fewer classes fit into the time; how
+  much of the difference that explains was not measured.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
   changes still ran the whole suite. A narrowed run also keeps its fixed costs (configuration,
   compilation, JVM start).
 - **Recording time** is each project's recording with the setting over its shared recording in the
-  same job, the median of those ratios. The budget's took more than twice the shared one on 5 of 32
-  projects, mockk the most at 3.18x.
-- **Isolated recording costs less than at 0.12.0:** on the 35 projects measured at both, the median
-  went from 5.15x to 3.71x. On Gradle, a class without a test no longer gets a JVM of its own
-  ([more](#recording-each-test-class-in-its-own-jvm)). The published 5.44x was over 36 projects,
-  micrometer included. The budget's median is 1.66x at both on the same 31.
-- **The isolated recording's share did not get worse by 6.5 points:** 45.3% at 0.12.0 and 51.8% now
-  come from different samples. On the 422 changes measured at both, the median was 51.9% then and is
-  52.6% now; 11 of them run more tests now and 15 fewer.
+  same job, the median of those ratios. On the 35 projects measured at both, the isolated
+  recording's went from 3.71x to 3.47x (3.48x over all 36). The budget's stayed under twice the
+  shared one on all 32 projects; of the first recordings, two test tasks took more than three times
+  as long (mockito-junit4 3.36x, a variant of mockito's build, and micronaut-core 3.16x).
 
 ### Real commits, per project
 
-The default setting's real-commit figures above, by kind of change and per project, at 0.13.0
-(`510b74f`): commits picked from the projects' histories for the kind of change each makes, each
+The default setting's real-commit figures above, by kind of change and per project, at 0.14.0
+(`a27686a`): commits picked from the projects' histories for the kind of change each makes, each
 selected against its parent's map and checked against its own full run. Fewer executions is the
 share of test executions the selection did not run, pooled; at risk is the tests that fail at a
-commit and passed at its parent. One run each, and one or two commits per kind: a row says what
+commit and passed at its parent. One run each, and one to four commits per kind: a row says what
 happened on those commits, not what a kind of change usually does.
 
-**The set is small and one-sided.** 13 of the 17 commits are of projects built with Maven, and two
-projects, jsoup and shenyu, give 11 of the 17. It shows whether a release changed what happens on
-the same commits, not what you can expect on yours.
-
-**0.13.0 changes nothing on these 23 commits.** They are the commits 0.11.0 and 0.12.0 were measured
-on, and every figure below is the same as [then](history.md#real-commits-at-0110-by-kind-of-change):
-as many tests selected on each commit, for the same reason.
+**The set is new.** 28 commits of 22 projects, where 0.11.0 to 0.13.0 had 17 of 6, 13 of them built
+with Maven. So the totals do not compare with
+[0.13.0's](history.md#real-commits-at-0130-by-kind-of-change). 12 commits are in both: on each as
+many tests ran as at 0.13.0, 23.7% fewer executions over the 12, 0 of 1 missed.
 
 | Kind of change | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
-| leaf body | 2 | 0 | 9,146 / 9,146 | 0.0% | none at risk |
-| central class | 2 | 0 | 3,437 / 3,437 | 0.0% | 0 of 1 |
-| constant or interface | 2 | 1 | 3,052 / 4,568 | 33.2% | none at risk |
+| leaf body | 4 | 1 | 15,084 / 15,239 | 1.0% | 0 of 1 |
+| central class | 4 | 0 | 4,531 / 4,531 | 0.0% | 0 of 1 |
+| constant or interface | 4 | 1 | 13,116 / 14,632 | 10.4% | none at risk |
 | kotlin move | 1 | 0 | 1,253 / 1,253 | 0.0% | none at risk |
-| resource | 2 | 0 | 5,873 / 5,873 | 0.0% | none at risk |
-| build script | 2 | 2 | 0 / 2,328 | 100.0% | none at risk |
-| dependency bump | 2 | 1 | 1,688 / 2,952 | 42.8% | none at risk |
-| docs only | 2 | 2 | 0 / 3,686 | 100.0% | none at risk |
-| test only | 2 | 0 | 9,034 / 9,034 | 0.0% | none at risk |
-| All kinds | 17 | 6 | 33,483 / 42,277 | 20.8% | 0 of 1 |
-| armeria's commits, added outside the pick | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
+| resource | 3 | 0 | 6,688 / 6,688 | 0.0% | none at risk |
+| build script | 3 | 1 | 406 / 1,038 | 60.9% | none at risk |
+| dependency bump | 3 | 1 | 6,908 / 8,172 | 15.5% | none at risk |
+| docs only | 3 | 3 | 445 / 4,787 | 90.7% | none at risk |
+| test only | 3 | 1 | 14,892 / 21,435 | 30.5% | none at risk |
+| All kinds | 28 | 8 | 63,323 / 77,775 | 18.6% | 0 of 2 |
 
-| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
-|---|--:|--:|--:|--:|--:|
-| armeria | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
-| commons-io | 2 | 0 | 12,218 / 12,218 | 0.0% | none at risk |
-| grails-core | 1 | 1 | 0 / 632 | 100.0% | none at risk |
-| grpc-java | 1 | 1 | 0 / 1,516 | 100.0% | none at risk |
-| jsoup | 6 | 3 | 5,125 / 10,507 | 51.2% | 0 of 1 |
-| moshi | 2 | 1 | 1,253 / 2,517 | 50.2% | none at risk |
-| shenyu | 5 | 0 | 14,887 / 14,887 | 0.0% | none at risk |
+| Project | Commits measured | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|
+| armeria | 1 | 845 / 845 | 0.0% | none at risk |
+| commons-io | 2 | 12,218 / 12,218 | 0.0% | none at risk |
+| duckduckgo-android | 1 | 7,645 / 7,645 | 0.0% | none at risk |
+| fineract | 1 | 3,297 / 3,297 | 0.0% | none at risk |
+| glide | 1 | 1,538 / 1,538 | 0.0% | none at risk |
+| grails-core | 1 | 0 / 632 | 100.0% | none at risk |
+| grpc-java | 1 | 0 / 1,516 | 100.0% | none at risk |
+| jsoup | 4 | 3,437 / 7,123 | 51.7% | 0 of 1 |
+| junit5 | 1 | 3,277 / 3,277 | 0.0% | none at risk |
+| kestra | 1 | 4,558 / 4,713 | 3.3% | none at risk |
+| kotest | 1 | 3,631 / 3,631 | 0.0% | none at risk |
+| kotlinx-serialization | 1 | 79 / 79 | 0.0% | none at risk |
+| micrometer | 1 | 1,115 / 1,115 | 0.0% | 0 of 1 |
+| mockk | 1 | 445 / 1,101 | 59.6% | none at risk |
+| moshi | 2 | 1,253 / 2,517 | 50.2% | none at risk |
+| opentelemetry-java | 1 | 327 / 327 | 0.0% | none at risk |
+| resilience4j | 1 | 249 / 249 | 0.0% | none at risk |
+| rxjava | 1 | 7,250 / 13,793 | 47.4% | none at risk |
+| shenyu | 2 | 5,988 / 5,988 | 0.0% | none at risk |
+| spring-framework | 1 | 2,419 / 2,419 | 0.0% | none at risk |
+| spring-petclinic | 1 | 71 / 71 | 0.0% | none at risk |
+| spring-security | 1 | 3,681 / 3,681 | 0.0% | none at risk |
 
-No commit was left out. The one failure at risk, on a jsoup commit, was in a test the commit left
-alone; that commit ran every test. In the builds of commons-io's two commits JaCoCo's agent did not
-reach the test JVM, so yoriwake declined them and every test ran; shenyu's five and armeria's six
-ran every test too. Isolated recording was not measured on these commits.
+No commit was left out. 20 of the 28 commits ran every test: 7 for a changed file yoriwake can tie
+to no class, such as a resource or a POM; 4 for an edit of the build or of annotations it could not
+judge; 4 as the JVMs had been shared with changed classes; 3 for a changed class the recording could
+not tie to a test; and commons-io's two, where JaCoCo's agent did not reach the test JVM. The two
+failures at risk, in jsoup and micrometer, were in tests the commits left alone, on commits that ran
+every test. Isolated recording was not measured on these commits.
 
 Two more commits were walked because each broke tests it left unchanged; they are in no row above.
 commons-io `6c9f737d` narrowed and missed 0 of 179 failures at risk. resilience4j `a8a33164` ran
-every test, on the isolated map too, so its one failure could not be missed. At 0.12.0 it ran 234 of
-252 on the isolated map.
+every test, on the isolated map too, so its one failure could not be missed.
 
 ## For coding agents
 
