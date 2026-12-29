@@ -69,6 +69,24 @@ reference = "Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and 
 
 [[differs]]
 kind = "left-behind"
+names = [".gradle/yoriwake-runs"]
+without = "absent"
+with = "there"
+projects = [
+    "android-on-jvm",
+    "cached-parallel",
+    "generated-sources",
+    "jar-rewriting",
+    "multiplatform",
+    "shaded-library",
+    "spring-boot",
+]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "It lies beside the maps, in `.gradle/yoriwake-runs/` (Maven: `.yoriwake/yoriwake-runs/`), for 90 days"
+
+[[differs]]
+kind = "left-behind"
 names = [
     ".yoriwake",
     ".yoriwake/.gitignore",
@@ -83,6 +101,16 @@ projects = ["maven-reactor", "maven-strict"]
 modes = ["recording", "observing", "selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "yoriwake writes a `.gitignore` into `.yoriwake/`"
+
+[[differs]]
+kind = "left-behind"
+names = [".yoriwake/yoriwake-runs"]
+without = "absent"
+with = "there"
+projects = ["maven-reactor", "maven-strict"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "It lies beside the maps, in `.gradle/yoriwake-runs/` (Maven: `.yoriwake/yoriwake-runs/`), for 90 days"
 
 [[differs]]
 kind = "output"
