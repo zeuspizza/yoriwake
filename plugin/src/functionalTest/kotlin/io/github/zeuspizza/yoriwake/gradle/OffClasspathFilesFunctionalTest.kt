@@ -605,9 +605,11 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                 """.trimIndent(),
             )
             committed(dir)
+            // Gradle holds to such an order only where nothing runs in parallel, and the configuration cache lets two projects' tasks do so.
+            val alone = if ("shouldRunAfter" in lines.first) arrayOf("--max-workers=1") else emptyArray()
             fun run(vararg more: String): String {
                 listOf("app", "beta").forEach { File(dir, "$it/build").deleteRecursively() }
-                return runner(dir, ":beta:gen", ":app:test", *more).run().output
+                return runner(dir, ":beta:gen", ":app:test", *alone, *more).run().output
             }
             assertContains(run(), "BUILD SUCCESSFUL")
             File(dir, source).writeText(beta("int broken = 1; return broken;"))

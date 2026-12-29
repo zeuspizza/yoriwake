@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.AuditConsole
 import io.github.zeuspizza.yoriwake.gradle.report.audit
 import io.github.zeuspizza.yoriwake.gradle.report.blockers
 import io.github.zeuspizza.yoriwake.gradle.report.write
+import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import org.apache.maven.MavenExecutionException
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
@@ -64,13 +65,7 @@ class AuditMojo : AbstractMojo() {
         }
         for (each in audited) {
             val mapDir = MapLocation.forTask(home, each.key)
-            // Declined as a run would decline it, so the audit gives the decline's remedy.
-            val agentGoal = each.ownAgentGoal.takeIf { JacocoAdoption.executions(each.project, it).isNotEmpty() }
-                ?: JacocoAdoption.PREPARE_AGENT
-            val declined = DevelocityDetection.decline(each.project, each.execution, session)
-                ?: Declines.of(each.project, each.plugin, each.execution, session)
-                ?: BuildCache.decline(session)
-                ?: JacocoAdoption.decline(each.project, agentGoal, session)
+            val declined = declineOf(each, session)
             val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true)
             // Recorded by the last build that ran it; tests compiled since are for the next one.
             val noTests = Audit.TaskFacts.read(mapDir).noTests == true && !testsHere(each.project, session, each.execution.configuration as? Xpp3Dom)
@@ -81,4 +76,14 @@ class AuditMojo : AbstractMojo() {
             console.lines(result).forEach { log.info("[yoriwake]   $it") }
         }
     }
+}
+
+/** The decline a run of [execution] would give, so that what reports on its map gives that one's remedy. */
+internal fun declineOf(execution: TestExecutions.Found, session: MavenSession): ScopeOutcome.NotApplied? {
+    val agentGoal = execution.ownAgentGoal.takeIf { JacocoAdoption.executions(execution.project, it).isNotEmpty() }
+        ?: JacocoAdoption.PREPARE_AGENT
+    return DevelocityDetection.decline(execution.project, execution.execution, session)
+        ?: Declines.of(execution.project, execution.plugin, execution.execution, session)
+        ?: BuildCache.decline(session)
+        ?: JacocoAdoption.decline(execution.project, agentGoal, session)
 }

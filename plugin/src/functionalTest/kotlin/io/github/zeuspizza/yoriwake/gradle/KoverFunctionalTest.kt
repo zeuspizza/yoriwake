@@ -140,14 +140,18 @@ class KoverFunctionalTest : FunctionalTestSupport() {
     fun `the test JVM's arguments are the same whether or not a Kover task is requested`(@TempDir root: File) {
         val dir = fixture(root, kover = "", extra = "kover { reports { verify { rule { minBound(50) } } } }" + PROBE)
         runner(dir, "test").build()
-        val alone = File(dir, ARGS).readText()
+        val alone = argumentsIn(dir)
         File(dir, "build").deleteRecursively()
 
         runner(dir, "test", "koverVerify").build()
 
         assertTrue(alone.lines().any { it.startsWith("-javaagent:") && "kover-jvm-agent-0.9.8.jar" in it }, alone)
-        assertEquals(alone, File(dir, ARGS).readText())
+        assertEquals(alone, argumentsIn(dir))
     }
+
+    /** What the probe wrote, but for the process id of the Gradle daemon: the second build may run in another one. */
+    private fun argumentsIn(dir: File) =
+        File(dir, ARGS).readText().replace(Regex("""(?m)^(-Dyoriwake\.internal\.build=.*-)\d+$"""), "$1<pid>")
 
     @Test
     fun `Kover's JaCoCo mode and Gradle's JaCoCo agent cannot start one test JVM, with the plugin or without`(

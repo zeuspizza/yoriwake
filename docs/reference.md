@@ -4003,6 +4003,66 @@ They are listed whether or not `narrowPlainRunners` is on. What differs from the
 - A run of JUnit 4 or TestNG that a test starts on another thread than its own cannot be told from the
   task's: its failures are listed too.
 
+## Test suite survey
+
+`./gradlew yoriwakeSurveyTest` (`mvn yoriwake:survey`) lists, from the recorded map, where a suite has
+room to tidy up. It runs no test, and nothing yoriwake decides depends on it. It writes
+`build/reports/yoriwake/survey/test.md`, named for the test task, and the same as `.json`; on Maven
+`target/reports/yoriwake/survey/<execution id>.md` in each module, the id preceded by `surefire-` or
+`failsafe-` where both plugins have an execution of that name. `-Dyoriwake.execution=<id>` picks one
+execution. The Markdown holds the first 20 rows of each list, or as many as `--top=<n>`
+(`-Dyoriwake.top=<n>`) says; the JSON holds them all, with `status` `ok`, or the reason there is
+nothing to list.
+
+| List | Holds | What it cannot see |
+|---|---|---|
+| Tests with no class of their own | The tests each class of which another test, or another test class's set-up, also ran | Lines, branches, inputs and assertions: two tests of one class can check different things |
+| Tests with no coverage recorded | The tests with a record that names no class of the build; every selecting run runs them | Why: often a child process, a class loader of the test framework's own, or a skipped test |
+| Slowest tests behind each class | For each class two or more tests ran, the three slowest and the fastest | How much of a test's time went into that class |
+| Classes one test ran | The classes that one test, or one test class's set-up, ran | A test that relies on work done once per JVM, which is credited to the test that came first |
+| Classes only slow tests ran | The classes whose every test takes longer than nine tenths of the suite's | Classes run by a test whose duration is not known; they are counted |
+
+- **Coverage is per class.** A nested, inner or lambda class counts as the class it is in. The test
+  classes themselves, what the module's test output directory holds, and classes a mocking library
+  generated are left out. Helper classes of another module, such as test fixtures, are listed; so are
+  the module's own while its tests are not compiled, and the report says so.
+- **A test is a method:** the invocations of a parameterized test, a factory or a class template count
+  as one, their durations added up. Spock's ids name a feature by its place in the specification, such
+  as `$spock_feature_0_1`, and its time holds its iterations'. The rows of a TestNG data provider share
+  one name, so their duration is the longest row's; the report says how many tests that is.
+- **A test class's set-up**, which holds what runs between two tests, such as `@BeforeAll` and the
+  construction of the test class, goes with that class's tests: it neither makes their classes shared
+  nor takes them for its own. What ran between two test classes may be the set-up of either: a class
+  only that keeps from one list or the other is in none, and is counted. JUnit 4 classes on the vintage
+  engine, Kotest and Cucumber have no set-up the map can name a class for; `also-outside-tests` marks a
+  class that ran there too.
+- **`first-in-its-jvm`** marks a class that was first loaded or read, in its test JVM, while its one
+  test ran. What ran of it may then be a static initializer or a context built once, on which other
+  tests rely without showing. On a map whose test classes shared JVMs the whole list is open to that;
+  [recording each class in its own JVM](#recording-each-test-class-in-its-own-jvm) tells them apart.
+- **Tests with no coverage recorded** may run any class, so the last two lists say how many there are.
+- **The map is as old as its recording.** A test that no longer exists still counts as one that ran a
+  class, so a class shown with two may have one left.
+
+## Slowest and failed tests
+
+`./gradlew yoriwakeRankTest` (`mvn yoriwake:rank`) writes `build/reports/yoriwake/rank/test.md` and
+`.json`, named and limited as the [survey](#test-suite-survey) is:
+
+- **Slowest tests**, each invocation of a parameterized test for itself (a Spock feature as a whole),
+  and **slowest test classes** by the sum of their tests. The durations are the map's: one per test, taken inside the instrumented
+  test JVM when it was recorded. They leave out the set-up of the test class, JVM start and test
+  discovery, and a sum over a class can span test JVMs that ran side by side. Read them as a ranking,
+  not as what the suite takes or what a faster test would save. A test without a duration is counted
+  and not ranked. A class whose time goes into its set-up, such as a Spring context, ranks too low.
+  Where the map is one recording's, the report puts beside the sum how long that recording's test JVMs
+  ran.
+- **Tests that failed**: those in the last run's [`last-run.json`](#after-a-run-with-failing-tests),
+  set-ups included, and those the map holds as failed or flaky. A failure stands in the map until a
+  recording sees the test pass. yoriwake keeps each test's latest outcome and no history, so the list
+  does not say how often one failed, and its order is by where the failure stands, then by name. A
+  last run that is not known, or whose list may lack a failure, is said to be so.
+
 ## Build file edits
 
 A changed build file is judged by what it does to the test task. Every capture records what the
@@ -5097,7 +5157,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
   ([For coding agents](../llms.txt)), and `mvn yoriwake:replay` is `yoriwakeReplay`
-  ([Replaying on Maven](#replaying-on-maven)). They resolve, to the version the build declares, also in
+  ([Replaying on Maven](#replaying-on-maven)). `mvn yoriwake:survey` and `mvn yoriwake:rank` are the
+  [reports of the map](#test-suite-survey). They resolve, to the version the build declares, also in
   modules that do not inherit the plugin's entry; with `-pl` or `-f`, one of the modules built must
   declare or inherit it, or yoriwake is not loaded. `package` gives `explain`, `query` and `doctor` the
   classpath `mvn verify` has, with the sibling modules' jars on it: before it, `explain` can answer
