@@ -2,8 +2,11 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
@@ -15,6 +18,8 @@ import org.apache.maven.plugins.annotations.ResolutionScope
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import java.io.File
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.Properties
 
 /**
@@ -63,6 +68,10 @@ class QueryMojo : AbstractMojo() {
     @Parameter(property = "yoriwake.query.variants")
     private var variants: String? = null
 
+    /** Whether the answers are written as a page to open too. */
+    @Parameter(property = "yoriwake.query.html", defaultValue = "false")
+    private var html: Boolean = false
+
     /**
      * A properties file carrying the request instead (`files` and `classes` one per line, `patch`,
      * `outputDir`, `execution`), ended by a `#end` line: the MCP server's channel, so no value it
@@ -79,7 +88,8 @@ class QueryMojo : AbstractMojo() {
         val out = (asked.getProperty("outputDir") ?: outputDir)?.let(::File)
         val only = asked.getProperty("execution") ?: execution
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
-        val answered = Explaining(session, project).explainAll(only) { selection ->
+        val explaining = Explaining(session, project)
+        val answered = explaining.explainAll(only) { selection ->
             Explaining.Query(
                 out,
                 QueryInputs.resolve(
@@ -98,15 +108,30 @@ class QueryMojo : AbstractMojo() {
                         throw MojoExecutionException("[yoriwake] -Dyoriwake.query.variants: ${e.message}")
                     }
                 },
+                html,
             )
         }
-        out ?: return
-        val modules = session.allProjects.map(::moduleName).sorted()
-        QueryReport.writeProject(
-            out, MapLocation.sanitize(moduleName(project)), moduleName(project), modules,
+        if (out != null) QueryReport.writeProject(
+            out, MapLocation.sanitize(moduleName(project)), moduleName(project), session.allProjects.map(::moduleName).sorted(),
             answered.map { (name, file) -> name to file.name },
             beside(root),
         )
+        // Last, so that a page that cannot be written costs no answer.
+        if (explaining.sections.isNotEmpty()) writePage(root, out, explaining.sections)
+    }
+
+    private fun writePage(root: File, out: File?, sections: List<QueryHtml.Section>) {
+        val name = moduleName(project)
+        val file = QueryHtml.fileFor(File(project.build.directory), out, MapLocation.sanitize(name))
+        QueryHtml.write(
+            file,
+            QueryHtml.page(
+                name, McpJar.bundledVersion(), ChangeDetection.head(ChangeDetection.directRunner(root)), Instant.now().truncatedTo(ChronoUnit.SECONDS),
+                sections,
+                without = (TestExecutions.of(session, listOf(project)).map { it.name } - sections.map { it.task }.toSet()).map { it to QueryHtml.NOT_ASKED },
+            ),
+        )
+        log.info("[yoriwake] $name: the answers as a page: ${file.toURI()}")
     }
 
     private fun beside(root: File): QueryReport.Beside {

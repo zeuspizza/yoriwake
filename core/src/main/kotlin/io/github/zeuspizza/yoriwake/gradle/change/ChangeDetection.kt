@@ -662,6 +662,10 @@ internal object ChangeDetection {
     fun head(git: Runner): String? =
         git.run(listOf("rev-parse", "HEAD"))?.firstOrNull()?.takeIf(String::isNotBlank)
 
+    /** The commit [name] stands for, or null where git names none. */
+    fun commitOf(git: Runner, name: String): String? =
+        git.run(listOf("rev-parse", "--verify", "--quiet", "$name^{commit}"))?.firstOrNull()?.takeIf(String::isNotBlank)
+
     /** One git command: memoised at configuration time by the front end, directly in a task action. */
     fun interface Runner {
         fun run(arguments: List<String>): List<String>?

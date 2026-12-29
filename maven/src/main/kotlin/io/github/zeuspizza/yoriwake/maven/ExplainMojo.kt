@@ -31,6 +31,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
+import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
@@ -85,7 +86,12 @@ internal class Explaining(private val session: MavenSession, private val project
         val base: String?,
         /** The settings to decide besides the build's own, each on a copy of its own; null for none. */
         val variants: List<QueryReport.Variant>? = null,
+        /** Whether [sections] is asked for. */
+        val html: Boolean = false,
     )
+
+    /** Each answer as its part of a page, in the executions' order; empty unless the query asks for one. */
+    val sections = mutableListOf<QueryHtml.Section>()
 
     private var query: Query? = null
 
@@ -280,7 +286,9 @@ internal class Explaining(private val session: MavenSession, private val project
                 }
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
                     MapReader.read(copy, unionFilter).entries().map { it.testId() })
-                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }))
+                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second })) {
+                    QueryHtml.changed(step.scoped, step.established, step.widening, decision, answer)
+                }
                 return
             }
             val safe = decision.safe()
@@ -442,9 +450,16 @@ internal class Explaining(private val session: MavenSession, private val project
     private fun scopedDependsOn(dependsOn: List<Settings.DependsOn>): List<Pair<String, String>> =
         dependsOn.filter { it.tests != null }.map { it.resolved to "${it.glob}{${it.tests!!.joinToString(",")}}" }
 
-    private fun answer(mapDir: File, answer: QueryReport.Answer) {
+    private fun answer(mapDir: File, answer: QueryReport.Answer, classes: (() -> List<QueryHtml.ChangedClass>)? = null) {
         val file = QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
         QueryReport.write(file, answer, filter)
+        if (query?.html == true) {
+            val git = ChangeDetection.directRunner(project.basedir)
+            sections += runCatching { QueryHtml.section(answer, filter, classes?.invoke(), readCaptureStamp(mapDir)) { ChangeDetection.commitOf(git, it) } }.getOrElse {
+                consoleLog.warn("[yoriwake] ${answer.task}: the page cannot show this answer: $it")
+                QueryHtml.Section.notAnswered(answer.task)
+            }
+        }
         consoleLog.info("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 
