@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.gradle.capture.readGzip
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -10,7 +11,6 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.util.BitSet
 import java.util.UUID
-import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
@@ -257,7 +257,8 @@ internal object RunHistory {
     }
 
     /** Its second line's; null for no run this version reads. */
-    private fun ownerIn(file: File): String? = GZIPInputStream(file.inputStream()).bufferedReader().use { lines ->
+    private fun ownerIn(file: File): String? = readGzip(file.inputStream()) { input ->
+        val lines = input.bufferedReader()
         if (lines.readLine() != Tsv.join(HEADER, VERSION)) return null
         Tsv.split(lines.readLine().orEmpty()).takeIf { it.size == 2 && it[0] == OWNER }?.get(1)
     }
@@ -267,8 +268,8 @@ internal object RunHistory {
         val lists = listOf("x", "o", "r", "f", "p").associateWith { Listed(names) }
         var rows = 0
         var end: String? = null
-        GZIPInputStream(file.inputStream()).bufferedReader().useLines { lines ->
-            for (line in lines) {
+        readGzip(file.inputStream()) { input ->
+            for (line in input.bufferedReader().lineSequence()) {
                 val (key, value) = Tsv.split(line).takeIf { it.size == 2 } ?: return null
                 if (key == END) {
                     end = value
