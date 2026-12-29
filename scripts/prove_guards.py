@@ -772,7 +772,7 @@ def unit_suite():
          # What the reports of the map may not claim.
          "--tests", "*.SurveyTest*", "--tests", "*report.RankTest*", "--tests", "*.MapReportFilesTest*",
          # What the savings report may not claim, and the runs it is made from.
-         "--tests", "*report.SavingsTest*", "--tests", "*.RunHistoryTest*", "--tests", "*.CleanStartTest*",
+         "--tests", "*report.SavingsTest*", "--tests", "*.RunHistoryTest*", "--tests", "*.GzipTest*", "--tests", "*.CleanStartTest*",
          # What explain, query and doctor keep of a test task's start in the configuration cache.
          "--tests", "*StoredStartTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -2609,6 +2609,9 @@ MUTATIONS = [
     ("a declined task's report describes the map an earlier run left", RECORDED_MAP,
      "asked.declined?.let { return None(", "asked.declined?.takeIf { !File(mapDir, AgentContract.COVERAGE_FILE).isFile }?.let { return None(",
      unit_suite, "a declined task's report gives the decline"),
+    ("a file that is no gzip stays open once it was read", "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/Gzip.kt",
+     "packed.use { source -> GZIPInputStream(source.buffered()).use(read) }", "GZIPInputStream(packed.buffered()).use(read)",
+     unit_suite, "what is read is closed, and so is what turns out to be no gzip"),
     # The savings report: what it may not hold against selection, nor claim for it.
     ("the savings report holds a failure at another commit against selection", SAVINGS,
      "one.commit != null && one.commit == other.commit", "one.commit != null && other.commit != null",

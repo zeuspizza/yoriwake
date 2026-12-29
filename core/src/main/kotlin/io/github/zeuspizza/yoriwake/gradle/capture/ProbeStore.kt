@@ -5,7 +5,6 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import org.jacoco.core.data.ExecutionData
 
@@ -105,12 +104,12 @@ internal object ProbeStore {
 
     /** Whether [mapDir] holds a store written with [stamp], by its first bytes alone. */
     fun isCurrent(mapDir: File, stamp: String?): Boolean = runCatching {
-        stamp != null && open(File(mapDir, FILE)).use { it.readText() == FORMAT && it.readText() == stamp }
+        stamp != null && read(File(mapDir, FILE)) { it.readText() == FORMAT && it.readText() == stamp }
     }.getOrDefault(false)
 
     /** The store in [mapDir], or null when there is none, it is torn, or [stamp] is not the one it was written with. */
     fun read(mapDir: File, stamp: String?): Store? = runCatching {
-        open(File(mapDir, FILE)).use { from ->
+        read(File(mapDir, FILE)) { from ->
             if (stamp == null || from.readText() != FORMAT || from.readText() != stamp) return null
             val (jacoco, filter, forking) = List(3) { from.readText() }
             val recordedAt = from.readLong()
@@ -125,7 +124,7 @@ internal object ProbeStore {
         }
     }.getOrNull()
 
-    private fun open(file: File) = DataInputStream(GZIPInputStream(file.inputStream().buffered()).buffered())
+    private inline fun <T> read(file: File, from: (DataInputStream) -> T): T = readGzip(file.inputStream()) { from(DataInputStream(it.buffered())) }
 
     private fun packed(hits: BooleanArray): ByteArray {
         val bytes = ByteArray((hits.size + 7) / 8)
