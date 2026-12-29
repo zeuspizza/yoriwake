@@ -325,38 +325,41 @@ The merged results files are attached to the draft release `sweep-39621843299`
 `bench/readme_charts.py --headline`, narrowing from each row's `selected_distinct` and
 `full_distinct`.
 
-## The 0.13.0 sweep
+## The 0.14.0 sweep
 
-The full arm on GitHub's runners, 2026-12-26, the plugin at
-[`510b74f`](https://github.com/zeuspizza/yoriwake/commit/510b74f), beside 0.12.0's of 2026-12-23 and
-24 at [`1d12b54`](https://github.com/zeuspizza/yoriwake/commit/1d12b54) ([its
-page](history.md#the-0120-sweep)): the same 42 projects, targets drawn as in 0.1.0's sweep, 503 of
+The full arm on GitHub's runners, 2026-12-28, the plugin at
+[`a27686a`](https://github.com/zeuspizza/yoriwake/commit/a27686a), beside 0.13.0's of 2026-12-26 at
+[`510b74f`](https://github.com/zeuspizza/yoriwake/commit/510b74f) ([its
+page](history.md#the-0130-sweep)): the same 42 projects, targets drawn as in 0.1.0's sweep, 501 of
 the edits the same in both.
 
-| | 0.13.0 | 0.12.0 |
+| | 0.14.0 | 0.13.0 |
 |---|--:|--:|
-| Edits in the 42 projects | 515 | 513 |
-| Edits that broke a test | 236 | 235 |
-| Edits that ran under 100% of the suite | 169 | 176 |
-| Median share of those | 92.5% | 92.5% |
-| Failures missed, all edits | 0 of 5,305 | 4 of 5,332 |
-| Edits where a miss was possible, test set-ups included | 93 | 101 |
-| Failures missed on those | 0 of 838 | 4 of 1,029 |
+| Edits in the 42 projects | 512 | 515 |
+| Edits that broke a test | 234 | 236 |
+| Edits that ran under 100% of the suite | 164 | 169 |
+| Median share of those | 92.7% | 92.5% |
+| Failures missed, all edits | 0 of 5,333 | 0 of 5,305 |
+| Edits where a miss was possible, test set-ups included | 92 | 93 |
+| Failures missed on those | 0 of 883 | 0 of 838 |
 | Not judged, two tests of one name | 2 | 2 |
 
-- **0 against 4 is no improvement:** 0.12.0's 4 were tests that failed for a reason of their own,
-  and nothing in 0.13.0 is about them.
-- **The two rows of failures overlap:** 786 of the 838 are among the 5,305; the other 52 come from
-  seven test set-ups of this project's (its samples, and variants of detekt's and mockito's builds).
-  The rest of the 5,305 were induced on edits that ran every test, where nothing can be missed.
-- **5 of the 503 shared edits run more tests than at 0.12.0,** none fewer: [which and
-  why](reference.md#what-each-setting-buys-measured).
-- **Not in it:** the isolated recording of micrometer, which our benchmark ended when a round of
-  test retries printed nothing for 10 minutes; the budgeted recording on anki-android,
-  duckduckgo-android and iceberg, for want of time on the runner; and one of kafka's 21 parts in
-  both, whose one change stalled.
-- **With isolated recording 4 failures were missed, with the budget 1:** flaky tests, [each of them
+- **One more failing test had been left out in each release** and is not in the row of missed
+  failures, as it failed in only some of its repeats alone: [both are
   named](reference.md#what-each-setting-buys-measured).
+- **The two rows of failures overlap:** the 883 include failures of seven test set-ups of this
+  project's (its samples, and variants of detekt's and mockito's builds), which the 5,333 leave out.
+  The rest of the 5,333 were induced on edits that ran every test, where nothing can be missed.
+- **11 of the 501 shared edits run another number of tests than at 0.13.0,** 6 more and 5 fewer:
+  [where](reference.md#what-each-setting-buys-measured).
+- **Not in it:** the budgeted recording on anki-android, duckduckgo-android and iceberg, for want of
+  time on the runner, and one of kotest's edits, which stalled.
+- **One project's own tests failed in the first build with yoriwake and not without:** two tests of
+  spring-framework's `spring-beans`, by [the order in which reflection lists
+  members](reference.md#other-limits), which JaCoCo's agent changes. They fail with JaCoCo alone as
+  well.
+- **With isolated recording 10 failures were missed, with the budget 1:** [each of them named, with
+  its cause](reference.md#what-each-setting-buys-measured).
 
 ## Cache entry size
 
