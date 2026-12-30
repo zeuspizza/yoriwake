@@ -1,15 +1,33 @@
-<p align="center"><a href="https://zeuspizza.github.io/yoriwake/"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.gif">
-  <img src="docs/images/logo.svg" alt="yoriwake" width="120">
-</picture></a></p>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.gif">
+    <img src="docs/images/logo.svg" alt="yoriwake" width="160"></picture>
+</p>
 
-# yoriwake
+<h1 align="center">yoriwake</h1>
 
-<p><a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/gradle-plugin-portal/v/io.github.zeuspizza.yoriwake?label=gradle%20plugin"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/io.github.zeuspizza/yoriwake-maven-plugin?label=maven%20plugin"></a>
-  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/github/v/release/zeuspizza/yoriwake-action?label=action"></a>
+<p align="center">
+  <a href="#how-it-works"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/card-coverage-dark.svg">
+    <img alt="Per-test coverage, recorded with JaCoCo" src="docs/images/card-coverage.svg"></picture></a>
+  <a href="#ci"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/card-builds-dark.svg">
+    <img alt="Gradle and Maven, and a GitHub Action" src="docs/images/card-builds.svg"></picture></a>
+  <a href="#local"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/card-local-dark.svg">
+    <img alt="Local only: no server, no account" src="docs/images/card-local.svg"></picture></a>
+  <a href="docs/results.md#failures-missed"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
+    <img alt="0 of 883 failing tests missed on 92 generated edits, with the default settings" src="docs/images/card-missed.svg"></picture></a>
+  <a href="docs/results.md#tests-skipped-with-each-test-class-in-its-own-jvm"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
+    <img alt="Up to 94% of tests skipped: the median edit in detekt, recorded with isolatedCapture" src="docs/images/card-skipped.svg"></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/zeuspizza/yoriwake/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/zeuspizza/yoriwake?label=release"></a>
+  <a href="https://github.com/zeuspizza/yoriwake/actions/workflows/verify.yml"><img alt="CI" src="https://github.com/zeuspizza/yoriwake/actions/workflows/verify.yml/badge.svg"></a>
+  <a href="https://github.com/zeuspizza/yoriwake/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/zeuspizza/yoriwake/actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="CONTRIBUTING.md#coverage"><img alt="Line coverage, as the build gates it" src="https://img.shields.io/badge/line%20coverage%20%28gated%29-plugin%20%E2%89%A5%2094%25%20%C2%B7%20agent%20%E2%89%A5%2089%25-brightgreen"></a>
+  <a href="SECURITY.md#verifying-a-release"><img alt="SLSA Build Level 2" src="https://slsa.dev/images/gh-badge-level2.svg"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
-  <a href="https://github.com/zeuspizza/yoriwake/actions/workflows/verify.yml"><img alt="CI" src="https://github.com/zeuspizza/yoriwake/actions/workflows/verify.yml/badge.svg"></a></p>
+  <a href="docs/reference.md#supported-matrix"><img alt="Gradle 8.14+, Maven 3.9+" src="https://img.shields.io/badge/builds-gradle%208.14%2B%20%C2%B7%20maven%203.9%2B-informational"></a>
+  <a href="docs/reference.md#supported-matrix"><img alt="JDK 21+ for the build, 11+ for tests" src="https://img.shields.io/badge/jdk-21%2B%20build%20%C2%B7%2011%2B%20tests-informational"></a>
+</p>
 
 **Stop running every test after every change.** A plugin for Gradle and Maven.
 
@@ -59,7 +77,7 @@ plugins {
   and with the flag each time: a full run without it replaces the recording.
 - **What it can miss.** With `isolatedCapture` it missed 10 of 4,929 failing tests
   ([why](docs/results.md#failures-missed)). Keep a full run after merging.
-- **Free and local.** Apache-2.0; no server, no account.
+- <a id="local"></a>**Free and local.** Apache-2.0; no server, no account.
 
 ### Maven
 
@@ -142,9 +160,6 @@ on pull requests. There are [recipes](docs/ci.md) for GitLab CI, Jenkins, Azure 
 - [Getting started](docs/getting-started.md), [commands and settings](docs/commands.md), [reference](docs/reference.md)
 - [Results by project](docs/results.md), [benchmarks](docs/benchmarks.md), [earlier releases](docs/history.md)
 - [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), [contract](docs/contract.md)
+- Published on the [Gradle Plugin Portal](https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake), [Maven Central](https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin) and as a [GitHub Action](https://github.com/zeuspizza/yoriwake-action)
 
 <a id="licence"></a>Licence: Apache-2.0, see [LICENSE](LICENSE); [NOTICE](NOTICE) lists what is shaded into the jars.
-
-<p><a href="https://github.com/zeuspizza/yoriwake/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/zeuspizza/yoriwake/actions/workflows/codeql.yml/badge.svg"></a>
-  <a href="CONTRIBUTING.md#coverage"><img alt="Line coverage, as the build gates it" src="https://img.shields.io/badge/line%20coverage%20%28gated%29-plugin%20%E2%89%A5%2094%25%20%C2%B7%20agent%20%E2%89%A5%2089%25-brightgreen"></a>
-  <a href="SECURITY.md#verifying-a-release"><img alt="SLSA Build Level 2" src="https://slsa.dev/images/gh-badge-level2.svg"></a></p>
