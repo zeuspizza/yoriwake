@@ -73,7 +73,9 @@ plugins {
 ```
 
 - **What it costs.** `isolatedCapture` gives each test class its own JVM, and recording took 3.5 times as
-  long (median, up to 4 JVMs at once; one at a time takes longer). Do it in one job, not on every commit,
+  long (median, up to 4 JVMs at once; one at a time takes longer).
+- **When to record this way.** In one job, not in every build and not on pull requests: the other builds use
+  its map. [On each push to the default branch, or nightly](docs/reference.md#when-to-record-in-isolation),
   and with the flag each time: a full run without it replaces the recording.
 - **What it can miss.** With `isolatedCapture` it missed 10 of 4,929 failing tests
   ([why](docs/results.md#failures-missed)). Keep a full run after merging.

@@ -2631,9 +2631,9 @@ selecting builds run your tests exactly as they did.
   and the map is then `mixed`; one that passes only beside another is recorded `FLAKY` and runs on every change. The
   retry still starts a JVM for every class file where the classes without a test do not share one: on a Gradle version not
   listed above, on a task without the JUnit Platform, and where another plugin runs the tests.
-- **It is meant for a nightly or main-branch job** that records the map other builds restore, not
-  for every build. Recording takes several times longer: every test class pays for a JVM start,
-  instrumentation against a cold JIT, and any setup a shared JVM would have reused.
+- **It is meant for one job, not for every build:** [when to record in isolation](#when-to-record-in-isolation).
+  Recording takes several times longer: every test class pays for a JVM start, instrumentation against a
+  cold JIT, and any setup a shared JVM would have reused.
 - **Raise the forks for that job** with `-Pyoriwake.isolatedCaptureForks=cores` (or a count;
   `-Dyoriwake.isolatedCaptureForks` on Maven), where your tests tolerate parallel JVMs. Without it
   the flag keeps whatever the task sets (`maxParallelForks`, Surefire's `forkCount`) and starts
@@ -2657,6 +2657,21 @@ selecting builds run your tests exactly as they did.
   left behind, so a test that fails only because of such state is not selected on a change that
   reaches it only through that state. A shared-JVM map sometimes selects such a test, by the rule
   above. Neither protects [order-dependent tests](#what-is-not-supported).
+
+#### When to record in isolation
+
+Not in every build, and not on pull requests: one job records with `isolatedCapture`, and the other
+builds use its map.
+
+- **On each push to the default branch**, when the extra recording time is acceptable. Recording took
+  3.48 times as long (median of 36 Gradle projects, 2 or 4 test JVMs at a time; one at a time takes longer).
+- **Nightly**, when recording is slow or merges are frequent. The map is then up to a day old, so a pull
+  request may run more tests.
+  - No other job may save a map over the nightly one: a full run without the setting records again as
+    usual and replaces it.
+  - Not with [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) for now: it saves a map on every
+    push to the default branch too, and pull requests restore the newest. Record on each push there, in the job that
+    also runs on pull requests: a map is restored only by the workflow and job that saved it.
 
 #### Which setting to choose
 
