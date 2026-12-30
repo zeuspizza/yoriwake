@@ -89,11 +89,14 @@ val descriptorDependencies: Configuration by configurations.creating {
     isCanBeResolved = true
 }
 
+// What Maven Central and the plugin's own descriptor say it does.
+val listingText = "Stop running every test after every change: runs only the tests a Maven build's change can affect, from recorded per-test coverage, and the whole suite when it cannot tell. Local, no service."
+
 mavenPlugin {
     artifactId = "yoriwake-maven-plugin"
     dependencies = descriptorDependencies
     name = "yoriwake"
-    description = "Predictive test selection for Maven builds."
+    description = listingText
     goalPrefix = "yoriwake"
 }
 
@@ -220,7 +223,7 @@ publishing {
             pom {
                 packaging = "maven-plugin"
                 name = "yoriwake"
-                description = "Predictive test selection for Maven builds."
+                description = listingText
                 url = "https://zeuspizza.github.io/yoriwake/"
                 licenses {
                     license {

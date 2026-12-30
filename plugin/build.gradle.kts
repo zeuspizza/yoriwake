@@ -177,7 +177,7 @@ gradlePlugin {
             id = "io.github.zeuspizza.yoriwake"
             implementationClass = "io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin"
             displayName = "yoriwake"
-            description = "Runs the tests a change can reach and sets the rest aside: safety-first test selection and test impact analysis for Gradle, from per-test coverage. Local-first, no service."
+            description = "Stop running every test after every change: runs only the tests a change can affect, from recorded per-test coverage, and the whole suite when it cannot tell. Test impact analysis for Gradle; local, no service."
             tags = listOf("testing", "test-selection", "test-impact-analysis", "regression-test-selection", "incremental-testing", "junit", "junit4", "coverage", "ci", "windows", "kotlin-multiplatform")
             // Declare only what a test proves: a declared feature cannot be withdrawn later.
             // Isolated Projects is not declared; the plugin declines it by name.
