@@ -1,11 +1,23 @@
 # yoriwake reference
 
-Everything the [README](../README.md) leaves out. The ordering governs all of it: never skip a
-test that should have run; subject to that, skip as much as possible; subject to both, keep
-overhead low. Wherever this page says "forces", that is the ordering choosing a full run over a
-guess.
+Everything the [README](../README.md) leaves out. The name (選り分け, *yo-ri-wa-ke*) is Japanese for
+sorting out.
+
+One order governs all of it: never skip a test that should have run; subject to that, skip as much as
+possible; subject to both, keep overhead low. Wherever this page says "forces", that is the order
+choosing a full run over a guess.
 
 ## How it works
+
+```mermaid
+flowchart LR
+    A["full run<br>(JaCoCo, one record per test)"] --> M[(".gradle/yoriwake<br>coverage map")]
+    D["git diff against the base,<br>widened to the map's commit"] --> S{"select"}
+    M --> S
+    S -->|"change reaches test,<br>or cannot be proven not to"| R["runs"]
+    S -->|"recorded coverage cannot reach the change"| K["skipped"]
+    S -->|"Gradle wrapper, resource, unknown class"| F["full run, which re-records"]
+```
 
 - **Capture.** A run that executes the whole suite is instrumented with JaCoCo, scoped to your
   build's own packages. A Java agent on the test runtime classpath dumps and resets coverage around
@@ -2458,7 +2470,8 @@ evicts the entries accessed longest ago, and it removes any entry not accessed i
 runs every test in that job; it never skips one. Pull requests do not save, so once a job's entries
 are gone each of its pull-request builds runs in full until the default branch saves again.
 
-Entry sizes measured at 0.3.0, and the budget arithmetic from them, are in
+Entries measured at 0.3.0 for one test task were 0.07 to 2.76 MB
+([each of them](benchmarks.md#cache-entry-size)); the budget arithmetic from them is in
 [the history](history.md#cache-entry-sizes-at-030).
 
 Each recording run prints its task's map size on its `map updated` line (`S on disk`): what the
@@ -2582,7 +2595,7 @@ Gradle, `-Pyoriwake.isolatedCaptureBudget=2x`
 ([within a budget](#isolating-only-the-widest-classes-within-a-budget)); on Maven, where the budget
 has no effect, `-Dyoriwake.isolatedCapture`. On a run that skips tests both do nothing. Where
 [`fullRunBranches`](#forcing-a-full-run) lets one command do both, add the setting to that command.
-What each costs, and when not to use it: [Most of my tests still run](../README.md#most-of-my-tests-still-run).
+What each costs, and when not to use it: [which setting to choose](#which-setting-to-choose).
 
 - **A GraalVM native image made from the tests** in the same Gradle build switches the budget off,
   and the run says so: use `-Pyoriwake.isolatedCapture`, or make the image in another build.
@@ -2644,6 +2657,58 @@ selecting builds run your tests exactly as they did.
   left behind, so a test that fails only because of such state is not selected on a change that
   reaches it only through that state. A shared-JVM map sometimes selects such a test, by the rule
   above. Neither protects [order-dependent tests](#what-is-not-supported).
+
+#### Which setting to choose
+
+Spring applications are a typical case for these settings: the first test that starts the application
+loads many of its classes, and every later test in that process shares them. A run says so when 50
+tests or more ran only for that reason, and they are most of what ran and a quarter of the suite or more.
+
+```bash
+./gradlew test --rerun -Pyoriwake.isolatedCaptureBudget=2x    # Gradle, the cheaper one
+./gradlew test --rerun -Pyoriwake.isolatedCapture             # Gradle, the one that skips most
+mvn verify -Dyoriwake.isolatedCapture                         # Maven
+```
+
+`--rerun` makes Gradle run the tests even if nothing changed, so that they are recorded.
+
+| Setting | What it does | What it costs | Works on | Use it when | Do not use it when |
+|---|---|---|---|---|---|
+| `isolatedCaptureBudget=2x` | Gives the test classes that gain most their own process, aiming at no more than twice the usual recording time | Recording took 1.17 times as long as a normal one with the build's own number of JVMs, 1.65 times with 4 at once (0.13.0) | Gradle. On Maven it changes nothing: use the next row | You use Gradle and want to try this | Your recording job is already close to its time limit. A test that passes only after other tests have run can fail in a process of its own: [what to do](#when-a-test-fails-only-in-its-own-jvm) |
+| `isolatedCapture` | Gives every test class its own process | Recording took 3.48 times as long, with 2 or 4 processes at a time; one at a time takes longer | Gradle and Maven | You want to skip the most tests, or you use Maven, and one job has the time to record | The run that records has to be quick. A test that passes only after other tests have run can fail in a process of its own: [what to do](#when-a-test-fails-only-in-its-own-jvm) |
+| `mode=optimistic` | Records nothing new. The run that selects usually skips most of these tests | No extra time, but **it can miss a failing test**: it missed 40 of 4,054 failures, the default none | Gradle and Maven | You want a quick answer while you work, and a full run still follows | It is the last check before a merge or a release |
+
+- **How many tests still ran** after a typical edit: 86.2% of the suite with the budget (76.9% with
+  4 JVMs at once, at 0.13.0), 51.7% with every class in its own process, 39.6% in optimistic mode.
+  By default it was the whole suite.
+- **Where the figures come from:** edits we generated in open-source projects, at 0.14.0 where
+  nothing else is said ([what each setting buys](#what-each-setting-buys-measured)). Shares are the
+  median edit, recording times the median project, and each setting has its own set of edits. The first
+  two settings were measured on Gradle projects only. Your project can gain more, or nothing.
+- **Another test task?** Use its name in place of `test`: `testDebugUnitTest` on Android, `jvmTest` in
+  Kotlin Multiplatform.
+- **The budget needs an earlier recording** to choose the classes from, so a CI job has to restore
+  the last one (`.gradle/yoriwake`) before it runs. Without one, it records as usual.
+- **The budget does nothing** in a build that also makes a GraalVM native image of its tests: use
+  `isolatedCapture` there, or make the image in another build.
+- **More processes at a time** make `isolatedCapture` faster, if your tests can run side by side:
+  add `yoriwake.isolatedCaptureForks=cores`.
+- **Optimistic mode** goes on the run that selects:
+  `./gradlew test -Pyoriwake.select -Pyoriwake.mode=optimistic` (Maven: the same names with `-D`).
+- **Try it on your own commits first:** `./gradlew yoriwakeDoctor --replay`, or
+  `mvn package -DskipTests yoriwake:doctor -Dyoriwake.replay`, runs your last 10 commits with each
+  setting it can compare. That is [more than ten full test runs](#settings-measured-on-your-history).
+- **Or change the code:** [the audit](#what-widens-selection) names the classes that
+  keep most tests running.
+- If a test passes or fails depending on which tests ran before it, none of these settings protects it,
+  and the first two can make it fail in the run that records.
+- **Every run that records needs the setting.** A later full run without it, an
+  [observing](#observing-before-you-select) one included, records again as usual and replaces the map: most
+  edits then run every test again. A selecting run leaves the map alone.
+- **A very large suite needs more memory to record this way.** Recording 15,118 tests of rxjava with
+  `isolatedCapture`, Gradle's daemon ran out of it as it wrote the map, and later runs found none they
+  could use. Give it more, such as `org.gradle.jvmargs=-Xmx2g`.
+- **Every project measured, one by one:** [results](results.md).
 
 #### When a test fails only in its own JVM
 
