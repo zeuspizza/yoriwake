@@ -185,15 +185,17 @@ DOCUMENT_IMAGES = (".svg", ".gif", ".png", ".jpg", ".webp")
 
 
 def is_documentation(path):
-    """Top-level Markdown, `llms.txt`, a changelog fragment, or Markdown or an image under `docs/`:
-    nothing a build of the shipped files reads. A Markdown file anywhere else may be a resource or a
-    test's input, and any file in doubt is not a document."""
+    """Top-level Markdown, `llms.txt`, a changelog fragment, Markdown or an image under `docs/`, or
+    Markdown under `integrations/`: nothing a build of the shipped files reads. A Markdown file
+    anywhere else may be a resource or a test's input, and any file in doubt is not a document."""
     if not path or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path):
         return False
     if "/" not in path:
         return path.endswith(".md") or path == "llms.txt"
     if path.startswith("docs/"):
         return path.endswith((".md",) + DOCUMENT_IMAGES)
+    if path.startswith("integrations/"):
+        return path.endswith(".md")
     return path.startswith("changelog.d/") and path.count("/") == 1 and path.endswith(".md")
 
 
@@ -202,7 +204,8 @@ def is_documentation(path):
 #
 # What the unit tests compare with the code: the names, flags, tokens and printed lines these quote.
 # No functional suite reads one.
-CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "llms.txt"}
+CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "llms.txt",
+                "integrations/agent-plugin/skills/tests/SKILL.md", "integrations/recipes/rules.md"}
 # What test_ci.py alone reads: the README's coverage badge, SECURITY.md's key fingerprint.
 CI_DOCS = {"README.md", "SECURITY.md"}
 # The tests that read a document, by the task or script that runs them: a change to documents alone

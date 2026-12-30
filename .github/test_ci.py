@@ -2320,6 +2320,13 @@ DOCUMENT_CHANGES = {
     ("docs/getting-started.md",): "docs",
     ("llms.txt",): "docs",
     ("README.md", "docs/reference.md", "docs/commands.md", "docs/history.md", "llms.txt", "CHANGELOG.md"): "docs",
+    ("integrations/README.md",): "nothing",
+    ("integrations/recipes/rules.md",): "docs",
+    ("integrations/agent-plugin/skills/tests/SKILL.md",): "docs",
+    ("changelog.d/a-fix.md", "docs/reference.md", "integrations/agent-plugin/skills/tests/SKILL.md",
+     "integrations/recipes/rules.md", "llms.txt"): "docs",
+    ("integrations/agent-plugin/scripts/hook.sh",): "code",
+    ("integrations/recipes/rules.md", "integrations/recipes/codex.toml"): "code",
     ("docs/reference.md", "plugin/src/main/kotlin/A.kt"): "code",
     ("docs/reference.md", "_config.yml"): "code",
     ("docs/reference.md", "bench/run.py"): "code",
@@ -7201,10 +7208,18 @@ def case_the_release_record_names_the_run_that_tested_its_files():
 # its tests, which every pull request runs; the script DOC_TEST_SCRIPTS' test imports; and a path given to
 # a rule as an example.
 NAMES_A_PAGE = {"scripts/prove_guards.py", "scripts/test_prove_guards.py", "scripts/same_build.py", "bench/test_tier.py"}
-TRACKED_DOCUMENT = re.compile(r'"(?:\.\./)*(docs/[^"\n]+)"'  # by a path only this repository has
+TRACKED_DOCUMENT = re.compile(r'"(?:\.\./)*((?:docs|integrations)/[^"\n]+)"'  # by a path only this repository has
                               r'|"(?:\.\./)+([^"/\n]+)"'  # or from a module's directory up to the root
                               r'|\b(?:root|rootDir|repository)(?:, |\.resolve\(|, *child *= *)"([^"\n]+)"'
                               r'|\brootProject\.(?:file|layout\.projectDirectory\.file)\("([^"\n]+)"\)')
+# One of the two folders, or a directory in it, from the root: "../docs/$page", (root, "integrations/recipes"),
+# ("..", "docs"). A test's own project may have a docs/ below its `root`, so there only a page put together
+# counts. A last name with an extension is a file, which TRACKED_DOCUMENT follows.
+PAGE_FOLDER = re.compile(r'(?:"(?:\.\./)+|\broot(?:Dir)?(?:, |\.resolve\()"(?=integrations|docs/\$)|"\.\.", ?")'
+                         r'(docs|integrations)(?:/(?:[^"\n]*/)?\.?[^"/.$\n]*)?["$]')
+# The same in a build script, whose copy of a folder would ship its documents. A line of a task's `inputs` copies nothing.
+BUILD_FOLDER = re.compile(r'(?m)^(?![ \t]*inputs\.).*\brootProject\.(?:file|layout\.projectDirectory\.dir)\("(docs|integrations)[/"]'
+                          r'(?![^"\n]*\.\w+")')
 
 
 def documents_read(text, documents):
@@ -7214,12 +7229,10 @@ def documents_read(text, documents):
 
 def pages_named(text, documents):
     """The pages a source's strings name in any way but a link: whole, by their file's name alone, or as a
-    path put together below this repository's `docs/`, which `documents_read` cannot follow."""
+    path put together below this repository's `docs/` or `integrations/`, which `documents_read` cannot follow."""
     text = re.sub(r"(?ms)^[ \t]*/\*\*.*?\*/|^[ \t]*(?://|#)[^\n]*$", "", text)
     named = {doc for doc in documents if re.search(rf'"[^"\n:# ]*(?<![\w-]){re.escape(os.path.basename(doc))}"', text)}
-    if re.search(r'"(?:\.\./)+docs/?["$]|\broot(?:Dir)?(?:, |\.resolve\()"docs/\$', text):
-        named.add("docs/")
-    return named
+    return named | {f"{found}/" for found in PAGE_FOLDER.findall(text)}
 
 
 def document_reader_problems(files, documents, checked=None, classes=None):
@@ -7233,6 +7246,7 @@ def document_reader_problems(files, documents, checked=None, classes=None):
         found = documents_read(text, documents)
         problems += [f"{path} reads {doc}, which ci.py's CHECKED_DOCS leaves out" for doc in sorted(found - checked)]
         if path.endswith(".kts"):
+            problems += [f"{path} takes the folder {folder}/, whose documents ci.py says no build reads" for folder in BUILD_FOLDER.findall(text)]
             continue
         module, source_set = re.match(r"(.+)/src/(\w+)/", path).groups()
         task, name = f":{module.replace('/', ':')}:{source_set}", os.path.splitext(os.path.basename(path))[0]
@@ -7241,7 +7255,7 @@ def document_reader_problems(files, documents, checked=None, classes=None):
         if source_set != "functionalTest":
             problems += [f"{path} names {page}: when it reads the page, write the path whole, and list {name} for {task} in "
                          "ci.py's DOC_TEST_CLASSES" for page in sorted(pages_named(text, checked) - found)
-                         if page == "docs/" or name not in classes.get(task, ())]
+                         if page.endswith("/") or name not in classes.get(task, ())]
         if not found:
             continue
         read |= found
@@ -7282,6 +7296,17 @@ def case_the_doc_tests_cover_every_doc_a_test_reads():
             ("one through the root", {test: '    @Test fun a() = File(root, "llms.txt").readText()'}, "NewTest is not among :plugin:test's"),
             ("one that puts the path together", {test: '    @Test fun a() = File(root, "docs/$page").readText()'}, "NewTest.kt names docs/"),
             ("one that resolves the page", {test: '    @Test fun a() = File("../docs").resolve("x.md")'}, "NewTest.kt names docs/"),
+            ("one that puts a coding agent's page together", {test: '    @Test fun a() = File(File("../integrations/agent-plugin"), "a.md")'},
+             "NewTest.kt names integrations/"),
+            ("one that lists a coding agent's pages", {test: '    @Test fun a() = File(root, "integrations/recipes").listFiles()'},
+             "NewTest.kt names integrations/"),
+            ("one that names a nested page by a variable", {test: '    @Test fun a() = File(root, "integrations/recipes/$page").readText()'},
+             "NewTest.kt names integrations/"),
+            ("one that goes up by parts", {test: '    @Test fun a() = Path.of("..", "integrations", "README.md")'}, "NewTest.kt names integrations/"),
+            ("a build script that ships the folder", {"maven/build.gradle.kts": 'from(rootProject.file("integrations"))'},
+             "takes the folder integrations/"),
+            ("one of a coding agent's page", {test: '    @Test fun a() = File("../integrations/recipes/rules.md")'}, "NewTest is not among :plugin:test's"),
+            ("one of a page there no check read", {test: '    @Test fun a() = File("../integrations/README.md")'}, "integrations/README.md, which"),
             ("one that names the page alone", {test: '    @Test fun a() = docs.resolve("reference.md")'}, "NewTest.kt names docs/reference.md"),
             ("a helper", {"plugin/src/test/kotlin/Pages.kt": 'val page = File("../docs/commands.md")'}, "Pages.kt reads docs/commands.md and holds no test"),
             ("one of a document no check read", {test: 'File(root, "docs/history.md").readText()'}, "docs/history.md, which"),

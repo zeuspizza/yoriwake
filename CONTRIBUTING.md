@@ -59,13 +59,13 @@ build includes the coverage gates; a change that lowers coverage below them fail
 part of it a change's paths can reach (`.github/ci.py scope`): a change only to `maven/` skips the
 Gradle plugin's functional suites, one only to `plugin/` the Maven suite, each with that module's
 shard table entries, and one that no suite reads runs neither. A change to documents alone
-(top-level Markdown, `llms.txt`, changelog fragments, Markdown and images under `docs/`) runs only
-the tests and guards that read the ones it changes; `python3 .github/ci.py doc-tests` runs those
-tests. A test that starts to read a document joins the lists in `.github/ci.py`, and
-`python3 .github/test_ci.py` fails until it does. A push to `main` runs only what its
-pull request's run did not prove, when that
-run tested the same tree, or only the tests that read documents, when nothing else changed since the
-last push run that passed (`.github/ci.py reuse-on-push`), and all of it otherwise.
+(top-level Markdown, `llms.txt`, changelog fragments, Markdown and images under `docs/`, Markdown
+under `integrations/`) runs only the tests and guards that read the ones it changes;
+`python3 .github/ci.py doc-tests` runs those tests. A test that starts to read a document joins the
+lists in `.github/ci.py`, and `python3 .github/test_ci.py` fails until it does. A push to `main`
+runs only what its pull request's run did not prove, when that run tested the same tree, or only the
+tests that read documents, when nothing else changed since the last push run that passed (`.github/ci.py
+reuse-on-push`), and all of it otherwise.
 
 ### Updating a dependency
 

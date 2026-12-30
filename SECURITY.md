@@ -40,13 +40,13 @@ to Maven Central. From 0.5.0 a tag run either tests its own files, or first rebu
 again: those files differ from the tested ones only by the version string, and the checks that
 read the shipped files run on them before anything publishes. From 0.9.0 that run may be a
 rehearsal of an earlier commit whose difference from the tag is only documentation (top-level
-Markdown, `llms.txt`, changelog fragments, and Markdown and images under `docs/`), and
-`tested-by.json`, attested with the files and attached to the GitHub release, names the run whose
-tests passed on them (step 7). From 0.12.0 a rehearsal runs its suites in parallel jobs: each builds
-the same commit again, on a runner that can neither attest nor sign, and passes only if the files
-its tests read are byte for byte the ones the rehearsal attests, which it does once every job
-passed. A job's result is as good as the code it runs, its tests and their dependencies included;
-none of that code can reach the attested files.
+Markdown, `llms.txt`, changelog fragments, Markdown and images under `docs/`, and from 0.15.0
+Markdown under `integrations/`), and `tested-by.json`, attested with the files and attached to the
+GitHub release, names the run whose tests passed on them (step 7). From 0.12.0 a rehearsal runs its
+suites in parallel jobs: each builds the same commit again, on a runner that can neither attest nor
+sign, and passes only if the files its tests read are byte for byte the ones the rehearsal attests,
+which it does once every job passed. A job's result is as good as the code it runs, its tests and
+their dependencies included; none of that code can reach the attested files.
 From 0.12.0 the build also pins the SHA-256 of every library, plugin and POM it resolves
 (`gradle/verification-metadata.xml`) and refuses other bytes, whichever repository or mirror serves
 them, beside the signing key too. The small builds the functional tests run as fixtures are not

@@ -95,9 +95,9 @@ git diff --no-renames --name-only <gate commit> <candidate> -- \
 - **Any other change** (tests, CI, scripts): step 1a alone, and the break suites
   when the diff touches one.
 - **No change, or only documents:** nothing (a document is top-level Markdown, `llms.txt`, a
-  changelog fragment, or Markdown or an image under `docs/`, as `.github/ci.py` has it; any other
-  file is another change); the gate commit's runs stand, and the tag run repeats the tests that
-  read a changed doc (Tagging, step 2).
+  changelog fragment, Markdown or an image under `docs/`, or Markdown under `integrations/`, as
+  `.github/ci.py` has it; any other file is another change); the gate commit's runs stand, and the
+  tag run repeats the tests that read a changed doc (Tagging, step 2).
 - A change merged after the gate commit that no gate reviewed gets steps 3 and 5 over
   `<gate commit>..<candidate>`.
 - A re-run that fails stops the release; its fix makes a new candidate, decided the same way
