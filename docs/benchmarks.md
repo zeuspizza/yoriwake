@@ -1,5 +1,8 @@
 # Benchmarks
 
+What 0.14.0 skips, misses and costs, project by project: [Results](results.md). This page holds the
+method, the projects, and the first measurement in full.
+
 One sweep of 34 open-source projects from 28 codebases, with the plugin at
 [`30be0e8`](https://github.com/zeuspizza/yoriwake/commit/30be0e8) (selector digest `3bbf0076039e`),
 2026-10-01 10:16 to 2026-10-03 18:03 CEST, on one Apple M1 Max (10 cores, 64 GiB, macOS 15.4, then

@@ -8,8 +8,21 @@ source says "not stated". The table describes what each tool says it does; it do
 many tests they skip, because each tool measures that on its own projects and commits, and those
 figures do not add up to a comparison.
 
-yoriwake's own figures, with their method and limits, are in the [README](../README.md#results)
-and the [reference](reference.md#what-each-setting-buys-measured).
+yoriwake's own figures are on the page of [results](results.md), those of every setting in the
+[reference](reference.md#what-each-setting-buys-measured).
+
+## Why yoriwake
+
+Gradle reruns a test task whenever any of its inputs changed, and Maven's Surefire runs on every
+build; either way the whole suite runs, and on a suite that takes minutes most of those tests have
+nothing to do with the line you just edited. yoriwake selects inside the test run, by recorded
+per-test coverage and not by build history, so its answer is a rule you can check.
+
+It is meant for the edit-test loop, a developer's or [an AI agent's](../integrations/README.md), on a suite
+that takes more than a couple of minutes, and for pull-request CI with the full suite still running
+after merge, nightly or before a release. It is not a better version of Develocity Predictive Test
+Selection, a commercial service that learns from build history: it is local and free, and it would
+rather run everything than guess.
 
 ## How tests are chosen
 
@@ -120,7 +133,8 @@ and the [reference](reference.md#what-each-setting-buys-measured).
 - **A short suite:** recording costs time and JVM start does not shrink, so a suite of a couple
   of minutes usually gets slower with yoriwake ([Y2](../README.md#limits)).
 - **Most of your tests share one JVM and setup:** yoriwake narrows less there unless each test
-  class is recorded in its own JVM, at several times the recording cost ([Y2](../README.md#limits)).
+  class is recorded in its own JVM, at several times the recording cost
+  ([which setting to choose](reference.md#which-setting-to-choose)).
 - **Plain TestNG or Kotest:** yoriwake records them but runs them in full ([Y5](reference.md#supported-matrix)).
 
 ## Sources
