@@ -474,6 +474,7 @@ MCP_STOP_HOOK = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/StopHook.jav
 MCP_STORED_TREE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/StoredTree.java"
 STOP_HOOK_SCRIPT = "integrations/agent-plugin/scripts/hook.sh"
 AGENT_SKILL = "integrations/agent-plugin/skills/tests/SKILL.md"
+AGENT_RULES = "integrations/recipes/rules.md"
 CODEX_RECIPE = "integrations/recipes/codex.toml"
 MCP_LOOKUP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/Lookup.java"
 MCP_SERVE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/ServeEntry.java"
@@ -9936,6 +9937,10 @@ MUTATIONS = [
     ("any file under docs/ counts as a document", ".github/ci.py",
      '        return path.endswith((".md",) + DOCUMENT_IMAGES)\n', "        return True\n", ci_suite,
      "documents_only(['docs/tool.py']) should be False"),
+    ("any file under integrations/ counts as a document", ".github/ci.py",
+     '        return path.endswith(".md")\n    return path.startswith("changelog.d/")',
+     '        return True\n    return path.startswith("changelog.d/")', ci_suite,
+     "documents_only(['integrations/agent-plugin/scripts/hook.sh']) should be False"),
     ("a push takes code nothing proved for documents alone", ".github/ci.py",
      "    if paths is None or not documents_only(paths):\n", "    if paths is None:\n", ci_suite,
      "the parent's code was cancelled:"),
@@ -13892,6 +13897,9 @@ SUITE_TESTS = {
     # The verdicts the Maven helper classifies by are the Gradle suite's own.
     "maven break": ("maven/src/functionalTest/", "plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/"),
 }
+# The documents a guard's expected test reads, where its suite runs mostly tests that read none: naming
+# them in SUITE_TESTS would select every guard of the suite.
+TEST_DOCUMENTS = {"everyAgentGetsTheRulesWhole": (AGENT_SKILL, AGENT_RULES, "llms.txt")}
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
 GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
                  "replay", "break", "sbom", "mcp", "mcp unit", "dependency", "portal", "reference", "maven",
@@ -14052,6 +14060,8 @@ def why_affected(mutation, changed, before):
         return "its target changed"
     if any(_under(c, SUITE_TESTS.get(name, ())) and _can_prove(c, suite, expect) for c in changed):
         return "the tests that prove it changed"
+    if any(c in TEST_DOCUMENTS.get(expect, ()) for c in changed):
+        return "a document its test reads changed"
     if name in GRADLE_SUITES and any(_under(c, BUILD_FILES) for c in changed):
         return "a build file changed"
     if name in (before.get(None) or ()):

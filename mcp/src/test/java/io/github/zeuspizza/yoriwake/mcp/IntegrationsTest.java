@@ -22,8 +22,8 @@ import org.junit.jupiter.api.io.TempDir;
 /** What the coding agents get: one text of rules, configurations that start the server, and the plugin's hook. */
 class IntegrationsTest {
 
-    private static final File AGENTS = new File("../integrations");
-    private static final File PLUGIN = new File(AGENTS, "agent-plugin");
+    // Each path whole: .github/test_ci.py finds by it which documents this class reads.
+    private static final File HOOK = new File("../integrations/agent-plugin/scripts/hook.sh");
     private static final String JAR = "/yoriwake-mcp/yoriwake-mcp.jar";
 
     @TempDir
@@ -43,8 +43,8 @@ class IntegrationsTest {
     @Test
     void everyAgentGetsTheRulesWhole() throws IOException {
         String rules = rules();
-        assertTrue(read(new File(AGENTS, "recipes/rules.md")).contains("```text\n" + rules + "```"));
-        assertTrue(read(new File(PLUGIN, "skills/tests/SKILL.md")).contains("```text\n" + rules + "```"));
+        assertTrue(read(new File("../integrations/recipes/rules.md")).contains("```text\n" + rules + "```"));
+        assertTrue(read(new File("../integrations/agent-plugin/skills/tests/SKILL.md")).contains("```text\n" + rules + "```"));
     }
 
     @Test
@@ -79,8 +79,8 @@ class IntegrationsTest {
     /** The command an agent reads from a configuration, in the project it is for. */
     @Test
     void eachConfigurationStartsTheServerOfTheProject() throws IOException, InterruptedException {
-        String cursor = read(new File(AGENTS, "recipes/cursor-mcp.json"));
-        String codex = read(new File(AGENTS, "recipes/codex.toml"));
+        String cursor = read(new File("../integrations/recipes/cursor-mcp.json"));
+        String codex = read(new File("../integrations/recipes/codex.toml"));
         assertTrue(codex.contains("[mcp_servers.yoriwake]\ncommand = \"java\"\n"), codex);
         Matcher args = Pattern.compile("^args = (\\[.*])$", Pattern.MULTILINE).matcher(codex);
         assertTrue(args.find(), codex);
@@ -126,14 +126,14 @@ class IntegrationsTest {
         Map<?, ?> marketplace = (Map<?, ?>) Json.parse(read(new File("../.claude-plugin/marketplace.json")));
         Map<?, ?> listed = (Map<?, ?>) ((List<?>) marketplace.get("plugins")).get(0);
         assertEquals("./integrations/agent-plugin", listed.get("source"));
-        Map<?, ?> plugin = (Map<?, ?>) Json.parse(read(new File(PLUGIN, ".claude-plugin/plugin.json")));
+        Map<?, ?> plugin = (Map<?, ?>) Json.parse(read(new File("../integrations/agent-plugin/.claude-plugin/plugin.json")));
         assertEquals(listed.get("name"), plugin.get("name"));
         // A server here would start in every project its user opens.
-        assertFalse(plugin.containsKey("mcpServers") || new File(PLUGIN, ".mcp.json").exists());
+        assertFalse(plugin.containsKey("mcpServers") || new File("../integrations/agent-plugin/.mcp.json").exists());
         Map<?, ?> setting = (Map<?, ?>) ((Map<?, ?>) plugin.get("userConfig")).get("requireDoneCheck");
         assertEquals(false, setting.get("default"));
-        assertTrue(read(new File(PLUGIN, "scripts/hook.sh")).contains("$CLAUDE_PLUGIN_OPTION_" + "requireDoneCheck".toUpperCase(java.util.Locale.ROOT) + "\""));
-        String hooks = read(new File(PLUGIN, "hooks/hooks.json"));
+        assertTrue(read(HOOK).contains("$CLAUDE_PLUGIN_OPTION_" + "requireDoneCheck".toUpperCase(java.util.Locale.ROOT) + "\""));
+        String hooks = read(new File("../integrations/agent-plugin/hooks/hooks.json"));
         for (String event : List.of("session-start", "stop")) {
             assertTrue(hooks.contains("\"sh \\\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\\\" " + event + "\", \"timeout\": 10"), hooks);
         }
@@ -155,7 +155,7 @@ class IntegrationsTest {
         File fake = new File(bin, "java");
         Files.writeString(fake.toPath(), "#!/bin/sh\necho x >> '" + new File(temp, "started") + "'\n" + java + "\n");
         assertTrue(fake.setExecutable(true));
-        ProcessBuilder script = new ProcessBuilder("sh", new File(PLUGIN, "scripts/hook.sh").getAbsolutePath(), event).directory(temp);
+        ProcessBuilder script = new ProcessBuilder("sh", HOOK.getAbsolutePath(), event).directory(temp);
         script.environment().put("PATH", bin + File.pathSeparator + System.getenv("PATH"));
         script.environment().put("CLAUDE_PROJECT_DIR", directory.getPath());
         script.environment().put("CLAUDE_PLUGIN_DATA", new File(temp, "plugin data").getPath());

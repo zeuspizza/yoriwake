@@ -3,11 +3,12 @@ name: verify
 # Builds and tests the plugin, then checks the thing a local run cannot: that a coverage map built
 # on one machine selects correctly on another, from a cold checkout.
 # A pull request that changes only documents (.github/ci.py is_documentation: top-level Markdown,
-# llms.txt, changelog fragments, Markdown and images under docs/) runs the tests that read the ones
-# it changes: none for most, and every job but `changes` then reports skipped, which satisfies the
-# required checks; test_ci.py and actionlint for the README and SECURITY.md; and for a document the
-# unit tests compare with the code (.github/ci.py CHECKED_DOCS) those tests on Linux and Windows
-# too (doc-tests). test_ci.py fails when a test reads a document those lists leave out.
+# llms.txt, changelog fragments, Markdown and images under docs/, Markdown under integrations/) runs
+# the tests that read the ones it changes: none for most, and every job but `changes` then reports
+# skipped, which satisfies the required checks; test_ci.py and actionlint for the README and
+# SECURITY.md; and for a document the unit tests compare with the code (.github/ci.py CHECKED_DOCS)
+# those tests on Linux and Windows too (doc-tests). test_ci.py fails when a test reads a document
+# those lists leave out.
 # A pull request that changes only paths no suite reads
 # (the benchmark, the guard harness, the workflows and scripts this one does not run) runs
 # test_ci.py and actionlint alone; one that changes only maven/ or only plugin/ besides those, that
@@ -20,7 +21,7 @@ on:
   push:
     branches: [main]
     # Every path but the documents no check reads, as .github/ci.py needs-checks has it.
-    paths: ['**', '!*.md', '!changelog.d/*.md', '!docs/**/*.md', '!docs/**/*.svg', '!docs/**/*.gif', '!docs/**/*.png', '!docs/**/*.jpg', '!docs/**/*.webp', 'docs/contract.md', 'docs/commands.md', 'docs/getting-started.md', 'docs/reference.md', 'llms.txt', 'README.md', 'SECURITY.md']
+    paths: ['**', '!*.md', '!changelog.d/*.md', '!docs/**/*.md', '!docs/**/*.svg', '!docs/**/*.gif', '!docs/**/*.png', '!docs/**/*.jpg', '!docs/**/*.webp', '!integrations/**/*.md', 'docs/contract.md', 'docs/commands.md', 'docs/getting-started.md', 'docs/reference.md', 'llms.txt', 'integrations/agent-plugin/skills/tests/SKILL.md', 'integrations/recipes/rules.md', 'README.md', 'SECURITY.md']
   # Only pull requests into main: a docs-only pull request into another branch, retargeted to main,
   # must not bring its skipped checks along. Retargeted, its required checks are missing until a push.
   pull_request:

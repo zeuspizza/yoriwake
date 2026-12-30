@@ -28,7 +28,7 @@ import prove_guards as pg  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github"))
 
-from ci import is_documentation  # noqa: E402
+from ci import is_documentation, needs_checks  # noqa: E402
 
 
 def fail(message):
@@ -524,14 +524,22 @@ def case_a_renamed_file_is_a_change_to_its_old_name():
     return 0 if {"docs/reference.md", "docs/manual.md"} <= changed else fail(f"a rename gave only {sorted(changed)}")
 
 
+# A Java class's field or method, by its first line.
+JAVA_MEMBER = re.compile(r"^    (?:(?:private|protected|public|static|final) )*[\w.]+(?:<[^\n=(]*>)?(?:\[\])? (\w+)(?: = |\()", re.M)
 # A repository document as a unit test's source names it: from the module's directory, or below the root.
-DOCUMENT_PATH = re.compile(r'"(?:\.\./)+([^"\n]+)"|\broot, "([^"\n]+)"|"(docs/[^"\n]+)"')
+DOCUMENT_PATH = re.compile(r'"(?:\.\./)+([^"\n]+)"|\broot, "([^"\n]+)"|"((?:docs|integrations)/[^"\n]+)"')
 
 
-def _members(text):
-    """A Kotlin test class's members by name, each with its own text and its comments left out."""
+def _members(text, java=False):
+    """A Kotlin or Java test class's members by name, each with its own text and its comments left out."""
     text = re.sub(r"(?ms)^[ \t]*/\*\*.*?\*/|^[ \t]*//[^\n]*$", "", text)
     named = {}
+    if java:
+        starts = [match.start() for match in JAVA_MEMBER.finditer(text)]
+        for start, end in zip(starts, starts[1:] + [len(text)]):
+            member = JAVA_MEMBER.match(text, start).group(1)
+            named[member] = named.get(member, "") + text[start:end]
+        return named
     for part in re.split(r"\n(?=    (?:@|private |internal |fun |val |lateinit |companion ))", text):
         name = re.search(r"\b(?:fun|val) (?:`([^`]+)`|(\w+))", part)
         if name:
@@ -546,10 +554,10 @@ def documents_opened(text):
     return {path for path in named if is_documentation(path) and os.path.isfile(os.path.join(root, path))}
 
 
-def tests_reading_documents(text):
+def tests_reading_documents(text, java=False):
     """{test name: documents} of the tests of a class whose text a document's reaches, through any
-    member of the class they name."""
-    members = _members(text)
+    member of the class they name; in Java, whose names do not tell a test, of every member."""
+    members = _members(text, java)
     reads = {name: documents_opened(part) for name, part in members.items()}
     grew = True
     while grew:
@@ -560,14 +568,14 @@ def tests_reading_documents(text):
                         and not reads[other] <= reads[name]:
                     reads[name] |= reads[other]
                     grew = True
-    return {name: found for name, found in reads.items() if found and " " in name}
+    return {name: found for name, found in reads.items() if found and (java or " " in name)}
 
 
 def guards_missing_their_document(mutations, sources, suite_tests):
     """Each guard a change to a document could turn, that the change would not select: one whose
     expected test uses a document's text and whose suite does not name every document its test
     classes open. `sources` maps a test class's path to its text."""
-    reading = {path: found for path, text in sources.items() if (found := tests_reading_documents(text))}
+    reading = {path: found for path, text in sources.items() if (found := tests_reading_documents(text, path.endswith(".java")))}
     problems = []
     for label, _path, _old, _new, suite, expect in mutations:
         name = pg.SUITE_NAMES[suite]
@@ -575,10 +583,11 @@ def guards_missing_their_document(mutations, sources, suite_tests):
             if not any(path.startswith(prefix) for prefix in suite_tests.get(name, ())):
                 continue
             for test, documents in tests.items():
-                left = sorted(documents - set(suite_tests[name]))
+                left = sorted(documents - set(suite_tests[name]) - set(pg.TEST_DOCUMENTS.get(expect, ())))
                 if expect in test and left:
                     problems.append(f"{label}: its test in {os.path.basename(path)} reads {left[0]}, which {name} does "
-                                    "not name in SUITE_TESTS: move the guard to the reference suite")
+                                    "not name in SUITE_TESTS: move the guard to the reference suite, or name the document "
+                                    "in TEST_DOCUMENTS")
     return problems
 
 
@@ -593,7 +602,7 @@ def document_suite_problems(sources, suite_tests):
             continue
         _task, filters = _gradle_run_of(suite)
         classes = [path for path in sources if any(path.startswith(prefix) for prefix in suite_tests[name]) and any(
-            fnmatch.fnmatchcase(os.path.basename(path)[:-3], pattern) for pattern in filters)]
+            fnmatch.fnmatchcase(os.path.splitext(os.path.basename(path))[0], pattern) for pattern in filters)]
         opened = [documents_opened(sources[path]) for path in classes]
         if not classes or not all(opened):
             continue
@@ -605,7 +614,8 @@ def document_suite_problems(sources, suite_tests):
         pg.SUITE_TESTS = suite_tests
         try:
             for document in sorted(documents):
-                selected = {m[0] for m in pg.MUTATIONS if pg.why_affected(m, {document}, before)}
+                selected = {m[0] for m in pg.MUTATIONS if pg.why_affected(m, {document}, before)
+                            and document not in pg.TEST_DOCUMENTS.get(m[5], ())}
                 if selected != guards or not guards:
                     problems.append(f"a change to {document} selects {len(selected)} guards, not the {len(guards)} of {name}")
         finally:
@@ -619,7 +629,9 @@ def case_a_changed_document_selects_every_guard_whose_test_reads_it():
     failures = 0
     root = pg.yoriwake_checkout.root()
     sources = {}
-    for path in glob.glob(os.path.join(root, "*", "src", "test", "**", "*.kt"), recursive=True):
+    for path in glob.glob(os.path.join(root, "*", "src", "test", "**", "*.*"), recursive=True):
+        if not path.endswith((".kt", ".java")):
+            continue
         with open(path, encoding="utf-8") as handle:
             sources[os.path.relpath(path, root).replace(os.sep, "/")] = handle.read()
     failures += sum(fail(problem) for problem in guards_missing_their_document(pg.MUTATIONS, sources, pg.SUITE_TESTS))
@@ -643,6 +655,31 @@ def case_a_changed_document_selects_every_guard_whose_test_reads_it():
     lacking = {**pg.SUITE_TESTS, "reference": ("plugin/src/test/",)}
     if not guards_missing_their_document(pg.MUTATIONS, sources, lacking):
         failures += fail("a reference suite that names no document was not reported")
+    # Java, and a test whose suite runs mostly tests that read no document.
+    opened = {}
+    for path, text in sources.items():
+        opened.update(tests_reading_documents(text, path.endswith(".java")))
+    java = ('class NewTest {\n    @Test\n    void a() { say("fun b()"); }\n    String page() { return read(new File(root, '
+            '"integrations/recipes/rules.md")); }\n    @Test\n    void c() { page(); }\n}\n')
+    if tests_reading_documents(java, java=True) != {name: {pg.AGENT_RULES} for name in ("page", "c")}:
+        failures += fail(f"a Java class's readers were {tests_reading_documents(java, java=True)}")
+    # A change that needs no check starts no guards job, so it would prove no guard on the document.
+    failures += sum(fail(f"{m[0]}: a change to {m[1]} alone starts no guards job: list it in ci.py's CHECKED_DOCS or CI_DOCS")
+                    for m in pg.MUTATIONS if not needs_checks([m[1]]))
+    before, saved = pg._table(pg.MUTATIONS), pg.TEST_DOCUMENTS
+    for expect, documents in saved.items():
+        guards = [m for m in pg.MUTATIONS if m[5] == expect]
+        if not guards or opened.get(expect) != set(documents):
+            failures += fail(f"{expect} proves {len(guards)} guards and reads {opened.get(expect)}, TEST_DOCUMENTS names {documents}")
+        for document in documents:
+            if not all(pg.why_affected(m, {document}, before) for m in guards):
+                failures += fail(f"a change to {document} does not select the guards of {expect}")
+    pg.TEST_DOCUMENTS = {}
+    try:
+        if not any("IntegrationsTest.java" in problem for problem in guards_missing_their_document(pg.MUTATIONS, sources, pg.SUITE_TESTS)):
+            failures += fail("a guard whose Java test reads a document no list names was not reported")
+    finally:
+        pg.TEST_DOCUMENTS = saved
     return failures
 
 
