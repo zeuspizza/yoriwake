@@ -15,6 +15,11 @@ map directory (below .gradle/yoriwake/, on Maven .yoriwake/yoriwake/): the chang
 map was recorded. An empty list does not clear the change.
 Never add a setting that leaves out tests the change needs (yoriwake.mode, yoriwake.complement, one named
 narrow... or ...Unread) unless the user names it; then say so in your report.
+When a test fails in a small selected run, run it alone and then the full suite, both with
+yoriwake.select=false, before editing code: a test that depends on time, a warm JVM or what runs before
+it can fail in a small run and pass in the full suite. The likely cause is a cold test JVM, not a proven
+one. A green full suite does not clear your change: run the same small selection without it, and fix
+the test with more room or a pin only if that is red too.
 Never report tests as passing unless yoriwake_done_check (or done-check on its jar) said done: true
 after your last edit; pass on its statement. On done: false, report its reasons, or fix them and check
 again. On ran: false, say that the tests were not checked.

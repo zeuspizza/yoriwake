@@ -2731,10 +2731,34 @@ test that is simply broken fails there too.
    of the run that records until the test sets up what it needs by itself. A single class cannot be
    exempted from `isolatedCapture`, nor from the budget's pick.
 
+A failure in a small selected run is a different case: [see below](#when-a-small-selected-run-fails-and-the-full-suite-passes).
+
 The hint knows only the failures that [`last-run.json`](#after-a-run-with-failing-tests) lists, and only
 tests whose id names their class, so not those of Kotest or Cucumber. When only one test class ran there
 is no hint, since no other could have run before it, unless the run stopped at a failure before it
 reached the rest.
+
+#### When a small selected run fails and the full suite passes
+
+A test can fail in a small selected run and pass in the full suite, when it depends on time, on a warm
+JVM, or on a test that usually runs before it. Selection leaves out no test the change needs here; a
+small run is a different setting for the tests in it. Seen on mockito: a selecting run of 49 tests was
+red in 4 of 4 runs, the full suite of 2,326 is green, and a test that checks a 500 ms wait to within
+15 ms also failed alone without yoriwake. A test JVM that has not warmed up is the likely cause, not a
+proven one.
+
+1. **Run that test alone, selection off.** On Gradle,
+   `./gradlew :test --tests com.acme.FooTest --rerun -Pyoriwake.select=false`; on Maven, the same test
+   with Surefire's own test filter and `-Dyoriwake.select=false`. It fails there too? Then selection is
+   not the reason.
+2. **Run the full suite, selection off:** `./gradlew :test --rerun -Pyoriwake.select=false`, on Maven
+   `mvn verify -Dyoriwake.select=false`. It passes there? Then the test likely depends on its setting.
+   That does not clear your change: a change can make a test sensitive to time or order.
+3. **Tell the two apart:** run the same small selection of tests without your change (stash it, or
+   check out the base). Still red? The setting is likely the reason. Green? Look at your change.
+4. **Fix the test when the setting is the reason.** Give it more room (a wider tolerance, a warm-up), or
+   pin it with what usually runs before it, with `alwaysRun`, as for
+   [order-dependent tests](#what-is-not-supported).
 
 #### Spring applications
 
