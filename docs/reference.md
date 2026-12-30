@@ -2748,8 +2748,8 @@ red in 4 of 4 runs, the full suite of 2,326 is green, and a test that checks a 5
 proven one.
 
 1. **Run that test alone, selection off.** On Gradle,
-   `./gradlew :test --tests com.acme.FooTest --rerun -Pyoriwake.select=false`; on Maven, the same test
-   with Surefire's own test filter and `-Dyoriwake.select=false`. It fails there too? Then selection is
+   `./gradlew :test --tests com.acme.FooTest --rerun -Pyoriwake.select=false`; on Maven,
+   `mvn test -Dtest=FooTest -Dyoriwake.select=false` (add `-pl <module>` in a multi-module build). It fails there too? Then selection is
    not the reason.
 2. **Run the full suite, selection off:** `./gradlew :test --rerun -Pyoriwake.select=false`, on Maven
    `mvn verify -Dyoriwake.select=false`. It passes there? Then the test likely depends on its setting.
