@@ -2660,7 +2660,7 @@ selecting builds run your tests exactly as they did.
 
 #### When to record in isolation
 
-Not on every commit, and not on pull requests: one job records with `isolatedCapture`, and the other
+Not in every build, and not on pull requests: one job records with `isolatedCapture`, and the other
 builds use its map.
 
 - **On each push to the default branch**, when the extra recording time is acceptable. Recording took
@@ -2670,7 +2670,8 @@ builds use its map.
   - No other job may save a map over the nightly one: a full run without the setting records again as
     usual and replaces it.
   - Not with [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) for now: it saves a map on every
-    push to the default branch too, and pull requests restore the newest. Record on each push there.
+    push to the default branch too, and pull requests restore the newest. Record on each push there, in the job that
+    also runs on pull requests: a map is restored only by the workflow and job that saved it.
 
 #### Which setting to choose
 
