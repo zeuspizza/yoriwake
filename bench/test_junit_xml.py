@@ -36,7 +36,7 @@ RAN = {("dev.ATest", "ran"), ("dev.ATest", "failed"), ("dev.ATest", "disabled")}
 def expect(what, found, wanted):
     if found == wanted:
         return 0
-    print(f"FAIL: {what}: {found}, not {wanted}")
+    print(f"  FAIL: {what}: {found}, not {wanted}")
     return 1
 
 
