@@ -284,9 +284,9 @@ internal class Explaining(private val session: MavenSession, private val project
                     answer(mapDir, everything(mapDir, name, base, null, runsEverything, null))
                     return
                 }
-                val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
-                    MapReader.read(copy, unionFilter).entries().map { it.testId() })
-                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second })) {
+                val ids = MapReader.read(copy, unionFilter).entries().map { it.testId() }
+                val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision, ids)
+                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }, ids)) {
                     QueryHtml.changed(step.scoped, step.established, step.widening, decision, answer)
                 }
                 return
@@ -430,12 +430,14 @@ internal class Explaining(private val session: MavenSession, private val project
         platform: Boolean,
         /** The execution's `dependsOn` entries scoped to tests, as written: judged when the tests run. */
         scopedDependsOn: List<String>,
+        /** Every id of the map. */
+        ids: List<String>,
     ): QueryReport.Answer {
         val everything = everything(mapDir, name, base, null, "", null)
         val common = QueryReport.Answer(
             task = name, pluginVersion = everything.pluginVersion, runCommand = everything.runCommand, base = base, mapCommit = everything.mapCommit,
             mode = strictness.token(), fullRun = false, inputs = asked.asked.inputs.withUnedited(unedited),
-            variants = variants,
+            variants = variants, narrowings = SettingsCatalog.narrowings(strictness.token(), ModuleSettings.of(project, session)[SettingsCatalog.narrowLineOnlyChanges]),
         )
         return QueryReport.decided(
             common, answer, scoped, listOfNotNull(project.build?.testOutputDirectory?.let(::File)), classpath,
@@ -443,6 +445,7 @@ internal class Explaining(private val session: MavenSession, private val project
             properties.getProperty(AgentContract.ALWAYS_RUN_PROPERTY)?.split(",")?.filter(String::isNotBlank).orEmpty(),
             platform = platform,
             classGranularity = false, limit = asked.limit, scopedDependsOn = scopedDependsOn,
+            mapIds = ids, mainOutputs = listOfNotNull(project.build?.outputDirectory?.let(::File)),
         )
     }
 

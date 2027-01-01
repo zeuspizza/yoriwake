@@ -2072,6 +2072,16 @@ public final class Selector {
         return false;
     }
 
+    /** Whether the compiled class {@code className} is of the change {@code changeSet} names, as a covered class is judged. */
+    public static boolean isChanged(String className, Collection<String> changeSet) {
+        for (String prefix : changeSet) {
+            if (matchesSourceFile(className, prefix, changeSet)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Whether a compiled class name came from the source file this prefix denotes.
      *

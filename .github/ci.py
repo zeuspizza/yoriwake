@@ -248,9 +248,10 @@ def doc_tests(gradle_only=False, arguments=(), run=None, call=subprocess.call):
 
 
 # The sources a pull request must pass every guard for: what the plugin, the Maven extension, the
-# agent and the MCP server, which both plugins carry, ship.
+# agent, the MCP server, which both plugins carry, and the PIT plugin ship.
 PRODUCT_SOURCES = (
     "plugin/src/main/", "core/src/main/", "agent/src/main/", "maven/src/main/", "mcp/src/main/",
+    "pitest/src/main/",
 )
 
 
@@ -300,7 +301,7 @@ def scope(paths, table_modules=None):
     `maven` (the Maven suite's shards) and `gradle` (the Gradle functional suites, the map jobs and
     the coverage gate). Documents alone need none (`needs_doc_tests`); a change only to paths no suite
     reads needs none; a document the unit tests read beside other files, or a file of the same-build
-    check, needs `unit`; one to `maven/` or `plugin/` besides
+    check, needs `unit`; one to `maven/`, `pitest/` or `plugin/` besides
     those needs its own, and one to the shard table that of `table_modules`, the modules whose
     entries it changes; anything else, a table change with no such module, or no paths, needs all."""
     paths = [path for path in paths if path.strip()]
@@ -314,7 +315,8 @@ def scope(paths, table_modules=None):
             answer.update(unit=True)
         elif is_documentation(path) or no_suite_reads(path):
             continue
-        elif path.startswith("maven/"):
+        # The Maven suite runs PIT with the plugin `pitest/` builds.
+        elif path.startswith(("maven/", "pitest/")):
             answer.update(unit=True, maven=True)
         elif path.startswith("plugin/") and not path.startswith(PLUGIN_SHARED_WITH_MAVEN):
             answer.update(unit=True, gradle=True)
@@ -1181,7 +1183,7 @@ def refused_for_now(output):
 DOWNLOAD_INIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "download-dependencies.init.gradle")
 # The modules whose dependencies each set covers; the build's own plugins come with every one.
 SHARED_MODULES = ("agent", "core", "mcp")
-DOWNLOAD_SETS = {"all": SHARED_MODULES + ("maven", "plugin"), "maven": SHARED_MODULES + ("maven",),
+DOWNLOAD_SETS = {"all": SHARED_MODULES + ("maven", "pitest", "plugin"), "maven": SHARED_MODULES + ("maven", "pitest"),
                  "plugin": SHARED_MODULES + ("plugin",)}
 
 

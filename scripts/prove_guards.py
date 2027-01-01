@@ -458,6 +458,11 @@ INIT_SCRIPT = "scripts/yoriwake.init.gradle.kts"
 PLUGIN_BUILD = "plugin/build.gradle.kts"
 MAVEN_BUILD = "maven/build.gradle.kts"
 MCP_BUILD = "mcp/build.gradle.kts"
+PARTLY_RECORDED = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/PartlyRecorded.kt"
+PITEST_ANSWER = "pitest/src/main/java/io/github/zeuspizza/yoriwake/pitest/Answer.java"
+PITEST_NARROWING = "pitest/src/main/java/io/github/zeuspizza/yoriwake/pitest/Narrowing.java"
+PITEST_GRADLE = "pitest/src/main/java/io/github/zeuspizza/yoriwake/pitest/gradle/YoriwakePitestPlugin.java"
+MAVEN_PITEST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/PitestAnswer.kt"
 MCP_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/McpJar.kt"
 REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReplaceWhole.kt"
 AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
@@ -730,6 +735,30 @@ def mcp_unit_suite():
     return named
 
 
+def _pitest(arguments):
+    """The named tests of the PIT plugin's module that failed. Gradle exits non-zero when one does."""
+    done = gradle([*arguments, "--rerun"])
+    if done.returncode == 0:
+        return []
+    lines = (done.stdout + done.stderr).splitlines()
+    named = [l.strip() for l in lines if "Test > " in l and "FAILED" in l]
+    if not named:
+        errors = [l.strip() for l in lines if l.startswith("e: ") or ": error:" in l]
+        return [f"NOT THE GUARD -- the mutation did not compile: {errors[0]}"] \
+            if errors else ["the PIT plugin's tests failed without naming a test"]
+    return named
+
+
+def pitest_unit_suite():
+    """What the PIT plugin makes of an answer: a test it leaves out could have killed a mutant."""
+    return _pitest([":pitest:test"])
+
+
+def pitest_suite():
+    """One real build on both tool sets: which build an answer serves."""
+    return _pitest([":pitest:functionalTest", "--tests", "*YoriwakePitestFunctionalTest.an answer serves*"])
+
+
 def portal_suite():
     """The release's Portal upload, against a stand-in Portal: it must send the features the jar
     declares. `check_portal_upload.py` exits non-zero when it fires."""
@@ -769,7 +798,7 @@ def unit_suite():
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
-         "--tests", "*QueryReportTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
+         "--tests", "*QueryReportTest*", "--tests", "*PartlyRecordedTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
          # What the reports of the map may not claim.
          "--tests", "*.SurveyTest*", "--tests", "*report.RankTest*", "--tests", "*.MapReportFilesTest*",
          # What the savings report may not claim, and the runs it is made from.
@@ -1207,6 +1236,10 @@ SUITES = [
     ("mcp", mcp_suite, 3),
     # The server's tests against a shell-script build; an estimate until a guard run measures it.
     ("mcp unit", mcp_unit_suite, 8),
+    # Plain JUnit over PIT's options; an estimate until a guard run measures it.
+    ("pitest unit", pitest_unit_suite, 6),
+    # Two samples through real Gradle and PIT; an estimate until a guard run measures it.
+    ("pitest", pitest_suite, 60),
     # The release repository built at a throwaway version, then one upload to a stand-in Portal.
     ("portal", portal_suite, 3),
     ("configuration guards", guard_suite, 17),
@@ -13854,6 +13887,46 @@ MUTATIONS = [
     ("the deployment id takes the mark of a started upload with it", ".github/workflows/release.yml",
      "          name: central-deployment-started\n", "          name: central-deployment\n",
      ci_suite, "keeps the deployment id over its mark"),
+    # Mutation testing: PIT left without a test that kills a mutant reports weaker tests than there are.
+    ("PIT is narrowed under a setting that leaves out a reaching test", PITEST_ANSWER,
+     "if (!((List<?>) narrowings).isEmpty()) {", "if (false) {",
+     pitest_unit_suite, "an answer that may leave out a test leaves PIT as configured"),
+    ("PIT is narrowed to a list that was cut", PITEST_ANSWER,
+     'if (!Boolean.FALSE.equals(answer.get("truncated"))) {', "if (false) {",
+     pitest_unit_suite, "an answer that may leave out a test leaves PIT as configured"),
+    ("PIT is not given the test classes the map has never seen", PITEST_ANSWER,
+     'List.of("notInMapClasses", "changedTestClasses", "partlyRecordedClasses")', 'List.of("changedTestClasses", "partlyRecordedClasses")',
+     pitest_unit_suite, "the changed classes are mutated and covered by the tests that can reach them"),
+    ("PIT is given a nested test class without the class it is found through", PITEST_ANSWER,
+     'tests.add(topLevel((String) test.get("className")));', 'tests.add((String) test.get("className"));',
+     pitest_unit_suite, "the changed classes are mutated and covered by the tests that can reach them"),
+    ("PIT is narrowed where it mutates another module's classes", PITEST_NARROWING,
+     "return mutated.stream().filter(path -> !known.contains(canonical(path))).findFirst()", "return mutated.stream().filter(path -> false).findFirst()",
+     pitest_unit_suite, "classes of another module that PIT mutates leave it as configured"),
+    ("PIT is narrowed past a test pinned by its tag", PITEST_ANSWER,
+     'if (strings(alsoRuns, "tags").contains(PINNED) || alsoRuns.get("tagScanIncomplete") != null) {', "if (false) {",
+     pitest_unit_suite, "an answer that may leave out a test leaves PIT as configured"),
+    ("PIT is not given a class that holds a test the map does not", PITEST_ANSWER,
+     'List.of("notInMapClasses", "changedTestClasses", "partlyRecordedClasses")', 'List.of("notInMapClasses", "changedTestClasses")',
+     pitest_unit_suite, "the changed classes are mutated and covered by the tests that can reach them"),
+    ("an inherited test the map does not hold is not looked for", PARTLY_RECORDED,
+     "                    open += type.supertypes\n", "",
+     unit_suite, "a class is partly recorded while one of its tests, inherited or a template, is in no id"),
+    ("a test class that cannot be read counts as recorded whole", PARTLY_RECORDED,
+     "?: return@filter true", "?: return@filter false",
+     unit_suite, "a class or a supertype that cannot be read is partly recorded"),
+    ("PIT's default tests are taken from the narrowed classes", PITEST_NARROWING,
+     "reaching.contains(Answer.topLevel(name)) && userTests.test(name)", "reaching.contains(Answer.topLevel(name)) && options.getTargetClassesFilter().test(name)",
+     pitest_unit_suite, "it never adds to what the build configures"),
+    ("an earlier build's answer narrows PIT", PITEST_GRADLE,
+     "task.dependsOn(forget, (Callable<Object>) () -> queryTasks(project));", "task.dependsOn((Callable<Object>) () -> queryTasks(project));",
+     pitest_suite, "an answer serves the build that asked for it alone"),
+    ("PIT on Maven is narrowed over classes this build did not compile", MAVEN_PITEST,
+     "        if (!compiled) return mapOf(", "        if (false) return mapOf(",
+     maven_suite, "PIT mutates the changed class alone, and each mutant fares as over every test"),
+    ("the classes to mutate are only those the changed file is named after", QUERY_REPORT,
+     "QueryScan.classes(mainOutputs).filter { Selector.isChanged(it, changed) }", "QueryScan.classes(mainOutputs).filter { it in changed }",
+     unit_suite, "the classes to mutate are the module's own of the changed files, as the selection tells them"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {
@@ -13886,6 +13959,8 @@ SUITE_TESTS = {
     "sbom": ("plugin/build.gradle.kts", "agent/build.gradle.kts"),
     "mcp": ("mcp/",),
     "mcp unit": ("mcp/src/test/",),
+    "pitest unit": ("pitest/src/test/", "pitest/build.gradle.kts"),
+    "pitest": ("pitest/src/functionalTest/", "pitest/build.gradle.kts", "samples/demo/"),
     "portal": ("plugin/build.gradle.kts", "scripts/check_portal_upload.py"),
     "configuration guards": ("plugin/src/functionalTest/",),
     "python": ("bench/test_run.py",),
@@ -13902,14 +13977,14 @@ SUITE_TESTS = {
 TEST_DOCUMENTS = {"everyAgentGetsTheRulesWhole": (AGENT_SKILL, AGENT_RULES, "llms.txt")}
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
 GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
-                 "replay", "break", "sbom", "mcp", "mcp unit", "dependency", "portal", "reference", "maven",
+                 "replay", "break", "sbom", "mcp", "mcp unit", "pitest unit", "pitest", "dependency", "portal", "reference", "maven",
                  "maven break"}
 # Run with NOTHING beside them. The functional suite has failed unmutated in a worker while only
 # Python suites ran next to it, and passed alone in the same tree: its TestKit builds compare
 # file timestamps, and load moves them. Its guards run after the parallel phase, one at a time. The
 # configuration guards start TestKit builds too, and since the suites below run unlocked beside each
 # other, holding the lock would no longer keep that load away from them.
-EXCLUSIVE_SUITES = {"functional", "configuration guards", "break"}
+EXCLUSIVE_SUITES = {"functional", "configuration guards", "break", "pitest"}
 # Gradle suites that start no TestKit build and compare no file timestamps, so they run in parallel
 # across the workers, each in its own worktree. Named rather than the locked ones listed, so a
 # suite added later runs under the lock until shown safe.
