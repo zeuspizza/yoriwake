@@ -10,6 +10,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Payback
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.audit
 import io.github.zeuspizza.yoriwake.gradle.report.blockers
 import io.github.zeuspizza.yoriwake.gradle.report.ownClassCoverage
@@ -129,6 +130,7 @@ internal abstract class AuditTask : DefaultTask() {
             compiledClasses = coverage?.second,
             mapClasses = coverage?.first,
             gitUnavailable = gitUnavailable,
+            hasMap = SettingsTable.hasMap(mapDir),
         )
         val result = Audit.audit(
             mapDir, taskPath, captureTask.get(), Audit.DEFAULT_UNATTRIBUTABLE_CEILING, toll, blockers,

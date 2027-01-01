@@ -29,6 +29,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.WorktreeMaps
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
@@ -184,8 +185,9 @@ internal object SelectingStep {
         val map = FilterRule.mapIdentity(mapDir)
         ChangeSetFile.sweep(mapDir)
         // With no map the test JVM runs every test and names that itself; a rule that reads the map
-        // would otherwise refuse on the first table it lacks and hide why.
-        val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)
+        // would otherwise refuse on the first table it lacks and hide why. So with one no recording finished.
+        val unfinished = unfinished(mapDir)
+        val noMap = unfinished != null || io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)
         val isIdeState = NotRead.ideStateFilter(inputs.ideStateStrict) {
             ChangeDetection.untrackedSince(ChangeDetection.directRunner(rootDir), rootDir, listOfNotNull(against, inputs.stamp))
         }
@@ -347,7 +349,8 @@ internal object SelectingStep {
         if (dependency is DependencyRule.Verdict.Forced && declaredHit == null && !widening.forces && !noMap) {
             host.refuse(dependency.kind, dependency.reason)
         }
-        if (noMap) {
+        if (unfinished != null) sayUnfinished(host, mapDir)
+        else if (noMap) {
             host.lifecycle("[yoriwake] ${host.name}: no map was found at $mapDir, so every test runs and this run builds one")
             WorktreeMaps.hint(rootDir, inputs.shownMapDir ?: mapDir, host.fetchMaps)?.let { host.lifecycle("[yoriwake] ${host.name}: $it") }
         }
@@ -506,6 +509,31 @@ internal object SelectingStep {
     }
 
     /**
+     * Why the last recording left no map to select with: its error, or empty where it was stopped or left
+     * none. Null where there is a map, or none was ever recorded.
+     */
+    private fun unfinished(mapDir: File): String? {
+        if (File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile) return null
+        val refused = Audit.TaskFacts.read(mapDir).decodeRefused
+        return if (refused == null && !File(mapDir, AgentContract.COVERAGE_FILE).isFile) null
+        else refused.takeUnless { it == Audit.TaskFacts.DECODE_STOPPED }.orEmpty()
+    }
+
+    /** Says so, where that is the case. */
+    fun sayUnfinished(host: Host, mapDir: File) {
+        val cause = unfinished(mapDir) ?: return
+        val said = when {
+            cause.isEmpty() -> "the last recording did not finish"
+            cause.startsWith(Audit.TaskFacts.GIVEN_UP) -> "the map was given up (${cause.removePrefix(Audit.TaskFacts.GIVEN_UP)})"
+            else -> "the last recording did not finish ($cause)"
+        }
+        host.lifecycle(
+            "[yoriwake] ${host.name}: $said, so there is no map to select with and every test runs. " +
+                "The next run that records makes one with its own settings, which may not be those of the recording before."
+        )
+    }
+
+    /**
      * Whether listing a tracked path in `pathIgnore` could stop it forcing: not one `dependsOn`
      * declares, which runs every test whatever `pathIgnore` says. False when that cannot be told.
      */
@@ -593,6 +621,7 @@ internal object SelectingStep {
             ageKnown = false,
             flag = host::flag,
         ).takeUnless { it.capture }
+        sayUnfinished(host, mapDir)
         host.lifecycle(
             "[yoriwake] ${host.name}: $reason, and the whole suite runs. $cause" + if (!clears) "." else "; " +
                 when {
@@ -619,6 +648,7 @@ internal object SelectingStep {
 
     /** A selecting run git could give no change set for: the whole suite runs and captures. */
     fun withoutChangeSet(host: Host, mapDir: File, observing: Boolean, against: String) {
+        sayUnfinished(host, mapDir)
         host.lifecycle(
             "[yoriwake] ${host.name}: git could not report changes against $against, so the " +
                 "whole suite runs. Selection needs a change set it can trust."
@@ -682,6 +712,8 @@ internal object SelectingStep {
         rules: EnvironmentFingerprint.Rules,
         observing: Boolean,
     ) {
+        // [run] says why no map can be selected with; what an unfinished one records of its environment is no reason.
+        if (unfinished(mapDir) != null) return
         val check = checkEnvironment(mapDir, view, rules)
         if (check.ignored.isNotEmpty()) {
             host.property(AgentContract.FINGERPRINT_IGNORED_PROPERTY, check.ignored.joinToString(","))

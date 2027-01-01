@@ -286,7 +286,7 @@ internal class Recording(
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
         carryCoverage(event.project, execution, run)
-        BuildsAtOnce.ended(run.mapDir, passed = succeeded && run.successMeansPassed)
+        BuildsAtOnce.ended(run.mapDir, passed = if (!succeeded) false else true.takeIf { run.successMeansPassed })
         decode(event.project, execution, key, run, succeeded, event.exception)
     }
 
@@ -712,6 +712,7 @@ internal class Recording(
                 run.judgesPlainRunners, Declines.forksOf(project, session, execution.configuration ?: Xpp3Dom("configuration")),
             )
         }.getOrNull()
+        val noneReported = { run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports) }
         DecodeRun(
             taskPath = nameOf(project, execution),
             patterns = patterns,
@@ -785,9 +786,8 @@ internal class Recording(
                 if (configuration?.getChild("jvm")?.value.orEmpty().trim().let { it.startsWith("\${") && it != "\${jvm}" }) null
                 else configuration?.let { TestJvm.java(project, session, it, parameter(project, it, "jvm", "jvm")) }
             },
-            noTestRan = {
-                succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
-            },
+            noTestRan = { succeeded && noneReported() },
+            noTestStarted = noneReported,
         ).run()
         if (tableTask != null && !SettingsTable.hasMap(run.mapDir) && Audit.TaskFacts.read(run.mapDir).noTests != true) recordedNothing += tableTask
     }

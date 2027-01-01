@@ -241,6 +241,8 @@ yoriwake adds nothing to a result file.
 | `First recording done. The table of what each setting would change could not be worked out here…` | the same, where a map could not be read or the table took over five seconds; the recording stands. The doctor has no such limit |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
+| `:test could not update the map (<error>), so …` | the recording's tests ran, and then its map could not be written. Then `the older map stays as it was`, or stays `with the N test(s) this run saw fail or skip marked to run`, or `the next selecting run runs every test`: there was no older map, this run had begun to replace it, or not every test that failed could be marked in it. Where memory ran out, the line names the setting to raise |
+| `:test: the last recording did not finish (<error>), …`, `:test: the map was given up (<why>), …` | on a selecting run: there is no map to select with, so every test runs. The next run that records makes one with the settings it has itself: to have one recorded with `isolatedCapture` again, set `isolatedCapture` on that run. Without an error in the line, the recording was stopped |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
 | `:test: no test classes here, …`, `:test: no tests ran here, …` | Maven: the execution has no test, so there is nothing to record. Nothing to fix; the doctor and the audit (`NO TESTS`) say the same, on Gradle too |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
@@ -2720,9 +2722,11 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
 - **Every run that records needs the setting.** A later full run without it, an
   [observing](#observing-before-you-select) one included, records again as usual and replaces the map: most
   edits then run every test again. A selecting run leaves the map alone.
-- **A very large suite needs more memory to record this way.** Recording 15,118 tests of rxjava with
-  `isolatedCapture`, Gradle's daemon ran out of it as it wrote the map, and later runs found none they
-  could use. Give it more, such as `org.gradle.jvmargs=-Xmx2g`.
+- **A very large suite takes memory to record this way**, in the build tool's own process, as it writes the
+  map. Recording rxjava's 1,354 test classes, each in a JVM of its own, writing it takes about 200 MB of
+  heap, and fits in the 512 MB Gradle has by default. Up to 0.14.0 it took about 1 GB and ran out there. If a
+  larger suite still runs out, the line says which setting to raise: `org.gradle.jvmargs` on Gradle,
+  `MAVEN_OPTS` or `.mvn/jvm.config` on Maven.
 - **Every project measured, one by one:** [results](results.md).
 
 #### When a test fails only in its own JVM
@@ -5926,7 +5930,7 @@ that names the release that wrote the list rather than one that reads like a cha
 purge the cache over it: the default branch's next run restores narrowing.
 
 Two other messages are not upgrades: a map holding records but no `schema-version` is a capture
-that died partway (delete the directory and capture again), and a directory with neither predates
+that died partway, which the next run of the whole task replaces, and a directory with neither predates
 format versioning.
 
 ### From 0.1.0 to 0.2.0
