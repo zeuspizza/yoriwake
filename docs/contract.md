@@ -79,6 +79,7 @@ refuses the run as `change-set-unreadable`.
 | `RUN_TOKEN_PROPERTY` | `yoriwake.run.token` | plugin → agent | A fresh value per selecting run of the task. Each decision record notes it, so the plugin merges only this run's |
 | `TALLY_BY_DECODE_PROPERTY` | `yoriwake.tally.decode` | plugin → agent | `true` when the build prints the task's `of N tests discovered` line and its always-run lines, from every test JVM's notes. The test JVM then prints none of its own |
 | `NATIVE_TEST_IDS_PROPERTY` | `yoriwake.internal.nativeTestIds` | plugin → agent | `true` on a selecting or complement run of a build with GraalVM's native plugin: each test JVM lists the tests it leaves out beside the ids JUnit lists of those that ran, as `<prefix>-yoriwake-<jvm>-<writer>.txt`. Unset, it lists nothing |
+| `REPORT_DESELECTED_PROPERTY` | `yoriwake.internal.reportDeselected` | plugin → agent | `true` on a selecting run under `reportDeselected`: each decision record also names the tests it leaves out, in [`#~` lines](#names-of-left-out-tests). Unset, the record is as without it |
 | `ALWAYS_RUN_PROPERTY` | `yoriwake.alwaysRun` | plugin → agent | Test-name globs, and `@` with an annotation's full name, whose tests are never skipped |
 | `CHANGE_SET_UNREADABLE_KIND` | `change-set-unreadable` | plugin, agent | The refusal token of a run whose change-set file could not be written or read |
 | `CHANGE_SET_STALE_KIND` | `change-set-stale` | plugin, agent | The refusal token of a run whose working tree or map changed after its change set was computed. The agent raises it when its test JVM reads another map |
@@ -424,7 +425,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 The decode writes `decisions.tsv` from every `.part` of the run, in the order their test
 JVMs ended:
 
-- Rows, `#+`, `#>`, `#?` and `#=` lines are concatenated, an identical line written once. A part whose
+- Rows, `#+`, `#>`, `#?`, `#=` and `#~` lines are concatenated, an identical line written once. A part whose
   every test an earlier one decided is a retry round: it adds its `#=` lines and nothing else. Any
   other test two test JVMs decided differently keeps both rows. Each test has one `#>` line, ordered over the merged rows.
 - `rows`, `jvms` and `writers` describe the merged file.
@@ -534,6 +535,27 @@ neither has a test a launcher started inside another test ran.
 |---|---|---|
 | `RAN_LINE_PREFIX` | `#=` | Starts every ran line |
 
+### Names of left-out tests
+
+Under `reportDeselected`, each excluded row has a line after the ran lines, which says what a JUnit XML report
+may call the test:
+
+```
+#~test \t named \t class \t class display name \t class title \t display name \t legacy reporting name
+#~test \t template
+```
+
+The class is the nearest container's with a class of its own, by binary name, and its title is its
+`@DisplayName`, else its legacy reporting name. Any other kind has no names.
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `LEFT_OUT_NAME_LINE_PREFIX` | `#~` | Starts every such line |
+| `LEFT_OUT_NAMED` | `named` | The names follow |
+| `LEFT_OUT_TEMPLATE` | `template` | Its tests are named only as they run, such as a `@ParameterizedTest`'s invocations |
+| `LEFT_OUT_UNNAMED` | `unnamed` | Nothing tells the class a report would file it under |
+| `LEFT_OUT_NOT_REPORTED` | `not-reported` | The build's own filters leave it out too, or it is no test |
+
 ## The selection record
 
 `selection.tsv` holds `#!key \t value` notes, then one row per test that ran:
@@ -601,6 +623,7 @@ different things in two categories. A test checks this table against the code, b
 | forcing-path-origin | `generated-in-sources`, `untracked`, `written-during-capture` | `explain.json` (`forcingPathOrigins`) and the console |
 | framework | `junit-platform` | `task-facts`, which the audit reads |
 | full-run-kind | `daemon-refused`, `empty-change-set`, `map-unusable`, `no-coverage-for-changed`, `no-coverage-for-changed-bytes`, `startup-coverage`, `test-jvm-unsupported`, `unmappable-paths` | `decisions.tsv` (`full-run-kind`) and `explain.json` (`fullRunKind`) |
+| left-out-name | `named`, `not-reported`, `template`, `unnamed` | `decisions.tsv`, as the kind of a `#~` line |
 | map-outcome | `FLAKY`, `NONE`, `SKIPPED`, `SUCCESSFUL`, `UNKNOWN` | `coverage.tsv`, as a record's outcome |
 | path-ignore-evidence | `no-read-evidence`, `not-read`, `read` | `explain.json` (`ignoredPaths`): what the map says about whether a test read a path `pathIgnore` left out |
 | path-ignore-protection | `build-file`, `git-quoted`, `handed-to-tests`, `named-in-build`, `named-in-classes`, `no-read-evidence`, `outside-root`, `read-at-capture`, `source-set`, `task-input` | `explain.json` (`notIgnored`) and the console: why a path a `pathIgnore` entry matches stays in the change set |

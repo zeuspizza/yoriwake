@@ -101,6 +101,7 @@ import mutations  # noqa: E402
 import config_cost  # noqa: E402  (the plugin's counters file has one reader)
 import sweep_data  # noqa: E402
 import maven_build  # noqa: E402  (the Maven side of every build seam)
+import junit_xml  # noqa: E402
 import ordered_run  # noqa: E402  (a row's run in fail-fast order)
 import first_build  # noqa: E402  (a project's first build of a sweep, and whose failure it is)
 # Re-exported deliberately. These moved out on a seam the review named; every existing caller,
@@ -2196,6 +2197,8 @@ def results_of(checkout, module, since, task, build="build", *, log_path, task_p
         except ET.ParseError:
             continue
         for case in root.iter("testcase"):
+            if junit_xml.left_out(case):
+                continue
             key = (case.get("classname"), (case.get("name") or "").removesuffix("()"))
             ran.add(key)
             if case.find("failure") is not None or case.find("error") is not None:

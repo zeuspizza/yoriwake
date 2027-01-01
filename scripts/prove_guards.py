@@ -437,6 +437,8 @@ RECORDED_CODE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report
 LINE_TABLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/LineTable.kt"
 LEFT_BY_EXCEPTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/LeftByException.kt"
 CARRIED_COVERAGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CarriedCoverage.kt"
+DESELECTED_XML = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DeselectedXml.kt"
+DESELECTED_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReportDeselectedWiring.kt"
 CARRY_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/CarryWiring.kt"
 MAVEN_CHANGED_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChangedCoverageMojo.kt"
 ABSENCE_EVIDENCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/AbsenceEvidence.kt"
@@ -1046,7 +1048,9 @@ def line_only_suite():
                    "--tests", "*LeftByExceptionTest*", "--tests", "*ChangedLinesTest*",
                    "--tests", "*ChangedCoverageRenderTest*", "--tests", "*RecordedCodeTest*",
                    # What carryCoverage gives a report of the tests a run left out.
-                   "--tests", "*CarriedCoverageTest*", "--rerun"])
+                   "--tests", "*CarriedCoverageTest*",
+                   # What reportDeselected adds to a report.
+                   "--tests", "*DeselectedXmlTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -13851,6 +13855,31 @@ MUTATIONS = [
     ("on Maven coverage is carried beside an earlier build's", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
      "                    holdsEarlier = run.afterEarlierCoverage,\n", "",
      maven_suite, "the merged report of a narrowed run is a full run's"),
+    ("a test the report already has is added to it again", DESELECTED_XML,
+     "if (!seen.add(clean(case.className) to clean(case.name))) {", "if (!seen.add(clean(case.className) to clean(case.name)) && false) {",
+     line_only_suite, "a test that ran, in another test JVM or under the same name, is not added"),
+    ("a test that ran in another test JVM is reported as left out", DESELECTED_XML,
+     "        left.keys -= ran\n", "",
+     line_only_suite, "a test that ran, in another test JVM or under the same name, is not added"),
+    ("a test only optimistic mode left out is reported as out of the change's reach", DESELECTED_XML,
+     "reason != Verdict.SKIPPED.reasonToken() -> loosened++", "false -> loosened++",
+     line_only_suite, "what cannot be named is counted"),
+    ("a report yoriwake wrote whole counts as an account of the run",
+     "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JUnitXmlFailures.kt",
+     " && !DeselectedXml.isOurs(file) }", " }",
+     line_only_suite, "a class that ran nothing gets a report of its own, which no reader of ours takes for a run"),
+    ("an earlier run's report passes for this one's", DESELECTED_XML,
+     "reportsIn(run.reports).filter { it.lastModified() >= run.since }", "reportsIn(run.reports)",
+     line_only_suite, "an earlier run's report is replaced, and one that cannot be read is left alone"),
+    ("a report added to a failed run outlives it", DESELECTED_WIRING,
+     "            DeselectedXml.clear(created(it as Test))\n", "",
+     functional_suite, "a failing run reports the left-out tests too, and the next one starts anew"),
+    ("a report Gradle keeps with the task is removed before it is looked at", DESELECTED_WIRING,
+     "{ list.delete() }", "{ }",
+     functional_suite, "the build cache and an up-to-date check keep the added tests, and a moved report is followed"),
+    ("a report added on Maven outlives the setting", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
+     "                runCatching { DeselectedXml.clear(File(it, REPORTS_FILE)) }\n", "",
+     maven_suite, "a failing run, a suffix, and a later build without the setting"),
     ("the deployment id takes the mark of a started upload with it", ".github/workflows/release.yml",
      "          name: central-deployment-started\n", "          name: central-deployment\n",
      ci_suite, "keeps the deployment id over its mark"),

@@ -68,7 +68,7 @@ internal object DecisionParts {
     /** What starts each kind of line written after the rows, in the order the agent writes them. */
     private val MARKED = listOf(
         AgentContract.RULES_LINE_PREFIX, AgentContract.REACHED_BY_LINE_PREFIX,
-        AgentContract.OBSERVATION_LINE_PREFIX, AgentContract.RAN_LINE_PREFIX,
+        AgentContract.OBSERVATION_LINE_PREFIX, AgentContract.RAN_LINE_PREFIX, AgentContract.LEFT_OUT_NAME_LINE_PREFIX,
     )
 
     /** Notes that repeat within one record, so every distinct one is kept. */

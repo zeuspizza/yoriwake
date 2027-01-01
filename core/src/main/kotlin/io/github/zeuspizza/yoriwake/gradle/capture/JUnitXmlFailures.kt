@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
+import io.github.zeuspizza.yoriwake.gradle.report.DeselectedXml
 import java.io.File
 import javax.xml.stream.XMLInputFactory
 import javax.xml.stream.XMLStreamConstants
@@ -60,8 +61,9 @@ internal object JUnitXmlFailures {
         return ended.filterValues { rounds -> rounds.all { it == SKIPPED } }.keys
     }
 
+    // One yoriwake wrote, for a class that ran nothing, is no account of a run.
     private fun reports(dir: File?, since: Long): List<File> =
-        dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") && file.lastModified() >= since }.orEmpty().sortedBy(File::getName)
+        dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") && file.lastModified() >= since && !DeselectedXml.isOurs(file) }.orEmpty().sortedBy(File::getName)
 
     /** Each test of [report] that names its class, and how it ended. */
     private fun testsIn(report: File): List<Pair<Test, String>> {

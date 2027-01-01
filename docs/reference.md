@@ -1535,6 +1535,48 @@ A run that cannot carry is as without the setting (on Gradle it leaves no file),
 </execution>
 ```
 
+## Left-out tests in the JUnit XML report
+
+A left-out test is in no report of the build's, so a CI dashboard shows a narrowed run as one that lost
+tests. With `reportDeselected = true` in the extension (`-Pyoriwake.reportDeselected` for one invocation;
+on Maven `<reportDeselected>` or `-Dyoriwake.reportDeselected`), a selecting run adds them to the JUnit XML the
+build wrote, as skipped tests:
+
+```xml
+<testcase name="sub()" classname="com.acme.CalcTest" time="0.0">
+  <skipped message="not selected: SKIPPED">yoriwake left this test out of the run: …</skipped>
+</testcase>
+```
+
+Off by default: **it raises the report's `tests` and `skipped` counts**, and some dashboards and gates fail a build
+over skipped tests. It changes no selection, and no test's result.
+
+- **The names are the build's own.** A test has the class and name it has when it runs, so its history on a
+  dashboard goes on across narrowed and full runs.
+- **Where.** In the report of its class, where Gradle's or Surefire's own content stays as it is but for the two counts. A
+  class that ran nothing gets a report of its own, with the property `yoriwake.deselected`. On Maven,
+  Failsafe's reports too, never `failsafe-summary.xml`. A run whose tests fail reports them as well.
+- **The reason** after `not selected: ` is the test's in `decisions.tsv`:
+
+| Reason | Meaning |
+|---|---|
+| `SKIPPED` | The change reaches nothing the test used when the map was recorded |
+
+- **What is not added,** and counted in the line the run prints:
+  - a parameterized, repeated or dynamic test, a Spock feature with a `where:` block and a Kotest spec: a report lists
+    their invocations, which have no names until they run;
+  - a test of an engine whose names in a report are not known. Known are JUnit Jupiter, Vintage, plain JUnit 4,
+    Spock and the Platform's TestNG engine, and on Gradle ArchUnit;
+  - a test the report already has under the same class and name, such as one that a `@Suite` also runs;
+  - a test only [optimistic mode](#optimistic-mode) left out, which may reach the change.
+- **Never added:** a test the build's own filter leaves out, and those a complement run leaves out, which ran
+  elsewhere.
+- **Nothing is written** where the XML report is switched off, or on Maven where its reporter names tests by their
+  display names (`usePhrased…`).
+- Gradle's HTML report and build scans do not show them: both are made from Gradle's own results.
+
+Tested on Gradle 8.14 and 9.8.0, and with Surefire and Failsafe 3.0.0, 3.5.6 and 3.6.1.
+
 ## GraalVM native tests
 
 GraalVM's native plugins (`org.graalvm.buildtools.native` on Gradle,
@@ -5387,7 +5429,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
   `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`, `-Dyoriwake.namedTestsHint`,
-  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`,
+  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`, `-Dyoriwake.reportDeselected`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -5403,7 +5445,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>` and `<carryCoverage>`, which their `-D`
+  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>`, `<carryCoverage>` and `<reportDeselected>`, which their `-D`
   overrides, and `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,

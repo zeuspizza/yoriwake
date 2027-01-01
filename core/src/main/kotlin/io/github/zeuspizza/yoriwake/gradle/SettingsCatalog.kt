@@ -298,6 +298,11 @@ internal object SettingsCatalog {
         "carryCoverage", Type.Flag, false, SettingNames.CARRY_COVERAGE, narrowing = false, Read.ALWAYS,
         extension = "carryCoverage", mavenElement = "carryCoverage", mavenProperty = SettingNames.CARRY_COVERAGE,
     )
+    /** Off by default: it changes the counts a dashboard or a gate reads from the build's JUnit XML report. */
+    val reportDeselected = Entry(
+        "reportDeselected", Type.Flag, false, SettingNames.REPORT_DESELECTED, narrowing = false, Read.ALWAYS,
+        extension = "reportDeselected", mavenElement = "reportDeselected", mavenProperty = SettingNames.REPORT_DESELECTED,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -642,7 +647,7 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines, carryCoverage,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines, carryCoverage, reportDeselected,
         measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,

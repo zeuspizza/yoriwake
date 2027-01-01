@@ -45,6 +45,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.CarriedCoverage
+import io.github.zeuspizza.yoriwake.gradle.report.DeselectedXml
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
@@ -144,6 +145,8 @@ internal class Recording(
         val successMeansPassed: Boolean,
         /** Whether `narrowPlainRunners` can leave out its plain JUnit 4 classes. */
         val judgesPlainRunners: Boolean,
+        /** Under `reportDeselected`, the names its XML report gives tests; null without it, or where the report is not one to add to. */
+        val reportNames: SurefireXmlNames?,
     )
 
     private val recorded = ConcurrentLinkedQueue<SettingsTable.Recorded>()
@@ -286,6 +289,7 @@ internal class Recording(
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
         carryCoverage(event.project, execution, run)
+        reportDeselected(event.project, execution, run)
         BuildsAtOnce.ended(run.mapDir, passed = succeeded && run.successMeansPassed)
         decode(event.project, execution, key, run, succeeded, event.exception)
     }
@@ -520,6 +524,8 @@ internal class Recording(
         if ((kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) && project.getPlugin(GRAALVM_PLUGIN) != null) {
             properties.setProperty(AgentContract.NATIVE_TEST_IDS_PROPERTY, "true")
         }
+        val reportNames = if (kind == RunPlan.Kind.SELECT) reportNamesOf(name, project, execution, configuration, knownReports) else null
+        if (reportNames != null) properties.setProperty(AgentContract.REPORT_DESELECTED_PROPERTY, "true")
         // Only once the kind is known: a run that stays selecting or complementing keeps the build's forks,
         // and so does one that keeps its in-JVM parallelism, which captures nothing.
         if (isolated && keepsParallelism == null && (kind == RunPlan.Kind.RECORD || kind == RunPlan.Kind.OBSERVE)) {
@@ -575,6 +581,7 @@ internal class Recording(
                 execution.artifactId == FAILSAFE, written("testFailureIgnore", "maven.test.failure.ignore"),
             ),
             judgesPlainRunners = facts.judgesPlainRunners,
+            reportNames = reportNames,
         )
         // As on Gradle, a run that records nothing is not instrumented either; an agent of the build's own stays.
         if (properties.getProperty(AgentContract.RECORDS_DIR_PROPERTY).isNullOrEmpty()) addedAgent.withhold(project)
@@ -674,6 +681,37 @@ internal class Recording(
 
     private fun carriedDir(project: MavenProject, execution: MojoExecution) =
         File(carriedDirs(project).first { (it.name == "failsafe") == (execution.artifactId == FAILSAFE) }, execution.executionId)
+
+    /** Under `reportDeselected`, how the execution's XML report names tests; null, and said, where it has none or names them otherwise. */
+    private fun reportNamesOf(name: String, project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, reports: File?): SurefireXmlNames? {
+        if (!settingsOf(project)[SettingsCatalog.reportDeselected]) return null
+        val why = when {
+            reports == null -> "its directory cannot be told here"
+            reportsNow(project, session, configuration, reports) == null -> "the report is switched off"
+            SurefireXmlNames.phrased(configuration) { resolved(project, it) } -> "its reporter is set to name tests by their display names"
+            else -> null
+        }
+        if (why != null) {
+            log.info("[yoriwake] $name: the tests this run leaves out are not added to its XML report: $why")
+            return null
+        }
+        return SurefireXmlNames(execution.version, parameter(project, configuration, "reportNameSuffix", "surefire.reportNameSuffix")?.takeIf(String::isNotEmpty))
+    }
+
+    /** Adds the tests the run left out to the execution's own XML report; Failsafe's summary, which `verify` reads, stays as it is. */
+    private fun reportDeselected(project: MavenProject, execution: MojoExecution, run: Run) {
+        val names = run.reportNames ?: return
+        val name = nameOf(project, execution)
+        runCatching {
+            DeselectedXml.write(
+                DeselectedXml.Run(
+                    run.mapDir, SelectionRecord.runToken(run.mapDir), run.reports, ranMarker(CoverageDecoder.recordsDir(run.mapDir)).lastModified(),
+                    names::caseOf, File(carriedDir(project, execution), REPORTS_FILE),
+                )
+            )
+        }.onSuccess { outcome -> outcome?.lines(name)?.forEach(log::info) }
+            .onFailure { log.warn("[yoriwake] $name: could not add the tests this run left out to its XML report ($it)") }
+    }
 
     /** Under `carryCoverage`, writes what the tests a selecting run left out covered, beside the build's own JaCoCo file. */
     private fun carryCoverage(project: MavenProject, execution: MojoExecution, run: Run) {
@@ -1380,15 +1418,21 @@ internal class Recording(
             )
         }
 
+        /** Lists the reports `reportDeselected` wrote for classes that ran nothing, which Surefire would leave in place. */
+        private const val REPORTS_FILE = "reports.txt"
+
         private fun carriedDirs(project: MavenProject) = listOf("surefire", "failsafe").map { File(project.build.directory, "yoriwake/$it") }
 
         /**
-         * Removes what an earlier build carried, as this one's tests run, with yoriwake or without: a merge the POM
+         * Removes what an earlier build carried, and the reports it added, as this one's tests run, with yoriwake or without: a merge the POM
          * declares reads whatever is there.
          */
         fun forgetCarried(session: MavenSession, goals: List<String>) {
             if (!reachesTests(goals)) return
-            session.projects.flatMap(::carriedDirs).flatMap { it.listFiles().orEmpty().asList() }.forEach { runCatching { CarriedCoverage.clear(it) } }
+            session.projects.flatMap(::carriedDirs).flatMap { it.listFiles().orEmpty().asList() }.forEach {
+                runCatching { DeselectedXml.clear(File(it, REPORTS_FILE)) }
+                runCatching { CarriedCoverage.clear(it) }
+            }
         }
 
         /** Whether the execution picks its test classes by their files (`includes`, `excludes`), which [unionFilterOf] does not say. */

@@ -164,6 +164,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 project.tasks.named(name, Test::class.java).configure { test ->
                     test.doFirst(YORIWAKE_ACTION) { test.logger.lifecycle("[yoriwake] ${test.path} disabled; not configured") }
                     CarryWiring.clearAlways(test, CarryWiring.dirOf(project, name))
+                    ReportDeselectedWiring.clearAlways(test)
                 }
             }
             return
@@ -179,6 +180,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
             SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold, SettingsCatalog.testWrittenPathsUnread,
             SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder, SettingsCatalog.maxUncoveredChangedLines, SettingsCatalog.carryCoverage,
+            SettingsCatalog.reportDeselected,
         ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
@@ -303,6 +305,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val schedule = Schedule.Limits(values[SettingsCatalog.fullRunEveryBuilds], values[SettingsCatalog.fullRunEveryDays])
         val mapDir = MapLocation.forTask(project.mapsHome(), test.path)
         val scopeOutcome = applyJacocoIncludes(project, test, scope)
+        ReportDeselectedWiring.clearAlways(test)
         // Every build script has run: after any doFirst they added, however early.
         LastLook.moveLast(test)
 
@@ -462,6 +465,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val carriedDir = CarryWiring.dirOf(project, test.name)
         if (carries) CarryWiring.declare(test, mapDir, carriedDir, asked = runPlan.asked == RunPlan.Kind.SELECT) else CarryWiring.clearAlways(test, carriedDir)
         val forking = project.provider { "forkEvery=${test.forkEvery}" }
+        // A complement run's tests ran elsewhere, and an observing run leaves none out.
+        val reportsDeselected = values[SettingsCatalog.reportDeselected] && selecting && !runPlan.observing
+        if (reportsDeselected) ReportDeselectedWiring.declare(test)
         val afterTest = AfterTest(
             afterTestPending(recordsDir),
             listOfNotNull(
@@ -469,9 +475,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 if (!carriesNow) null else CarryWiring.Step(
                     mapDir, carriedDir, test.temporaryDir, execution, project.provider { unionFilterOf(test).orEmpty() }, forking, classpathFacts(project, test, changedPaths = emptyList()),
                 ),
+                if (reportsDeselected) ReportDeselectedWiring.step(test, mapDir) else null,
             ),
         )
         afterTest.attachTo(test)
+        if (reportsDeselected) ReportDeselectedWiring.keepWithTheTask(test)
 
         // Where the test JVMs list the classes they loaded. Cleared every run, so old files never
         // pass for this run's output. On a selecting run too: one that runs everything dates the
