@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Where things are in one JUnit XML report, by byte, so that tests can be added to it and every other byte
@@ -37,7 +38,7 @@ internal class JUnitXmlScan private constructor(
                 for ((start, end, text) in edits.sortedBy { it.first }) {
                     input.copyTo(out, start - at)
                     out.write(text.toByteArray())
-                    input.copyTo(java.io.OutputStream.nullOutputStream(), end - start)
+                    input.copyTo(OutputStream.nullOutputStream(), end - start)
                     at = end
                 }
                 input.copyTo(out)
@@ -45,7 +46,7 @@ internal class JUnitXmlScan private constructor(
         }
     }
 
-    private fun InputStream.copyTo(out: java.io.OutputStream, length: Long) {
+    private fun InputStream.copyTo(out: OutputStream, length: Long) {
         val buffer = ByteArray(1 shl 16)
         var left = length
         while (left > 0) {

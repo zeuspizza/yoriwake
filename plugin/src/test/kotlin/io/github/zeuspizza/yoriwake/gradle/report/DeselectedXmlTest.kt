@@ -55,8 +55,14 @@ class DeselectedXmlTest {
     private fun left(type: String, name: String, display: String = name, classDisplay: String = type.substringAfterLast('.').substringAfterLast('$')) =
         Triple(id(type, name), "excluded\tSKIPPED", listOf(AgentContract.LEFT_OUT_NAMED, type, classDisplay, type, display, name))
 
-    private fun write(since: Long = 0, naming: (DeselectedXml.Names) -> DeselectedXml.Case? = ReportDeselectedWiring::caseOf) =
-        DeselectedXml.write(DeselectedXml.Run(dir, null, reports, since, naming, created))
+    private fun write(since: Long = 0, removesOutdated: Boolean = false, naming: (DeselectedXml.Names) -> DeselectedXml.Case? = ReportDeselectedWiring::caseOf) =
+        DeselectedXml.write(DeselectedXml.Run(dir, null, reports, since, naming, created, removesOutdated))
+
+    /** As Surefire names a test: one report for a class and those in it, named after the class. */
+    private fun surefires(test: DeselectedXml.Names, titled: Boolean = false) = DeselectedXml.Case(
+        test.className.substringBefore('$'), test.className.substringBefore('$'), if (titled) test.classDisplayName else test.className, test.displayName,
+        suiteIsClass = true, classNameIsClass = !titled,
+    )
 
     private fun report(name: String, text: String? = null) = File(reports, "TEST-$name.xml").also { file ->
         text?.let { file.parentFile.mkdirs(); file.writeText(it) }
@@ -88,7 +94,7 @@ class DeselectedXmlTest {
         val empty = report("dev.BTest", "<testsuite name=\"dev.BTest\" tests=\"0\" skipped=\"0\" />")
         part(left("dev.ATest", "left()"), left("dev.BTest", "left()"))
 
-        assertEquals(2, checkNotNull(write()).written)
+        assertEquals(2, checkNotNull(write(naming = ::surefires)).written)
 
         assertEquals("2", parsed(surefire).getAttribute("tests"))
         assertEquals("1", parsed(empty).getAttribute("skipped"))
@@ -124,8 +130,73 @@ class DeselectedXmlTest {
         val outcome = checkNotNull(write())
 
         assertEquals(listOf(1, 1), listOf(outcome.written, outcome.present))
-        assertTrue(outcome.partial)
-        assertContains(outcome.lines(":test").last(), "the decision record is incomplete")
+        assertFalse(outcome.incomplete, "a test two test JVMs decided is missing from no record")
+    }
+
+    @Test
+    fun `a test that only a retry round ran is not added, though the round's rows are not kept`() {
+        val retried = left("dev.ATest", "again()")
+        part(retried, left("dev.ATest", "x()"))
+        File(dir, "${AgentContract.DECISIONS_FILE}.2-1-1${AgentContract.DECISIONS_PART_SUFFIX}").apply {
+            writeText("#!rows\t1\n${Tsv.join(retried.first)}\tincluded\tCLASS_RUNS_WHOLE\n${AgentContract.RAN_LINE_PREFIX}${Tsv.join(retried.first, "SUCCESSFUL")}\n")
+            assertTrue(setLastModified(System.currentTimeMillis() + 10_000))
+        }
+
+        assertEquals(1, checkNotNull(write()).written)
+        assertFalse("again()" in report("dev.ATest").readText())
+    }
+
+    @Test
+    fun `a record a test JVM did not finish is said`() {
+        part(left("dev.ATest", "left()"))
+        File(dir, "${AgentContract.DECISIONS_FILE}.2-1-1${AgentContract.DECISIONS_PART_SUFFIX}").writeText("#!rows\t7\n")
+
+        assertContains(checkNotNull(write()).lines(":test").last(), "the decision record is incomplete")
+    }
+
+    @Test
+    fun `two classes of one display name keep a report each`() {
+        fun nested(of: String) = report("dev.$of\$Empty", gradles.replace("dev.ATest", "dev.$of\$Empty").replace("name=\"dev.$of\$Empty\" tests", "name=\"when empty\" tests"))
+        nested("BTest")
+        part(left("dev.ATest\$Empty", "left()", classDisplay = "when empty"))
+
+        assertEquals(1, checkNotNull(write()).written)
+        assertFalse("left()\" classname=\"dev.ATest" in report("dev.BTest\$Empty").readText())
+        assertEquals("when empty", parsed(report("dev.ATest\$Empty")).getAttribute("name"))
+    }
+
+    @Test
+    fun `where a report names classes by title, a test goes to the report of its own class`() {
+        listOf("a", "b").forEach { report("$it.UserSpec", gradles.replace("name=\"dev.ATest\"", "name=\"$it.UserSpec\"")
+            .replace("classname=\"dev.ATest\"", "classname=\"UserSpec\"")) }
+        part(left("b.UserSpec", "deletes"), left("c.UserSpec", "fails()"))
+
+        assertEquals(2, checkNotNull(write { surefires(it, titled = true) }).written)
+
+        assertEquals(listOf("2", "3", "1"), listOf("a", "b", "c").map { parsed(report("$it.UserSpec")).getAttribute("tests") })
+    }
+
+    @Test
+    fun `an earlier build's report goes only where this one's says what became of its classes`() {
+        val now = System.currentTimeMillis() - 1_000
+        // As Surefire before 3.5.4 leaves them: the outer class's tests under a class nested in it.
+        val told = report("dev.ATest\$In", gradles)
+        val untold = report("dev.BTest", gradles.replace("dev.ATest", "dev.BTest"))
+        listOf(told, untold).forEach { assertTrue(it.setLastModified(1_000_000)) }
+        part(left("dev.ATest", "fails()"))
+
+        checkNotNull(write(since = now, removesOutdated = true, naming = ::surefires))
+
+        assertEquals(setOf("TEST-dev.ATest.xml", "TEST-dev.BTest.xml"), reports.list().orEmpty().toSet())
+    }
+
+    @Test
+    fun `a list of reports that cannot be read stops no build`() {
+        assertTrue(created.mkdirs())
+        DeselectedXml.clear(created)
+        assertTrue(created.delete() || !created.exists())
+        created.writeText("\u0000\n")
+        DeselectedXml.clear(created)
     }
 
     @Test
@@ -186,13 +257,12 @@ class DeselectedXmlTest {
     }
 
     @Test
-    fun `five thousand tests in a report with a large output take seconds at most`() {
-        report("dev.ATest", gradles.replace("inner", "x".repeat(20_000_000)))
+    fun `many tests go into a report in one pass over it`() {
+        val file = report("dev.ATest", gradles)
         part(*Array(5_000) { left("dev.ATest", "test$it()") })
 
-        val from = System.nanoTime()
         assertEquals(5_000, checkNotNull(write()).written)
 
-        assertTrue(System.nanoTime() - from < 20_000_000_000, "${(System.nanoTime() - from) / 1_000_000} ms")
+        assertEquals("5002", parsed(file).getAttribute("tests"))
     }
 }

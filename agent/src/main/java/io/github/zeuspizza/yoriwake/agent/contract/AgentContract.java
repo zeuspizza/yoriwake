@@ -1342,7 +1342,7 @@ public final class AgentContract {
     public static final String RAN_LINE_PREFIX = "#=";
 
     /**
-     * Starts a left-out name line, {@code #~test \t kind}, one per excluded row and after the ran lines,
+     * Starts a left-out name line, {@code #~test \t kind}, one per excluded row whose names could be read, after the ran lines,
      * only under {@link #REPORT_DESELECTED_PROPERTY}. A {@link #LEFT_OUT_NAMED} one goes on with what a
      * report may call the test: {@code class \t the class's display name \t its title \t the test's
      * display name \t its legacy reporting name}. The title is the class's {@code @DisplayName}, else
@@ -1356,7 +1356,7 @@ public final class AgentContract {
     /** Its tests are named only as they run, such as a {@code @ParameterizedTest}'s invocations. */
     public static final String LEFT_OUT_TEMPLATE = "template";
 
-    /** Nothing tells the class a report would file it under. */
+    /** Nothing tells the class a report would file it under, or whether the build runs it at all. */
     public static final String LEFT_OUT_UNNAMED = "unnamed";
 
     /** The build's own filters leave it out too, or it is no test. */

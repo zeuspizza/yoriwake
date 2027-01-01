@@ -685,12 +685,7 @@ internal class Recording(
     /** Under `reportDeselected`, how the execution's XML report names tests; null, and said, where it has none or names them otherwise. */
     private fun reportNamesOf(name: String, project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, reports: File?): SurefireXmlNames? {
         if (!settingsOf(project)[SettingsCatalog.reportDeselected]) return null
-        val why = when {
-            reports == null -> "its directory cannot be told here"
-            reportsNow(project, session, configuration, reports) == null -> "the report is switched off"
-            SurefireXmlNames.phrased(configuration) { resolved(project, it) } -> "its reporter is set to name tests by their display names"
-            else -> null
-        }
+        val why = SurefireXmlNames.unfit(configuration, reports != null, reportsNow(project, session, configuration, reports) != null) { resolved(project, it) }
         if (why != null) {
             log.info("[yoriwake] $name: the tests this run leaves out are not added to its XML report: $why")
             return null
@@ -705,8 +700,8 @@ internal class Recording(
         runCatching {
             DeselectedXml.write(
                 DeselectedXml.Run(
-                    run.mapDir, SelectionRecord.runToken(run.mapDir), run.reports, ranMarker(CoverageDecoder.recordsDir(run.mapDir)).lastModified(),
-                    names::caseOf, File(carriedDir(project, execution), REPORTS_FILE),
+                    run.mapDir, SelectionRecord.runToken(run.mapDir), run.reports, session.request.startTime.time,
+                    names::caseOf, File(carriedDir(project, execution), REPORTS_FILE), removesOutdated = true,
                 )
             )
         }.onSuccess { outcome -> outcome?.lines(name)?.forEach(log::info) }

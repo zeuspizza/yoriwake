@@ -19,12 +19,13 @@ REPORT = """<?xml version="1.0" encoding="UTF-8"?>
     <failure message="no" type="E">E</failure>
   </testcase>
   <testcase name="disabled()" classname="dev.ATest" time="0.0">
-    <skipped/>
+    <skipped message="not selected: by me"/>
   </testcase>
   <testcase name="left()" classname="dev.ATest" time="0.0">
     <skipped message="not selected: SKIPPED">yoriwake left this test out of the run.</skipped>
   </testcase>
-  <system-out><![CDATA[  <skipped message="not selected: SKIPPED"/>
+  <system-out><![CDATA[
+    <skipped message="not selected: SKIPPED"/>
 ]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

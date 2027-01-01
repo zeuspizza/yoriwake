@@ -28,6 +28,7 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
             testRuntimeOnly("org.junit.support:testng-engine:1.1.0")
             testImplementation("org.apache.groovy:groovy:4.0.22")
             testImplementation("org.spockframework:spock-core:2.3-groovy-4.0")
+            testImplementation("com.tngtech.archunit:archunit-junit5:1.4.0")
         }
     """.trimIndent()
 
@@ -69,6 +70,20 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
             package dev.sample;
             import org.testng.annotations.Test;
             public class NgTest { @Test public void ng() { } }
+        """.trimIndent(),
+        "src/test/java/dev/sample/RulesTest.java" to """
+            package dev.sample;
+            import com.tngtech.archunit.junit.*;
+            import com.tngtech.archunit.lang.ArchRule;
+            import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+            @AnalyzeClasses(packagesOf = ClassReader.class, importOptions = RulesTest.None.class)
+            public class RulesTest {
+                public static class None implements com.tngtech.archunit.core.importer.ImportOption {
+                    public boolean includes(com.tngtech.archunit.core.importer.Location location) { return false; }
+                }
+                @ArchTest static final ArchRule a_rule = classes().should().bePublic().allowEmptyShould(true);
+            }
+            class ClassReader { }
         """.trimIndent(),
         "src/test/groovy/dev/sample/FeatureSpec.groovy" to """
             package dev.sample
@@ -115,7 +130,12 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
         assertEquals("failure", cases(dir).entries.single { it.key.name == "value()" }.value)
         assertTrue(report(dir, "dev.sample.ShownTest").isFile)
 
-        // Gradle knows nothing of a report added after the task failed.
+        // Gradle knows nothing of a report added after the task failed, and yoriwake may be off by the next run.
+        change(dir, 1)
+        runner(dir, "test", "-Pyoriwake.disabled", "--tests", "*GammaTest").build()
+        assertFalse(report(dir, "dev.sample.ShownTest").exists())
+        change(dir, 2)
+        runner(dir, "test", "-Pyoriwake.select").buildAndFail()
         change(dir, 1)
         val off = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.reportDeselected=false", "--tests", "*GammaTest").build()
         assertEquals(TaskOutcome.SUCCESS, off.task(":test")?.outcome)
@@ -149,8 +169,27 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
 
         val off = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.reportDeselected", "-PnoXml", "--info").build()
         assertContains(off.output, "its JUnit XML report is switched off")
-        assertTrue(report(dir, "x").parentFile.listFiles { file -> file.extension == "xml" }.orEmpty().isEmpty())
+        assertEquals(setOf("value()"), cases(dir).keys.map { it.name }.toSet(), "what the run before wrote is as it was")
     }
+
+    @Test
+    fun `a run that observes selection, and a complement run, add nothing`(@TempDir dir: File) {
+        recorded(dir)
+        change(dir)
+        runner(dir, "test", "-Pyoriwake.observe").build()
+        assertFalse(cases(dir).values.any { it.startsWith("not selected") })
+
+        recorded(temp(dir))
+        change(temp(dir))
+        commit(temp(dir), "change gamma")
+        runner(temp(dir), "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+        assertTrue(cases(temp(dir)).values.any { it.startsWith("not selected") })
+        val output = runner(temp(dir), "test", "-Pyoriwake.complement").build().output
+        assertContains(output, "left out as already run")
+        assertFalse(cases(temp(dir)).values.any { it.startsWith("not selected") }, output)
+    }
+
+    private fun temp(dir: File) = File(dir.parentFile, "${dir.name}-complement").apply { mkdirs() }
 
     @Test
     fun `plain JUnit 4 classes are reported, and the flag changes no decision`(@TempDir dir: File) {

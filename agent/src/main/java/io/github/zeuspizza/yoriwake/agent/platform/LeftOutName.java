@@ -31,6 +31,9 @@ final class LeftOutName {
         if (test.isRoot() || RequestFilters.exclude(test)) {
             return new String[] {AgentContract.LEFT_OUT_NOT_REPORTED};
         }
+        if (!RequestFilters.known()) {
+            return new String[] {AgentContract.LEFT_OUT_UNNAMED};
+        }
         // Its invocations are named as they run, and a report lists those.
         if (test.getType() != TestDescriptor.Type.TEST) {
             return new String[] {AgentContract.LEFT_OUT_TEMPLATE};

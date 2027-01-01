@@ -1562,17 +1562,21 @@ over skipped tests. It changes no selection, and no test's result.
 |---|---|
 | `SKIPPED` | The change reaches nothing the test used when the map was recorded |
 
-- **What is not added,** and counted in the line the run prints:
+- **What is not added,** and counted in the line the run prints, as is a test whose report could not be written:
   - a parameterized, repeated or dynamic test, a Spock feature with a `where:` block and a Kotest spec: a report lists
     their invocations, which have no names until they run;
   - a test of an engine whose names in a report are not known. Known are JUnit Jupiter, Vintage, plain JUnit 4,
     Spock and the Platform's TestNG engine, and on Gradle ArchUnit;
   - a test the report already has under the same class and name, such as one that a `@Suite` also runs;
   - a test only [optimistic mode](#optimistic-mode) left out, which may reach the change.
+  - every test on a JUnit Platform older than 1.8, which does not say what the build's own filter leaves out.
 - **Never added:** a test the build's own filter leaves out, and those a complement run leaves out, which ran
   elsewhere.
-- **Nothing is written** where the XML report is switched off, or on Maven where its reporter names tests by their
-  display names (`usePhrased…`).
+- The run also says when a test JVM left no whole record, as one that was killed: its left-out tests may be missing.
+- **Nothing is written** where the XML report is switched off, or on Maven where its directory cannot be told or its
+  reporter names tests by their display names (`usePhrased…`).
+- **On Maven without `clean`** Surefire leaves the reports of classes it did not run. One of an earlier build whose
+  classes this run reports is replaced or removed.
 - Gradle's HTML report and build scans do not show them: both are made from Gradle's own results.
 
 Tested on Gradle 8.14 and 9.8.0, and with Surefire and Failsafe 3.0.0, 3.5.6 and 3.6.1.

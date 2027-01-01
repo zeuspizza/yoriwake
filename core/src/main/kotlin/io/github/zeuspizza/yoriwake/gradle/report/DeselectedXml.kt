@@ -25,7 +25,7 @@ internal object DeselectedXml {
     /** The property of a report yoriwake wrote whole, for a class that ran nothing. */
     const val MARKER = "yoriwake.deselected"
 
-    /** What the test JVM knew of a test it left out; see [AgentContract.LEFT_OUT_NAME_LINE_PREFIX]. */
+    /** What the test JVM knew of a test it left out; see [AgentContract.LEFT_OUT_NAME_LINE_PREFIX] and [of]. */
     class Names(
         val id: String,
         val className: String,
@@ -41,6 +41,13 @@ internal object DeselectedXml {
 
         /** The value of the id's last segment of [type]; null without one. */
         fun segment(type: String): String? = segments.lastOrNull { it[0] == type }?.get(1)
+
+        companion object {
+            /** From a line's [fields] after the id, in the order the agent's `LeftOutName` writes them; null when it names nothing. */
+            fun of(id: String, fields: List<String>): Names? =
+                if (fields.size < 6 || fields[0] != AgentContract.LEFT_OUT_NAMED) null
+                else Names(id, className = fields[1], classDisplayName = fields[2], classTitle = fields[3], displayName = fields[4], legacyName = fields[5])
+        }
     }
 
     /** Where a report files a test: in the suite [suite], under [className] and [name]. */
@@ -50,31 +57,43 @@ internal object DeselectedXml {
         val file: String,
         val className: String,
         val name: String,
-    )
+        /** Whether [suite] is the name of a class, and so of one report; a display name can be several classes'. */
+        val suiteIsClass: Boolean,
+        /** Whether [className] is the name of a class, as in every report but those of a few Surefire versions. */
+        val classNameIsClass: Boolean = true,
+    ) {
+        /** What tells the test from any other in the reports. */
+        internal val key get() = Triple(if (classNameIsClass) "" else clean(suite), clean(className), clean(name))
+    }
 
     class Run(
         val mapDir: File,
         val token: String?,
         /** Where the build writes its JUnit XML. */
         val reports: File,
-        /** When the run began: an older file is an earlier run's, which Surefire leaves for a class it does not run. */
+        /**
+         * When the run began, or on Maven the build, as its executions can share a directory: an older file is an
+         * earlier one's, which Surefire leaves for a class it does not run.
+         */
         val since: Long,
         /** The name the build's report gives a test, or null when that is not known. */
         val naming: (Names) -> Case?,
         /** Where the files of classes that ran nothing are listed, for [clear]. */
         val created: File,
+        /** Whether an older file goes where newer ones say what became of all its classes, as nothing else removes it. */
+        val removesOutdated: Boolean = false,
     )
 
     /** What became of the tests a run left out. */
     class Outcome(
-        val written: Int,
-        val templates: Int,
-        val unnamed: Int,
-        val present: Int,
-        val loosened: Int,
-        val failed: Int,
-        val partial: Boolean,
-        val problem: String?,
+        val written: Int = 0,
+        val templates: Int = 0,
+        val unnamed: Int = 0,
+        val present: Int = 0,
+        val loosened: Int = 0,
+        val failed: Int = 0,
+        val incomplete: Boolean = false,
+        val problem: String? = null,
     ) {
         /** What the run says of them; empty where it left out none. */
         fun lines(taskPath: String): List<String> {
@@ -91,7 +110,7 @@ internal object DeselectedXml {
                 if (told == 0) null
                 else "[yoriwake] $taskPath: added ${count(written, "left-out test", "left-out tests") ?: "no left-out test"} to the JUnit XML report as skipped" +
                     if (not.isEmpty()) "" else "; not added: ${not.joinToString(", ")}",
-                if (!partial) null else "[yoriwake] $taskPath: the decision record is incomplete, so some left-out tests may be missing from the JUnit XML report",
+                if (!incomplete) null else "[yoriwake] $taskPath: the decision record is incomplete, so some left-out tests may be missing from the JUnit XML report",
             )
         }
     }
@@ -100,7 +119,7 @@ internal object DeselectedXml {
     fun write(run: Run): Outcome? {
         var unread = false
         val merged = DecisionParts.read(run.mapDir, run.token) { unread = true }
-            ?: return if (unread) Outcome(0, 0, 0, 0, 0, 0, partial = true, problem = null) else null
+            ?: return if (unread) Outcome(incomplete = true) else null
         val ran = HashSet<String>()
         val left = LinkedHashMap<String, String>()
         val told = HashMap<String, List<String>>()
@@ -108,6 +127,8 @@ internal object DeselectedXml {
             when {
                 line.startsWith(AgentContract.LEFT_OUT_NAME_LINE_PREFIX) ->
                     Tsv.split(line.removePrefix(AgentContract.LEFT_OUT_NAME_LINE_PREFIX)).let { told[it[0]] = it.drop(1) }
+                // A retry round's rows are not kept, and a test it ran has this line alone.
+                line.startsWith(AgentContract.RAN_LINE_PREFIX) -> ran += Tsv.split(line.removePrefix(AgentContract.RAN_LINE_PREFIX))[0]
                 line.isEmpty() || line.startsWith("#") -> Unit
                 else -> Tsv.split(line).let { row ->
                     if (row.getOrNull(1) == Verdict.SKIPPED.inclusionToken()) left[row[0]] = row.getOrElse(2) { "" } else ran += row[0]
@@ -127,23 +148,26 @@ internal object DeselectedXml {
                 // The safe rule's alone: a test only a looser mode left out may reach the change.
                 reason != Verdict.SKIPPED.reasonToken() -> loosened++
                 fields.firstOrNull() == AgentContract.LEFT_OUT_TEMPLATE -> templates++
-                fields.firstOrNull() != AgentContract.LEFT_OUT_NAMED || fields.size < 6 -> unnamed++
-                else -> run.naming(Names(id, fields[1], fields[2], fields[3], fields[4], fields[5]))?.let(cases::add) ?: run { unnamed++ }
+                else -> Names.of(id, fields)?.let(run.naming)?.let(cases::add) ?: unnamed++
             }
         }
         val added = if (cases.isEmpty()) Added(0, 0, 0, null) else add(run, cases)
-        return Outcome(added.written, templates, unnamed, added.present, loosened, added.failed, merged.partial != null, added.problem)
+        return Outcome(
+            written = added.written, templates = templates, unnamed = unnamed, present = added.present, loosened = loosened,
+            failed = added.failed, incomplete = merged.incomplete, problem = added.problem,
+        )
     }
 
     private class Added(val written: Int, val present: Int, val failed: Int, val problem: String?)
 
     private fun add(run: Run, cases: List<Case>): Added {
-        val ofThisRun = reportsIn(run.reports).filter { it.lastModified() >= run.since }
+        val (ofThisRun, older) = reportsIn(run.reports).partition { it.lastModified() >= run.since }
         val reports = ofThisRun.mapNotNull { file ->
             // One that is no report, or a broken one, is the build's own business.
             runCatching { file to JUnitXmlScan.of(file) }.getOrNull()
         }
-        val seen = reports.flatMapTo(HashSet()) { (_, scan) -> scan.tests }
+        val seen = HashSet<Triple<String, String, String>>()
+        reports.forEach { (_, scan) -> scan.tests.forEach { (type, name) -> seen += Triple("", type, name); seen += Triple(scan.suite, type, name) } }
         val byClass = HashMap<String, Int>()
         val bySuite = HashMap<String, Int>()
         reports.forEachIndexed { index, (_, scan) ->
@@ -154,11 +178,11 @@ internal object DeselectedXml {
         val existing = LinkedHashMap<Int, MutableList<Case>>()
         val fresh = LinkedHashMap<String, MutableList<Case>>()
         for (case in cases) {
-            if (!seen.add(clean(case.className) to clean(case.name))) {
+            if (!seen.add(case.key)) {
                 present++
                 continue
             }
-            val index = byClass[clean(case.className)] ?: bySuite[clean(case.suite)]
+            val index = (if (case.suiteIsClass) bySuite[clean(case.suite)] else null) ?: if (case.classNameIsClass) byClass[clean(case.className)] else null
             if (index != null) existing.getOrPut(index, ::ArrayList) += case else fresh.getOrPut(case.file, ::ArrayList) += case
         }
         val text = explanation(run.mapDir)
@@ -192,17 +216,31 @@ internal object DeselectedXml {
             run.created.parentFile.mkdirs()
             run.created.writeText(created.joinToString("") { File(run.reports, it).path + "\n" })
         }
+        if (run.removesOutdated && failed == 0) removeOutdated(older, run.since, cases, reports.map { it.second })
         return Added(written, present, failed, problem)
+    }
+
+    /** Surefire before 3.5.4 files tests under a nested class that is not theirs, where a later report of their own class leaves them. */
+    private fun removeOutdated(older: List<File>, since: Long, cases: List<Case>, reports: List<JUnitXmlScan>) {
+        val told = cases.filter { it.classNameIsClass }.mapTo(HashSet()) { clean(it.className) }
+        reports.forEach { scan -> scan.tests.mapTo(told) { it.first } }
+        older.filter { it.isFile && it.lastModified() < since }.forEach { file ->
+            val tests = runCatching { JUnitXmlScan.of(file) }.getOrNull()?.tests.orEmpty()
+            if (tests.isNotEmpty() && tests.all { it.first in told }) file.delete()
+        }
     }
 
     /**
      * Removes the reports of classes that ran nothing which [created] lists, where they are still ours: the next
-     * run's tests decide anew, and nothing of the build's own takes them away.
+     * run's tests decide anew, and nothing of the build's own takes them away. Never throws: it runs in builds
+     * without the setting too.
      */
     fun clear(created: File) {
-        if (!created.isFile) return
-        created.readLines().map(::File).filter(::isOurs).forEach { it.delete() }
-        created.delete()
+        runCatching {
+            if (!created.isFile) return
+            created.readLines().map(::File).filter(::isOurs).forEach { it.delete() }
+            created.delete()
+        }
     }
 
     /** Whether yoriwake wrote [report] whole, for a class that ran nothing. */

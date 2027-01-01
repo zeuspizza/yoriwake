@@ -66,6 +66,10 @@ internal object ReportDeselectedWiring {
     fun caseOf(test: DeselectedXml.Names): DeselectedXml.Case? {
         if (test.engine !in KNOWN) return null
         val simple = listOf(".", "\$").any { test.className.endsWith(it + test.classDisplayName) }
-        return DeselectedXml.Case(if (simple) test.className else test.classDisplayName, test.className, test.className, test.displayName)
+        return DeselectedXml.Case(
+            if (simple) test.className else test.classDisplayName, test.className, test.className, test.displayName,
+            // Each report of Gradle's holds the tests of one class.
+            suiteIsClass = false,
+        )
     }
 }

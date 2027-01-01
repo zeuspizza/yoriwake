@@ -21,6 +21,7 @@ internal class SurefireXmlNames(version: String?, private val suffix: String?) {
         val suite = (if (test.engine == JUPITER) test.segment("class") else null) ?: test.className
         return DeselectedXml.Case(
             suffixed(suite), if (suffix == null) suite else "$suite-$suffix", if (byTitle) test.classTitle else suffixed(test.className), name,
+            suiteIsClass = true, classNameIsClass = !byTitle || test.classTitle == test.className,
         )
     }
 
@@ -34,9 +35,14 @@ internal class SurefireXmlNames(version: String?, private val suffix: String?) {
         private val TITLES_FROM = ComparableVersion("3.5.4")
         private val TITLES_UNTIL = ComparableVersion("3.6.0")
 
-        /** Whether [configuration] has the report name tests by their display names, which is not how the names above go. */
-        fun phrased(configuration: Xpp3Dom, resolve: (String?) -> String?): Boolean =
+        /** Why a report of an execution with [configuration] is none to add tests to; null when it is. */
+        fun unfit(configuration: Xpp3Dom, directoryKnown: Boolean, written: Boolean, resolve: (String?) -> String?): String? = when {
+            !directoryKnown -> "its directory cannot be told here"
+            !written -> "the report is switched off"
             configuration.getChild("statelessTestsetReporter")?.children.orEmpty()
-                .any { it.name.startsWith("usePhrased") && resolve(it.value)?.trim().toBoolean() }
+                .any { it.name.startsWith("usePhrased") && resolve(it.value)?.trim().toBoolean() } ->
+                "its reporter is set to name tests by their display names"
+            else -> null
+        }
     }
 }

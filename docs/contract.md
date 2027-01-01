@@ -537,8 +537,8 @@ neither has a test a launcher started inside another test ran.
 
 ### Names of left-out tests
 
-Under `reportDeselected`, each excluded row has a line after the ran lines, which says what a JUnit XML report
-may call the test:
+Under `reportDeselected`, an excluded row has a line after the ran lines, which says what a JUnit XML report
+may call the test. One whose names could not be read has none, which means the same as `unnamed`:
 
 ```
 #~test \t named \t class \t class display name \t class title \t display name \t legacy reporting name
@@ -553,7 +553,7 @@ The class is the nearest container's with a class of its own, by binary name, an
 | `LEFT_OUT_NAME_LINE_PREFIX` | `#~` | Starts every such line |
 | `LEFT_OUT_NAMED` | `named` | The names follow |
 | `LEFT_OUT_TEMPLATE` | `template` | Its tests are named only as they run, such as a `@ParameterizedTest`'s invocations |
-| `LEFT_OUT_UNNAMED` | `unnamed` | Nothing tells the class a report would file it under |
+| `LEFT_OUT_UNNAMED` | `unnamed` | Nothing tells the class a report would file it under, or whether the build runs it at all |
 | `LEFT_OUT_NOT_REPORTED` | `not-reported` | The build's own filters leave it out too, or it is no test |
 
 ## The selection record
