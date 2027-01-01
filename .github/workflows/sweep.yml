@@ -860,11 +860,11 @@ jobs:
           python3 bench/merge.py art --planned "${planned[@]}" "${missing_args[@]+"${missing_args[@]}"}" \
             --arm "$ARM" --out merged "${replayed[@]+"${replayed[@]}"}" \
             "${completes[@]+"${completes[@]}"}" "${isolated[@]+"${isolated[@]}"}"
-          # Each project and arm that measured nothing other than by design: as a missing project,
+          # Each project and arm that measured nothing other than by design, as expected or as broken: as a missing project,
           # it makes this not the planned sweep.
           # Read apart from mapfile: a jq failure inside a process substitution would pass unseen
           # and leave the list empty, a green run.
-          listed=$(jq -r '.not_measured[]? | select(.status != "by-design" and .status != "project-broken")
+          listed=$(jq -r '.not_measured[]? | select(.status != "by-design" and .status != "project-broken" and .status != "expected")
             | "\(.project) \(.arm)\(if .slice then " " + .slice else "" end) (\(.cause))"' \
             "$(find merged -name sweep.json)")
           unmeasured=()
@@ -876,6 +876,16 @@ jobs:
             | "\(.key) (\(.value.phase): \(.value.cause))"' "$(find merged -name sweep.json)")
           unbuilt=()
           [ -z "$listed" ] || mapfile -t unbuilt <<< "$listed"
+          # What the project files say to expect: a budget recording that ran out of time, and a clean
+          # build in which nothing but the listed test classes failed. Warned about, never red.
+          listed=$(jq -r '(.not_measured[]? | select(.status == "expected")
+              | "\(.project) \(.arm) not measured (\(.cause)): \(.expected_because)"),
+            (.first_builds // {} | to_entries[] | select(.value.status == "known-failures-with-yoriwake")
+              | .key as $name | .value.known_because | to_entries[]
+              | "\($name) clean build, \(.key) fails only with yoriwake: \(.value)")' \
+            "$(find merged -name sweep.json)")
+          known=()
+          [ -z "$listed" ] || mapfile -t known <<< "$listed"
           partial=("${declared[@]+"${declared[@]}"}" "${broken[@]+"${broken[@]}"}")
           title="Benchmark sweep $RUN ($ARM arm)"
           notes="Merged results of sweep run $RUN, with the maps and decision records."
@@ -1016,6 +1026,7 @@ jobs:
                 || echo "::warning::an earlier attempt's draft $stale of $TAG could not be deleted"
             done
           fi
+          for case in "${known[@]+"${known[@]}"}"; do echo "::warning::expected: $case"; done
           if [ "${#declared[@]}" -gt 0 ]; then
             echo "::error::missing from this sweep: $(printf '%s; ' "${declared[@]}")"
           fi

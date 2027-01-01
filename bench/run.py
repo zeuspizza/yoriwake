@@ -867,7 +867,7 @@ def preflight_candidates(population, reach, covered, seed):
 
 
 def run_preflight(checkout, project, candidates, scratch, map_dir, map_backup, snapshot,
-                  select_flags, task_args, classes_args):
+                  select_flags, classes_args):
     """Selects the behaviour-neutral edit once, like a row. Returns the record stamped `preflight`,
     whose `setup_forced` holds the reason when the run forced for a cause outside the edit."""
     record = {"target": None, "setup_forced": None}
@@ -895,9 +895,7 @@ def run_preflight(checkout, project, candidates, scratch, map_dir, map_backup, s
                 else "the compile stalled"}
     log = os.path.join(scratch, "selected-preflight.log")
     started = time.time()
-    code, seconds = gradle(checkout, project, [*INIT_SCRIPT_ARGS, *task_args,
-                                               "-Pyoriwake.select", "-Pyoriwake.base=HEAD"]
-                           + select_flags + TIMING_ARM_FLAGS, log)
+    code, seconds = selecting_build(checkout, project, select_flags + TIMING_ARM_FLAGS, log)
     decisions, _ = trusted_decisions(read_decision_record(map_dir, started), log)
     restore(checkout)
     if map_dir:
@@ -1390,6 +1388,20 @@ NOT_TRANSIENT = re.compile(r"status code (?:401|403|404)\b|Could not find ")
 FAILURE_BLOCK = re.compile(r"^\* What went wrong:\n(.*?)(?=^\* What went wrong:|^\* Try:|\Z)", re.M | re.S)
 
 
+def task_timed_out(log_path, task_path):
+    """Whether the build failed because the measured test task ran into the project's own time limit
+    (Gradle's `timeout`), by the build's failure block of that task. A test that timed out fails as
+    a test, and says nothing there."""
+    task = f"task ':{task_path.lstrip(':')}'"
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            blocks = FAILURE_BLOCK.findall(handle.read())
+    except OSError:
+        return False
+    return any(task in block and any(line.strip() == "> Timeout has been exceeded"
+                                     for line in block.splitlines()) for block in blocks)
+
+
 def network_retry_pause(why):
     """Seconds to wait before rerunning a build whose download failure `why` names."""
     return RATE_LIMIT_PAUSE if RATE_LIMITED.search(why) else NETWORK_RETRY_PAUSE
@@ -1822,6 +1834,16 @@ def test_classes_task(project):
     return f"{name}Classes"
 
 
+def log_tail(log_path, count):
+    """The last `count` lines of a log that say anything, indented."""
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            lines = [line.rstrip() for line in handle if line.strip()]
+    except OSError:
+        return "    (no log)"
+    return "\n".join(f"    {line}" for line in lines[-count:]) or "    (empty)"
+
+
 def assert_classes_task(checkout, project, log_path, probe):
     """Refuses unless the guest actually has the compile task the warm-up and the gate ask for.
 
@@ -1864,7 +1886,9 @@ def assert_classes_task(checkout, project, log_path, probe):
         return
     name = project.get("name") or "this project"
     if maven_build.is_maven(project):
+        # The refusal last: it is the line the sweep gives as the cause.
         raise SystemExit(
+            f"the log of the reactor check ends:\n{log_tail(log_path, 15)}\n"
             f"the reactor of {name} did not validate for module {module or '(root)'} "
             f"({'killed' if code == STALLED else f'exit {code}'}), so whether the compile gate can "
             f"run here is unestablished. Refusing rather than sweeping under it. Log: {log_path}")
@@ -1994,8 +2018,24 @@ def test_progress_paths(checkout, project):
         # Surefire writes a report per class as each finishes, the only thing a quiet suite writes.
         return [maven_build.reports_dir(checkout, module_dir(project),
                                         maven_build.Execution(project).reports)]
-    return [os.path.join(checkout, module_dir(project), build_dir(project), "test-results",
+    return [os.path.join(checkout, module_path(module_dir(project)), build_dir(project), "test-results",
                          test_task_name(project), "binary")]
+
+
+def selecting_build(checkout, project, arguments, log_path, timeout=None):
+    """`gradle` for a run that selects: the measured task against the pinned commit, with `arguments`.
+
+    The task's binary results go first. Gradle starts a test task with the classes that failed in the
+    last one, which it reads from them, so a run after a red one would test in another order than a run
+    after a green one. Without them every selecting run starts alike, whatever ran before it.
+    """
+    if not maven_build.is_maven(project):
+        for results in test_progress_paths(checkout, project):
+            if os.path.isdir(results):
+                remove_tree(results)
+    return gradle(checkout, project,
+                  [*INIT_SCRIPT_ARGS, test_task_path(project), "-Pyoriwake.select", "-Pyoriwake.base=HEAD"]
+                  + arguments, log_path, **({} if timeout is None else {"timeout": timeout}))
 
 
 def test_task_name(project):
@@ -4243,6 +4283,7 @@ class RecordIndex:
         self.forced = decisions["notes"].get("outcome") == "full-run"
         leaves = record_leaves(decisions)
         self.included, self.excluded, self.plain = Counter(), Counter(), {}
+        self.plain_included = set()
         # Per class of the report, then per plain method: the classes that run it.
         self.runners = {}
         self.unreported = set()
@@ -4267,6 +4308,8 @@ class RecordIndex:
                 side[name] += 1
                 if plain is not None:
                     self.plain.setdefault(name, Counter())[plain] += 1
+                    if side is self.included:
+                        self.plain_included.add((name, plain))
                 self.runners.setdefault(name, {}).setdefault(plain, set()).add(record_class(test))
 
     def several_runners(self, test):
@@ -4561,6 +4604,43 @@ def unmatched(induced, ran, shared):
     return missed, undetermined, shared_key
 
 
+MULTIPLATFORM_TARGET = re.compile(r"\[\w+\]$")
+METHOD_NAME = re.compile(r"[\w$]+(?:\(.*\))?")
+
+
+def missed_or_not_reached(missed, keys, code, log_path, task_path, maven):
+    """`(missed, not_reached, timed_out)` of a row: split only where the selecting build failed at the
+    project's own time limit, which only a Gradle log says. Any other row's misses are all missed."""
+    timed_out = code != 0 and not maven and task_timed_out(log_path, task_path)
+    return (*(split_not_reached(missed, keys) if timed_out else (missed, [])), timed_out)
+
+
+def split_not_reached(missed, keys):
+    """`(missed, not_reached)` of a row whose selecting build ended at the project's own time limit:
+    a failure the trusted record says was selected was on its way, and the build stopped before it.
+
+    The record settles that where it kept the test's class whole, or where the name is exactly one
+    plain method of the class and that one was selected. Everything else stays missed: a test the
+    record left out, one whose name may stand for a sibling's, a method it does not know in a class of
+    plain methods alone, and every test of a row without a trusted record.
+    """
+    index = keys.index
+
+    def selected(test):
+        if index is None or keys.shared(test):
+            return False
+        cls, name = test
+        if index.included[cls] and not index.excluded[cls]:
+            methods = index.plain.get(cls, {})
+            # Multiplatform adds the target: `a()[jvm]`. A display name of its own is no method's name.
+            method = MULTIPLATFORM_TARGET.sub("", name).removesuffix("()")
+            return (sum(methods.values()) < index.included[cls] or method in methods
+                    or not METHOD_NAME.fullmatch(method))
+        return index.plain.get(cls, {}).get(name) == 1 and (cls, name) in index.plain_included
+
+    return [t for t in missed if not selected(t)], [t for t in missed if selected(t)]
+
+
 def counts_toward_narrowed_target(row):
     """Whether a row counts toward `--narrowed-target`: it narrowed, and its mutation broke a test.
 
@@ -4715,7 +4795,7 @@ def paired_forced_row(paired_row, label, kind, index, forced, limit, gate_second
         "full_run_kind": full_run_kind, "refusal_kind": refusal_kind,
         **cause_fields(forced_cause(full_run_kind, refusal_kind)),
         "missed": [], "order_dependent": [], "undetermined": [], "nondeterministic": [],
-        "container_failed": [], "fails_unmutated": [], "ran_but_passed": [],
+        "container_failed": [], "fails_unmutated": [], "ran_but_passed": [], "not_reached": [],
         # Everything ran, so only a failure that may be old is neither caught nor missed.
         "shared_key": list(paired_row.get("unsettled_induced") or []),
         "result_keys": paired_row.get("result_keys"),
@@ -4772,6 +4852,7 @@ def paired_asked_row(paired_row, label, kind, index, counts, limit, gate_seconds
                         else "wide:unknown", "detail": None}),
         "missed": [], "order_dependent": [], "undetermined": [], "nondeterministic": [],
         "container_failed": [], "fails_unmutated": [], "ran_but_passed": [], "shared_key": [],
+        "not_reached": [],
         "result_keys": paired_row.get("result_keys"),
         "ci": ci_stamp(),
         "selected_seconds": None, "full_seconds": paired_row.get("full_seconds"),
@@ -5007,7 +5088,7 @@ def run_first_build(checkout, project, seams, scratch, task_path, read_tests):
 
     Returns its `(record, reached)` and what each build with yoriwake that reached the tests ran and
     failed, as `read_tests(since, log)` reads it: one more look at the unmutated suite."""
-    answers = []
+    answers, failed = [], {}
 
     maven = maven_build.is_maven(project)
     names = {"target"} if maven else {"build", build_dir(project)}
@@ -5032,8 +5113,13 @@ def run_first_build(checkout, project, seams, scratch, task_path, read_tests):
             if unwired and not restore(checkout):
                 raise SystemExit(f"{project['name']}: the POM without the plugin could not be put "
                                  f"back; refusing to measure on it")
+        if with_yoriwake and code != 0:
+            failed[label] = None
         if with_yoriwake and code != STALLED and seams.ran(log):
-            answers.append(read_tests(started, log))
+            answer = read_tests(started, log)
+            answers.append(answer)
+            if code != 0 and log_says(TESTS_FAILED, log):
+                failed[label] = first_build.failed_tests(log, answer[1])
         for recorded in seams.map_dirs():
             remove_tree(recorded)
         return code, seconds, log
@@ -5043,6 +5129,8 @@ def run_first_build(checkout, project, seams, scratch, task_path, read_tests):
         build, seams.ran, lambda log: log_says(TESTS_FAILED, log),
         maven_build.download_failure if maven else download_failure,
         lambda log: log_says(SURROUNDINGS, log))
+    if record.get("phase") == first_build.TESTS:
+        record["failed_tests"] = failed
     first_build.write_record(scratch, record)
     status = record["status"]
     took = ", ".join(f"{label} {seconds}s" for label, seconds in record["seconds"].items())
@@ -5349,42 +5437,26 @@ def ordered_refusal(args):
     return None
 
 
-def set_aside(directory, copy):
-    """A copy of a directory, for `put_back`; None where there is none."""
-    remove_tree(copy) if os.path.isdir(copy) else None
-    return shutil.copytree(directory, copy) if os.path.isdir(directory) else None
-
-
-def put_back(copy, directory):
-    """The directory as `set_aside` found it, absent where it was."""
-    remove_tree(directory) if os.path.isdir(directory) else None
-    if copy:
-        shutil.copytree(copy, directory)
-
-
 def run_in_order(checkout, project, task_path, select_flags, stem, scratch, map_dir, map_backup, keys,
-                 broken, selected_log, read, timeout, last_results=None, kept_results=None):
+                 broken, known, selected_log, read, timeout):
     """A row's `ordered` field (`ordered_run`): its selecting run once more with the fail-fast order, on
-    the tree as it stands and from the map the row started from. The map is left as this found it, and so
-    is `last_results`, the task's binary results, in whose place it starts from `kept_results`."""
+    the tree as it stands and from the map the row started from. The map is left as this found it.
+    `known` are the failures another run of the row or the unmodified suite has."""
     log = os.path.join(scratch, f"ordered-{stem}.log")
     found = backup_map(map_dir, scratch, "map-before-ordered")
-    results = last_results and set_aside(last_results, os.path.join(scratch, "results-before-ordered"))
     started = time.time()
     try:
         restore_map(map_backup, map_dir)
-        if last_results:
-            put_back(kept_results, last_results)
-        code, seconds = gradle(checkout, project,
-                               [*INIT_SCRIPT_ARGS, task_path, "-Pyoriwake.select", "-Pyoriwake.base=HEAD",
-                                ordered_run.FLAG, sweep_data.TEST_TIMES_ASKED]
-                               + select_flags + TIMING_ARM_FLAGS, log, timeout=timeout)
+        code, seconds = selecting_build(checkout, project,
+                                        [ordered_run.FLAG, sweep_data.TEST_TIMES_ASKED]
+                                        + select_flags + TIMING_ARM_FLAGS, log, timeout=timeout)
     finally:
         restore_map(found, map_dir)
-        if last_results:
-            put_back(results, last_results)
     if code == STALLED:
         return {"status": "stalled", "seconds": seconds}
+    # Before its results are read: a build stopped at the limit may have written some.
+    if code != 0 and task_timed_out(log, task_path):
+        return {"status": ordered_run.TIMED_OUT, "seconds": seconds}
     if read(started, log)[0] is None:
         return {"status": "no-tests", "seconds": seconds}
 
@@ -5397,7 +5469,8 @@ def run_in_order(checkout, project, task_path, select_flags, stem, scratch, map_
     default, ordered = (sweep_data.read_test_times(path + sweep_data.TEST_TIMES_SUFFIX, task_path)
                         for path in (selected_log, log))
     return ordered_run.compare(default, ordered,
-                               {stable_name(test) for test in broken}, key,
+                               {stable_name(test) for test in broken},
+                               {stable_name(test) for test in known}, key,
                                ordered_run.order_said(log, task_path), seconds)
 
 
@@ -6620,7 +6693,7 @@ def main():
             reach, covered = reach_counts(map_dir), covered_classes(map_dir)
         candidates = preflight_candidates(population, reach, covered, args.target_seed)
         preflight = run_preflight(checkout, project, candidates, scratch,
-                                  map_dir, map_backup, snapshot, select_flags, [task_path],
+                                  map_dir, map_backup, snapshot, select_flags,
                                   classes_args)
         RUN_STAMPS["preflight"] = preflight
         if preflight.get("setup_forced"):
@@ -7022,10 +7095,7 @@ def main():
             # What the edit itself added to the tree, which a reset before the ordered run must leave.
             edited = (snapshot | untracked_files(checkout, project)
                       if args.ordered and snapshot is not None else None)
-            # The classes Gradle runs first are read from the last run's binary results (`ordered_run`).
-            last_results = test_progress_paths(checkout, project)[0] if args.ordered and not maven else None
-            kept_results = last_results and set_aside(last_results, os.path.join(scratch, "results-before-row"))
-            selected_code, selected_seconds = gradle(
+            selected_code, selected_seconds = selecting_build(
                 checkout, project,
                 # Diffed against the pinned commit, not against whatever the plugin would pick by
                 # default. The default is the merge base with the branch's upstream, and a pinned
@@ -7036,9 +7106,7 @@ def main():
                 # even considered, and the sweep reported the tool as useless on kestra while actually
                 # measuring the harness. The mutation is an uncommitted working-tree change, so HEAD
                 # makes the change set exactly the mutation, which is the only question being asked.
-                [*INIT_SCRIPT_ARGS, task_path,
-                 "-Pyoriwake.select", "-Pyoriwake.base=HEAD"]
-                + ([sweep_data.TEST_TIMES_ASKED] if args.ordered and not maven else [])
+                ([sweep_data.TEST_TIMES_ASKED] if args.ordered and not maven else [])
                 + select_flags + TIMING_ARM_FLAGS,
                 selected_log)
             if stalled(selected_code, label, findings, "selected"):
@@ -7242,6 +7310,13 @@ def main():
             missed, undetermined, shared_key = unmatched(induced, selected_keyed_ran, keys.shared)
             missed = misses_a_row_that_skipped_nothing_cannot_have(missed, selected_ran, full_ran,
                                                                    decisions)
+            # Before the re-runs of a missed test, which cannot say why a build stopped.
+            missed, not_reached, timed_out = missed_or_not_reached(missed, keys, selected_code, selected_log,
+                                                                   task_path, maven)
+            if timed_out:
+                print(f"    the selecting build ended at the project's own time limit; "
+                      f"{len(not_reached)} induced failures were selected and NOT REACHED, not missed "
+                      f"and not caught", flush=True)
             if undetermined:
                 print(f"    {len(undetermined)} induced failures could not be matched across the two "
                       f"runs (their ids carry an identity hash); UNDETERMINED, not missed and not "
@@ -7330,7 +7405,7 @@ def main():
             # be said to have run and passed either. And `selected_failed` is matched the same way the
             # miss check is -- on the stable name -- because a raw comparison here published a test that
             # failed in BOTH arms as one that ran and passed.
-            passed_anyway = ran_but_passed(induced, selected_keyed_failed, missed, undetermined,
+            passed_anyway = ran_but_passed(induced, selected_keyed_failed, missed + not_reached, undetermined,
                                            nondeterministic_tests, container_failed, shared_key)
             # A mutation that breaks no test asks the recall question of nothing. Counting it as
             # "checked" inflates the headline: detekt's first sweep reported 18 measured, of which 10
@@ -7342,6 +7417,11 @@ def main():
             broken = {test for test in induced if test not in shared_key
                       or not {test, xml_key(test)} & set(already_failing[1])}
             elapsed = time.time() - RUN_STARTED
+            # Failures the ordered run has for a reason the row already knows.
+            known = set(induced) | set(full_failed)
+            known |= (set(already_failing.methods.failed)
+                      if keys.scheme == PER_METHOD and getattr(already_failing, "methods", None) is not None
+                      else set(already_failing[1]))
 
             def run_again():
                 # What the row's other runs wrote goes, as before any row; the next row still says so.
@@ -7350,16 +7430,16 @@ def main():
                 try:
                     return run_in_order(
                         checkout, project, task_path, select_flags, stem, scratch, map_dir, map_backup, keys,
-                        broken, selected_log,
+                        broken, known, selected_log,
                         lambda since, log: read_results(checkout, results_dir, since, task_name, log),
-                        min(3600, ordered_run.LATEST_SECONDS - elapsed), last_results, kept_results)
+                        min(3600, ordered_run.LATEST_SECONDS - elapsed))
                 finally:
                     if edited is not None:
                         reset_untracked(checkout, project, edited)
 
             ordered_field = ordered_run.field(
                 args.ordered and ordered_run.is_for(paired_row is not None, broken, decisions),
-                ordered_run.why_not(maven, tree_restored, elapsed, selected_seconds), run_again)
+                ordered_run.why_not(maven, tree_restored, elapsed, selected_seconds, timed_out), run_again)
             findings.append({
                 "target": label,
                 "kind": kind,
@@ -7442,6 +7522,9 @@ def main():
                 # NEVER CLEAN AND NEVER MISSED. A test whose display name carries an identity hash has a
                 # different name in every run, so the two runs cannot be compared about it at all.
                 "undetermined": [f"{c}::{n}" for c, n in undetermined],
+                # NEITHER EITHER: its record says it was selected, and the selecting build ended at the
+                # project's own time limit before it ran. One the record left out stays in `missed`.
+                "not_reached": [f"{c}::{n}" for c, n in not_reached],
                 # ALSO NEVER CLEAN AND NEVER MISSED, and a SEPARATE field from the one above because the
                 # two mean different things: `undetermined` is "the two runs named this test
                 # differently", this is "the test answered its own isolated re-run two different ways".
@@ -7504,6 +7587,7 @@ def main():
                      if nondeterministic_tests else ''}"
                   f"{', ' + str(len(fails_unmutated_tests)) + ' fail unmutated'
                      if fails_unmutated_tests else ''}"
+                  f"{', ' + str(len(not_reached)) + ' not reached' if not_reached else ''}"
                   f"{', ' + str(len(passed_anyway)) + ' ran but passed' if passed_anyway else ''}",
                   flush=True)
 
@@ -7576,6 +7660,7 @@ def main():
           f"{sum(len(f['missed']) for f in checked)} MISSED "
           f"({sum(len(f.get('order_dependent', [])) for f in checked)} of them order-dependent), "
           f"{sum(len(f.get('undetermined', [])) for f in checked)} undetermined, "
+          f"{sum(len(f.get('not_reached', [])) for f in checked)} not reached, "
           f"{sum(len(f.get('shared_key', [])) for f in checked)} on a shared key, "
           f"{sum(len(f.get('nondeterministic', [])) for f in checked)} nondeterministic, "
           f"{sum(len(f.get('ran_but_passed') or []) for f in checked)} ran but passed, "

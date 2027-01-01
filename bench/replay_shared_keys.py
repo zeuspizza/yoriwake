@@ -35,7 +35,7 @@ import run  # noqa: E402
 CAUGHT = "caught -> shared_key"
 # Every list a checked row names a failure in when it did not count it as caught.
 NOT_CAUGHT = ("missed", "undetermined", "nondeterministic", "container_failed", "fails_unmutated",
-              "shared_key")
+              "shared_key", "not_reached")
 
 
 def record_for(row, scratch):

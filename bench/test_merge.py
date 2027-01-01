@@ -17,6 +17,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import merge  # noqa: E402
+import run  # noqa: E402
 import sweep_page  # noqa: E402
 
 STAMPS = {"project": "demo", "commit": "c0ffee", "plugin_commit": "p1", "selector_digest": "s1",
@@ -294,10 +295,10 @@ def case_a_paired_isolated_arm_merges_beside_the_shared_file_with_both_arms_figu
             (state["slices_measured"], state["slices"], state["shared_rows"]) != (1, 1, 3):
         failures += fail(f"the arm's state: {state}")
     if state["shared"] != {"rows": 3, "narrowed": 1, "share_median": 1.0, "tests_run": 11, "selected_seconds": 27.0,
-                           "recording_seconds": 10.0, "missed": 2, "order_dependent": 1}:
+                           "recording_seconds": 10.0, "missed": 2, "not_reached": 0, "order_dependent": 1}:
         failures += fail(f"the shared arm's figures: {state['shared']}")
     if state["isolated"] != {"rows": 3, "narrowed": 3, "share_median": None, "tests_run": 3, "selected_seconds": 6.0,
-                             "recording_seconds": 30.0, "missed": 1, "order_dependent": 1}:
+                             "recording_seconds": 30.0, "missed": 1, "not_reached": 0, "order_dependent": 1}:
         failures += fail(f"the isolated arm's figures: {state['isolated']}")
     if [row["index"] for row in written["mutations"]] != [0, 1, 2] or \
             written["baseline_seconds"] != 4.0 or written["paired_with"] != "demo.json":
@@ -582,7 +583,7 @@ def case_a_completion_redoes_a_merged_project_whose_arm_measured_nothing_as_a_wh
     """Every file and entry of a redone project comes from the completion; one whose arms all
     measured stays refused; one that fails again keeps the earlier merge and its entries."""
     failures = 0
-    for arm_entry, status in (("isolated", "not-measured"), ("budget", "by-design")):
+    for arm_entry, status in (("isolated", "not-measured"), ("budget", "expected"), ("budget", "by-design")):
         with tempfile.TemporaryDirectory() as root:
             previous = _earlier(root, {"okio": MISS, "demo": MISS}, {})
             path = os.path.join(previous, "merged", "sweep.json")
@@ -607,7 +608,7 @@ def case_a_completion_redoes_a_merged_project_whose_arm_measured_nothing_as_a_wh
             shutil.rmtree(os.path.join(root, "art", "okio"))
             code, summary = _completion(root, ["okio"], ["okio=its record job failed"])
             if code != 0 or summary["projects"] != ["demo", "okio"] or summary["missing"] \
-                    or _unmeasured(summary) != [("okio", "isolated", "2/3", "not-measured",
+                    or _unmeasured(summary) != [("okio", arm_entry, "2/3", status,
                                                  "slice-failed", "stalled")]:
                 failures += fail(f"a redone project that failed again: {code}, {summary}")
             # Left no output and not declared: still the earlier merge, its gap kept.
@@ -701,6 +702,89 @@ def case_an_arm_that_measured_nothing_is_named_with_the_cause_its_job_wrote():
                "exit 1: REFUSING: the pick holds no class")]
     got = _unmeasured(summary)
     return 0 if got == wanted else fail(f"not measured: {got}")
+
+
+@contextlib.contextmanager
+def _project_files(**files):
+    """`merge`'s project files for a while: one text per project."""
+    kept = merge.BENCH
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "projects"))
+        for name, text in files.items():
+            with open(os.path.join(root, "projects", f"{name}.toml"), "w", encoding="utf-8") as handle:
+                handle.write(text)
+        merge.BENCH = root
+        try:
+            yield
+        finally:
+            merge.BENCH = kept
+
+
+def case_only_a_marked_project_s_budget_recording_that_ran_out_of_time_is_expected():
+    failures = 0
+    marked = 'budget_recording_may_lack = "too long"\n'
+    for text, arm, cause, status in (
+            (marked, "budget", "too-few-minutes", "expected"), (marked, "budget", "out-of-time", "expected"),
+            ("", "budget", "too-few-minutes", "not-measured"), (marked, "budget", "recording-failed", "not-measured"),
+            (marked, "budget", "upload-failed", "not-measured"),
+            (marked, "isolated", "out-of-time", "not-measured")):
+        with tempfile.TemporaryDirectory() as root, _project_files(okio=text):
+            art = os.path.join(root, "art")
+            _project(art, "okio", MISS)
+            for each in ("isolated", "budget"):
+                if each != arm:
+                    _isolated(art, "okio", MISS, arm=each)
+            _outcome(art, "okio", arm, "not-measured", cause, "3 minutes left")
+            code, summary = _merge([art, "--planned", "okio", "--arm", "full", "--isolated", "--budget",
+                                    "--out", os.path.join(root, "out")])
+        if code or [(e["arm"], e["status"], e.get("expected_because")) for e in summary["not_measured"]] != [
+                (arm, status, "too long" if status == "expected" else None)]:
+            failures += fail(f"{text!r}, {arm} {cause}: {summary}")
+        recorded = ["okio"] if text and arm != "budget" else []
+        if summary.get("budget_recorded") != recorded:
+            failures += fail(f"{text!r}, {arm} {cause}: recorded all the same {summary.get('budget_recorded')}")
+    # Recorded, and a slice of it out of time: that is no recording that lacks.
+    entry = merge._entry("okio", "budget", "2/4", "not-measured", "out-of-time", None)
+    with _project_files(okio=marked):
+        if merge.expected([entry]) != [entry]:
+            failures += fail("a slice that ran out of time is expected")
+    return failures
+
+
+def case_a_clean_build_is_known_only_when_nothing_but_the_listed_classes_failed():
+    failures = 0
+    listed = '[first_build_known_failures]\n"p.A" = "why a"\n"p.B" = "why b"\n'
+    own = {"status": "fails-only-with-yoriwake", "phase": "tests", "cause": "There were failing tests",
+           "seconds": {"with": 1.0, "without": 1.0, "again": 1.0}}
+    both = lambda *tests: {"with": list(tests), "again": list(tests)}  # noqa: E731
+    for what, text, record, known in (
+            ("one listed class", listed, {"failed_tests": both("p.A::x")}, {"p.A": "why a"}),
+            ("the other, by a nested class", listed, {"failed_tests": both("p.B$Nested::x")}, {"p.B": "why b"}),
+            ("one in each build", listed, {"failed_tests": {"with": ["p.A::x"], "again": ["p.B::y"]}},
+             {"p.A": "why a", "p.B": "why b"}),
+            ("a third class beside them", listed, {"failed_tests": {"with": ["p.A::x"], "again": ["p.A::x", "p.C::z"]}},
+             None),
+            ("a class whose name starts alike", listed, {"failed_tests": both("p.AB::x")}, None),
+            ("another project", "", {"failed_tests": both("p.A::x")}, None),
+            ("a build whose failures were not read", listed, {"failed_tests": {"with": ["p.A::x"], "again": None}}, None),
+            ("a build that says nothing of its failures", listed, {"failed_tests": {"with": ["p.A::x"]}}, None),
+            ("no name at all", listed, {}, None),
+            ("a build that failed before its tests", listed, {"phase": "before-tests", "failed_tests": both("p.A::x")},
+             None)):
+        with _project_files(okio=text):
+            got = merge.judged_first_build("okio", {**own, **record})
+        wanted = ("fails-only-with-yoriwake", None) if known is None else ("known-failures-with-yoriwake", known)
+        if (got["status"], got.get("known_because")) != wanted:
+            failures += fail(f"{what}: {got}")
+    # The classes the corpus lists, and no other.
+    files = os.path.join(merge.BENCH, "projects")
+    named = {name: merge.project_key(name[:-len(".toml")], merge.KNOWN_FAILURES) for name in os.listdir(files)
+             if name.endswith(".toml")}
+    if {name: sorted(known) for name, known in named.items() if known} != {"spring-framework.toml": [
+            "org.springframework.beans.PropertyDescriptorUtilsPropertyResolutionTests",
+            "org.springframework.beans.factory.support.ConstructorResolverAotTests"]}:
+        failures += fail("the project files list other known failures")
+    return failures
 
 
 def case_a_declared_project_is_named_once_per_planned_arm_with_the_cause_written_for_it():
@@ -914,8 +998,20 @@ def case_the_recall_block_splits_the_missed_into_order_dependent_and_other():
     recall = merge.check_sweep(["demo", "okio"], merged, arm="full", isolated=False)["recall"]
     # A name in `order_dependent` that is not missed takes nothing from the other misses.
     want = {"changes": 3, "induced": 6, "missed": 3, "order_dependent": 1, "other": 2,
-            "undetermined": 2}
+            "undetermined": 2, "not_reached": 0}
     return 0 if recall == want else fail(f"the recall block: {recall}")
+
+
+def case_tests_a_timed_out_build_did_not_reach_are_in_neither_figure():
+    """Three selected and unreached, one left out: the one is missed and at risk, the three are neither.
+    A change whose every failure was unreached could miss nothing."""
+    rows = [{**_missing(0, ["T::left"]), "full_failures": 4, "not_reached": ["T::a", "T::b", "T::c"]},
+            {**_missing(1, []), "full_failures": 2, "not_reached": ["T::a", "T::b"]}]
+    got = merge.recall(rows)
+    if (got["changes"], got["induced"], got["missed"], got["other"], got["not_reached"]) != (1, 1, 1, 1, 5):
+        return fail(f"the recall block over unreached tests: {got}")
+    figures = merge.arm_figures({"mutations": rows}, {run.row_key(row) for row in rows})
+    return 0 if (figures["missed"], figures["not_reached"]) == (1, 5) else fail(f"the arm's figures: {figures}")
 
 
 def case_a_forced_row_s_failures_are_not_among_the_failures_induced():

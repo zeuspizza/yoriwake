@@ -1888,6 +1888,138 @@ def case_a_provisioned_toolchain_is_found_at_any_of_its_layouts():
     return failures
 
 
+def case_a_running_test_task_s_files_are_looked_for_in_a_nested_module_s_directory():
+    """A nested module's Gradle path holds colons, its directory none: the stall guard must see its
+    files grow. A root build and a `module_dir` are as they were."""
+    failures = 0
+    for project, wanted in (
+            ({"module": "modules:mockk", "test_task": "jvmTest"}, "modules/mockk/build/test-results/jvmTest/binary"),
+            ({}, "build/test-results/test/binary"),
+            ({"module": "micronaut-core", "module_dir": "core"}, "core/build/test-results/test/binary")):
+        with tempfile.TemporaryDirectory() as root:
+            found = run.test_progress_paths(root, project)
+            if found != [os.path.join(root, *wanted.split("/"))]:
+                failures += fail(f"{project} is looked for in {found}")
+                continue
+            before = process.progress_mark(found)
+            os.makedirs(found[0])
+            with open(os.path.join(found[0], "results.bin"), "w", encoding="utf-8") as handle:
+                handle.write("x")
+            if process.progress_mark(found) == before:
+                failures += fail(f"{project}: a growing file is no progress")
+    return failures
+
+
+def case_no_selecting_run_starts_with_the_classes_the_run_before_it_failed():
+    """Two edits, the first red: Gradle would start the second's run with the first's failures, which it
+    reads from the task's binary results. In every arm, and for a nested module."""
+    failures, found = 0, []
+    original = run.gradle
+    for project in ({"name": "demo", "module": "modules:lib"}, {"name": "demo"}):
+        for arm in ([], ["-Pyoriwake.isolatedCapture"], ["-Pyoriwake.isolatedCaptureBudget=2x"]):
+            with tempfile.TemporaryDirectory() as root:
+                results = run.test_progress_paths(root, project)[0]
+
+                def gradle(checkout, _project, arguments, log, **_):
+                    found.append(os.path.exists(results))
+                    os.makedirs(results, exist_ok=True)
+                    with open(os.path.join(results, "results.bin"), "w", encoding="utf-8") as handle:
+                        handle.write("failed")
+                    return 1, 1.0
+
+                run.gradle = gradle
+                try:
+                    for _ in range(2):
+                        run.selecting_build(root, project, arm, "log")
+                finally:
+                    run.gradle = original
+    if any(found) or len(found) != 12:
+        failures += fail(f"a selecting run found the last one's results: {found}")
+    # `main` has no test of its own: every selecting run, a row's, the ordered one and the preflight's, goes through it.
+    with open(run.__file__, encoding="utf-8") as handle:
+        source = handle.read()
+    if source.count('"-Pyoriwake.select", "-Pyoriwake.base=HEAD"]') != 1 \
+            or source.count("= selecting_build(") != 3:
+        failures += fail("a selecting run is made beside selecting_build")
+    return failures
+
+
+def case_a_failed_reactor_check_says_what_its_log_ends_with():
+    failures = 0
+    maven = {"name": "dubbo", "module": "dubbo-common", "build": "maven"}
+    with tempfile.TemporaryDirectory() as root:
+        log = os.path.join(root, "probe.log")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write("".join(f"line {n}\n" for n in range(30)) + "curl: (22) error: 503\n\n")
+        try:
+            run.assert_classes_task(root, maven, log, lambda *_: (1, 1.0))
+            failures += fail("a reactor that does not validate was not refused")
+        except SystemExit as refusal:
+            lines = str(refusal).splitlines()
+            if "    curl: (22) error: 503" not in lines or "    line 16" not in lines or "    line 15" in lines:
+                failures += fail(f"the refusal does not show the log's last 15 lines: {refusal}")
+            if "did not validate" not in lines[-1]:
+                failures += fail(f"the refusal's last line is not the refusal: {lines[-1]}")
+        try:
+            run.assert_classes_task(root, maven, os.path.join(root, "none"), lambda *_: (1, 1.0))
+        except SystemExit as refusal:
+            if "(no log)" not in str(refusal):
+                failures += fail(f"a check without a log: {refusal}")
+    return failures
+
+
+def case_selected_tests_a_timed_out_build_never_reached_are_not_missed():
+    """Only what the trusted record settles: a left-out test that failed stays missed."""
+    failures = 0
+    whole, part = "p.Whole", "p.Part"
+    record = _record(included=[_plain(whole, "a()"), _template(whole, "t(int)"), _plain(part, "kept()"),
+                               _template(part, "u(int)")],
+                     excluded=[_plain(part, "left()")])
+    reached = [(whole, "a"), (whole, "[1] 7"), (part, "kept")]
+    stays = [(part, "left"), (part, "[1] 7"), ("p.Unseen", "a")]
+    for name, keys, unreached in (
+            ("a trusted record", _xml_keys(record), reached),
+            ("per-method keys", _method_keys(record), reached),
+            # Two methods under one name: the failure may be the left-out one's.
+            ("a shared name", _method_keys(record, {(part, "kept")}), reached[:2]),
+            ("no trusted record", _xml_keys(None), [])):
+        found = run.split_not_reached(reached + stays, keys)
+        if found != ([t for t in reached + stays if t not in unreached], unreached):
+            failures += fail(f"{name}: (missed, not reached) = {found}")
+    # A class of plain methods kept whole: one the record does not know was dropped before it, unless its
+    # name is a display name, or a method's with its multiplatform target.
+    plain = _xml_keys(_record(included=[_plain(whole, "a()"), _plain(whole, "b(int)")]))
+    known = [(whole, "a"), (whole, "a()[jvm]"), (whole, "b(int)"), (whole, "says hello")]
+    unknown = [(whole, "unknown"), (whole, "c(int)")]
+    if run.split_not_reached(known + unknown, plain) != (unknown, known):
+        failures += fail(f"a method the record does not know: {run.split_not_reached(known + unknown, plain)}")
+    # Only a failed Gradle build whose measured task hit the limit is one that reached less than it selected.
+    limit = "* What went wrong:\nExecution failed for task ':m:test'.\n> Timeout has been exceeded\n\n* Try:\n"
+    red = limit.replace("Timeout has been exceeded", "There were failing tests.")
+    with tempfile.TemporaryDirectory() as root:
+        log = os.path.join(root, "selected.log")
+        for what, text, code, maven, timed_out in (
+                ("stopped at the limit", limit, 1, False, True), ("red", red, 1, False, False),
+                ("red, a test of it timed out", "a() FAILED\n    Timeout has been exceeded\n" + red, 1, False, False),
+                ("another task at its limit", limit.replace(":m:", ":n:"), 1, False, False),
+                ("green", limit, 0, False, False), ("a Maven build", limit, 1, True, False)):
+            with open(log, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            found = run.missed_or_not_reached(reached + stays, _xml_keys(record), code, log, ":m:test", maven)
+            if found != ((stays, reached, True) if timed_out else (reached + stays, [], False)):
+                failures += fail(f"a build {what}: (missed, not reached, timed out) = {found}")
+    with open(run.__file__, encoding="utf-8") as handle:
+        source = handle.read()
+    for needed in ("missed, not_reached, timed_out = missed_or_not_reached(missed, keys, selected_code, selected_log,",
+                   '"not_reached": [f"{c}::{n}" for c, n in not_reached],',
+                   "ran_but_passed(induced, selected_keyed_failed, missed + not_reached, undetermined,"):
+        if source.count(needed) != 1:
+            failures += fail(f"run.py holds {needed!r} {source.count(needed)} times, not once")
+    if source.index("timed_out = missed_or_not_reached(") > source.index("dependent, unrepeatable = _order_dependent("):
+        failures += fail("the re-runs of a missed test come before the split")
+    return failures
+
+
 def case_module_dir_falls_back_to_the_gradle_name():
     """Only Micronaut needs the two to differ; every other project must be unaffected."""
     failures = 0
@@ -7116,6 +7248,10 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_force_reason_is_scoped_to_the_measured_task,
          case_a_run_that_never_forced_has_no_reason,
          case_capture_openers_still_match_the_plugin,
+         case_a_running_test_task_s_files_are_looked_for_in_a_nested_module_s_directory,
+         case_no_selecting_run_starts_with_the_classes_the_run_before_it_failed,
+         case_a_failed_reactor_check_says_what_its_log_ends_with,
+         case_selected_tests_a_timed_out_build_never_reached_are_not_missed,
          case_module_dir_falls_back_to_the_gradle_name,
          case_uncovered_targets_do_not_consume_the_limit,
          case_a_kotlin_file_class_counts_as_covered,
