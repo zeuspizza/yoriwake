@@ -331,6 +331,7 @@ MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Un
 MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Selection.kt"
 MAVEN_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt"
 MAVEN_MODULE_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ModuleSettings.kt"
+MAVEN_SETTINGS_PARAMETERS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/SettingsParameters.kt"
 MAVEN_LIFECYCLE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/YoriwakeLifecycle.kt"
 MAVEN_PACKAGED = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/PackagedGoals.kt"
 MAVEN_REPLAY_MOJO = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ReplayMojo.kt"
@@ -10561,9 +10562,10 @@ MUTATIONS = [
      "ChangeDetection.changedPaths(git, root, it, Recording.buildOutput(session, root)) {",
      "ChangeDetection.changedPaths(git, root, it) {",
      maven_suite, "below target a tracked file and one on the test classpath still count, an untracked one read by path under buildOutputStrict alone"),
-    ("Maven calls every setting of the plugin's configuration unknown", MAVEN_DOCTOR,
-     "class DoctorMojo : SettingsParameters() {",
-     "class DoctorMojo : org.apache.maven.plugin.AbstractMojo() {",
+    # One goal that declares a setting is enough for Maven, and two goals take them from this class.
+    ("Maven calls a setting of the plugin's configuration unknown", MAVEN_SETTINGS_PARAMETERS,
+     "    @Parameter\n    private var alwaysRun: PlexusConfiguration? = null",
+     "    private var alwaysRun: PlexusConfiguration? = null",
      maven_suite, "Maven warns of a misspelt setting alone, and a value yoriwake cannot read fails in its own words"),
     ("Develocity's untracked workspace id keeps a Maven complement from narrowing",
      "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/MavenStamp.kt",
