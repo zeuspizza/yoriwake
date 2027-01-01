@@ -67,4 +67,23 @@ class SettingsTableFunctionalTest : SelectionFunctionalFixture() {
         assertContains(output, "[yoriwake]   testWrittenPathsUnread ")
         assertContains(File(project, ".yoriwake/doctor.json").readText(), "\"settingsTable\": {\"tests\": ${recorded(project)}")
     }
+
+    @Test
+    fun `the doctor of a build whose workflow runs the action ends with how to record nightly`(@TempDir dir: File) {
+        val project = committed(dir)
+        // Enough classes in one JVM that recording each alone is worth a try.
+        for (n in 1..6) {
+            File(project, "lib/src/main/java/dev/demo/lib/Part$n.java").writeText("package dev.demo.lib;\n\npublic class Part$n {\n    public int n() {\n        return $n;\n    }\n}\n")
+            File(project, "lib/src/test/java/dev/demo/lib/Part${n}Test.java").writeText(
+                "package dev.demo.lib;\n\nclass Part${n}Test {\n    @org.junit.jupiter.api.Test\n    void n() {\n" +
+                    "        org.junit.jupiter.api.Assertions.assertEquals($n, new Part$n().n());\n    }\n}\n",
+            )
+        }
+        run(project, "verify", "-pl", "lib").succeeded()
+        File(project, ".github/workflows/ci.yml").apply { parentFile.mkdirs() }.writeText("on: push\njobs:\n  t:\n    steps:\n      - uses: zeuspizza/yoriwake-action@v1\n")
+
+        val output = run(project, "package", "-pl", "lib", "-DskipTests", "yoriwake:doctor", anyLength).succeeded().output
+
+        assertContains(output, "set isolated-capture: nightly")
+    }
 }

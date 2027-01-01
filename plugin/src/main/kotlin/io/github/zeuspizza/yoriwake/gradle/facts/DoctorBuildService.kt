@@ -145,14 +145,15 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     var measured = false
         private set
 
+    private val ci by lazy { Doctor.ciFiles(parameters.rootDir.get().asFile, Doctor.Host.GRADLE) }
+
     val build: Doctor.Build by lazy {
-        val root = parameters.rootDir.get().asFile
         Doctor.build(
             host = Doctor.Host.GRADLE,
             version = parameters.gradleVersion.get(),
             floor = YoriwakePlugin.MINIMUM_GRADLE,
             git = gitFacts,
-            ci = Doctor.ciFiles(root, Doctor.Host.GRADLE),
+            ci = ci,
             mapRoot = parameters.mapRoot.get().asFile,
             features = DoctorFeatures.build(window.first, window.second, declaration),
             settings = settings,
@@ -222,7 +223,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             section.questions.isNotEmpty()
         }
         val wizard = if (named) wizardCommand() else null
-        DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { logger.lifecycle("[yoriwake] $it") }
+        DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty(), ci).forEach { logger.lifecycle("[yoriwake] $it") }
         if (gapHistory) histories(logger)
     }
 

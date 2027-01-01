@@ -30,6 +30,9 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
     interface Params : BuildServiceParameters {
         val mapRoot: DirectoryProperty
 
+        /** Where the build's CI configuration is. */
+        val rootDir: DirectoryProperty
+
         /** How many tasks the build may run at once. */
         val atOnce: Property<Int>
 
@@ -67,7 +70,7 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
         val doctors = try {
             val table = SettingsTable.of(noted.looked, Doctor.Host.GRADLE, atOnce) ?: return
             if (noted.aggregated) runCatching { SettingsTable.addTo(File(mapRoot, Doctor.DOCTOR_FILE), table) }
-            SettingsTable.lines(table, recording = false, where)
+            SettingsTable.lines(table, recording = false, where, Doctor.ciFiles(parameters.rootDir.get().asFile, Doctor.Host.GRADLE))
         } catch (_: Throwable) {
             listOf(NO_SETTINGS_TABLE)
         }
@@ -102,6 +105,7 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
             // The configuration cache runs the tasks of one project side by side too.
             val cached = project.objects.newInstance(Features::class.java).features.configurationCache.requested.getOrElse(false)
             spec.parameters.mapRoot.set(File(project.mapsHome(), AgentContract.MAP_ROOT_DIR))
+            spec.parameters.rootDir.set(project.rootDir)
             spec.parameters.included.set(project.gradle.parent != null)
             spec.parameters.atOnce.set(if (start.isParallelProjectExecutionEnabled || cached) start.maxWorkerCount else 1)
         }
