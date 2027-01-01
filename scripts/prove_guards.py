@@ -746,8 +746,9 @@ def portal_suite():
 
 
 def qualify_suite():
-    """The qualification harness's checks, including the one that keeps a verdict in one place."""
-    return _python_checks("bench/test_qualify.py")
+    """The qualification harness's checks, including the one that keeps a verdict in one place, and what
+    each reader of a build's JUnit XML takes for a test that ran."""
+    return [line for script in ("bench/test_qualify.py", "bench/test_junit_xml.py") for line in _python_checks(script)]
 
 
 def config_cost_suite():
@@ -13898,6 +13899,9 @@ MUTATIONS = [
     ("a report Gradle keeps with the task is removed before it is looked at", DESELECTED_WIRING,
      "{ list.delete() }", "{ }",
      functional_suite, "the build cache and an up-to-date check keep the added tests, and a moved report is followed"),
+    ("the harness counts a test yoriwake left out as one that ran", "bench/junit_xml.py",
+     "    return skipped is not None and", "    return False and",
+     qualify_suite, "run.py's ran"),
     ("a report added on Maven outlives the setting", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
      "                runCatching { DeselectedXml.clear(File(it, REPORTS_FILE)) }\n", "",
      maven_suite, "a failing run, a suffix, and a later build without the setting"),
@@ -13931,7 +13935,7 @@ SUITE_TESTS = {
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),
     "unit": ("plugin/src/test/",),
-    "qualify": ("bench/test_qualify.py",),
+    "qualify": ("bench/test_qualify.py", "bench/test_junit_xml.py"),
     "config cost": ("bench/test_config_cost.py",),
     "sbom": ("plugin/build.gradle.kts", "agent/build.gradle.kts"),
     "mcp": ("mcp/",),
