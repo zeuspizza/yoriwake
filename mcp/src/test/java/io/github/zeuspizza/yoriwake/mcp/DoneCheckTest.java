@@ -61,6 +61,7 @@ class DoneCheckTest {
                 "  if [ -f \"$here/does-not-compile\" ]; then echo 'A.java:1: error'; exit 1; fi",
                 "else",
                 "  printf '%s\\n' \"$@\" > \"$here/args-run\"",
+                "  cp \"$here/.gradle/yoriwake-mcp/unbuilt-modules.json\" \"$here/args-kept\" 2>/dev/null",
                 "  echo 'Done check passed. Report the work as done.'",
                 "  if [ -f \"$here/edits\" ]; then echo x >> \"$here/edits\"; fi",
                 "  if [ -f \"$here/hangs\" ]; then exec sleep 30; fi",
@@ -102,7 +103,7 @@ class DoneCheckTest {
     }
 
     private void didNotRun(String task, String why, String declineKind) throws IOException {
-        write("ran/" + file(task), "{\"version\":1,\"task\":\"" + task + "\",\"ran\":false,\"why\":\"" + why + "\",\"by\":" + Json.write(declineKind) + "}");
+        write("ran/" + file(task), "{\"version\":1,\"task\":\"" + task + "\",\"ran\":false,\"why\":\"" + why + "\",\"by\":" + Json.write(declineKind) + ",\"failuresIgnored\":false}");
     }
 
     private static String file(String task) {
@@ -234,6 +235,9 @@ class DoneCheckTest {
         asked("", ":a:test", ":b:test");
         write("ran/" + file(":b:test"), "{\"task\":\":b:test\",\"ran\":false,\"why\":\"declined\",\"by\":\"no-jacoco-plugin\",\"failuresIgnored\":true}");
         assertNo(":b:test ran without yoriwake, and the build ignores its failures");
+        // Both build tools say it of every declined task.
+        write("ran/" + file(":b:test"), "{\"task\":\":b:test\",\"ran\":false,\"why\":\"declined\",\"by\":\"no-jacoco-plugin\"}");
+        assertNo(":b:test ran without yoriwake, and nothing says whether the build ignores its failures");
         didNotRun(":b:test", "filtered", "-Dgroups=fast");
         assertNo(":b:test ran only some of its tests, by -Dgroups=fast");
         didNotRun(":b:test", "declined", "develocity-undetermined");
@@ -281,6 +285,8 @@ class DoneCheckTest {
         assertTrue(assertYes().statement.endsWith(
                 "Not part of `mvn verify`: \":b:late\". Not run, as they are no JVM test tasks: \":a:jsTest\". Tests of included builds not run: \"logic\"."));
 
+        commit("base");
+        published();
         asked(",\"profileModules\":[\"its\"]", ":a:test");
         assertTrue(assertYes().statement.endsWith("Not built, as their Maven profile is off: \"its\"."));
 
@@ -306,29 +312,296 @@ class DoneCheckTest {
         assertNo(":lib:smoke ran without yoriwake, and the build ignores its failures");
     }
 
-    /** The build leaves such a module out of every run of its own, but a change in it is one nothing tested. */
-    @Test
-    void aChangeInAModuleWhoseProfileIsOffIsANo() throws IOException {
+    private static final String CHANGED = "the change is in modules whose Maven profile is off, so their tests did not run: \"its\"; name the profile";
+    private static final String UNKNOWN = "nothing tells whether modules changed whose Maven profile is off, and their tests did not run: \"its\"; name the profile";
+    private static final String OFF = ",\"profileModules\":[\"its\"]";
+
+    private String git(String... arguments) throws IOException {
+        List<String> command = new java.util.ArrayList<>(List.of("git", "-c", "user.name=t", "-c", "user.email=t@example.org"));
+        command.addAll(List.of(arguments));
+        return new String(new ProcessBuilder(command).directory(root).start().getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+    }
+
+    private String commit(String message) throws IOException {
+        TreeStateTest.git(root, "add", ".");
+        TreeStateTest.git(root, "commit", "-q", "--allow-empty", "-m", message);
+        return git("rev-parse", "HEAD");
+    }
+
+    /** What {@code git push} of the default branch leaves here. */
+    private void published() throws IOException {
+        published("origin", "HEAD");
+    }
+
+    private void published(String remote, String commit) throws IOException {
+        TreeStateTest.git(root, "config", "remote." + remote + ".url", "none");
+        TreeStateTest.git(root, "update-ref", "refs/remotes/" + remote + "/main", commit);
+        TreeStateTest.git(root, "symbolic-ref", "refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main");
+    }
+
+    private void mapsAt(String commit) throws IOException {
+        query(":a:test", commit == null ? "" : ",\"mapCommit\":\"" + commit + "\"");
+    }
+
+    /** A build with a module {@code its} whose profile is off, committed. */
+    private String unbuiltModule() throws IOException {
         ran(":a:test", PASSED);
+        write(".gitignore", ".gradle\nargs-*\ncanned\nran\nexit-code\n");
         for (String module : List.of("its", "itself")) {
             assertTrue(new File(root, module).mkdir());
             write(module + "/pom.xml", "<project/>");
         }
-        TreeStateTest.git(root, "add", ".");
-        TreeStateTest.git(root, "commit", "-q", "-m", "base");
-        String base = new String(new ProcessBuilder("git", "rev-parse", "HEAD").directory(root).start().getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-        asked(",\"profileModules\":[\"its\"]", ":a:test");
+        asked(OFF, ":a:test");
+        return commit("base");
+    }
+
+    private void builtWithItsProfile() throws IOException {
+        asked(",\"directories\":[" + Json.write(new File(root, "its").getPath()) + "],\"buildOutput\":[\"its/out\"]", ":a:test");
+    }
+
+    private File kept() {
+        return new File(root, ".gradle/yoriwake-mcp/unbuilt-modules.json");
+    }
+
+    /** The build leaves such a module out of every run of its own, but a change in it is one nothing tested. */
+    @Test
+    void aChangeInAModuleWhoseProfileIsOffIsANo() throws IOException {
+        String base = unbuiltModule();
+        mapsAt(base);
         write("itself/pom.xml", "<project></project>");
         assertYes();
+        assertFalse(kept().exists());
         write("its/pom.xml", "<project></project>");
-        assertNo("the change is in modules whose Maven profile is off, so their tests did not run: \"its\"");
-        // Committed since the map, and since a commit nobody has.
-        TreeStateTest.git(root, "commit", "-q", "-am", "next");
+        // Committed since the map, which alone tells of it.
+        commit("next");
+        assertNo(CHANGED);
+        assertTrue(kept().delete());
+        mapsAt("0".repeat(40));
+        assertNo(CHANGED);
+        assertTrue(kept().delete());
+        mapsAt(base);
+        write("its/pom.xml", "<project/>");
+        commit("back");
         assertYes();
-        query(":a:test", ",\"mapCommit\":\"" + base + "\"");
-        assertNo("so their tests did not run: \"its\"");
-        query(":a:test", ",\"mapCommit\":\"" + "0".repeat(40) + "\"");
-        assertNo("so their tests did not run: \"its\"");
+        write("its/pom.xml", "<project> </project>");
+        assertNo(CHANGED);
+    }
+
+    /** The check's own run records the maps at the commit with the change, and one that is stopped on the way may have. */
+    @Test
+    void mapsRecordedSinceDoNotHideAChangeInAnUnbuiltModule() throws IOException {
+        mapsAt(unbuiltModule());
+        write("its/pom.xml", "<project></project>");
+        String changed = commit("a change");
+        assertNo(CHANGED);
+        assertEquals(Files.readString(kept().toPath()), Files.readString(new File(root, "args-kept").toPath()), "kept before the run, which may be stopped");
+        for (String commit : new String[] {changed, null, changed}) {
+            mapsAt(commit);
+            assertNo(CHANGED);
+        }
+        write("its/pom.xml", "<project/>");
+        commit("the change is gone");
+        assertYes();
+        assertYes();
+    }
+
+    @Test
+    void withNothingToCompareWithAnUnbuiltModuleIsANoUntilItWasBuilt() throws IOException {
+        String base = unbuiltModule();
+        assertNo(UNKNOWN);
+        mapsAt(base);
+        assertNo(UNKNOWN);
+        write("its/pom.xml", "<project></project>");
+        assertNo(UNKNOWN);
+        builtWithItsProfile();
+        assertTrue(new File(root, "its/out").mkdir());
+        write("its/out/A.class", "built, and not ignored by git");
+        write("exit-code", "1");
+        assertEquals(1, check().exitCode());
+        assertTrue(new File(root, "exit-code").delete());
+        asked(OFF, ":a:test");
+        assertNo(UNKNOWN);
+
+        builtWithItsProfile();
+        assertYes();
+        asked(OFF, ":a:test");
+        // An execution the POM skips leaves its map where it was.
+        mapsAt(base);
+        assertTrue(assertYes().statement.contains("\"its\""));
+        BuildQuery.delete(new File(root, "its/out"));
+        commit("the same files");
+        TreeStateTest.git(root, "commit", "-q", "--amend", "-m", "by another commit");
+        assertYes();
+        write("its/pom.xml", "<project>edited</project>");
+        mapsAt(commit("edited"));
+        assertNo(CHANGED);
+        assertNo(CHANGED);
+        write("its/pom.xml", "<project></project>");
+        assertYes();
+    }
+
+    @Test
+    void anUnbuiltModuleIsComparedWithTheDefaultBranchToo() throws IOException {
+        String base = unbuiltModule();
+        published();
+        assertYes();
+        write("its/pom.xml", "<project></project>");
+        String changed = commit("on this branch");
+        assertNo(CHANGED);
+        assertTrue(kept().delete());
+        // Recorded by hand, or fetched from another worktree.
+        mapsAt(changed);
+        assertNo(CHANGED);
+        published();
+        assertNo(CHANGED);
+
+        // Somebody else's work on top, and then a clone of it.
+        write("its/pom.xml", "<project>theirs</project>");
+        String theirs = commit("theirs");
+        published();
+        assertNo(CHANGED);
+        mapsAt(theirs);
+        assertYes();
+        mapsAt(null);
+        assertYes();
+
+        // Of a fork whose default branch holds the change, the one it was forked from does not.
+        assertTrue(kept().delete());
+        published("forked", base);
+        assertNo(CHANGED);
+        // One that shares no commit tells nothing, and hides nothing the other tells.
+        assertTrue(kept().delete());
+        published("forked", git("commit-tree", "HEAD^{tree}", "-m", "another history"));
+        assertNo(UNKNOWN);
+        assertTrue(kept().delete());
+        mapsAt(theirs);
+        assertYes();
+        write("its/pom.xml", "<project>mine</project>");
+        mapsAt(commit("mine"));
+        assertNo(CHANGED);
+        TreeStateTest.git(root, "update-ref", "-d", "refs/remotes/origin/main");
+        TreeStateTest.git(root, "update-ref", "-d", "refs/remotes/forked/main");
+        assertTrue(kept().delete());
+        mapsAt(null);
+        assertNo(UNKNOWN);
+    }
+
+    /** What nobody tested is not tested by a look at other files in between. */
+    @Test
+    void anUntestedChangeIsRememberedAcrossOtherFilesOfTheModule() throws IOException {
+        String base = unbuiltModule();
+        published();
+        mapsAt(base);
+        write("its/pom.xml", "<project></project>");
+        String change = commit("a change");
+        assertNo(CHANGED);
+        TreeStateTest.git(root, "checkout", "-q", "--detach", base);
+        assertYes();
+        TreeStateTest.git(root, "checkout", "-q", "--detach", change);
+        write("its/pom.xml", "<project>more</project>");
+        assertNo(CHANGED);
+        write("its/pom.xml", "<project></project>");
+        published();
+        mapsAt(change);
+        assertNo(CHANGED);
+
+        builtWithItsProfile();
+        assertYes();
+        asked(OFF, ":a:test");
+        mapsAt(change);
+        write("its/pom.xml", "<project>theirs</project>");
+        String theirs = commit("theirs");
+        published();
+        mapsAt(theirs);
+        assertYes();
+        // Back to what was tested.
+        TreeStateTest.git(root, "checkout", "-q", "--detach", change);
+        published("origin", base);
+        assertYes();
+    }
+
+    /** As it was before a change that others have by now. */
+    @Test
+    void takingBackAPublishedChangeIsAChangeOfItsOwn() throws IOException {
+        unbuiltModule();
+        published();
+        write("its/pom.xml", "<project></project>");
+        commit("a change");
+        assertNo(CHANGED);
+        published();
+        write("its/pom.xml", "<project/>");
+        mapsAt(commit("taken back"));
+        assertNo(CHANGED);
+    }
+
+    /** Only the maps it differs from tell what it was before. */
+    @Test
+    void aChangeIsUndoneWhereAnotherMapHasItAlready() throws IOException {
+        String base = unbuiltModule();
+        write("its/pom.xml", "<project></project>");
+        String change = commit("a change");
+        asked(OFF, ":a:test", ":b:test");
+        ran(":b:test", PASSED);
+        mapsAt(base);
+        query(":b:test", ",\"mapCommit\":\"" + change + "\"");
+        assertNo(CHANGED);
+        write("its/pom.xml", "<project/>");
+        mapsAt(commit("undone"));
+        assertYes();
+    }
+
+    /** As {@code <module>its/pom.xml</module>} does. */
+    @Test
+    void aModuleNamedByItsPomIsItsDirectory() throws IOException {
+        String base = unbuiltModule();
+        String named = ",\"profileModules\":[\"its/pom.xml\"]";
+        String changed = CHANGED.replace("\"its\"", "\"its/pom.xml\"");
+        asked(named, ":a:test");
+        mapsAt(base);
+        write("its/Test.java", "a test");
+        assertNo(changed);
+        String directory = Json.write(new File(root, "its").getPath());
+        // Another POM of that directory was built, and with it its sources, but not this one.
+        asked(",\"directories\":[" + directory + "]", ":a:test");
+        assertYes();
+        asked(named, ":a:test");
+        mapsAt(base);
+        assertNo(changed);
+        asked(",\"directories\":[" + directory + "," + Json.write(new File(root, "its/pom.xml").getPath()) + "],\"buildOutput\":[\"its/out\",\"out\"]", ":a:test");
+        assertTrue(new File(root, "its/out").mkdir());
+        write("its/out/A.class", "built");
+        assertYes();
+        asked(named, ":a:test");
+        mapsAt(base);
+        assertYes();
+        asked(named + ",\"directories\":[" + directory + "]", ":a:test");
+        assertYes();
+        write("its/Test.java", "edited, and run by the other POM");
+        assertYes();
+        write("its/pom.xml", "<project>edited</project>");
+        assertNo(changed);
+    }
+
+    @Test
+    void whatIsKeptOfAnUnbuiltModuleOutlivesABranchWithoutIt() throws IOException {
+        unbuiltModule();
+        assertNo(UNKNOWN);
+        asked("", ":a:test");
+        assertYes();
+        asked(OFF, ":a:test");
+        assertNo(UNKNOWN);
+
+        for (String broken : List.of("{", "{\"modules\":{\"its\":5}}", "{\"modules\":{\"its\":{\"since\":[]}}}",
+                "{\"modules\":{\"its\":{\"since\":[],\"tested\":[5],\"untested\":[],\"buildOutput\":[]}}}")) {
+            Files.writeString(kept().toPath(), broken);
+            assertTrue(new File(root, "args-run").delete());
+            assertUnjudged(check(), "cannot be read from");
+            assertFalse(new File(root, "args-run").exists());
+            assertTrue(kept().delete());
+            assertNo(UNKNOWN);
+        }
+        assertTrue(kept().delete() && kept().mkdir());
+        assertUnjudged(check(), "cannot be read from");
     }
 
     @Test

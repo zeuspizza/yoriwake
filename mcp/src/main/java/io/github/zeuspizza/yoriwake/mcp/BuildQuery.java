@@ -124,11 +124,13 @@ final class BuildQuery {
         final TreeSet<String> leftOut = new TreeSet<>();
         /** Modules only a Maven profile that is off adds, by directory. */
         final TreeSet<String> profileModules = new TreeSet<>();
-        /** Those of {@link #profileModules} that hold a change, as {@link TreeState#changedIn} finds them. */
+        /** Those of {@link #profileModules} that hold a change, as {@link UnbuiltModules} finds them. */
         final TreeSet<String> changedUnbuilt = new TreeSet<>();
+        /** Those of {@link #profileModules} of which nothing tells whether they changed. */
+        final TreeSet<String> unknownUnbuilt = new TreeSet<>();
         /** Test tasks Develocity runs or chooses the tests of, or may. */
         final TreeSet<String> chosenElsewhere = new TreeSet<>();
-        /** Where each project of the build is. */
+        /** Where each project of the build is: its directory, and on Maven its POM. */
         final TreeSet<String> directories = new TreeSet<>();
         /** What {@link #buildOutput} is below; null when no project says. */
         String root;

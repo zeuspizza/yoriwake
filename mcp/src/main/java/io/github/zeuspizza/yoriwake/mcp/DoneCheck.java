@@ -32,6 +32,8 @@ final class DoneCheck {
     /** What a build tool's command line can hold on every system, cmd.exe among them. */
     private static final String PLAIN_NAME = "[A-Za-z0-9_.-]+";
 
+    private static final String NAME_THE_PROFILE = "; name the profile in .mvn/maven.config or MAVEN_ARGS and check again";
+
     private DoneCheck() {
     }
 
@@ -134,12 +136,16 @@ final class DoneCheck {
             // Taken after the query, which compiles, so what that writes into the tree is no edit.
             File base = asked.root == null ? build.root : new File(asked.root);
             TreeState before = TreeState.of(base, asked.buildOutput);
-            asked.changedUnbuilt.addAll(before.changedIn(base, asked.profileModules, mapCommits(asked)));
+            UnbuiltModules unbuilt = UnbuiltModules.in(build.directory());
+            unbuilt.judge(base, before, asked, mapCommits(asked));
             BuildQuery.Ended ended = build.execute(build.safeRun(names, answers), TIMEOUT_MILLIS);
             TreeState after = TreeState.of(base, asked.buildOutput);
             Set<String> moved = after.movedSince(before);
             Result result = judge(build.host, asked, names, ended, moved, read(answers), skipped(answers));
             record(build, new StoredTree(base, asked.buildOutput, after), result.done, !moved.isEmpty());
+            if (result.done) {
+                settle(unbuilt);
+            }
             return result;
         } catch (BuildQuery.Failure failure) {
             return unjudged(failure.getMessage(), List.of());
@@ -186,6 +192,14 @@ final class DoneCheck {
             StoredTree.write(recordOf(build), BuildQuery.map("version", 1, "done", done, "moved", moved, "tree", tree.structured()));
         } catch (IOException unwritten) {
             // The answer stands without it; whoever asks later finds no check of these files.
+        }
+    }
+
+    private static void settle(UnbuiltModules unbuilt) {
+        try {
+            unbuilt.settle();
+        } catch (IOException unwritten) {
+            // This answer stands; the next one with the profile off is still a no.
         }
     }
 
@@ -271,7 +285,10 @@ final class DoneCheck {
             judged.reasons.add("Maven could not build modules: " + list(unbuilt));
         }
         if (!asked.changedUnbuilt.isEmpty()) {
-            judged.reasons.add("the change is in modules whose Maven profile is off, so their tests did not run: " + list(asked.changedUnbuilt));
+            judged.reasons.add("the change is in modules whose Maven profile is off, so their tests did not run: " + list(asked.changedUnbuilt) + NAME_THE_PROFILE);
+        }
+        if (!asked.unknownUnbuilt.isEmpty()) {
+            judged.reasons.add("nothing tells whether modules changed whose Maven profile is off, and their tests did not run: " + list(asked.unknownUnbuilt) + NAME_THE_PROFILE);
         }
         Set<String> expected = new HashSet<>();
         for (BuildQuery.TestTask task : asked.testTasks) {
@@ -333,7 +350,8 @@ final class DoneCheck {
                 judged.reasons.add(name + " ran only some of its tests, by " + answer.get("by"));
             } else if (why.equals("declined")) {
                 // The build may ignore them on this run alone, as one that asks whether it is `--continue`.
-                judgeDeclined(name, String.valueOf(answer.get("by")), failuresIgnored || Boolean.TRUE.equals(answer.get("failuresIgnored")), judged);
+                Boolean said = answer.get("failuresIgnored") instanceof Boolean ? (Boolean) answer.get("failuresIgnored") : null;
+                judgeDeclined(name, String.valueOf(answer.get("by")), failuresIgnored ? Boolean.TRUE : said, judged);
             } else if (!why.equals("no-test-classes")) {
                 judged.reasons.add(name + " did not run (" + why + ")");
             }
@@ -374,11 +392,16 @@ final class DoneCheck {
         judged.countUnknown |= kind.equals("safe-selection") && notRun.get("count") == null;
     }
 
-    /** Its tests ran without yoriwake, so the build's exit code alone speaks for them, where it does. */
-    private static void judgeDeclined(String name, String kind, boolean failuresIgnored, Judged judged) {
+    /**
+     * Its tests ran without yoriwake, so the build's exit code alone speaks for them, where it does:
+     * {@code failuresIgnored} is null when nothing says.
+     */
+    private static void judgeDeclined(String name, String kind, Boolean failuresIgnored, Judged judged) {
         if (kind.startsWith("develocity")) {
             judged.elsewhere.add(name);
             judged.reasons.add(elsewhere(name));
+        } else if (failuresIgnored == null) {
+            judged.reasons.add(name + " ran without yoriwake, and nothing says whether the build ignores its failures");
         } else if (failuresIgnored) {
             judged.reasons.add(ignores(name));
         } else {
