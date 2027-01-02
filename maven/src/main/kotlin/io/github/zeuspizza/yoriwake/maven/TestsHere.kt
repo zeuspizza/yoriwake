@@ -79,6 +79,23 @@ internal fun noTestsWritten(project: MavenProject, session: MavenSession, config
         .noneWritten(project.testCompileSourceRoots.orEmpty().map(::File) + configuredCompileRoots(project, session))
 }
 
+/**
+ * As [noTestsWritten], of a build that compiled its tests: a directory another language's plugin names
+ * for them holds no file either. False where one cannot be told.
+ */
+internal fun noTestSources(project: MavenProject, session: MavenSession, configuration: Xpp3Dom): Boolean {
+    val named = project.buildPlugins.orEmpty().flatMap { plugin -> listOf(plugin.configuration) + plugin.executions.map { it.configuration } }
+        .filterIsInstance<Xpp3Dom>().flatMap { config -> listOf("sourceDirs", "testSources", "testSourceDir").mapNotNull(config::getChild) }
+    // A set of files with patterns (`testSources`) says where by an element of its own.
+    if (named.any { it.name == "testSources" }) return false
+    val main = project.compileSourceRoots.orEmpty().map { File(it).absoluteFile.normalize() } + File(project.basedir, "src/main").absoluteFile.normalize()
+    val directories = named.flatMap { if (it.childCount == 0) listOf(it.value) else it.children.map(Xpp3Dom::getValue) }
+        .map { value -> value?.trim()?.takeUnless { it.isEmpty() || "\${" in it }?.let(::File) ?: return false }
+        .map { (if (it.isAbsolute) it else File(project.basedir, it.path)).normalize() }
+        .filterNot { dir -> main.any { dir == it || dir.startsWith(it) } }
+    return testsHere(project, session, configuration).noneWritten(project.testCompileSourceRoots.orEmpty().map(::File) + configuredCompileRoots(project, session) + directories)
+}
+
 /** [TestsHere.reportsNow], where the configuration's own reporter does not turn the XML reports off. */
 internal fun reportsNow(project: MavenProject, session: MavenSession, configuration: Xpp3Dom?, reports: File?) =
     testsHere(project, session, configuration)

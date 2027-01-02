@@ -1903,6 +1903,11 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   build directory comes or goes in one of those. Further edits of the same files keep the entry. What configuring
   the build does comes back with it: the tasks of an included build that holds build logic, and a notice
   of deprecated Gradle features.
+- **Gradle, with the configuration cache on and a value source that holds a build service or files of a
+  configuration** (Gradle's `ValueSource`, as in the IntelliJ Platform plugin), where an argument or an input of the test task comes
+  of it: `yoriwakeDoctor`, `yoriwakeExplain<Task>`, `yoriwakeQuery` and `yoriwakeFetchMaps` store no entry,
+  so each of these commands configures the build. Before Gradle 9.0 they print why they could not answer
+  and ask for `--no-configuration-cache`. Recording and selecting store and reuse their entry as in any build.
 
 ### Other limits
 
@@ -4350,7 +4355,7 @@ nothing to list.
 ## Changed code no recorded test executes
 
 Which lines a change adds that no test runs, and which tests run the classes it touches, as the maps
-recorded it. It runs no test, no run selects by it, and it is worth having where every test always
+recorded it. While you still write the change, [`yoriwakeRelated`](#changed-code-in-the-list) names the classes. It runs no test, no run selects by it, and it is worth having where every test always
 runs:
 
 ```bash
@@ -5958,7 +5963,7 @@ every test, on the isolated map too, so its one failure could not be missed.
 ## Before a commit or a push
 
 `yoriwakeRelated` lists the tests that the change since `HEAD` reaches, and names the command that runs
-them. It runs no test, and writes a file only when asked for one (`--output-dir`, `--html`):
+them and [the changed classes no recorded test executes](#changed-code-in-the-list). It runs no test, and writes a file only when asked for one (`--output-dir`, `--html`):
 
 ```bash
 ./gradlew -q yoriwakeRelated
@@ -5980,6 +5985,35 @@ with the listed classes, which would leave out what only the run can find. It na
 without the plugin too, which run in full. Where no test can be reached, the list ends in `no test to run`. It also
 says which tasks the command leaves out (those that start no JVM tests, and on Maven an execution `mvn verify`
 does not come to), and of which a failing test would not fail the build (`ignoreFailures`, `testFailureIgnore`).
+
+### Changed code in the list
+
+The list also names each changed class that no recorded test executes, before the command that runs the tests:
+
+```
+[yoriwake] changed classes no recorded test executes (map at 3f2a91c07be4): 1
+[yoriwake]     com.acme.Discount in src/main/java/com/acme/Discount.java
+[yoriwake]     not known of 1 more: class-loaded (1)
+[yoriwake]     which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base=HEAD
+```
+
+No test ran any code of `Discount` when the map was recorded. This is about whole classes, and an edit to a
+comment counts as a change. A class that is not named may have run without the lines you changed. The command in the
+last line writes [the report](#changed-code-no-recorded-test-executes) that tells them apart; on Maven it is
+`mvn package -DskipTests yoriwake:changed-coverage`. `not known of` counts the changed classes the maps cannot
+judge, by the report's `reason`.
+
+A class is named when one test task's map says that no test ran it, and no other task's map says otherwise. The
+list names none at all when:
+
+- a test task that has tests has no usable map, as one that only ever runs in CI, or yoriwake does not watch it;
+- not every test task was asked: `--test-task`, `-Dyoriwake.execution`, `-pl`, or a build started in one module;
+- you added or edited a test since the recording, in any module: it may run the class now (`tests-changed`);
+- a task's `pathIgnore` or `notReadByTests` leaves out a changed class source.
+
+It also leaves out a class when another task's map was recorded at another commit and that task's answer does not
+mention the class (`maps of other commits`). Each task's own answer is `changedCode` in
+[`query.json`](../llms.txt), which says more where the list says nothing.
 
 ### Git hooks
 
@@ -6053,7 +6087,10 @@ beside() {
         hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
     text "$state" | LC_ALL=C sed -n 's/^.[^ ] //p'
     text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
-    git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p'
+    # Only where the index holds a submodule, as this command alone starts a dozen processes.
+    case $(git ls-files -s) in
+    *'160000 '*) git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p' ;;
+    esac
 }
 # The build asks git about this directory, not about the index of `git commit <file>`.
 build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
@@ -6120,7 +6157,10 @@ beside() {
         hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
     text "$state" | LC_ALL=C sed -n 's/^.. //p'
     text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
-    git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p'
+    # Only where the index holds a submodule, as this command alone starts a dozen processes.
+    case $(git ls-files -s) in
+    *'160000 '*) git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p' ;;
+    esac
 }
 build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
 committed() { git rev-parse HEAD; }

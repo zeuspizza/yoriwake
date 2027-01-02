@@ -337,9 +337,22 @@ constant, an inline function or an annotation can make the run wider than the an
 | `alsoRuns` | What the run decides only when its tests start, which no list can name: `notInMapClasses` (test output classes no map id names: new test classes, and helpers), `changedTestClasses` (known test classes whose source changed, which may hold a new test), `partlyRecordedClasses` (known test classes that declare a test the map does not hold, as one left out by its tag), `alwaysRunPatterns`, `tags` (the pin and declared-dependency tags found on the test runtime classpath), `tagScanIncomplete`, `scopedDependsOn` (the `dependsOn` entries scoped to tests, `glob{pattern,...}`) |
 | `mutableClasses`, `mainOutputs` | The project's own compiled main classes that the change touches, by binary name, for [mutation testing](https://zeuspizza.github.io/yoriwake/docs/reference.html#mutation-testing-with-pit). `mainOutputs` names the directories they are compiled into. Both are absent on a full run, as `tests` is |
 | `narrowings` | The settings in force under which a test that reaches a changed class can be missing from `tests` (`optimistic`, `narrowLineOnlyChanges`), or `[]` |
+| `changedCode` | What the map says of each changed production class that holds code, see below. `[]` where none changed, and for a task without a test. Absent where nothing was judged: a full run settled before the change was read, no map that can be used, or a class source that `pathIgnore` or `notReadByTests` leaves out |
 | `complete`, `incompleteReasons` | Whether the run runs only the listed tests, and if not, why |
 | `runCommand` | The command that executes the selecting run of this task |
 | `variants` | Only with `--variants`: each setting asked for, by name, decided from the same map and change set as the build's own settings with that setting's flags on, as a run with those flags decides it. A name is `default` or flags joined by `+` (`optimistic`, `narrowDependencies`, `narrowLineOnlyChanges`, `narrowPlainRunners`, and at the value that closes their gap `pathIgnoreDefaults`, `pathIgnoreNodeStrict`), such as `--variants=default,optimistic,narrowDependencies+narrowLineOnlyChanges`. Each holds `fullRun`, `fullRunKind`, `reason`, `known`, and when not a full run `selected`, `tests` (ids only) and `alsoRuns` (`notInMapClasses`, `changedTestClasses`) |
+
+Each entry of `changedCode` is one changed class with the classes nested in it:
+
+| Field | Meaning |
+|---|---|
+| `class`, `sources` | The class, and the changed files behind it |
+| `state`, `reason` | `executed`: a recorded test of this task ran some of it as of `mapCommit`, not necessarily the lines that changed. `class-not-executed`: none ran any of it. `unjudged`: the map cannot tell. `reason` is null but for `unjudged`, where it is one of [the changed-coverage report](https://zeuspizza.github.io/yoriwake/docs/reference.html#changed-code-no-recorded-test-executes): `tests-changed` once you add or edit any test, `class-loaded`, or `inlined`, here also for a class whose constant changed |
+| `executingTests` | How many recorded tests of this task ran it |
+| `runEffect`, `runEffectReason` | What it does to the run, in the words of [the answer as a page](https://zeuspizza.github.io/yoriwake/docs/reference.html#the-answer-as-a-page); on a full run the check that made this class a reason for it, else `refusalKind` or `fullRunKind`; null otherwise |
+
+Each task speaks for its own tests: one of another task may run a class this one calls
+`class-not-executed`. `yoriwakeRelated` and the MCP server's `UNCOVERED` line put the answers together.
 
 `complete: false` is the normal state of a real build, since helper classes land in
 `notInMapClasses`. A task off the JUnit Platform (plain JUnit 4 without `narrowPlainRunners`,
@@ -375,7 +388,9 @@ it was started in,
 fixed when it starts (`--project <dir>`, else its working directory): no call can point it at
 another checkout, and a value starting with `-` is refused, so none can become a build switch. It
 begins `Nothing has run yet.` and returns every task's answer, the projects that wrote none (`unanswered`: every test of them runs),
-whether the whole answer is `complete`, and one `runCommand` for every task with tests to run. A
+whether the whole answer is `complete`, and one `runCommand` for every task with tests to run. A line
+`UNCOVERED` names the changed classes that no recorded test of the build runs, and the command that reports
+their lines. It is left out [where the maps cannot tell](https://zeuspizza.github.io/yoriwake/docs/reference.html#changed-code-in-the-list). A
 failed or timed-out build (300 seconds) is a tool error, never an empty answer; so is a class no
 project holds. A list cut at `limit` (500 by default) is saved whole to `last-query.json` beside the
 jar. The tool is not marked read-only: a call runs the build's own code, so a client asks before
@@ -445,6 +460,8 @@ Before and after editing, call yoriwake_select_tests (or ./gradlew yoriwakeQuery
 mvn package -DskipTests yoriwake:query).
 Run the tests with the answer's runCommand, never with --tests built from its list.
 complete: false is normal: the run also runs tests the list cannot name.
+A line UNCOVERED (without the tool, state class-not-executed in query.json's changedCode) names changed
+classes no recorded test ran: offer a test for them, or name them in your report.
 run: "everything" means the whole suite; read reason first.
 When a test fails, read changedClasses in its entry under failures, in raw/last-run.json of the task's
 map directory (below .gradle/yoriwake/, on Maven .yoriwake/yoriwake/): the changed code it ran when the

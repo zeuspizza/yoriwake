@@ -71,6 +71,7 @@ internal class LateInputs(
         private fun added(then: Seen, now: Seen): DoctorGaps.LateInputs {
             val actions = now.inputs.keys.flatMap { each -> beforeItsOwn(each).map { "${each.path}: ${ActionOrigin.of(it, rootDir)}" } }
             val late = now.inputs.mapValues { (each, inputs) -> then.inputs[each]?.let(inputs::minus) ?: inputs }.filterValues { !it.isEmpty() }
+            check(now.inputs.all { (each, inputs) -> then.inputs[each]?.unread.orEmpty().containsAll(inputs.unread) }) { UNREAD }
             if (actions.isEmpty() && late.isEmpty()) return DoctorGaps.LateInputs()
             // A module a run reaches anyway needs no setting.
             val reached = modulesOf(then.inputs.values.fold(Inputs(), Inputs::plus)) + task.project.path +
@@ -87,7 +88,8 @@ internal class LateInputs(
             moduleDirs.values.intersect(inputs.projects.pathsIn(task.project.rootProject.buildTreePath))
     }
 
-    class Inputs(val files: Set<File> = emptySet(), val projects: Set<TransformedProject> = emptySet()) {
+    /** [unread] are the providers of files only a value source tells ([foreignValueIn]), which no look computes. */
+    class Inputs(val files: Set<File> = emptySet(), val projects: Set<TransformedProject> = emptySet(), val unread: Set<Any> = emptySet()) {
         fun isEmpty() = files.isEmpty() && projects.isEmpty()
         operator fun minus(other: Inputs) = Inputs(files - other.files, projects - other.projects)
         operator fun plus(other: Inputs) = Inputs(files + other.files, projects + other.projects)
@@ -98,13 +100,16 @@ internal class LateInputs(
 
     /** What the tasks read at one moment, each asked once however many test tasks it comes before. */
     inner class Look {
-        private val directories = ModuleDirectories(moduleDirs.keys.filter(String::isNotEmpty).mapTo(mutableSetOf()) { rootDir.resolve(it).normalize() })
+        private val directories = ModuleDirectories.of(rootDir, moduleDirs.keys)
         private val inputs = mutableMapOf<Task, Inputs>()
 
         fun seen(tasks: Set<Task>) = Seen(
             // Another build's may ask for a lock of that build.
             tasks.filter { it.project.rootProject.rootDir == rootDir }.associateWith { task ->
-                inputs.getOrPut(task) { checkNotNull(earlyFiles(task.inputs.files, directories)) { UNREAD }.let { Inputs(it.files, it.projects) } }
+                inputs.getOrPut(task) {
+                    val unread = mutableListOf<LateFiles>()
+                    checkNotNull(earlyFiles(task.inputs.files, directories, unread, keepsNoEntry(task.project))) { UNREAD }.let { Inputs(it.files, it.projects, unread.mapTo(mutableSetOf(), LateFiles::provider)) }
+                }
             },
         )
     }

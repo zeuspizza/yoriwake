@@ -2,6 +2,9 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCode
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
+import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
@@ -50,28 +53,63 @@ class RelatedMojo : AbstractMojo() {
             val asked = QueryInputs.resolve(root, selection.sourceDirs(), list(files), list(classes), patch?.let { File(it).readText() }, selection.git)
             Explaining.Query(outputDir = null, asked, limit = null, base)
         }
-        if (explaining.listed.isEmpty()) return
+        sayRelated(root, explaining.listed)
+        if (execution == null) sayUncovered(root, explaining.listed.filter { it.reached }.map { it.answer })
+    }
+
+    private fun sayRelated(root: File, answered: List<Explaining.Listed>) {
+        if (answered.isEmpty()) return
         val fork = Recording.ForkEnvironment(session, root)
         val passedOver = TestExecutions.of(session, listOf(project)).filter { passesOver(session, project, it, fork) }.map { it.name }
-        explaining.listed.forEach { listed ->
+        answered.forEach { listed ->
             val task = listed.answer.task
             RelatedRender.lines(listed.answer, listed.filter).forEach(log::info)
             if (!listed.reached) log.info("[yoriwake] $task: mvn verify does not come to it, so the command leaves it out")
             else if (task in passedOver && RelatedRender.runsTests(listed.answer)) log.info("[yoriwake] $task: ${RelatedRender.FAILURES_IGNORED}")
         }
-        val toRun = explaining.listed.firstOrNull { it.reached && RelatedRender.runsTests(it.answer) }?.answer
+        val toRun = answered.firstOrNull { it.reached && RelatedRender.runsTests(it.answer) }?.answer
         if (toRun == null) {
             log.info("[yoriwake] ${project.artifactId}: ${RelatedRender.NOTHING}")
             return
         }
         // One command runs the whole reactor, so the first module with a test to run names it for all.
         if (!session.repositorySession.data.set(NAMED, null, true)) return
-        val command = if (File(root, "mvnw").canExecute()) "./" + toRun.runCommand.replaceFirst("mvn", "mvnw") else toRun.runCommand
-        log.info(RelatedRender.RUN + command)
+        log.info(RelatedRender.RUN + command(root, toRun.runCommand))
+    }
+
+    private fun command(root: File, maven: String) = if (File(root, "mvnw").canExecute()) "./" + maven.replaceFirst("mvn", "mvnw") else maven
+
+    /**
+     * Names the changed classes no test of the reactor executes, from the module whose answers are the last
+     * of all. None where a module was left out or its goal failed: one of its tests may execute any of them.
+     * So too below the directory the maps are kept in, where Maven knows of no other module.
+     */
+    private fun sayUncovered(root: File, answers: List<QueryReport.Answer>) {
+        val data = session.repositorySession.data
+        data.set(ANSWERED, null, Answered())
+        // Null where another copy of the plugin put its own there, which is another class.
+        val all = data.get(ANSWERED) as? Answered ?: return
+        val complete = synchronized(all) {
+            // By module and not by call: the goal may be bound in the build and asked for beside it.
+            val news = all.answers.put(project.id, answers) == null
+            news && all.answers.size == session.allProjects.size
+        }
+        if (!complete || session.topLevelProject.basedir.canonicalFile != root.canonicalFile) return
+        val uncovered = ChangedCode.uncovered(all.answers.values.flatten()) ?: return
+        RelatedRender.uncovered(uncovered) { base ->
+            command(root, "mvn package -DskipTests yoriwake:changed-coverage -D${SettingNames.BASE}=${LeftOutTests.quoted(base)}")
+        }.forEach(log::info)
+    }
+
+    private class Answered {
+        val answers = HashMap<String, List<QueryReport.Answer>>()
     }
 
     private companion object {
         /** A name, as the session may hold several copies of the plugin. */
         const val NAMED = "io.github.zeuspizza.yoriwake.relatedCommand"
+
+        /** Under it, what the modules answered so far. */
+        const val ANSWERED = "io.github.zeuspizza.yoriwake.relatedAnswers"
     }
 }

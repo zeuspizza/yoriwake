@@ -165,6 +165,7 @@
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 38, "guard": 36},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 32, "guard": 30},
   "functional/UnreachedFromCacheFunctionalTest": {"baseline": 50, "guard": 43},
+  "functional/ValueSourceFunctionalTest": {"baseline": 60, "guard": 60},
   "maven/AbsenceAttemptsFunctionalTest": {"baseline": 67, "guard": 63},
   "maven/AddedAgentFunctionalTest": {"baseline": 39, "guard": 28},
   "maven/AuditAndExplainFunctionalTest": {"baseline": 27, "guard": 31},

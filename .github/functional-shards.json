@@ -176,7 +176,8 @@
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 8,
-   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 5
+   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 5,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  },
  "plugin/linux/functionalTestGradle9": {
@@ -296,7 +297,8 @@
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 4,
-   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 3
+   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  },
  "plugin/windows/functionalTest": {
@@ -410,7 +412,8 @@
    "io.github.zeuspizza.yoriwake.gradle.TrialFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 7,
-   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 9
+   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 9,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  },
  "plugin/windows/functionalTestGradle9": {
@@ -524,7 +527,8 @@
    "io.github.zeuspizza.yoriwake.gradle.TrialFunctionalTest": 11,
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 7,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 8,
-   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 10
+   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 10,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  }
 }

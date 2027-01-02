@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ProjectFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.anyCase
+import io.github.zeuspizza.yoriwake.gradle.facts.LateFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.pathsIn
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
@@ -130,17 +131,19 @@ internal class CompiledScope(
             }.toMap()
             val all = facts.buildDirs.map { (path, dir) -> Module(path, File(dir), emptyList()) }
             val buildPath = project.rootProject.buildTreePath
-            val early = earlyFiles(test.classpath)
+            val late = mutableListOf<LateFiles>()
+            val early = earlyFiles(test.classpath, late = late, now = facts.readsNow)
+            val told = early != null && late.isEmpty()
             val resolved = runCatching { resolvedModules(project, test, buildPath) }.getOrDefault(emptySet())
             val behind = early?.projects?.pathsIn(buildPath).orEmpty()
             val placed = early?.let { onClasspath(all, it.files) }.orEmpty().mapTo(mutableSetOf()) { it.path }
-            val named = if (early == null) null else placed + resolved + behind + project.path
-            if (early == null) unsure = resolved.filterTo(mutableSetOf()) { it in main }
+            val named = if (!told) null else placed + resolved + behind + project.path
+            if (!told) unsure = (resolved - placed - behind).filterTo(mutableSetOf()) { it in main }
             modules = all.map { module ->
                 val set = main[module.path]?.takeIf { named == null || module.path in named }
                     ?: return@map Module(module.path, module.buildDir, emptyList(), behind = module.path in behind)
                 // One that cannot be read before a task of the build ran must not cost the others theirs.
-                val classes = runCatching { earlyFiles(set.classes)?.files?.toList() }.getOrNull()
+                val classes = runCatching { earlyFiles(set.classes, now = true)?.files?.toList() }.getOrNull()
                 val jars = if (module.path in resolved - placed - behind) jarsOf(project, module) else emptySet()
                 Module(module.path, module.buildDir, classes, jars, module.path in behind)
             }
@@ -149,7 +152,7 @@ internal class CompiledScope(
         /** The files [module] gives those that run on it, by the paths its tasks will write them to. */
         private fun jarsOf(project: Project, module: Module): Set<File> = runCatching {
             project.project(module.path).configurations.findByName(JavaPlugin.RUNTIME_ELEMENTS_CONFIGURATION_NAME)
-                ?.let { earlyFiles(it.outgoing.artifacts.files) }?.files?.mapTo(mutableSetOf(), File::getAbsoluteFile)
+                ?.let { earlyFiles(it.outgoing.artifacts.files, now = true) }?.files?.mapTo(mutableSetOf(), File::getAbsoluteFile)
         }.getOrNull().orEmpty()
 
         /**

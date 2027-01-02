@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCode
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
@@ -92,6 +93,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.wiring.StoredStart
+import io.github.zeuspizza.yoriwake.gradle.wiring.UnstorableValues
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
 import io.github.zeuspizza.yoriwake.gradle.wiring.withVariables
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
@@ -286,8 +288,8 @@ internal abstract class ExplainTask : DefaultTask() {
 
     /** The test task's input files beyond its classpath, as the run lists them; every one of [changed] when they are not known. */
     private fun taskInputsOf(changed: List<String>): List<String> {
-        val inputs = earlyFiles(testInputs ?: return emptyList())
-        val owned = testOwned?.let(::earlyFiles)
+        val inputs = earlyFiles(testInputs ?: return emptyList(), now = true)
+        val owned = testOwned?.let { earlyFiles(it, now = true) }
         return if (inputs == null || owned == null) changed else extraTaskInputs(rootDir, inputs.files, owned.files)
     }
 
@@ -355,6 +357,10 @@ internal abstract class ExplainTask : DefaultTask() {
     /** Set when the plugin declined the `Test` task, which leaves nothing to explain. */
     @get:Internal("the decline's sentence, printed as is")
     var declined: String? = null
+
+    /** Why this task could not read how the tests start, in the words it prints ([UnstorableValues]); absent where it could. */
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val unread: Property<String>
 
     /** The decline's kind token, printed beside [declined]. */
     @get:Internal("the decline's token, printed as is")
@@ -433,6 +439,16 @@ internal abstract class ExplainTask : DefaultTask() {
                     "for this task, so " +
                     "there is no selection to explain."
             )
+            return
+        }
+        unread.orNull?.let { reason ->
+            if (query != null) {
+                answerEverything(values[SettingsCatalog.base], null, "not known which tests would run: $reason", null)
+                return
+            }
+            // An earlier answer is not this one's.
+            explanation.orNull?.asFile?.delete()
+            logger.lifecycle("[yoriwake] $taskPath: no explanation: $reason")
             return
         }
         // Before anything else, as the run declines before anything else.
@@ -706,8 +722,8 @@ internal abstract class ExplainTask : DefaultTask() {
                         else {
                             val (settings, written, untrusted) = read
                             // This task waits for the test task's classpath, not for its other inputs.
-                            val inputs = testInputs?.let(::earlyFiles)
-                            val owned = testOwned?.let(::earlyFiles)
+                            val inputs = testInputs?.let { earlyFiles(it, now = true) }
+                            val owned = testOwned?.let { earlyFiles(it, now = true) }
                             if (untrusted.isEmpty() && (inputs == null || owned == null || !owned.projects.containsAll(inputs.projects))) {
                                 DependencyRule.Effect.Unrecorded("the test task has an input that is known only once the tasks it depends on ran")
                             } else {
@@ -755,6 +771,19 @@ internal abstract class ExplainTask : DefaultTask() {
                 copy, properties, strictness, dependencies?.narrowDependencies ?: false, values[SettingsCatalog.narrowLineOnlyChanges],
                 ExplainingHost(taskPath, properties) { logger.lifecycle(it) },
             )
+            // What a query says of each changed class: of a run that runs everything too, as that is when it is asked why.
+            // It decides only where nothing has: a decision reads the whole map.
+            fun changedCode(decided: Pair<io.github.zeuspizza.yoriwake.agent.select.Selector.Decision, QueryAnswer>? = null, runsEverything: Boolean = false): List<ChangedCode.Entry>? {
+                val (decision, answer) = decided ?: runCatching {
+                    val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
+                    val decision = FilterRule.decisionFrom(inputs, copy, null)
+                    decision to QueryAnswer.of(inputs, decision, map.entries().map { it.testId() })
+                }.getOrNull() ?: return null
+                return ChangedCode.judge(
+                    taskPath, mapDir, facts, step, decision, answer, ChangedCode.modules(facts),
+                    { commit -> ChangeDetection.changedPaths(git, rootDir, commit, buildOutput.get()) }, runsEverything,
+                )
+            }
             // A query's variants: each the build's own settings with its flags on, decided as a run
             // with those flags would decide it, from the same map and change set. Before the run's
             // own refusals below, since a variant's flags can lift one (a bump narrowDependencies
@@ -814,6 +843,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     base,
                     io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                     refused, refusalKind = properties.getProperty(AgentContract.REFUSED_KIND_PROPERTY), branch = branch,
+                    changedCode = if (query == null) null else changedCode(),
                 )
                 return
             }
@@ -851,11 +881,11 @@ internal abstract class ExplainTask : DefaultTask() {
                 options.alwaysRun.takeIf { it.isNotEmpty() }?.let { properties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(",")) }
                 val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
                 if (offPlatformRunsEverything(false)) {
-                    answerEverything(base, null, offPlatformReason(), null)
+                    answerEverything(base, null, offPlatformReason(), null, changedCode = changedCode(runsEverything = true))
                     return
                 }
                 val answer = QueryAnswer.of(inputs, decision, ids)
-                answerDecided(options, base, stamp, strictness, scoped, answer, ids) { QueryHtml.changed(scoped, established, widening, decision, answer) }
+                answerDecided(options, base, stamp, strictness, scoped, answer, ids, changedCode(decision to answer)) { QueryHtml.changed(scoped, established, widening, decision, answer) }
                 return
             }
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
@@ -928,9 +958,10 @@ internal abstract class ExplainTask : DefaultTask() {
         refusalKind: String? = null,
         branch: String? = null,
         selectable: Boolean = true,
+        changedCode: List<ChangedCode.Entry>? = null,
     ) {
         if (query == null) writeUnanswered(mapDir, taskPath.get(), base, kind, reason, refusalKind, branch)
-        else answerEverything(base, kind, reason, refusalKind, selectable)
+        else answerEverything(base, kind, reason, refusalKind, selectable, changedCode)
     }
 
     private fun runCommand(): String =
@@ -942,6 +973,7 @@ internal abstract class ExplainTask : DefaultTask() {
         reason: String,
         refusalKind: String?,
         selectable: Boolean = true,
+        changedCode: List<ChangedCode.Entry>? = null,
     ) = writeQuery(
         QueryReport.Answer(
             task = taskPath.get(), pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(),
@@ -949,6 +981,9 @@ internal abstract class ExplainTask : DefaultTask() {
             refusalKind = refusalKind, reason = reason, inputs = asked?.inputs ?: QueryReport.Inputs(),
             // Whatever made this answer everything makes every variant's too, unless each was decided.
             variants = variants ?: requestedVariants?.associate { it.name to QueryReport.VariantAnswer.everything(kind?.token(), reason) },
+            mapCommit = if (changedCode == null) null else readCaptureStamp(mapDir),
+            // A task without a test executes nothing, whatever settled its answer.
+            changedCode = changedCode ?: facts?.takeIf { Audit.TaskFacts.noTestClasses(it.testOutputs.files) }?.let { emptyList() },
         )
     )
 
@@ -961,6 +996,7 @@ internal abstract class ExplainTask : DefaultTask() {
         answer: QueryAnswer,
         /** Every id of the map. */
         ids: List<String>,
+        changedCode: List<ChangedCode.Entry>?,
         /** What the page says of each changed class; asked only where there is one. */
         classes: () -> List<QueryHtml.ChangedClass>,
     ) {
@@ -974,6 +1010,7 @@ internal abstract class ExplainTask : DefaultTask() {
             unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
             known = answer.known,
             narrowings = SettingsCatalog.narrowings(strictness.token(), values[SettingsCatalog.narrowLineOnlyChanges]),
+            changedCode = changedCode,
         )
         val facts = facts!!
         writeQuery(
@@ -1090,7 +1127,9 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.parallelProperties.set(project.provider {
                     test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
                 })
-                task.parallelJvmArgs.set(project.provider { JacocoSwap.jvmArgsWithoutAgent(test) })
+                val ofTest = UnstorableValues.of(project, test, task)
+                task.unread.set(ofTest.refusal)
+                task.parallelJvmArgs.set(ofTest.reading { JacocoSwap.jvmArgsWithoutAgent(test) })
                 task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
                 task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
                 val recordSequentially = values[SettingsCatalog.recordSequentially]
@@ -1122,7 +1161,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     if (on) looseSources(project, values[SettingsCatalog.notReadByTests], BuildMemo.of(project)) else null
                 })
                 task.environment = environment
-                task.start.set(project.provider { StoredStart.of(project, test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) })
+                task.start.set(ofTest.reading { StoredStart.of(project, test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) })
                 task.develocity.set(DevelocityDetection.provider(project, test))
                 // Through a provider: Gradle applies `--tests`, and an init script's `whenReady` adds
                 // patterns, after this runs. Both are seen when the configuration cache stores its
@@ -1141,7 +1180,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 // Unknown, not empty: the change set is computed when this task runs, and an empty
                 // one could drop a changed sibling's sources. So this task always pays the full
                 // resolution.
-                val facts = classpathFacts(project, test, changedPaths = null)
+                val facts = classpathFacts(project, test, changedPaths = null, reading = ofTest)
                 task.facts = facts
                 task.mainOutputs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
                     ?.findByName(org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME)?.output?.classesDirs
@@ -1151,7 +1190,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.dependencies = DependencyFacts(
                     moduleIdentities(project),
                     classpathConfigurations(project),
-                    project.provider {
+                    ofTest.reading {
                         JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions) +
                             test.systemProperties.values.map { it.toString() }
                     },
@@ -1161,7 +1200,7 @@ internal abstract class ExplainTask : DefaultTask() {
                         untrustedAction(test, jacoco?.isEnabled == true) != null
                     },
                     values[SettingsCatalog.narrowDependencies],
-                    project.provider {
+                    ofTest.reading {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
                         val written = outputs.orNull
                         // Beside a selecting run whose inputs may not be asked for yet, not known.

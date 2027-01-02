@@ -99,6 +99,35 @@ class ServeTest {
         write("test.json", answer);
     }
 
+    private static String judged(String task, String classes) {
+        return narrowed(task, "1.2.3", 1, true).replaceFirst("\\{", "{\"base\":\"HEAD~1\",\"mapCommit\":\"0123456789abcdef\",\"changedCode\":[" + classes + "],");
+    }
+
+    private static String entry(String name, String state) {
+        return "{\"class\":\"" + name + "\",\"state\":\"" + state + "\",\"reason\":null}";
+    }
+
+    @Test
+    void theTextNamesTheChangedClassesNoTestOfTheBuildExecutes() throws IOException {
+        project(":", List.of(":"), ":test", "test.json", ":it", "it.json");
+        write("test.json", judged(":test", entry("a.A", "class-not-executed") + "," + entry("a.B", "class-not-executed")));
+        write("it.json", judged(":it", entry("a.A", "class-not-executed") + "," + entry("a.B", "executed")));
+        assertTrue(text(result(serve(call(1, "{}", true)).get(0))).contains("\nUNCOVERED: 1 changed class no recorded test executes (map at 0123456789ab): a.A."
+                + " Which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base='HEAD~1'\n"));
+        assertFalse(text(result(serve(call(1, "{\"testTask\":\"test\"}", true)).get(0))).contains("UNCOVERED"), "the tests of the other task are not asked");
+
+        write("it.json", judged(":it", entry("a.A", "class-not-executed") + "," + entry("a.B", "class-not-executed") + "," + entry("a.C", "class-not-executed") + ","
+                + entry("a.D", "class-not-executed")).replace("0123456789abcdef", "fedcba"));
+        write("test.json", judged(":test", entry("a.A", "class-not-executed") + "," + entry("a.B", "class-not-executed") + "," + entry("a.C", "class-not-executed") + ","
+                + entry("a.D", "class-not-executed")).replace("HEAD~1", "main"));
+        assertTrue(text(result(serve(call(1, "{}", true)).get(0))).contains("\nUNCOVERED: 4 changed classes no recorded test executes (maps at 0123456789ab, fedcba):"
+                + " a.A, a.B, a.C and 1 more, in changedCode. Which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base='HEAD~1';"
+                + " ./gradlew yoriwakeChangedCoverage -Pyoriwake.base=main\n"));
+
+        project(":", List.of(":", ":plain"), ":test", "test.json", ":it", "it.json");
+        assertFalse(text(result(serve(call(1, "{}", true)).get(0))).contains("UNCOVERED"), "a project without an answer may run it");
+    }
+
     private List<Map<String, Object>> serve(long timeoutMillis, String... lines) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ServeEntry entry = new ServeEntry(new ByteArrayInputStream((String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8)), timeoutMillis);

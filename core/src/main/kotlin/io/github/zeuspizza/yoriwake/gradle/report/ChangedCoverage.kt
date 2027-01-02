@@ -329,7 +329,7 @@ internal object ChangedCoverage {
      * and the name of each class written in one. The compiler leaves a variable named for the function in
      * its own body. It leaves one in each caller too, named for what is called, not for the caller.
      */
-    private fun inlineOf(classes: List<Pair<String, ByteArray>>): Set<String> {
+    fun inlineOf(classes: List<Pair<String, ByteArray>>): Set<String> {
         val nodes = classes.map { nodeOf(it.second) }
         val found = HashSet<String>()
         fun name(internal: String) = internal.replace('/', '.')
@@ -356,8 +356,11 @@ internal object ChangedCoverage {
         return found
     }
 
+    /** Whether a source set of this name holds tests, where nothing else says so. */
+    fun looksLikeTests(set: String) = (set == "it" || set.contains("test", ignoreCase = true)) && !set.contains("testFixtures", ignoreCase = true)
+
     /** Which module a path belongs to, and whether its file is production code or a test's. */
-    private class Places(modules: List<Module>) {
+    class Places(modules: List<Module>) {
         private val byDir = modules.associateBy { it.dir }
 
         fun module(path: String): Module? =
@@ -370,8 +373,6 @@ internal object ChangedCoverage {
         /** The source set a path below `src` names, for a module whose own the build tool does not say. */
         private fun sourceSet(module: Module, path: String): String? =
             path.removePrefix(if (module.dir.isEmpty()) "" else "${module.dir}/").takeIf { it.startsWith("src/") }?.split('/')?.getOrNull(1)
-
-        private fun looksLikeTests(set: String) = (set == "it" || set.contains("test", ignoreCase = true)) && !set.contains("testFixtures", ignoreCase = true)
 
         /** Any file in a test source directory, resources too: what tells whether the tests changed. */
         fun isTest(path: String): Boolean {

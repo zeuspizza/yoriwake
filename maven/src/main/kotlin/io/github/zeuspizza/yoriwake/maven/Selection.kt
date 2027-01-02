@@ -41,6 +41,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import org.apache.maven.MavenExecutionException
 import org.apache.maven.execution.MavenSession
 import org.slf4j.Logger
+import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import java.io.File
 import java.util.Properties
@@ -601,9 +602,9 @@ internal class Selection(
         var refused = false
             private set
 
-        override fun lifecycle(line: String) = log.info(shown(line))
+        override fun lifecycle(line: String) = log.info(RelatedRender.beside(shown(line)))
 
-        override fun warn(line: String) = log.warn(shown(line))
+        override fun warn(line: String) = log.warn(RelatedRender.beside(shown(line)))
 
         override fun refuse(kind: RefusalKind, reason: String) {
             refused = true
