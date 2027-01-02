@@ -38,6 +38,7 @@
    "io.github.zeuspizza.yoriwake.maven.NativeTestIdsFunctionalTest": 6,
    "io.github.zeuspizza.yoriwake.maven.OptimisticModeFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.PathsNoTestReadsFunctionalTest": 5,
+   "io.github.zeuspizza.yoriwake.maven.PitestFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.PlainRunnerLastRunFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.QueryHtmlFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.ReleasedDependenciesFunctionalTest": 5,

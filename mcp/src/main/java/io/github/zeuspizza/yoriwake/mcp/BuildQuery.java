@@ -124,11 +124,13 @@ final class BuildQuery {
         final TreeSet<String> leftOut = new TreeSet<>();
         /** Modules only a Maven profile that is off adds, by directory. */
         final TreeSet<String> profileModules = new TreeSet<>();
-        /** Those of {@link #profileModules} that hold a change, as {@link TreeState#changedIn} finds them. */
+        /** Those of {@link #profileModules} that hold a change, as {@link UnbuiltModules} finds them. */
         final TreeSet<String> changedUnbuilt = new TreeSet<>();
+        /** Those of {@link #profileModules} of which nothing tells whether they changed. */
+        final TreeSet<String> unknownUnbuilt = new TreeSet<>();
         /** Test tasks Develocity runs or chooses the tests of, or may. */
         final TreeSet<String> chosenElsewhere = new TreeSet<>();
-        /** Where each project of the build is. */
+        /** Where each project of the build is: its directory, and on Maven its POM. */
         final TreeSet<String> directories = new TreeSet<>();
         /** What {@link #buildOutput} is below; null when no project says. */
         String root;
@@ -285,11 +287,18 @@ final class BuildQuery {
     }
 
     /**
+     * Has Gradle look at the files itself. While it watches them, it knows of an edit what the system reports.
+     * On a busy Mac a check said yes over an edit made just before, and the daemon's log held no report of it:
+     * that is the likely cause, not a reproduced one.
+     */
+    static final String NO_WATCHING = "--no-watch-fs";
+
+    /**
      * What the query says of the build a {@link #safeRun} runs, which switches Maven's build cache off. With
      * Gradle's `--continue` as that run has it: a build script may ignore failing tests under it alone.
      */
     Answers testTasks(long timeout) throws Failure {
-        return run(new Request(List.of(), List.of(), null, null, null), List.of(host == Host.MAVEN ? NO_BUILD_CACHE : "--continue"), timeout);
+        return run(new Request(List.of(), List.of(), null, null, null), host == Host.MAVEN ? List.of(NO_BUILD_CACHE) : List.of(NO_WATCHING, "--continue"), timeout);
     }
 
     /**
@@ -299,6 +308,7 @@ final class BuildQuery {
     List<String> safeRun(Collection<String> names, File answers) {
         List<String> command = new ArrayList<>(tool());
         if (host == Host.GRADLE) {
+            command.add(NO_WATCHING);
             command.add("--continue");
             for (String name : names) {
                 command.add(name);

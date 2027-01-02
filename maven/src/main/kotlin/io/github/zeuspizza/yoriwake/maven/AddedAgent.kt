@@ -36,8 +36,10 @@ internal class AddedAgent(
      */
     fun addTo(project: MavenProject, runs: List<Pair<TestExecutions.Found, ScopeOutcome.NotApplied?>>): Boolean {
         if (runs.isEmpty() || bringsJacoco(project, runs.map { it.first })) return true
-        // A yoriwake goal answers for the build that does run them.
-        if (!asksYoriwake(goals) && (!hasPhase(goals) || !reachesTests(goals) || runs.all { (found, _) -> skips(found) })) return false
+        // A yoriwake goal answers for the build that does run them, and so does the answer PIT is handed.
+        if (!PitestAnswer.isNamed(goals, project)) {
+            if (!asksYoriwake(goals) && (!hasPhase(goals) || !reachesTests(goals) || runs.all { (found, _) -> skips(found) })) return false
+        }
         val refusal = refusal(project, runs)
         if (refusal != null) {
             session.repositorySession.data.set(keyOf(project), listOf(refusal.kind.name, refusal.detail, refusal.remedy.orEmpty()).joinToString(SEPARATOR))

@@ -1,8 +1,11 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
+import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.bytecode.PartlyRecorded
+import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
 import java.io.File
 
 /**
@@ -41,6 +44,8 @@ internal object QueryReport {
         val tagScanIncomplete: String? = null,
         /** The `dependsOn` entries scoped to tests, `glob{pattern,...}`: the run adds what they name. */
         val scopedDependsOn: List<String> = emptyList(),
+        /** Map-known test classes that declare a test the map does not hold ([PartlyRecorded]): it runs as not in the map. */
+        val partlyRecordedClasses: List<String> = emptyList(),
     )
 
     /**
@@ -188,6 +193,12 @@ internal object QueryReport {
         val limit: Int? = null,
         /** Each `--variants` setting's decision by its name; null when none was asked for. */
         val variants: Map<String, VariantAnswer>? = null,
+        /** The module's own compiled main classes the change holds, which the listed tests are every recorded test of; null on a full run, or when it is not known where they are compiled. */
+        val mutableClasses: List<String>? = null,
+        /** Where [mutableClasses] were looked for. */
+        val mainOutputs: List<String> = emptyList(),
+        /** What breaks that promise: [SettingsCatalog.narrowings] in force. */
+        val narrowings: List<String> = emptyList(),
     ) {
         /** [tests] as far as [limit] lets them be listed. */
         val listedTests: List<QueryAnswer.Test> get() = if (limit == null) tests else tests.take(limit)
@@ -201,6 +212,7 @@ internal object QueryReport {
                 if (fullRun) return@buildList
                 if (alsoRuns.notInMapClasses.isNotEmpty()) add("test output classes the map has never seen run as not in the map")
                 if (alsoRuns.changedTestClasses.isNotEmpty()) add("changed test classes may hold tests the map has never seen")
+                if (alsoRuns.partlyRecordedClasses.isNotEmpty()) add("known test classes declare tests the map does not hold, which run if the task runs them")
                 if (alsoRuns.alwaysRunPatterns.isNotEmpty()) add("always-run patterns are matched when the tests run")
                 alsoRuns.tags.forEach { add("tests tagged $it are judged when the tests run") }
                 alsoRuns.scopedDependsOn.forEach { add("tests the dependsOn entry $it names are judged when the tests run") }
@@ -250,9 +262,16 @@ internal object QueryReport {
                 append(if (listed.isEmpty()) "],\n" else "\n  ],\n")
                 field("truncated", truncated.toString())
             }
+            // Absent on a full run, as the list of tests is.
+            if (!everything) mutableClasses?.let {
+                field("mutableClasses", Json.strings(it))
+                field("mainOutputs", Json.strings(mainOutputs))
+            }
+            field("narrowings", Json.strings(narrowings))
             field("runCommand", Json.string(runCommand))
             append("  \"alsoRuns\": { \"notInMapClasses\": ${Json.strings(alsoRuns.notInMapClasses)}, ")
             append("\"changedTestClasses\": ${Json.strings(alsoRuns.changedTestClasses)}, ")
+            append("\"partlyRecordedClasses\": ${Json.strings(alsoRuns.partlyRecordedClasses)}, ")
             append("\"alwaysRunPatterns\": ${Json.strings(alsoRuns.alwaysRunPatterns)}, ")
             append("\"tags\": ${Json.strings(alsoRuns.tags)}, \"tagScanIncomplete\": ${Json.string(alsoRuns.tagScanIncomplete)}, ")
             append("\"scopedDependsOn\": ${Json.strings(alsoRuns.scopedDependsOn)} },\n")
@@ -304,6 +323,10 @@ internal object QueryReport {
         classGranularity: Boolean,
         limit: Int?,
         scopedDependsOn: List<String> = emptyList(),
+        /** Every id of the map. */
+        mapIds: Collection<String> = emptyList(),
+        /** Where the module's own main classes are compiled, or null when that is not known. */
+        mainOutputs: Collection<File>? = null,
     ): Answer {
         val changed = scoped.change.classPrefixes
         val head = Answer(
@@ -311,7 +334,7 @@ internal object QueryReport {
             base = common.base, mapCommit = common.mapCommit, mode = common.mode,
             fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
             inputs = common.inputs, changedClasses = changed.size, unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
-            known = answer.known, variants = common.variants,
+            known = answer.known, variants = common.variants, narrowings = common.narrowings,
         )
         if (answer.fullRun) return head
         val tags = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.tags(classpath + testOutputs, isAgent)
@@ -325,6 +348,7 @@ internal object QueryReport {
                 notInMapClasses = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(testOutputs) - answer.knownClasses,
                 // A known test class whose source changed may hold a test the map never saw.
                 changedTestClasses = answer.knownClasses.filter { known -> changed.any { known == it || known.startsWith("$it$") } },
+                partlyRecordedClasses = PartlyRecorded.classes(answer.knownClasses, mapIds, testOutputs + classpath),
                 alwaysRunPatterns = alwaysRun,
                 tags = tags.found,
                 tagScanIncomplete = tags.incomplete,
@@ -333,8 +357,15 @@ internal object QueryReport {
             openBecause = openBecause(platform, classGranularity, answer.tests),
             limit = limit,
             variants = common.variants,
+            mutableClasses = mainOutputs?.let { ownChangedClasses(it, changed) },
+            mainOutputs = mainOutputs.orEmpty().map { it.absolutePath },
+            narrowings = common.narrowings,
         )
     }
+
+    /** The classes compiled into [mainOutputs] that came from a source [changed] names, as the selector matches a covered class. */
+    fun ownChangedClasses(mainOutputs: Collection<File>, changed: Collection<String>): List<String> =
+        QueryScan.classes(mainOutputs).filter { Selector.isChanged(it, changed) }
 
     /** Why the run may run tests beside [tests], the listed ones, that no other field of the answer tells. */
     fun openBecause(platform: Boolean, classGranularity: Boolean, tests: List<QueryAnswer.Test>): List<String> = listOfNotNull(

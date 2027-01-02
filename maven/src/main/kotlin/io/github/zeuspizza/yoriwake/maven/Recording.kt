@@ -215,6 +215,7 @@ internal class Recording(
 
     override fun started(event: ExecutionEvent) {
         val execution = event.mojoExecution ?: return
+        if (PitestAnswer.isAsked(execution)) return handToPitest(event.project, execution)
         // Before yoriwake's own goals too: they judge the argLine a test JVM would get.
         if (readsAgent(execution)) addedAgent.give(event.project)
         // Read before wiring edits a configuration: an execution after this one compares it as the POM set it.
@@ -224,6 +225,16 @@ internal class Recording(
         } finally {
             if (noted != null) earlier.add(event.project, noted)
             if (isTestGoal(execution) && !running.containsKey(keyOf(event.project, execution))) addedAgent.withhold(event.project)
+        }
+    }
+
+    /** The answer is the selecting run's, which has the agent; PIT, which reads Surefire's argLine, never gets it. */
+    private fun handToPitest(project: MavenProject, execution: MojoExecution) {
+        addedAgent.give(project)
+        try {
+            PitestAnswer.hand(session, project, execution, compiledHere(project))
+        } finally {
+            addedAgent.withhold(project)
         }
     }
 

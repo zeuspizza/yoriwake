@@ -77,8 +77,59 @@ final class TreeState {
         return read(top, output, commit);
     }
 
+    /** Where this branch left the default branches of the remotes. */
+    static final class Bases {
+        final Set<String> commits;
+        /** Whether that is known of each remote that has one here. */
+        final boolean complete;
+
+        Bases(Set<String> commits, boolean complete) {
+            this.commits = commits;
+            this.complete = complete;
+        }
+    }
+
+    static Bases basesOf(File root) throws IOException {
+        Set<String> commits = new TreeSet<>();
+        boolean complete = true;
+        for (String remote : lines(git(root, false, "remote"))) {
+            String head = "refs/remotes/" + remote + "/HEAD";
+            // One at a time: of several, git answers for their merge, which hides an upstream behind its fork.
+            byte[] of = git(root, true, "merge-base", "--all", "HEAD", head);
+            if (of != null) {
+                commits.addAll(lines(of));
+            } else if (git(root, true, "symbolic-ref", "--quiet", head) != null) {
+                // Its branch is gone, or shares no commit with this one, as in a shallow clone.
+                complete = false;
+            }
+        }
+        return new Bases(commits, complete);
+    }
+
+    private static List<String> lines(byte[] printed) {
+        String text = new String(printed, StandardCharsets.UTF_8).trim();
+        return text.isEmpty() ? List.of() : Arrays.asList(text.split("\\R"));
+    }
+
+    /** Whether a change of {@code path} is one of {@code module}: of a submodule around it git names that alone. */
+    private static boolean belongs(Path path, Path module) {
+        return path.startsWith(module) || module.startsWith(path);
+    }
+
+    /** Untracked files that are a part of the project. */
+    static List<String> untracked(File top, File index, List<String> output) throws IOException {
+        List<String> paths = new ArrayList<>();
+        for (String path : names(top, index, "ls-files", "-z", "--others", "--exclude-standard")) {
+            if (Arrays.stream(path.split("/")).noneMatch(OWN_STATE::contains) && output.stream().noneMatch(path::startsWith)
+                    && !isWorktree(top, new File(top, path))) {
+                paths.add(path);
+            }
+        }
+        return paths;
+    }
+
     /** Refused where a {@code core.worktree} left in the clone makes git answer for the files of another directory. */
-    private static File topOf(File directory) throws IOException {
+    static File topOf(File directory) throws IOException {
         File top = new File(line(directory, "rev-parse", "--show-toplevel"));
         for (File each = directory.getCanonicalFile(); each != null; each = each.getParentFile()) {
             if (same(each, top)) {
@@ -146,12 +197,7 @@ final class TreeState {
                 submodules.add(path);
             }
         }
-        for (String path : names(top, index, "ls-files", "-z", "--others", "--exclude-standard")) {
-            if (Arrays.stream(path.split("/")).noneMatch(OWN_STATE::contains) && output.stream().noneMatch(path::startsWith)
-                    && !isWorktree(top, new File(top, path))) {
-                paths.add(path);
-            }
-        }
+        paths.addAll(untracked(top, index, output));
         Map<String, String> digests = new TreeMap<>();
         // Each submodule, whatever git says of it: an edit marked as none in it, or in one nested below a
         // `.gitmodules` that ignores it, is in no answer about this repository.
@@ -237,6 +283,10 @@ final class TreeState {
 
     /** One value for all the files that differ from the commit, by path and content. */
     String fingerprint() {
+        return fingerprint(digests);
+    }
+
+    static String fingerprint(Map<String, String> digests) {
         StringBuilder all = new StringBuilder();
         digests.forEach((path, digest) -> all.append(path).append('\0').append(digest).append('\0'));
         return hex(sha256().digest(all.toString().getBytes(StandardCharsets.UTF_8)));
@@ -270,25 +320,30 @@ final class TreeState {
         Set<String> changed = new TreeSet<>(digests.keySet());
         changed.removeAll(unchanged);
         for (String other : commits) {
-            byte[] names = other.matches("[0-9a-f]+") ? git(top, true, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", other, "--") : null;
+            // A submodule moved to another commit counts, whatever `.gitmodules` ignores; an edit in it is in `digests`.
+            byte[] names = other.matches("[0-9a-f]+") ? git(top, true, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty", other, "--") : null;
             if (names == null) {
                 return new TreeSet<>(directories);
             }
             changed.addAll(Arrays.asList(new String(names, StandardCharsets.UTF_8).split("\0")));
         }
+        changed.remove("");
+        File canonical = top.getCanonicalFile();
+        List<Path> paths = new ArrayList<>();
+        for (String path : changed) {
+            paths.add(pathOf(new File(canonical, path)));
+        }
         Set<String> holding = new TreeSet<>();
         for (String directory : directories) {
             Path module = pathOf(new File(root, directory).getCanonicalFile());
-            for (String path : changed) {
-                if (!path.isEmpty() && pathOf(new File(top.getCanonicalFile(), path)).startsWith(module)) {
-                    holding.add(directory);
-                }
+            if (paths.stream().anyMatch(path -> belongs(path, module))) {
+                holding.add(directory);
             }
         }
         return holding;
     }
 
-    private static String digest(File top, String name, List<String> output) throws IOException {
+    static String digest(File top, String name, List<String> output) throws IOException {
         File file = new File(top, name);
         Path path = pathOf(file);
         if (Files.isSymbolicLink(path)) {
@@ -331,7 +386,7 @@ final class TreeState {
     private static String hex(byte[] bytes) {
         StringBuilder hex = new StringBuilder();
         for (byte b : bytes) {
-            hex.append(String.format("%02x", b));
+            hex.append(Character.forDigit(b >> 4 & 15, 16)).append(Character.forDigit(b & 15, 16));
         }
         return hex.toString();
     }
@@ -341,7 +396,7 @@ final class TreeState {
         return new String(git(directory, false, command), StandardCharsets.UTF_8).replaceFirst("\\r?\\n$", "");
     }
 
-    private static List<String> names(File directory, File index, String... command) throws IOException {
+    static List<String> names(File directory, File index, String... command) throws IOException {
         List<String> names = new ArrayList<>();
         for (String name : new String(git(directory, index, false, command), StandardCharsets.UTF_8).split("\0")) {
             if (!name.isEmpty()) {
