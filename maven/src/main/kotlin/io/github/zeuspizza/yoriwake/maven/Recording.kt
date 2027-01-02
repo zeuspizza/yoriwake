@@ -301,7 +301,7 @@ internal class Recording(
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
         carryCoverage(event.project, execution, run)
         reportDeselected(event.project, execution, run)
-        BuildsAtOnce.ended(run.mapDir, passed = succeeded && run.successMeansPassed)
+        BuildsAtOnce.ended(run.mapDir, passed = if (!succeeded) false else true.takeIf { run.successMeansPassed })
         decode(event.project, execution, key, run, succeeded, event.exception)
     }
 
@@ -756,6 +756,7 @@ internal class Recording(
                 run.judgesPlainRunners, Declines.forksOf(project, session, execution.configuration ?: Xpp3Dom("configuration")),
             )
         }.getOrNull()
+        val noneReported = { run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports) }
         DecodeRun(
             taskPath = nameOf(project, execution),
             patterns = patterns,
@@ -821,6 +822,7 @@ internal class Recording(
             selectCommand = "mvn verify -D${SettingNames.SELECT}".takeIf { settingsOf(project)[SettingsCatalog.namedTestsHint] },
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
+            heapSetting = "MAVEN_OPTS or .mvn/jvm.config",
             firstToAdvise = { AdvisedOnce.first(session) },
             recorded = { first -> tableTask?.let { recorded += SettingsTable.Recorded(it, first) } },
             testJava = {
@@ -829,9 +831,8 @@ internal class Recording(
                 if (configuration?.getChild("jvm")?.value.orEmpty().trim().let { it.startsWith("\${") && it != "\${jvm}" }) null
                 else configuration?.let { TestJvm.java(project, session, it, parameter(project, it, "jvm", "jvm")) }
             },
-            noTestRan = {
-                succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
-            },
+            noTestRan = { succeeded && noneReported() },
+            noTestStarted = noneReported,
         ).run()
         if (tableTask != null && !SettingsTable.hasMap(run.mapDir) && Audit.TaskFacts.read(run.mapDir).noTests != true) recordedNothing += tableTask
     }

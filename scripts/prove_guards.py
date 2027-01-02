@@ -904,7 +904,7 @@ def unit_suite():
          # Which map of another git worktree a new one may start from.
          "--tests", "*WorktreeMapsTest*", "--tests", "*NamedPlacesTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
-         "--tests", "*ChangeSetFileNameTest*", "--tests", "*BuildsAtOnceTest*", "--tests", "*LastRunBeforeReturnTest*", "--tests", "*RunningTasksTest*",
+         "--tests", "*ChangeSetFileNameTest*", "--tests", "*BuildsAtOnceTest*", "--tests", "*LastRunBeforeReturnTest*", "--tests", "*FailedRecordingTest*", "--tests", "*AtomicWriteTest*", "--tests", "*RunningTasksTest*",
          # One decision record out of every test JVM's, and what is told to the build of a run that ran none.
          "--tests", "*DecisionPartsTest*", "--tests", "*LeftOutEverythingTest*", "--tests", "*DeleteLeftExecutionFileTest*",
          # Where a changed path stands once its links are followed.
@@ -3600,7 +3600,7 @@ MUTATIONS = [
     # With no map the test JVM runs everything and names the missing map; a rule that reads the map
     # refusing first names a table instead, and the record no longer says what the user can act on.
     ("a run with no map names a table", SELECTING_STEP,
-     "        val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)",
+     "        val noMap = unfinished != null || io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)",
      "        val noMap = false",
      functional_suite, "a selecting run with no map names the missing map and the next one narrows"),
     # A changed annotation on a class the map holds selects the tests that loaded the class or read
@@ -5487,14 +5487,52 @@ MUTATIONS = [
     # that failed under a filter would be skipped on its older passing record.
     # Re-anchored: the decode also passes the classes Gradle's report saw fail.
     ("a discarded capture forgets the failures it saw", DECODE_RUN,
-     "            val failures = runCatching { CoverageDecoder.carryFailures(mapDir, reported) }.getOrElse { problem ->",
-     "            val failures = runCatching { 0 }.getOrElse { problem ->",
+     "            CoverageDecoder.carryFailures(mapDir, reported).also {",
+     "            0.also {",
      functional_suite, "a class whose teardown fails after its tests passed still runs on the next unrelated change"),
+    # A recording that fails or is killed before it writes keeps the older map, which then says that a
+    # test passes which that run saw fail, unless the failure is marked there first.
+    ("a recording leaves the older map without the failures it saw", DECODE_RUN,
+     "        val marked = if (!hadMap || !hasWorkerRecords && (selecting",
+     "        val marked = if (!hadMap || startedAt > 0 || !hasWorkerRecords && (selecting",
+     unit_suite, "a recording that fails before it writes leaves the older map, with the test it saw fail marked"),
+    ("a killed recording leaves the older map though nobody could say which classes failed", DECODE_RUN,
+     "        if (marked == null) unfinish(UNMARKED)\n",
+     "",
+     unit_suite, "while the records are read there is no older map where a red run left no report to tell its failures by"),
+    ("a recording keeps the older map though nobody could say which classes failed", DECODE_RUN,
+     "        if (asked && !JUnitXmlFailures.complete(junitXml, since)) return null",
+     "        if (asked && JUnitXmlFailures.complete(junitXml, since)) return null",
+     unit_suite, "without the host's report nobody knows which classes failed, so the older map is not kept"),
+    ("an earlier run's report vouches for the failures of this one", DECODE_RUN,
+     "        if (asked && !JUnitXmlFailures.complete(junitXml, since)) return null",
+     "        if (asked && !JUnitXmlFailures.complete(junitXml, since - since)) return null",
+     unit_suite, "an earlier run's report says nothing of the classes that failed in this one"),
+    ("a run that did not pass and shows no failure keeps the older map", DECODE_RUN,
+     "            if (asked && reported.isEmpty() && !CoverageDecoder.sawFailure(mapDir)) {",
+     "            if (asked && reported.isEmpty() && CoverageDecoder.carriesNothing(mapDir, reported)) {",
+     unit_suite, "a run that did not pass and shows no failure leaves no older map"),
+    ("a failed recording keeps a map it had begun to replace", DECODE_RUN,
+     "            val kept = if (hadMap && !wrote) marked else null",
+     "            val kept = if (hadMap) marked else null",
+     unit_suite, "a recording that fails once it writes leaves no map to select with"),
+    ("records of another version are read for their failures", COVERAGE_DECODER,
+     "        refuseForeignWorkers(workers)\n        workers.forEach { worker ->",
+     "        workers.forEach { worker ->",
+     unit_suite, "a run whose coverage is not kept gives the map up where its failures cannot be marked"),
+    ("an older error explains a recording that was killed", DECODE_RUN,
+     "        Audit.TaskFacts.recordDecodeRefusal(mapDir, Audit.TaskFacts.DECODE_STOPPED)\n",
+     "",
+     unit_suite, "while the records are read the older map holds the failures already, and the facts say that it stopped"),
+    ("the run after an unfinished recording names what follows from it", SELECTING_STEP,
+     "        val unfinished = unfinished(mapDir)\n",
+     "        val unfinished = unfinished(mapDir)?.takeIf(String::isEmpty)\n",
+     unit_suite, "the run after a recording that failed names its error and no reason that follows from it"),
     # The other half of what a discarded capture keeps: a failure only Gradle's report holds, from a
     # test JVM stopped before its records were written.
     ("a discarded capture forgets the failures only Gradle's report saw", DECODE_RUN,
-     "                JUnitXmlFailures.classes(junitXml) { report, problem ->",
-     "                JUnitXmlFailures.classes(null) { report, problem ->",
+     "            JUnitXmlFailures.classes(junitXml, since) { report, problem ->",
+     "            JUnitXmlFailures.classes(null, since) { report, problem ->",
      functional_suite, "a failure only Gradle's report kept still runs on the next unrelated change"),
     ("the decode is never told where Gradle's report is", DECODE_TASK,
      "                task.junitXml = test.reports.junitXml.outputLocation.asFile.orNull",
@@ -11408,7 +11446,7 @@ MUTATIONS = [
      maven_suite, "an execution on JUnit 4 alone audits as off the Platform with a Maven remedy"),
     # The audit takes declines from Maven's own route, so a declined execution reads its remedy.
     ("the Maven audit leaves an execution's decline out", MAVEN_AUDIT,
-     "            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true)",
+     "            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true, hasMap = SettingsTable.hasMap(mapDir))",
      "            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = null, maven = true)",
      maven_suite, "a legacy provider named in the POM audits with its decline's remedy"),
     ("a declined run's line names Gradle's flag on Maven", SELECTING_STEP,

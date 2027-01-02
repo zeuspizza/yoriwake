@@ -188,6 +188,12 @@ internal object Audit {
 
             const val FILE = "task-facts"
 
+            /** What [decodeRefused] says while a decode runs, and so after one that was killed. */
+            const val DECODE_STOPPED = "it was stopped before it ended"
+
+            /** What [decodeRefused] starts with where a map that was whole was put out of use. */
+            const val GIVEN_UP = "given up: "
+
             /** Names the JUnit Platform, which is the only framework this tool can deselect within. */
             const val PLATFORM = "junit-platform"
 

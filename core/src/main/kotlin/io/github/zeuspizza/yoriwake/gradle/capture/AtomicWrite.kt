@@ -15,7 +15,10 @@ internal fun writeAtomically(target: File, content: String) = writeAtomically(ta
 
 /** As above, for content too large to hold as one text. */
 internal fun writeAtomically(target: File, temporary: File = File(target.parentFile, target.name + ".tmp"), content: (Writer) -> Unit) {
-    temporary.bufferedWriter().use(content)
+    runCatching { temporary.bufferedWriter().use(content) }.onFailure {
+        temporary.delete()
+        throw it
+    }
     if (temporary.renameTo(target)) {
         return
     }
