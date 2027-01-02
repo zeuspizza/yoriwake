@@ -74,7 +74,7 @@ class RunOfNoTestFunctionalTest : CleanCheckoutSupport() {
     fun `a run in which a class starts and gives no test stands for no other change`(@TempDir root: File) = assertNoneIsLost(
         root,
         Shape(
-            "a factory that gives none", "", own = "yoriwake { alwaysRun.add(\"*Contract*\") }\n", says = refused,
+            "a factory that gives none", "", own = "yoriwake { alwaysRun.add(\"*Contract*\") }\n", says = refused, empty = "Contract\$Inner",
             files = listOf(
                 "app/src/test/java/dev/sample/Contract.java" to """
                     package dev.sample;
