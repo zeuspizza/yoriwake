@@ -17,8 +17,8 @@ internal object ReportDeselectedWiring {
 
     /**
      * Removes what a failed run added, before any run of [test]: Gradle does not know those files as the task's,
-     * so it would leave them, and not store the next run's result in its cache. A condition, as those are
-     * asked before Gradle looks at the outputs.
+     * so it would leave them in a directory outside the build directory, and not store the next run's result in
+     * its cache. A condition, as those are asked before Gradle looks at the outputs.
      */
     fun clearAlways(test: Test) {
         test.onlyIf("yoriwake removed the reports it added to a failed run") {

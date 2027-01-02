@@ -121,25 +121,27 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a failing run reports the left-out tests too, and the next one starts anew`(@TempDir dir: File) {
-        recorded(dir)
+        // Outside the build directory: inside it, Gradle empties a report's directory before each run itself.
+        recorded(dir, base + on + "\ntasks.test { reports.junitXml.outputLocation = layout.projectDirectory.dir(\".gradle/out\") }")
+        val added = File(dir, ".gradle/out/TEST-dev.sample.ShownTest.xml")
         change(dir, 2)
 
         val failed = runner(dir, "test", "-Pyoriwake.select").buildAndFail()
 
         assertContains(failed.output, "added 6 left-out tests to the JUnit XML report as skipped")
-        assertEquals("failure", cases(dir).entries.single { it.key.name == "value()" }.value)
-        assertTrue(report(dir, "dev.sample.ShownTest").isFile)
+        assertEquals("failure", cases(dir, "../.gradle/out").entries.single { it.key.name == "value()" }.value)
+        assertTrue(added.isFile)
 
         // Gradle knows nothing of a report added after the task failed, and yoriwake may be off by the next run.
         change(dir, 1)
         runner(dir, "test", "-Pyoriwake.disabled", "--tests", "*GammaTest").build()
-        assertFalse(report(dir, "dev.sample.ShownTest").exists())
+        assertFalse(added.exists())
         change(dir, 2)
         runner(dir, "test", "-Pyoriwake.select").buildAndFail()
         change(dir, 1)
         val off = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.reportDeselected=false", "--tests", "*GammaTest").build()
         assertEquals(TaskOutcome.SUCCESS, off.task(":test")?.outcome)
-        assertEquals(setOf("dev.sample.GammaTest"), cases(dir).keys.map { it.className }.toSet())
+        assertEquals(setOf("dev.sample.GammaTest"), cases(dir, "../.gradle/out").keys.map { it.className }.toSet())
     }
 
     @Test
@@ -186,6 +188,7 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
         assertTrue(cases(temp(dir)).values.any { it.startsWith("not selected") })
         val output = runner(temp(dir), "test", "-Pyoriwake.complement").build().output
         assertContains(output, "left out as already run")
+        assertFalse("JUnit XML" in output, output)
         assertFalse(cases(temp(dir)).values.any { it.startsWith("not selected") }, output)
     }
 
