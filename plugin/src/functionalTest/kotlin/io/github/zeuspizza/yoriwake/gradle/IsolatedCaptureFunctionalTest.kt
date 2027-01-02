@@ -358,11 +358,11 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
             ignoreFailures = true
             doLast {
                 mapRoot.walk().filter { it.parentFile.name == "loaded" && it.extension == "txt" }.toList().forEach { list ->
-                    val acl = java.nio.file.Files.getFileAttributeView(list.toPath(), java.nio.file.attribute.AclFileAttributeView::class.java)
+                    val acl = Files.getFileAttributeView(list.toPath(), AclFileAttributeView::class.java)
                     if (acl == null) list.setReadable(false)
                     else acl.acl = listOf(
-                        java.nio.file.attribute.AclEntry.newBuilder().setType(java.nio.file.attribute.AclEntryType.DENY)
-                            .setPrincipal(acl.owner).setPermissions(java.nio.file.attribute.AclEntryPermission.READ_DATA).build(),
+                        AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(acl.owner)
+                            .setPermissions(AclEntryPermission.READ_DATA).build(),
                     ) + acl.acl
                 }
             }
@@ -374,7 +374,8 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
         val probe = File(dir, "probe").apply { writeText("") }
         assumeTrue(makeUnreadable(probe), "this user can read a file denied to it (root?)")
         probe.delete()
-        sample(dir, hostBuild(failingRecording))
+        // Imported, as `java` in a build script is the plugin's extension.
+        sample(dir, "import java.nio.file.Files\nimport java.nio.file.attribute.*\n" + hostBuild(failingRecording))
         runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
         val alpha = File(dir, oneTest.first)
         alpha.writeText(oneTest.second.replace("assertEquals(2", "assertEquals(5"))
