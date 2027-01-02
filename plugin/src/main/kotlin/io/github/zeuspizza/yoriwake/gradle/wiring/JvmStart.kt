@@ -27,8 +27,21 @@ internal object JvmStart {
     /** The variables a JVM takes options from. */
     private val VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "OPENJ9_JAVA_OPTIONS", "IBM_JAVA_OPTIONS")
 
-    /** What the build's providers give, such as a heap size, which Gradle takes for no input; the one agent let through apart. */
-    fun provided(test: Test): List<String> = test.jvmArgumentProviders.flatMap { it.asArguments() }.filterNot { it.startsWith("-javaagent:") }
+    /**
+     * A digest of how the test JVMs of [test] are started, as far as Gradle takes it for no input of the task: how the
+     * classes are dealt out to them, where they start, and what the build's argument providers give, such as a heap size.
+     */
+    fun digestOf(test: Test): String {
+        val directory = test.workingDir
+        val parts = listOf("${test.maxParallelForks}", "${test.forkEvery}", directory.path, "${directory.isDirectory}") +
+            // JaCoCo's agent lies where each build unpacks it, and is told by its name and options.
+            test.jvmArgumentProviders.flatMap { it.asArguments() }.map { AGENT_PLACE.replace(it, "-javaagent:") }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        parts.forEach { digest.update("${it.length}:$it".toByteArray()) }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private val AGENT_PLACE = Regex("^-javaagent:(?:[^=]*[/\\\\])?")
 
     /** The first of [options], or of the variables of [environment], that is not known to run nothing; null for none. */
     fun unknown(options: List<String>, environment: Map<String, *>): String? {

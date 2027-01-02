@@ -80,7 +80,7 @@ internal object QueryScan {
     }
 
     /** What one jar holds, so a jar on many tasks' classpaths is read once per daemon. */
-    private class JarTags(val globs: Set<String>, val alwaysRun: Boolean, val unstarted: String?, val bytes: Long)
+    private class JarTags(val globs: Set<String>, val alwaysRun: Boolean, val unstarted: String?, val junits: Boolean, val bytes: Long)
 
     private val jars = ConcurrentHashMap<String, JarTags>()
 
@@ -90,6 +90,8 @@ internal object QueryScan {
         val alwaysRun: Boolean,
         /** A class JUnit calls though no test or container starts ([JUnitTypes.REFUSED]), but for JUnit's own; null for none. */
         val unstarted: String?,
+        /** The entries of the class path that hold a class in one of JUnit's packages. */
+        val junits: Set<File>,
     )
 
     /**
@@ -105,6 +107,7 @@ internal object QueryScan {
         val globs = sortedSetOf<String>()
         var alwaysRun = false
         var unstarted: String? = null
+        val junits = HashSet<File>()
         // Counted from a remembered jar as well, so the answer does not depend on what the daemon read before.
         var read = 0L
         for (entry in classpath) {
@@ -116,6 +119,7 @@ internal object QueryScan {
                     globs += globsIn(bytes)
                     alwaysRun = alwaysRun || contains(bytes, ALWAYS_RUN)
                     unstarted = unstarted ?: runsUnstarted(bytes)
+                    if (JUnitTypes.isInItsPackages(it.relativeTo(entry).invariantSeparatorsPath)) junits += entry
                 }
             } else if (entry.isFile && (entry.name.endsWith(".jar") || entry.name.endsWith(".zip"))) {
                 val jar = tagsOfJar(entry, budget)
@@ -124,9 +128,10 @@ internal object QueryScan {
                 globs += jar.globs
                 alwaysRun = alwaysRun || jar.alwaysRun
                 unstarted = unstarted ?: jar.unstarted
+                if (jar.junits) junits += entry
             }
         }
-        Declared(globs, alwaysRun, unstarted)
+        Declared(globs, alwaysRun, unstarted, junits)
     }.getOrNull()
 
     private fun tagsOfJar(jar: File, budget: Long): JarTags {
@@ -136,6 +141,7 @@ internal object QueryScan {
             val globs = mutableSetOf<String>()
             var alwaysRun = false
             var unstarted: String? = null
+            var junits = false
             var read = 0L
             ZipFile(jar).use { zip ->
                 // Past the budget the tags cannot be told anyway.
@@ -145,15 +151,18 @@ internal object QueryScan {
                     globs += globsIn(bytes)
                     alwaysRun = alwaysRun || contains(bytes, ALWAYS_RUN)
                     unstarted = unstarted ?: runsUnstarted(bytes)
+                    // Under `META-INF/versions/<n>/` too, where a later Java looks first.
+                    junits = junits || JUnitTypes.isInItsPackages(entry.name.replace(VERSIONED, ""))
                 }
             }
-            JarTags(globs, alwaysRun, unstarted, read)
+            JarTags(globs, alwaysRun, unstarted, junits, read)
         }
     }
 
     private val DEPENDS_ON = DependsOn.TAG_PREFIX.toByteArray(Charsets.UTF_8)
     private val ALWAYS_RUN = AlwaysRun.TAG.toByteArray(Charsets.UTF_8)
 
+    private val VERSIONED = Regex("^META-INF/versions/\\d+/")
     private val REFUSED = JUnitTypes.REFUSED.map { it.toByteArray(Charsets.UTF_8) }
 
     /** The class [bytes] hold, where it extends one of [JUnitTypes.REFUSED] directly; a class that extends it in turn has that one beside it. */
@@ -161,7 +170,7 @@ internal object QueryScan {
         if (REFUSED.none { contains(bytes, it) }) return null
         // One this cannot read is told as such a class, and leaves the tags of the others to be read.
         val reader = runCatching { ClassReader(bytes) }.getOrElse { return "a class that cannot be read" }
-        if (reader.className.startsWith("org/junit/")) return null
+        if (JUnitTypes.isInItsPackages(reader.className)) return null
         // A type nested in one of them implements it.
         return reader.className.takeIf { (reader.interfaces.toList() + reader.superName).filterNotNull().any { type -> JUnitTypes.REFUSED.any { type == it || type.startsWith("$it$") } } }
     }

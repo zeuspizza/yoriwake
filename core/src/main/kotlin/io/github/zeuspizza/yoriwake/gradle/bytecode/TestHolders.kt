@@ -145,12 +145,15 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
 
     /**
      * What the class path holds that JUnit, or the JVM, may run though no test and no container starts, but for
-     * yoriwake's own and the classes [QueryScan.declared] looks at; null for nothing.
+     * yoriwake's own and the classes [QueryScan.declared] looks at; null for nothing. [junits] are the entries it found a
+     * class of JUnit's packages in: one that does not say which JUnit it is may be any, or the build's own code.
      */
-    fun runsUnstarted(): String? = (JUnitTypes.REFUSED_SERVICES + JUnitTypes.REFUSED_JDK_SERVICES).firstNotNullOfOrNull { service ->
-        entries.firstNotNullOfOrNull { entry -> providers(entry, service).firstOrNull { !it.startsWith("org.junit.") } }
+    fun runsUnstarted(junits: Set<File>): String? = (JUnitTypes.REFUSED_SERVICES + JUnitTypes.REFUSED_JDK_SERVICES).firstNotNullOfOrNull { service ->
+        entries.firstNotNullOfOrNull { entry -> providers(entry, service).firstOrNull { !JUnitTypes.isInItsPackages(it) } }
             ?.let { "$it runs as a $service" }
     } ?: entries.filterIsInstance<Jar>().firstOrNull { it.unscanned }?.let { "${it.name} is an archive whose classes were not looked at" }
+        ?: entries.firstOrNull { it.file in junits && (it as? Jar)?.ofJUnit() == null }
+            ?.let { "${it.file.name} holds classes in JUnit's packages and does not say which JUnit it is" }
         ?: JUnitTypes.unknown(entries.filterIsInstance<Jar>().mapNotNull(Jar::ofJUnit))
 
     /**
@@ -172,7 +175,7 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
         }
         while (open.isNotEmpty()) {
             val next = open.removeFirst()
-            if (next == JUNITS_OWN_LABEL || next.startsWith("org/junit/") || isJdk(next)) continue
+            if (next == JUNITS_OWN_LABEL || JUnitTypes.isInItsPackages(next) || isJdk(next)) continue
             // Java leaves out an annotation whose class is not there.
             val annotation = shape(next) ?: continue
             enums += annotation.values.enums + annotation.defaults.enums
@@ -243,25 +246,26 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
     override fun close() = entries.forEach { runCatching(it::close) }
 
     private interface Entry : Closeable {
+        val file: File
         fun read(path: String): ByteArray?
 
-        /** Whether the build itself makes it, as far as its place tells: a directory, or a jar in none a build tool downloads to. */
+        /** Whether the build itself, or one beside it, may make it: a directory, or a jar Gradle did not download. */
         val builtHere: Boolean
     }
 
-    private class Directory(private val root: File) : Entry {
-        override fun read(path: String) = File(root, path).takeIf(File::isFile)?.readBytes()
+    private class Directory(override val file: File) : Entry {
+        override fun read(path: String) = File(file, path).takeIf(File::isFile)?.readBytes()
         override val builtHere get() = true
         override fun close() {}
     }
 
-    private class Jar(private val jar: JarFile) : Entry {
-        val name: String get() = File(jar.name).name
+    private class Jar(private val jar: JarFile, override val file: File) : Entry {
+        val name: String get() = file.name
 
         /** Whether [QueryScan] passes it over by its name, where a JVM reads it all the same. */
         val unscanned: Boolean get() = !name.endsWith(".jar") && !name.endsWith(".zip")
 
-        override val builtHere get() = jar.name.replace(File.separatorChar, '/').let { "/modules-2/files-2.1/" !in it && "/.m2/" !in it }
+        override val builtHere get() = jar.name.replace(File.separatorChar, '/').let { "/modules-2/files-2.1/" !in it }
 
         /** The name and version of JUnit's own jar, as its manifest tells; null for any other. */
         fun ofJUnit(): Pair<String, String>? {
@@ -285,7 +289,7 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
      */
     private fun jar(file: File): Jar? = try {
         // The test JVM's own version may read another variant of a multi-release jar's class: none adds a test.
-        Jar(JarFile(file, false, ZipFile.OPEN_READ, Runtime.version()))
+        Jar(JarFile(file, false, ZipFile.OPEN_READ, Runtime.version()), file)
     } catch (e: ZipException) {
         if (endsAsArchive(file)) throw e
         null

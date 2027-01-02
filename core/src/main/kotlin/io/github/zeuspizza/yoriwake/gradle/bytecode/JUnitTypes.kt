@@ -41,6 +41,12 @@ internal object JUnitTypes {
         "5.11.4" to "1.11.4", "5.12.2" to "1.12.2", "5.13.4" to "1.13.4", "5.14.5" to "1.14.5", "6.0.3" to "6.0.3", "6.1.3" to "6.1.3",
     )
 
+    /** The packages of JUnit's own code. What lies in one is JUnit's only where its jar says so: see [TestHolders.runsUnstarted]. */
+    private val PACKAGES = listOf("org/junit/jupiter/", "org/junit/platform/", "org/junit/vintage/")
+
+    /** Whether the class [name] (`a/b`, or `a.b`) is in one of JUnit's packages; another under `org.junit` is anyone's. */
+    fun isInItsPackages(name: String): Boolean = name.replace('.', '/').let { PACKAGES.any(it::startsWith) }
+
     private val PLATFORM = setOf("junit-platform-launcher", "junit-platform-engine", "junit-platform-commons")
     private val JUPITER = setOf("junit-jupiter-api", "junit-jupiter-engine")
 

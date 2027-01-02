@@ -165,7 +165,7 @@ internal class RunsNone(
                 tags.alwaysRun -> "a class on its classpath holds the ${AlwaysRun.TAG} tag"
                 tags.globs.isNotEmpty() -> "a ${DependsOn.TAG_PREFIX} tag may name a changed path"
                 tags.unstarted != null -> "JUnit calls ${tags.unstarted} though no test starts"
-                else -> holders.runsUnstarted()
+                else -> holders.runsUnstarted(tags.junits)
                     ?: RecordedTests.unrecorded(outputs, holders, ids)?.let { "$it may hold a test the map lacks, or code that runs as it is read" }
             }
         }

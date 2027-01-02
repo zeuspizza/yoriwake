@@ -526,7 +526,7 @@ private fun keyOnWhatRuns(
         val why = answer.whyItMayRun
         if (why == null) {
             task.logger.info("[yoriwake] ${task.path}: no test runs for this change, so another change's result of none stands for it")
-            task.systemProperty(CHANGE_STATE_PROPERTY, RUNS_NONE + "in ${task.maxParallelForks} JVM(s) of ${task.forkEvery} classes, started with ${JvmStart.provided(task)}, $HANDED${answer.handed}")
+            task.systemProperty(CHANGE_STATE_PROPERTY, RUNS_NONE + "started ${JvmStart.digestOf(task)}, $HANDED${answer.handed}")
             RunsNone.note(task)
         } else {
             task.logger.info("[yoriwake] ${task.path}: its result is this change's alone, as a test may run: $why")

@@ -1,11 +1,39 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import org.gradle.api.tasks.testing.Test as TestTask
+import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 /** Which options start a test JVM that may run code beside its tests. */
 class JvmStartTest {
+
+    @TempDir
+    lateinit var dir: File
+
+    /** Gradle takes none of it for an input, and a heap too small to read the map runs every test. */
+    @Test
+    fun `whatever of how a test JVM is started is no input of the task has a digest of its own`() {
+        var number = 0
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        fun digest(vararg provided: String, change: TestTask.() -> Unit = {}) = JvmStart.digestOf(
+            project.tasks.register("t${number++}", TestTask::class.java).get().apply {
+                jvmArgumentProviders.add { provided.toList() }
+                change()
+            },
+        )
+        val agent = "jacocoagent.jar=destfile=build/jacoco/test.exec"
+        assertEquals(digest("-Xmx1g", "-javaagent:/a/$agent"), digest("-Xmx1g", "-javaagent:/b/c/$agent"))
+        val different = listOf(
+            digest(), digest("-Xmx1g"), digest("-Xmx8m"), digest("-Da=1, -Xmx8m"), digest("-Da=1", "-Xmx8m"), digest("-javaagent:/a/$agent"),
+            digest("-javaagent:/a/$agent,append=false"), digest { maxParallelForks = 2 }, digest { forkEvery = 1 }, digest { workingDir = dir.parentFile },
+            digest { workingDir = File(dir, "not there") }.also { File(dir, "not there").mkdirs() }, digest { workingDir = File(dir, "not there") },
+        )
+        assertEquals(different.size, different.toSet().size)
+    }
 
     private fun unknown(vararg options: String, environment: Map<String, String> = emptyMap()) = JvmStart.unknown(options.toList(), environment)
 

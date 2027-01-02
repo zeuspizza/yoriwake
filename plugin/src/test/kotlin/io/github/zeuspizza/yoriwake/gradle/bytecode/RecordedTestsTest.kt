@@ -128,7 +128,9 @@ class RecordedTestsTest {
 
     private val launcher = jarOf("org.junit.platform.launcher.TestExecutionListener", "org.junit.platform.engine.TestEngine")
 
-    private fun runsUnstarted(classpath: List<File> = junit + launcher) = TestHolders(listOf(classes) + classpath, emptySet()).use { it.runsUnstarted() }
+    private fun runsUnstarted(classpath: List<File> = junit + launcher) = (listOf(classes) + classpath).let { files ->
+        TestHolders(files, emptySet()).use { it.runsUnstarted(assertNotNull(QueryScan.declared(files)).junits) }
+    }
 
     @Test
     fun `what the class path registers to run beside the tests is found, JUnit's own is not`() {
@@ -140,6 +142,9 @@ class RecordedTestsTest {
             assertEquals("dev.Own runs as a $service", runsUnstarted())
             file.writeText("org.junit.platform.Own\n")
             assertNull(runsUnstarted(), service)
+            // A package under org.junit is not JUnit's for that.
+            file.writeText("org.junit.acme.Own\n")
+            assertEquals("org.junit.acme.Own runs as a $service", runsUnstarted())
             file.delete()
         }
     }
@@ -155,6 +160,26 @@ class RecordedTestsTest {
         assertEquals("no junit-platform-launcher on its classpath says its version", runsUnstarted((junit + launcher).filterNot { "launcher" in it.name }))
     }
 
+    /** The JVM loads the first copy, whichever jar says what it is. */
+    @Test
+    fun `classes in JUnit's packages that do not say which JUnit they are are told`() {
+        compile("p.A" to "class A { }")
+        val unnamed = File(dir, "fat.jar")
+        fun pack(path: String) = java.util.jar.JarOutputStream(unnamed.outputStream()).use {
+            it.putNextEntry(java.util.jar.JarEntry(path))
+            it.write(File(classes, "p/A.class").readBytes())
+        }
+        listOf("org/junit/jupiter/engine/Any.class", "META-INF/versions/11/org/junit/platform/Any.class").forEach {
+            pack(it)
+            assertEquals("fat.jar holds classes in JUnit's packages and does not say which JUnit it is", runsUnstarted(listOf(unnamed) + junit + launcher), it)
+        }
+        pack("org/junit/Any.class")
+        assertNull(runsUnstarted(listOf(unnamed) + junit + launcher), "JUnit 4 has that package")
+        File(classes, "org/junit/platform").mkdirs()
+        File(classes, "p/A.class").copyTo(File(classes, "org/junit/platform/Any.class"))
+        assertEquals("classes holds classes in JUnit's packages and does not say which JUnit it is", runsUnstarted())
+    }
+
     @Test
     fun `a class JUnit calls though no test starts is found wherever the class path holds it`() {
         compile(
@@ -166,6 +191,9 @@ class RecordedTestsTest {
             "Names" to "extends DisplayNameGenerator.Standard", "Order" to "extends MethodOrderer.Random",
             "Classes" to "implements ClassOrderer { public void orderClasses(ClassOrdererContext c) {} }",
         )
+        compile("org.junit.acme.Names" to "public class Names extends DisplayNameGenerator.Standard {}")
+        assertEquals("org/junit/acme/Names", found(), "no package of JUnit's")
+        File(classes, "org/junit/acme/Names.class").delete()
         types.forEach { (name, head) ->
             compile("p.$name" to "public class $name $head" + if ('{' in head) "" else " {}")
             assertEquals("p/$name", found())
