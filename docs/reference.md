@@ -5685,7 +5685,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   is `yoriwakeExplain`, `mvn package -DskipTests yoriwake:doctor` is
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
-  ([For coding agents](../llms.txt)), `mvn yoriwake:changed-coverage` is `yoriwakeChangedCoverage`
+  ([For coding agents](../llms.txt)), `mvn package -DskipTests yoriwake:related` is
+  [`yoriwakeRelated`](#before-a-commit-or-a-push), `mvn yoriwake:changed-coverage` is `yoriwakeChangedCoverage`
   ([Changed code no recorded test executes](#changed-code-no-recorded-test-executes)), and `mvn yoriwake:replay` is `yoriwakeReplay`
   ([Replaying on Maven](#replaying-on-maven)). `mvn yoriwake:survey` and `mvn yoriwake:rank` are the
   [reports of the map](#test-suite-survey). They resolve, to the version the build declares, also in
@@ -5926,6 +5927,245 @@ every test. Isolated recording was not measured on these commits.
 Two more commits were walked because each broke tests it left unchanged; they are in no row above.
 commons-io `6c9f737d` narrowed and missed 0 of 179 failures at risk. resilience4j `a8a33164` ran
 every test, on the isolated map too, so its one failure could not be missed.
+
+## Before a commit or a push
+
+`yoriwakeRelated` lists the tests that the change since `HEAD` reaches, and names the command that runs
+them. It runs no test, and writes a file only when asked for one (`--output-dir`, `--html`):
+
+```bash
+./gradlew -q yoriwakeRelated
+mvn package -DskipTests yoriwake:related
+```
+
+```
+[yoriwake] :test: 2 of 9 known tests related
+[yoriwake]     com.acme.OrderTest: 2 (reaches-change)
+[yoriwake]     may run more: changed test classes may hold tests the map has never seen: com.acme.OrderTest
+[yoriwake] run: ./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD
+```
+
+The answer is [`yoriwakeQuery`](../llms.txt)'s, for the same change: `--file`, `--class`, `--patch` and
+`--test-task` (`-Dyoriwake.query.files`, `classes`, `patch` and `-Dyoriwake.execution`) work alike. Only what
+it is compared with differs: `HEAD`, unless `yoriwake.base` says otherwise. Every commit since the map was
+recorded still counts as changed, as in any selecting run. Always use the command it names, never `--tests`
+with the listed classes, which would leave out what only the run can find. It names the test tasks of projects
+without the plugin too, which run in full. Where no test can be reached, the list ends in `no test to run`. It also
+says which tasks the command leaves out (those that start no JVM tests, and on Maven an execution `mvn verify`
+does not come to), and of which a failing test would not fail the build (`ignoreFailures`, `testFailureIgnore`).
+
+### Git hooks
+
+The sample builds hold two hooks: [`pre-commit`](../samples/demo/hooks/pre-commit) and
+[`pre-push`](../samples/demo/hooks/pre-push). Maven has its own
+[`pre-commit`](../samples/demo-maven/hooks/pre-commit) and [`pre-push`](../samples/demo-maven/hooks/pre-push). Copy one into
+`.git/hooks` and make it executable, or commit them to a `hooks` directory and run
+`git config core.hooksPath hooks` in each clone. They expect the build at the top of the repository. Committed
+hooks need the line `hooks/* text eol=lf` in `.gitattributes`: with the line endings git gives text on Windows, a shell
+cannot read them.
+
+| Hook | The change | Compared with |
+|---|---|---|
+| `pre-commit` | What the commit holds | `HEAD` |
+| `pre-push` | Every commit the push adds | What the remote branch has; for a new branch, where it left the remote's default branch; for several, the commit all of them have. Where git does not know it, the commit the map was recorded at |
+
+Each lists the tests and lets git go on. With `YORIWAKE_HOOK=run` in the environment it also runs them, and a
+failing test refuses the commit or push. Either way a build that fails, as one that does not compile, refuses it.
+
+**They change no file and no git state,** so one that is interrupted or killed leaves your edits as they
+were. A build tests the files it finds, though, not the commit. So the run form stops before it builds, and names
+the files, where an edited or untracked one is not in the commit or push, one is marked `assume-unchanged` or
+`skip-worktree` (a sparse checkout), or a submodule is not checked out. `git stash -u` or a `.gitignore` entry
+clears the way for the first two. The list form says that it counts them.
+
+The run form refuses, too, when files or the commit changed while the tests ran, and when the build ignores
+test failures. It does not see what git ignores, a file edited and put back while the tests ran, nor, on a file
+system that ignores case, a file renamed by its case alone.
+
+`pre-push` tests only what is checked out. It names any other branch of the push, and a deleted one, as not tested.
+No hook filters by file type: a build script or a resource can make every test run. `git commit --no-verify` and
+`git push --no-verify` pass them by, and git runs no `pre-commit` hook for a merge without conflicts, so leave the
+last word to CI.
+
+With [pre-commit](https://pre-commit.com) (tried with 4.7.0). It puts unstaged edits aside itself while its hooks run, and back
+afterwards; that is its doing, not that of the hook here, which then sees the commit alone:
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: yoriwake
+        name: yoriwake
+        entry: hooks/pre-commit
+        language: script
+        pass_filenames: false
+        always_run: true
+        verbose: true
+```
+
+For a push, install the hook itself: pre-commit does not hand its own push hooks the refs git names, and without
+them this one tests nothing, and says so. With lint-staged (tried with 17.7.1), a function, so that the build runs once for all files:
+
+```js
+export default { '*': () => 'sh hooks/pre-commit' }
+```
+
+#### The `pre-commit` hook
+
+```sh
+#!/bin/sh
+# Lists the tests this commit's change reaches, or runs them with YORIWAKE_HOOK=run.
+# Copy it to .git/hooks/pre-commit and make it executable. It changes no file and no git state.
+list='./gradlew -q --console=plain yoriwakeRelated'
+
+text() { printf '%s\n' "$1"; }
+say() { text "[yoriwake] $(basename "$0"): $1"; }
+# What the build would find otherwise than in the commit: edited, untracked, or hidden from git's own checks.
+beside() {
+    state=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=normal --ignore-submodules=none) &&
+        hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
+    text "$state" | LC_ALL=C sed -n 's/^.[^ ] //p'
+    text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
+    git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p'
+}
+# The build asks git about this directory, not about the index of `git commit <file>`.
+build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
+# The index, which git reads again once the hook has ended.
+committed() { git ls-files -s | git hash-object --stdin; }
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+commit=$(committed) || exit 1
+
+case $YORIWAKE_HOOK in
+run | '') ;;
+*) say "YORIWAKE_HOOK is run or not set"; exit 1 ;;
+esac
+other=$(beside)
+if [ -n "$other" ]; then
+    say "these files are not as the commit has them, or git is told not to look at them:"
+    text "$other" | LC_ALL=C sed -e 's/^/    /' -e 10q
+    if [ "$YORIWAKE_HOOK" = run ]; then
+        say "no test was run. Add, ignore or stash them (git stash -u), or pass --no-verify"
+        exit 1
+    fi
+    say "the list below counts them too"
+fi
+
+answer=$(build "$list" 2>&1) || { text "$answer"; say "the build failed"; exit 1; }
+# By bytes, as the output may hold some that are no text in this locale.
+told() { text "$answer" | LC_ALL=C tr -d '\r' | LC_ALL=C sed -n "$1"; }
+told 's/^.*\[yoriwake\] /[yoriwake] /p'
+[ "$YORIWAKE_HOOK" = run ] || exit 0
+if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]; then
+    say "no test was run, as the build would not say that one failed"
+    exit 1
+fi
+if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
+    told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
+        build "$run" < /dev/null || exit 1
+    done || exit 1
+elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
+    say "the build gave no answer"
+    exit 1
+fi
+# What came meanwhile is in the commit or in the build, but not in both.
+other=$(beside)
+if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
+    say "files or the commit changed while the tests ran: $other"
+    exit 1
+fi
+```
+
+#### The `pre-push` hook
+
+```sh
+#!/bin/sh
+# Lists the tests the commits about to be pushed reach, or runs them with YORIWAKE_HOOK=run.
+# Copy it to .git/hooks/pre-push and make it executable. It changes no file and no git state.
+list='./gradlew -q --console=plain yoriwakeRelated'
+base_flag=-Pyoriwake.base
+
+text() { printf '%s\n' "$1"; }
+say() { text "[yoriwake] $(basename "$0"): $1"; }
+# What the build would find otherwise than in the commit: edited, untracked, or hidden from git's own checks.
+beside() {
+    state=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=normal --ignore-submodules=none) &&
+        hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
+    text "$state" | LC_ALL=C sed -n 's/^.. //p'
+    text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
+    git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p'
+}
+build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
+committed() { git rev-parse HEAD; }
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+commit=$(committed) || exit 1
+none=$(git hash-object --stdin < /dev/null | tr '0-9a-f' 0)
+bases=
+last=
+while read -r ref sha to remote_sha; do
+    # The build tests the files that are checked out, so it can speak for one commit only.
+    if [ "$sha" = "$none" ]; then
+        say "$to not tested: it is deleted"
+    elif [ "$(git rev-parse -q --verify "$sha^{commit}")" != "$commit" ]; then
+        say "$ref not tested: it is not checked out"
+    # What the remote has already; a new branch is compared with the remote's default branch.
+    elif [ "$remote_sha" != "$none" ] && git cat-file -e "$remote_sha^{commit}" 2> /dev/null; then
+        bases="$bases $remote_sha"
+    else
+        bases="$bases refs/remotes/$1/HEAD"
+    fi
+    last=$to
+done
+[ -n "$last" ] || say "nothing tested: no ref to push was named"
+[ -n "$bases" ] || exit 0
+# The commit every one of them has.
+base=$(git merge-base --octopus HEAD $bases 2> /dev/null)
+if [ -n "$base" ]; then
+    list="$list $base_flag=$base"
+else
+    say "what the remote has is not known here, so this compares with the commit the map was recorded at"
+fi
+
+case $YORIWAKE_HOOK in
+run | '') ;;
+*) say "YORIWAKE_HOOK is run or not set"; exit 1 ;;
+esac
+other=$(beside)
+if [ -n "$other" ]; then
+    say "these files are not as the pushed commit has them, or git is told not to look at them:"
+    text "$other" | LC_ALL=C sed -e 's/^/    /' -e 10q
+    if [ "$YORIWAKE_HOOK" = run ]; then
+        say "no test was run. Commit, ignore or stash them (git stash -u), or pass --no-verify"
+        exit 1
+    fi
+    say "the list below counts them too"
+fi
+
+answer=$(build "$list" 2>&1) || { text "$answer"; say "the build failed"; exit 1; }
+# By bytes, as the output may hold some that are no text in this locale.
+told() { text "$answer" | LC_ALL=C tr -d '\r' | LC_ALL=C sed -n "$1"; }
+told 's/^.*\[yoriwake\] /[yoriwake] /p'
+[ "$YORIWAKE_HOOK" = run ] || exit 0
+if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]; then
+    say "no test was run, as the build would not say that one failed"
+    exit 1
+fi
+if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
+    told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
+        build "$run" < /dev/null || exit 1
+    done || exit 1
+elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
+    say "the build gave no answer"
+    exit 1
+fi
+# What came meanwhile is in the pushed commit or in the build, but not in both.
+other=$(beside)
+if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
+    say "files or the pushed commit changed while the tests ran: $other"
+    exit 1
+fi
+```
 
 ## For coding agents
 

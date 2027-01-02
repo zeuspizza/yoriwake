@@ -890,7 +890,7 @@ def _gradle_run_of(suite):
 
 
 UNIT_SUITES = (pg.unit_suite, pg.decoder_suite, pg.agent_suite, pg.maven_unit_suite, pg.dependency_suite,
-               pg.line_only_suite, pg.reference_suite, pg.mcp_unit_suite)
+               pg.line_only_suite, pg.hooks_suite, pg.reference_suite, pg.mcp_unit_suite)
 # A class at the start of a line, and a function or method a test annotation stands before.
 TOP_CLASS = re.compile(r"^(?:(?!class\b)\w+ )*class (\w+)", re.M)
 TEST_NAME = re.compile(r"@(?:[\w.]+\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b(?:(?!\bfun\b|\bvoid\b)[\s\S])*?"

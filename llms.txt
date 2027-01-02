@@ -282,7 +282,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](https://zeuspizza.github.io/yoriwake/llms.txt)), with `--html` also
-as [a page](https://zeuspizza.github.io/yoriwake/docs/reference.html#the-answer-as-a-page); on the root project,
+as [a page](https://zeuspizza.github.io/yoriwake/docs/reference.html#the-answer-as-a-page), and `yoriwakeRelated`, which lists that answer for
+[a commit or a push](https://zeuspizza.github.io/yoriwake/docs/reference.html#before-a-commit-or-a-push); on the root project,
 `yoriwakeMcpSetup` and `yoriwakeChangedCoverage` (see
 [Changed code no recorded test executes](https://zeuspizza.github.io/yoriwake/docs/reference.html#changed-code-no-recorded-test-executes)); through the init script, `yoriwakeReplay` (see [Replay your own history](https://zeuspizza.github.io/yoriwake/docs/reference.html#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery

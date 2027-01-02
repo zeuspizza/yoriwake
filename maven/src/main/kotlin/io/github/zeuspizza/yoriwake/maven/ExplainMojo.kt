@@ -76,7 +76,12 @@ class ExplainMojo : AbstractMojo() {
  * The selecting run's steps for each Surefire and Failsafe execution of [project], on a copy of its
  * map, written as an explanation or, given a query, as that query's answer.
  */
-internal class Explaining(private val session: MavenSession, private val project: MavenProject) {
+internal class Explaining(
+    private val session: MavenSession,
+    private val project: MavenProject,
+    /** What the change is compared with unless `-Dyoriwake.base` says, for answers that are listed on the console; null where they are not. */
+    private val listedAgainst: String? = null,
+) {
 
     /** What a query adds and where it answers; null for an explanation. */
     class Query(
@@ -92,6 +97,17 @@ internal class Explaining(private val session: MavenSession, private val project
 
     /** Each answer as its part of a page, in the executions' order; empty unless the query asks for one. */
     val sections = mutableListOf<QueryHtml.Section>()
+
+    /** An answer that is to be listed. */
+    class Listed(
+        val answer: QueryReport.Answer,
+        /** What narrows its run beside the POM, or null. */
+        val filter: String?,
+        /** Whether `mvn verify` comes to its execution. */
+        val reached: Boolean,
+    )
+
+    val listed = mutableListOf<Listed>()
 
     private var query: Query? = null
 
@@ -114,7 +130,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val home = File(root, Recording.MAPS_HOME)
         Recording.ensureHome(home)
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
-        val selection = Selection(session, root, consoleLog).also { it.requireUsableKey() }
+        val selection = Selection(session, root, consoleLog, otherwiseAgainst = listedAgainst?.let { ChangeDetection.Base(it, "the default of yoriwake:related") }).also { it.requireUsableKey() }
         val module = ModuleSettings.of(project, session)
         // Read first, so a malformed entry fails before the deprecation below is warned about.
         module[SettingsCatalog.pathIgnore]
@@ -454,6 +470,10 @@ internal class Explaining(private val session: MavenSession, private val project
         dependsOn.filter { it.tests != null }.map { it.resolved to "${it.glob}{${it.tests!!.joinToString(",")}}" }
 
     private fun answer(mapDir: File, answer: QueryReport.Answer, classes: (() -> List<QueryHtml.ChangedClass>)? = null) {
+        if (listedAgainst != null) {
+            listed += Listed(answer, filter, reached)
+            return
+        }
         val file = QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
         QueryReport.write(file, answer, filter)
         if (query?.html == true) {

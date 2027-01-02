@@ -4,6 +4,7 @@
 # Run by a POSIX shell, which reads a trailing '\r' as part of the command.
 gradlew text eol=lf
 *.sh text eol=lf
+samples/*/hooks/* text eol=lf
 scripts/gitcount/git text eol=lf
 
 # Run by cmd.exe, which mis-parses labels and blocks in a file with bare '\n'.

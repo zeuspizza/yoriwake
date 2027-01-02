@@ -7,7 +7,6 @@ import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
-import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
 import org.apache.maven.plugin.MojoExecutionException
@@ -16,7 +15,6 @@ import org.apache.maven.plugins.annotations.Mojo
 import org.apache.maven.plugins.annotations.Parameter
 import org.apache.maven.plugins.annotations.ResolutionScope
 import org.apache.maven.project.MavenProject
-import org.codehaus.plexus.util.xml.Xpp3Dom
 import java.io.File
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -139,7 +137,7 @@ class QueryMojo : AbstractMojo() {
         val fork = Recording.ForkEnvironment(session, root)
         return QueryReport.Beside(
             buildOutput = Recording.buildOutput(session, root),
-            failuresIgnored = executions.filter { passesOver(it, fork) }.map { it.name },
+            failuresIgnored = executions.filter { passesOver(session, project, it, fork) }.map { it.name },
             leftOut = session.allProjects.map(::moduleName) - session.projects.map(::moduleName).toSet(),
             profileModules = profileModules(root),
             // And by its POM, as a profile may name a module, beside another in its directory.
@@ -160,18 +158,6 @@ class QueryMojo : AbstractMojo() {
         fun built(module: File) = File(module, "pom.xml").let { if (it.isFile) it.canonicalFile in poms else module in poms || module in directories }
         return session.allProjects.flatMap { module -> module.originalModel.profiles.flatMap { it.modules }.map { File(module.basedir, it).canonicalFile } }
             .filterNot(::built).map { it.relativeToOrSelf(root.canonicalFile).invariantSeparatorsPath }.distinct()
-    }
-
-    /**
-     * Whether the build may pass though a test of [found] failed. Failsafe's tests fail it only at the
-     * `verify` goal, which may be another execution's, reading the same summary.
-     */
-    private fun passesOver(found: TestExecutions.Found, fork: Recording.ForkEnvironment): Boolean {
-        fun written(of: Any?, name: String) = (of as? Xpp3Dom)?.getChild(name)?.value?.let { fork.resolved(project, it) ?: it }
-        val ignored = (listOf(found.plugin.configuration) + found.plugin.executions.map { it.configuration }).map { written(it, "testFailureIgnore") }
-        if (session.request.reactorFailureBehavior == MavenExecutionRequest.REACTOR_FAIL_NEVER) return true
-        if ((ignored + Declines.property(project, session, "maven.test.failure.ignore")).any(ForkFailures::ignores)) return true
-        return found.failsafe && found.plugin.executions.none { "verify" in it.goals && TestExecutions.inVerify(it) && written(it.configuration, "summaryFile") == written(found.execution.configuration, "summaryFile") }
     }
 
     private fun readRequest(path: String): Properties =

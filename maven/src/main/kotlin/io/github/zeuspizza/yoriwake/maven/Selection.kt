@@ -58,6 +58,8 @@ internal class Selection(
     private val log: Logger,
     /** The mode a query's variant decides under instead of `-Dyoriwake.mode`; null for the invocation's own. */
     private val modeOverride: Strictness? = null,
+    /** What the change is compared with where `-Dyoriwake.base` is not given; null for the branch base git finds. */
+    private val otherwiseAgainst: ChangeDetection.Base? = null,
 ) {
 
     /**
@@ -561,6 +563,7 @@ internal class Selection(
     /** The base, from `-Dyoriwake.base` or git, widened to the map's age, and the tree's drift since the capture. */
     private fun widening(mapDir: File): RunPlan.Widening {
         val base = session.userProperties.getProperty(SettingNames.BASE)?.let { ChangeDetection.Base(it, "-D${SettingNames.BASE}") }
+            ?: otherwiseAgainst
             ?: defaultBase()
             ?: ChangeDetection.Base(
                 "HEAD",

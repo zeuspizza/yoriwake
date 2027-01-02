@@ -18,6 +18,11 @@ internal object QueryReport {
 
     const val FILE = "query.json"
 
+    /** Each of these reasons stands for a list of classes in [AlsoRuns]. */
+    const val NOT_IN_MAP = "test output classes the map has never seen run as not in the map"
+    const val CHANGED_TESTS = "changed test classes may hold tests the map has never seen"
+    const val PARTLY_RECORDED = "known test classes declare tests the map does not hold, which run if the task runs them"
+
     /** What the caller asked about beyond the pending change; each only adds to it. */
     class Inputs(
         val files: List<String> = emptyList(),
@@ -210,9 +215,9 @@ internal object QueryReport {
             get() = buildList {
                 if (inputs.unresolved.isNotEmpty()) add("classes no project's sources hold: ${inputs.unresolved.joinToString()}")
                 if (fullRun) return@buildList
-                if (alsoRuns.notInMapClasses.isNotEmpty()) add("test output classes the map has never seen run as not in the map")
-                if (alsoRuns.changedTestClasses.isNotEmpty()) add("changed test classes may hold tests the map has never seen")
-                if (alsoRuns.partlyRecordedClasses.isNotEmpty()) add("known test classes declare tests the map does not hold, which run if the task runs them")
+                if (alsoRuns.notInMapClasses.isNotEmpty()) add(NOT_IN_MAP)
+                if (alsoRuns.changedTestClasses.isNotEmpty()) add(CHANGED_TESTS)
+                if (alsoRuns.partlyRecordedClasses.isNotEmpty()) add(PARTLY_RECORDED)
                 if (alsoRuns.alwaysRunPatterns.isNotEmpty()) add("always-run patterns are matched when the tests run")
                 alsoRuns.tags.forEach { add("tests tagged $it are judged when the tests run") }
                 alsoRuns.scopedDependsOn.forEach { add("tests the dependsOn entry $it names are judged when the tests run") }

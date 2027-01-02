@@ -532,6 +532,8 @@ tasks.test {
         rootProject.file("docs/commands.md"),
         rootProject.file("docs/contract.md"),
         rootProject.file("docs/getting-started.md"),
+        rootProject.file("samples/demo/hooks"),
+        rootProject.file("samples/demo-maven/hooks"),
         rootProject.file("llms.txt"),
     )
         .withPropertyName("checkedDocs")
@@ -713,6 +715,8 @@ testing {
                         // A CI log is all a failed run leaves: print each failure's message, not only its class.
                         testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
                         systemProperty("yoriwake.functional.gradleVersion", functionalGradleVersions.getValue(name))
+                        // The sample its own git hooks are tried on.
+                        inputs.dir(rootProject.file("samples/demo")).withPropertyName("demo")
                         dependsOn("publishAllPublicationsToBuildLocalRepository")
                         systemProperty("yoriwake.localRepository", localRepository.get().asFile.absolutePath)
                         // The version this build publishes, release or snapshot, for the published-plugin test.
