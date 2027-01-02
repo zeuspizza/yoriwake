@@ -4,5 +4,5 @@
 
 ### Fixed
 
-- Gradle: a second edit of another module's source that a test reads was missed after a deletion of the source, a run that
-  stopped before its tests, or a result from the build cache. Map: left alone.
+- Gradle, in 0.13.0 and 0.14.0: after an edit of another module's source, the test that reads it could be left out where
+  the build cache or a stopped run came between two edits, or the source was then deleted. Map: left alone.
