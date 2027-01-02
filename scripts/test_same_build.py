@@ -763,6 +763,8 @@ def case_every_mode_step_and_cache_setting_runs_with_its_flags():
         key = (flags, "--configuration-cache" in call["arguments"])
         if call["arguments"] != ["--stop"]:
             called[call["yoriwake"]][key] = called[call["yoriwake"]].get(key, 0) + 1
+        if "--no-watch-fs" not in call["arguments"] and call["arguments"] != ["--stop"]:
+            problems += fail(f"a build relies on file watching, which can miss the break: {call['arguments']}")
         if any("yoriwake" in name for name in call["env"]) or call["env"]["TZ"] != "UTC":
             problems += fail("the caller's own flags reach a build")
         if not call["env"]["GRADLE_USER_HOME"].endswith(("home/gradle", "dependencies/gradle")):
