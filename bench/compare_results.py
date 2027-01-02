@@ -3,6 +3,7 @@
 Rows are matched by target, kind and index. A row agrees when both sweeps hold it with the same
 status and the same missed set. A row flagged nondeterministic or order-dependent in either sweep
 may differ, since its outcome is not a property of the change alone: it is reported, not counted.
+A test one sweep did not reach (`not_reached`) and the other missed is a disagreement: one selected it.
 Anything else that differs, a row only one sweep holds included, is a disagreement.
 
     python3 bench/compare_results.py A.json B.json

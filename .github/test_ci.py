@@ -8420,6 +8420,18 @@ def case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_
             problems += fail(f"{[e['status'] for e in entries]}: exit {done.returncode}, {notes!r}")
         if [c.split()[-1] for c in calls[-1:]] != ["sweep-7.tar.gz"]:
             problems += fail(f"{[e['status'] for e in entries]}: the release was not up first: {calls}")
+    # A gap the project's file says to expect is a warning beside whatever else is red.
+    expected = {**unmeasured, "project": "iceberg", "status": "expected", "cause": "too-few-minutes",
+                "expected_because": "its recording is too long"}
+    for entries, red in (([expected, by_design], False), ([expected, unmeasured], True)):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            done = _sweep_merge(root, ("okio",), not_measured=entries)
+            notes = open(os.path.join(root, "gh-args")).read()
+        warned = "::warning::expected: iceberg budget not measured (too-few-minutes): its recording is too long"
+        if (done.returncode != 0) is not red or ("PARTIAL" in notes) is not red or warned not in done.stdout \
+                or "iceberg" in "".join(line for line in done.stdout.splitlines() if "::error::" in line):
+            problems += fail(f"{[e['status'] for e in entries]}: exit {done.returncode}, {done.stdout}")
     return problems
 
 
@@ -8441,6 +8453,16 @@ def case_a_clean_build_only_yoriwake_breaks_turns_the_sweep_red_and_a_broken_pro
             problems += fail(f"a first build {status}: exit {done.returncode}, {notes!r}")
         if [c.split()[-1] for c in calls[-1:]] != ["sweep-7.tar.gz"] or "PARTIAL" in notes:
             problems += fail(f"a first build {status}: the release is not whole: {calls}, {notes!r}")
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        done = _sweep_merge(root, ("okio",), first_builds={"okio": {
+            **build, "status": "known-failures-with-yoriwake", "known_because": {"p.A": "why a", "p.B": "why b"}}})
+        for cls in "AB":
+            if f"::warning::expected: okio clean build, p.{cls} fails only with yoriwake: why {cls.lower()}" \
+                    not in done.stdout:
+                problems += fail(f"a clean build's known failure p.{cls} is not warned about: {done.stdout}")
+        if done.returncode or "::error::" in done.stdout:
+            problems += fail(f"a clean build's known failures: exit {done.returncode}, {done.stdout}")
     broken = {"status": "project-broken", "cause": "fails-without-yoriwake", "cause_detail": "no task"}
     entry = {**broken, "project": "kafka", "arm": "shared", "slice": None}
     with tempfile.TemporaryDirectory() as root:
@@ -9616,12 +9638,19 @@ def case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once():
     if "steps.budget.outputs.picked == 'true'" not in (_job_block(text, "record") or "").split("steps:")[0]:
         return fail("the record job hands its slices a budget map whatever its pick")
     problems = 0
+    late = script.replace("began=$SECONDS", "began=$((SECONDS - 99999))")
+    if late == script:
+        problems += fail("the budget step no longer times its recording")
     for code, picked, recordings, wanted_outcome, wanted_output, written, wanted_status in (
             (0, 0, "4", ("by-design", "empty-pick"), "recorded=true\n", True, 0),
             (0, 2, "4", ("ran", ""), "picked=true\nrecorded=true\n", True, 0),
             (4, 0, "1", ("by-design", "empty-pick"), "", True, 0),
             # No pick file at all is not an empty pick: the plugin never took the budget.
-            (0, 0, "4", ("not-measured", "recording-failed"), "", False, 1)):
+            (0, 0, "4", ("not-measured", "recording-failed"), "", False, 1),
+            # Out of time is `timeout`'s exit, or a kill once the time is up (the green one here).
+            (124, 0, "1", ("not-measured", "out-of-time"), "", True, 0),
+            (137, 0, "1", ("not-measured", "recording-failed"), "", True, 1),
+            (137, 0, "1", ("not-measured", "out-of-time"), "", True, 0)):
         with tempfile.TemporaryDirectory() as temp:
             bench = os.path.join(temp, "bench")
             for folder in ("results", "logs/p.budget", "checkouts/p/.gradle/yoriwake"):
@@ -9642,7 +9671,8 @@ def case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once():
                 handle.write(str(int(time.time())))
             output = os.path.join(temp, "output")
             open(output, "w").close()
-            status = _run_step(script, cwd=temp, RUNNER_TEMP=temp, GITHUB_OUTPUT=output, NAME="p",
+            status = _run_step(late if code == 137 and wanted_status == 0 else script, cwd=temp, RUNNER_TEMP=temp,
+                               GITHUB_OUTPUT=output, NAME="p",
                                ARGS=json.dumps(["p.toml"]), CHECKOUT="checkouts/p", ISOLATED="off",
                                RECORDINGS=recordings)
             outcome = _arm_outcomes(os.path.join(temp, "arms", "p")).get("budget")

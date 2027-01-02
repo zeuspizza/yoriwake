@@ -20,13 +20,15 @@ the projects whose budget picked no class to isolate (by design, left out of the
 
 Under the results line, the shared arm's recall over every merged project with its missed count
 split into order-dependent and other misses (`sweep.json`'s `recall`); each project's missed counts
-carry their order-dependent part, and a project with tests `sweep.json` flags `unstable` names them.
+carry their order-dependent part and the tests a timed-out build did not reach, and a project with tests `sweep.json` flags `unstable` names them.
 
 "Not measured" lists each project and arm that measured nothing, with its cause
-(`sweep.json`'s `not_measured`); skips by design are left to the file.
+(`sweep.json`'s `not_measured`), an expected one with its project file's reason; skips by design are left
+to the file. Below it, each project whose budget recording is there although its file says it may not be.
 
 "Clean first builds" names each project whose first build with yoriwake did not pass, those that
-fail only with it before the others (`sweep.json`'s `first_builds`).
+fail only with it before the others, and last each known failure with its reason (`sweep.json`'s
+`first_builds`).
 
 With `--doctor-check`, a section compares what `yoriwakeDoctor` said of each project with what its
 recording saw (`doctor_check.py --merge`): every disagreement in full, then a line per project
@@ -56,7 +58,7 @@ import run as run_names  # noqa: E402  (the runs of the unmodified suite, named 
 # The induced failures the selected arm did not catch, or that count as neither caught nor missed.
 # One test can sit in two of them (a test failing unmutated is also one that ran but passed).
 NOT_CAUGHT = ("missed", "ran_but_passed", "undetermined", "nondeterministic", "container_failed",
-              "fails_unmutated", "shared_key")
+              "fails_unmutated", "shared_key", "not_reached")
 
 SKIPPED_NOTE = ("† full arm skipped: the complement's classes and seconds when it ran, else the "
                 "selected arm stood as the full run, as it forced or left out no test.")
@@ -105,9 +107,11 @@ def caught(row):
     return max(induced - len(lost), 0)
 
 
-def _missed(count, order_dependent):
-    """A missed count with its order-dependent part beside it, when it has one."""
-    return f"{count} ({order_dependent} order-dependent)" if order_dependent else str(count)
+def _missed(count, order_dependent, not_reached=0):
+    """A missed count with its order-dependent part beside it, when it has one, and what a build that
+    ended at the project's own time limit did not reach: selected, so not among the missed."""
+    return (f"{count} ({order_dependent} order-dependent)" if order_dependent else str(count)) \
+        + (f", {not_reached} not reached" if not_reached else "")
 
 
 def recall_line(recall):
@@ -118,7 +122,9 @@ def recall_line(recall):
     return [f"Recall: {recall.get('missed')} missed ({recall.get('order_dependent')} "
             f"order-dependent, {recall.get('other')} other) of {recall.get('induced')} failures "
             f"induced across {recall.get('changes')} changes where a miss was possible, fixture "
-            f"projects included; {recall.get('undetermined')} undetermined.", ""]
+            f"projects included; {recall.get('undetermined')} undetermined"
+            + (f", {recall['not_reached']} selected but not reached by a build that ended at the "
+               f"project's own time limit" if recall.get("not_reached") else "") + ".", ""]
 
 
 def row_line(position, row):
@@ -137,7 +143,8 @@ def row_line(position, row):
              _cell(row.get("selected_distinct")), _cell(caught(row)),
              _seconds(row.get("selected_seconds")), full_tests, failed, full_seconds,
              "" if not isinstance(missed, list)
-             else _missed(len(missed), len(merge.order_dependent_misses(row)))]
+             else _missed(len(missed), len(merge.order_dependent_misses(row)),
+                          len(row.get("not_reached") or []))]
     return "| " + " | ".join(cells) + " |"
 
 
@@ -211,6 +218,8 @@ def project_section(name, path, unpacked_dir, unstable=()):
     missed = sum(len(row.get("missed") or []) for row in rows)
     alone = sum(len(merge.order_dependent_misses(row)) for row in rows)
     missed = f"{missed} missed" + (f" ({alone} order-dependent)" if alone else "")
+    unreached = merge.not_reached(rows)
+    missed += f", {unreached} not reached" if unreached else ""
     lines = ["<details>",
              f"<summary>{name}: {len(rows)} rows, {narrowed} narrowed, {missed}</summary>",
              "", record_line(data), "",
@@ -295,7 +304,8 @@ def isolated_section(states, arm="isolated", empty_picks=()):
                 rows += (f" ({_cell(state.get('slices_measured'))} of "
                          f"{_cell(state.get('slices'))} slices)")
             missed = lambda side: ("" if side.get("missed") is None  # noqa: E731
-                                   else _missed(side["missed"], side.get("order_dependent")))
+                                   else _missed(side["missed"], side.get("order_dependent"),
+                                                side.get("not_reached")))
             lines.append(f"| {name} | {rows} | {pair('narrowed')} | "
                          f"{pair('share_median', _percent)} | {pair('tests_run')} | {pair('selected_seconds', _seconds)} | "
                          f"{pair('recording_seconds', _seconds)} | "
@@ -330,15 +340,23 @@ def ordered_section(figure):
              + (f", median ratio {ratio:.2f}" if ratio is not None else "")
              + f"; sooner on {figure['sooner']}, later on {figure['later']}. One run each, the ordered "
                "one always later, on a warmer machine; the start of the build and of its first test JVM is in "
-               "neither. Both start with the classes that failed in the build before the edit, as Gradle does.", ""]
+               "neither. Neither starts from Gradle's list of the classes that failed last.", ""]
     said = {name: count for name, count in (figure.get("orders") or {}).items() if name != "fail-fast"}
     lines += [f"- not ordered, {name}: {count}" for name, count in said.items()]
     lines += [f"- not run, {name}: {count}" for name, count in (figure.get("not_run") or {}).items()]
-    for field, text in (("not_shown", "failed in the suite's order only"),
-                        ("shown_only_ordered", "failed in fail-fast order only")):
+    timed_out = figure.get("timed_out") or {}
+    if timed_out:
+        lines.append(f"- ended at the project's own time limit, so compared with nothing: "
+                     f"{sum(timed_out.values())} ("
+                     + ", ".join(f"{name} {count}" for name, count in timed_out.items()) + ")")
+    for field, text, shown in (("not_shown", "failed in the suite's order only", 5),
+                               ("shown_only_ordered", "failed in fail-fast order only", 5),
+                               ("failed_only_ordered", "failed in fail-fast order only, and not by the edit: "
+                                                       "a test that depends on its order, or flaky", None)):
         for project, rows in (figure.get(field) or {}).items():
-            lines += [f"- **{project}** {_code(target)}: {text}: {', '.join(map(_code, tests[:5]))}"
-                      + (f" and {len(tests) - 5} more" if len(tests) > 5 else "") for target, tests in rows]
+            lines += [f"- **{project}** {_code(target)}: {text}: {', '.join(map(_code, tests[:shown]))}"
+                      + (f" and {len(tests) - shown} more" if shown and len(tests) > shown else "")
+                      for target, tests in rows]
     for project, targets in (figure.get("ran_other_tests") or {}).items():
         lines.append(f"- **{project}**: the two runs held other tests on {len(targets)} edit(s): "
                      f"{', '.join(map(_code, targets[:5]))}")
@@ -367,11 +385,21 @@ def not_measured_section(sweep, missing):
                 continue
             where = f" {entry['slice']}" if entry.get("slice") else ""
             detail = f": {entry['cause_detail']}" if entry.get("cause_detail") else ""
+            known = (f"; expected: {entry.get('expected_because')}"
+                     if entry.get("status") == merge.EXPECTED else "")
             lines.append(f"- **{entry.get('project')}** {entry.get('arm')}{where}: "
-                         f"{_code(entry.get('cause'))}{detail}")
+                         f"{_code(entry.get('cause'))}{detail}{known}")
     if not lines:
         return []
     return [f"### Not measured ({len(lines)})", "", *lines, ""]
+
+
+def recorded_all_the_same(names):
+    """A line per project whose budget recording is there although its file says it may lack one."""
+    if not isinstance(names, list) or not names:
+        return []
+    return [*(f"**{name}** has a budget recording: remove `{merge.MAY_LACK}` from "
+              f"`bench/projects/{name}.toml`." for name in names), ""]
 
 
 def first_build_section(builds):
@@ -380,8 +408,11 @@ def first_build_section(builds):
     if not isinstance(builds, dict) or not builds:
         return []
     odd = sorted(((record.get("status") != first_build.OWN, name, record)
-                  for name, record in builds.items() if record.get("status") != first_build.OK),
+                  for name, record in builds.items()
+                  if record.get("status") not in (first_build.OK, first_build.KNOWN)),
                  key=lambda entry: entry[:2])
+    known = {name: record for name, record in sorted(builds.items())
+             if record.get("status") == first_build.KNOWN}
     own = sum(1 for other, _, _ in odd if not other)
     seconds = sum(took or 0 for record in builds.values()
                   for took in (record.get("seconds") or {}).values())
@@ -389,8 +420,10 @@ def first_build_section(builds):
     return [f"### Clean first builds with yoriwake ({len(builds)}){title}", "",
             *[f"- **{name}**: {_code(record.get('status'))}, {record.get('phase')}: "
               f"{record.get('cause')}" for _, name, record in odd],
-            *([""] if odd else []),
-            f"{len(builds) - len(odd)} of {len(builds)} passed; {seconds / 60:.1f} runner minutes.",
+            *[f"- **{name}**: {_code(record['status'])}, {_code(cls)}: {why}"
+              for name, record in known.items() for cls, why in record["known_because"].items()],
+            *([""] if odd or known else []),
+            f"{len(builds) - len(odd) - len(known)} of {len(builds)} passed; {seconds / 60:.1f} runner minutes.",
             ""]
 
 
@@ -411,6 +444,7 @@ def page(merged_dir, unpacked_dir, run=None):
     except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
         lines += [f"The first builds could not be shown ({type(error).__name__}).", ""]
     lines += not_measured_section(sweep, missing)
+    lines += recorded_all_the_same(sweep.get("budget_recorded"))
     where = "the `sweep-results` artifact of this run holds the merged results"
     if run:
         # Named, not checked: the merge step may have stopped before it created the release.

@@ -88,3 +88,8 @@ max_parallel_forks = 2
 # The first qualification ALSO exposed a defect in the screen itself: it reported "the plugin never
 # attached" about the very plugin that had just refused, because no map directory existed. A failed
 # build and an absent plugin are now distinguished, and pinned by a test.
+
+# Its recording within an isolated-capture budget takes longer than the minutes a sweep's job has left
+# beside the isolated recording. The sweep still tries, and only warns when it runs out of time.
+# Remove this once the recording is there: the sweep's run page says so.
+budget_recording_may_lack = "its budget recording takes longer than the job has left"

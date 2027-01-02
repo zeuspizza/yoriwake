@@ -382,10 +382,13 @@ jobs:
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           mapfile -t shapes < <(jq -r 'index("--shapes") as $at | if $at then .[$at], .[$at + 1] else empty end' <<< "$ARGS")
           code=0
+          began=$SECONDS
           timeout --kill-after=60 "$left" python3 bench/run.py "$toml" "${shapes[@]+"${shapes[@]}"}" \
             --isolated-budget 2x --capture-only --budget-recordings "${RECORDINGS:-1}" 2>&1 \
             | tee "$RUNNER_TEMP/budget.log" || code=$?
-          if [ "$code" = 124 ] || [ "$code" = 137 ]; then
+          # 137 is a kill, `timeout`'s own only once the time is up: one before it, as for want of memory, is
+          # a failure, which no project file excuses.
+          if [ "$code" = 124 ] || { [ "$code" = 137 ] && [ $((SECONDS - began)) -ge "$left" ]; }; then
             echo "::warning::$NAME: the budget recording did not finish in $((left / 60)) minutes; its slices measure no budget arm"
             outcome budget not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit 0

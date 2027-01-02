@@ -73,6 +73,16 @@ def case_a_difference_confined_to_flagged_rows_is_reported_not_counted():
     return failures
 
 
+def case_a_test_one_sweep_did_not_reach_agrees_with_a_catch_and_not_with_a_miss():
+    unreached = _file(_row(0, missed=[], not_reached=["T::a"]))
+    failures = 0
+    if not compare_results.compare(_file(_row(0, missed=[])), unreached)["agree"]:
+        failures += fail("a test one sweep caught and the other did not reach is a difference")
+    if compare_results.compare(_file(_row(0, missed=["T::a"])), unreached)["agree"]:
+        failures += fail("a test one sweep left out and the other selected is no difference")
+    return failures
+
+
 def case_sweeps_drawn_from_two_shape_sets_are_not_compared():
     a = {**_file(_row(0)), "target_shapes": "default"}
     b = {**_file(_row(0)), "target_shapes": "recall-arm"}

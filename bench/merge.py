@@ -55,11 +55,14 @@ With `--ordered`, `sweep.json`'s `ordered` is the figure of the rows' runs in fa
 cause: what the project's jobs wrote in `DIR/<project>/arms/<arm>[-<k>-of-<n>].json` where they
 wrote it, else what the files' absence tells. With `--commit-replay`, the replay arm too, from the
 merged real-commit figure. Skips by design are kept there with status `by-design`; the workflow
-fails the run on any other entry but `project-broken`: a project whose tests are reached neither
-with yoriwake nor without it, which is a finding about the project.
+fails the run on any other entry but `project-broken`, a project whose tests are reached neither
+with yoriwake nor without it, which is a finding about the project, and `expected`, on which it only
+warns: the budget recording of a project whose file sets `budget_recording_may_lack`, when it ran out
+of time. `budget_recorded` names each such project whose recording is there all the same.
 
 `first_builds` holds each merged project's clean first build with yoriwake (`first_build.py`), one
-that fails only with yoriwake among them; the workflow fails the run on it.
+that fails only with yoriwake among them; the workflow fails the run on it. It only warns where nothing but
+the test classes the project file lists in `first_build_known_failures` failed.
 """
 
 import argparse
@@ -68,6 +71,7 @@ import os
 import re
 import statistics
 import sys
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -219,7 +223,14 @@ def arm_figures(data, keys, ran=None):
                                  if all(isinstance(s, (int, float)) for s in seconds) else None),
             "recording_seconds": data.get("capture_seconds"),
             "missed": sum(len(row.get("missed") or []) for row in rows),
+            "not_reached": not_reached(rows),
             "order_dependent": sum(len(order_dependent_misses(row)) for row in rows)}
+
+
+def not_reached(rows):
+    """The failures whose test was selected by a build that ended at the project's own time limit
+    before it ran: neither caught nor missed."""
+    return sum(len(row.get("not_reached") or []) for row in rows)
 
 
 def order_dependent_misses(row):
@@ -232,15 +243,16 @@ def order_dependent_misses(row):
 def recall(rows):
     """The recall figures over `rows`: the changes where a miss was possible and the failures
     induced on them, the tests missed (over every row; a forced one has none), of which
-    order-dependent and other, and the undetermined. Order-dependent misses stay among the missed:
-    the split names them, it never takes them out."""
+    order-dependent and other, the undetermined and the not reached. Order-dependent misses stay among
+    the missed: the split names them, it never takes them out. A failure not reached is not among the
+    induced: no selection was asked about it to the end."""
     possible = [row for row in rows if corpus_state.miss_was_possible(row)]
     missed = sum(len(row.get("missed") or []) for row in rows)
     order_dependent = sum(len(order_dependent_misses(row)) for row in rows)
     return {"changes": len(possible),
-            "induced": sum(row.get("full_failures") or 0 for row in possible),
+            "induced": sum(row.get("full_failures") or 0 for row in possible) - not_reached(possible),
             "missed": missed, "order_dependent": order_dependent,
-            "other": missed - order_dependent,
+            "other": missed - order_dependent, "not_reached": not_reached(rows),
             "undetermined": sum(len(row.get("undetermined") or [])
                                 + len(row.get("shared_key") or []) for row in rows)}
 
@@ -343,6 +355,10 @@ def isolated_directory(path, merged, arm="isolated"):
 NOT_MEASURED, BY_DESIGN = "not-measured", "by-design"
 # And one that is no failure of the sweep's: the project builds neither with yoriwake nor without.
 PROJECT_BROKEN = "project-broken"
+# And one the project's file says to expect: the workflow warns and stays green.
+EXPECTED = "expected"
+# The causes it may have: the recording never ran, or not to its end.
+OUT_OF_TIME = ("too-few-minutes", "out-of-time")
 ARM_ORDER = ("shared", "isolated", "budget", "replay")
 # What `commit_replay.py` says of a project it never replays, whatever the run: no failure.
 REPLAY_BY_DESIGN = ("no upstream history", "a fixture", "a Maven project")
@@ -472,6 +488,41 @@ def not_measured(artifacts, planned, merged, missing, summary, arms, replay=Fals
     return entries
 
 
+# The project file's keys: why its budget recording may be lacking, and the test classes that fail in
+# its clean first build with yoriwake, each with the reason.
+MAY_LACK, KNOWN_FAILURES = "budget_recording_may_lack", "first_build_known_failures"
+
+
+def project_key(name, key):
+    """What the project's file sets for `key`; None without the file or the key."""
+    try:
+        with open(os.path.join(BENCH, "projects", f"{name}.toml"), "rb") as handle:
+            return tomllib.load(handle).get(key)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+
+
+def expected(entries):
+    """The entries, each budget recording that ran out of time marked `expected` where the project's
+    file says it may. No other arm, cause or slice: a slice's map was recorded."""
+    marked = []
+    for entry in entries:
+        reason = (project_key(entry.get("project"), MAY_LACK)
+                  if entry.get("arm") == "budget" and entry.get("slice") is None
+                  and entry.get("status") == NOT_MEASURED and entry.get("cause") in OUT_OF_TIME else None)
+        marked.append({**entry, "status": EXPECTED, "expected_because": str(reason)} if reason else entry)
+    return marked
+
+
+def judged_first_build(name, record):
+    """The project's first build, its status `first_build.KNOWN` where it failed only with yoriwake and
+    in nothing but test classes its file lists."""
+    known = project_key(name, KNOWN_FAILURES)
+    if not isinstance(known, dict) or not first_build.only_known_failures(record, known):
+        return record
+    return {**record, "status": first_build.KNOWN, "known_because": first_build.reasons(record, known)}
+
+
 def _in_order(entries):
     return sorted(entries, key=lambda e: (str(e.get("project")), ARM_ORDER.index(e["arm"])
                                           if e.get("arm") in ARM_ORDER else len(ARM_ORDER),
@@ -519,7 +570,7 @@ def check_sweep(planned, merged, arm, isolated, missing=None):
     return {"arm": arm, "projects": sorted(merged), "missing": dict(sorted(missing.items())),
             "miss_possible_rows": possible, "isolated_arm": RAN if isolated else NOT_RUN,
             "plugin_commits": commits,
-            "first_builds": {name: data["first_build"] for name, data in sorted(merged.items())
+            "first_builds": {name: judged_first_build(name, data["first_build"]) for name, data in sorted(merged.items())
                              if data.get("first_build")},
             "recall": recall([row for data in merged.values()
                               for row in data.get("mutations") or []]),
@@ -543,7 +594,8 @@ def complete(directory, arm, planned, merged, missing, arms=()):
     # nothing is redone whole, its arms on one runner as ever; one fully measured would be a second
     # draw to choose from.
     lacking = {entry.get("project") for entry in earlier.get("not_measured") or []
-               if entry.get("status") == NOT_MEASURED and entry.get("arm") in ("isolated", "budget")}
+               if entry.get("status") in (NOT_MEASURED, EXPECTED)
+               and entry.get("arm") in ("isolated", "budget")}
     redone = sorted(name for name in planned if name in earlier["projects"])
     whole = [name for name in redone if name not in lacking]
     if whole:
@@ -642,9 +694,13 @@ def main(argv=None):
             except (OSError, ValueError):
                 replay = None
         arms = ["shared"] + [arm for arm in ("isolated", "budget") if getattr(args, arm)]
-        summary["not_measured"] = _in_order(earlier + not_measured(
+        summary["not_measured"] = _in_order(expected(earlier + not_measured(
             args.artifacts, args.planned, {name: merged[name] for name in own}, declared, summary,
-            arms, replay))
+            arms, replay)))
+        if args.budget:
+            summary["budget_recorded"] = [
+                name for name in own if project_key(name, MAY_LACK)
+                and os.path.isfile(os.path.join(args.artifacts, name, "budget-recording.json"))]
     except Refused as refused:
         print(f"REFUSED: {refused}", file=sys.stderr)
         return 1

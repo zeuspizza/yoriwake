@@ -189,6 +189,31 @@ def case_order_dependent_misses_are_named_beside_the_missed_count_never_taken_fr
     return problems
 
 
+def case_tests_a_timed_out_build_did_not_reach_are_counted_apart():
+    problems = 0
+    row = {**_row("x", induced=4), "missed": ["T::left"], "not_reached": ["T::a", "T::b", "T::c"]}
+    with tempfile.TemporaryDirectory() as root:
+        merged = _sweep(root, {"demo": _project("demo", [row])})
+        path = os.path.join(merged, "sweep.json")
+        with open(path, encoding="utf-8") as handle:
+            sweep = json.load(handle)
+        side = {"rows": 1, "missed": 0, "order_dependent": 0}
+        sweep["recall"] = {"missed": 1, "order_dependent": 0, "other": 1, "induced": 1, "changes": 1,
+                           "undetermined": 0, "not_reached": 3}
+        sweep["isolated"] = {"demo": {"status": "ran", "paired_rows": 1, "slices": 1, "slices_measured": 1,
+                                      "shared": side, "isolated": {**side, "not_reached": 3}}}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        text = _page(root, merged)
+    for needed in ("1 rows, 1 narrowed, 1 missed, 3 not reached</summary>", "| 1, 3 not reached |",
+                   "0 undetermined, 3 selected but not reached by a build", "| 0 → 0, 3 not reached |"):
+        if needed not in text:
+            problems += fail(f"the page lacks {needed!r}: {text}")
+    if sweep_page.caught(row) != 0:
+        problems += fail(f"unreached tests were caught: {sweep_page.caught(row)}")
+    return problems
+
+
 def case_caught_is_induced_less_the_missed_and_the_neither_sets():
     problems = 0
     with tempfile.TemporaryDirectory() as root:
@@ -274,6 +299,16 @@ def case_each_arm_that_measured_nothing_is_a_line_with_its_cause_and_skips_by_de
             problems += fail(f"the not-measured section: {text.split('Results:')[0]}")
         if "- **demo**: budget arm did-not-finish: the budget recording left no map" not in text:
             problems += fail(f"the budget arm's state: {text.split('### Projects')[0]}")
+        sweep["not_measured"][2].update(status="expected", cause="out-of-time", expected_because="too long")
+        sweep["budget_recorded"] = ["okio"]
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        text = _page(root, merged)
+        for needed in ("- **ktlint** budget: `out-of-time`: Central said 429; expected: too long\n",
+                       "**okio** has a budget recording: remove `budget_recording_may_lack` from "
+                       "`bench/projects/okio.toml`."):
+            if needed not in text:
+                problems += fail(f"the page lacks {needed!r}: {text.split('Results:')[0]}")
         sweep["not_measured"] = [sweep["not_measured"][1]]
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(sweep, handle)
@@ -305,6 +340,15 @@ def case_a_clean_build_yoriwake_breaks_is_named_first_with_its_cause():
         text = _page(root, merged)
         if wanted not in text:
             problems += fail(f"the first builds: {text.split('Results:')[0]}")
+        sweep["first_builds"]["spring"] = {**odd("known-failures-with-yoriwake", "There were failing tests"),
+                                           "phase": "tests", "known_because": {"p.A": "JaCoCo's agent", "p.B": "too"}}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        text = _page(root, merged)
+        for needed in ("(4): 1 fails only with yoriwake", "- **spring**: `known-failures-with-yoriwake`, `p.A`: "
+                       "JaCoCo's agent\n- **spring**: `known-failures-with-yoriwake`, `p.B`: too\n\n1 of 4 passed"):
+            if needed not in text:
+                problems += fail(f"the page lacks {needed!r}: {text.split('Results:')[0]}")
         sweep["first_builds"] = {"demo": 3}
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(sweep, handle)
@@ -360,6 +404,10 @@ def case_the_fail_fast_order_has_a_section_only_where_it_was_run():
                                     "the two runs held other tests on 1 edit(s)")),
                 ({**sweep["ordered"], "timed_rows": 0, "timed_projects": 0, "default_seconds_median": None,
                   "ordered_seconds_median": None, "ratio_median": None}, ("median n/a in the suite's order",)),
+                ({**sweep["ordered"], "timed_out": {"mockk": 8, "okio": 1}, "failed_only_ordered": {
+                    "okio": [["T::body::z", [f"p.O::t{n}" for n in range(7)]]]}},
+                 ("- ended at the project's own time limit, so compared with nothing: 9 (mockk 8, okio 1)",
+                  "flaky: " + ", ".join(f"`p.O::t{n}`" for n in range(7)) + "\n")),
                 ({"rows": 1}, ("The fail-fast order's figure could not be shown", "### Projects (1)"))):
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump({**sweep, "ordered": figure}, handle)
@@ -367,6 +415,9 @@ def case_the_fail_fast_order_has_a_section_only_where_it_was_run():
             for needed in wanted:
                 if needed not in text:
                     problems += fail(f"the page lacks {needed!r}: {text.split('### Projects')[0]}")
+            # A sweep from before these two fields says nothing of either.
+            if "timed_out" not in figure and ("own time limit" in text or "not by the edit" in text):
+                problems += fail(f"an older sweep's page: {text.split('### Projects')[0]}")
     return problems
 
 
