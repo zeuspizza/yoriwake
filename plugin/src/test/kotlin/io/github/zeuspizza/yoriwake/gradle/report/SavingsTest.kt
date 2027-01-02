@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 import io.github.zeuspizza.yoriwake.gradle.report.RunHistory.Run
 import io.github.zeuspizza.yoriwake.gradle.report.Savings.Doubt
 import io.github.zeuspizza.yoriwake.gradle.report.Savings.Match
+import io.github.zeuspizza.yoriwake.gradle.tasks.SavingsTask
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -241,6 +242,29 @@ class SavingsTest {
         assertContains(without, "How long they take is not known")
         assertFalse("estimate" in without, without)
         assertTrue(with.indexOf("## Failures in tests selection had left out") < with.indexOf("## Tests left out"))
+    }
+
+    @Test
+    fun `the line of one run is an estimate of test time, and is not there without one`() {
+        fun line(tests: Int, time: LeftOutTime.Sum, buildFilter: Boolean = false) = SavingsRender.line(":test", tests, time, buildFilter, "./gradlew :yoriwakeSavingsTest")
+
+        assertEquals(
+            "[yoriwake] :test: the 3 tests left out would take about 1.5 s of test time (1 of them has no duration in the map): an estimate from the " +
+                "map's durations, added up, and not how much sooner the build ended. yoriwake's own work is not taken off. " +
+                "The last 30 days: ./gradlew :yoriwakeSavingsTest",
+            line(3, LeftOutTime.Sum(1_500_000_000, 2, 1)),
+        )
+        assertContains(line(1, LeftOutTime.Sum(1_500_000_000, 1, 0), buildFilter = true)!!, "the test left out would take about 1.5 s of test time: an estimate")
+        assertContains(line(1, LeftOutTime.Sum(1_500_000_000, 1, 0), buildFilter = true)!!, "The build's own filter may have dropped some of them anyway.")
+        assertContains(line(3, LeftOutTime.Sum(900_000, 1, 2))!!, "would take under 1 ms of test time (2 of them have no duration in the map)")
+        assertNull(line(3, LeftOutTime.Sum(0, 0, 3)))
+    }
+
+    @Test
+    fun `the report's command reaches the test task's own, an included build's and one whose name a shell would split`() {
+        assertEquals("./gradlew :yoriwakeSavingsTest", SavingsTask.commandFor(":test"))
+        assertEquals("./gradlew :tools:app:yoriwakeSavingsIntegrationTest", SavingsTask.commandFor(":tools:app:integrationTest"))
+        assertEquals("./gradlew ':my app:yoriwakeSavingsTest'", SavingsTask.commandFor(":my app:test"))
     }
 
     @Test

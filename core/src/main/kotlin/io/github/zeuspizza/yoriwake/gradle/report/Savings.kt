@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTime.Companion.parentsOf
 import io.github.zeuspizza.yoriwake.gradle.report.RunHistory.Run
 
@@ -86,6 +87,17 @@ internal class Savings private constructor(
     val failedSelecting: List<Run> = (narrowed + leftNothing + notKnown).filter { it.failed.isNotEmpty() }
 
     companion object {
+        /**
+         * The tests the safe rule left out of [run], for the line its build prints; null when there are none, or not all
+         * are known. Beside what [RunHistory.of] keeps of such a run it leaves out one that stopped early or lost a test
+         * JVM: classes that no test JVM was handed are in no record, so their tests would be missing here unsaid.
+         */
+        fun leftOutBy(run: LastRun.Written): Set<String>? {
+            if (run.status.kind != RunStatus.Kind.SAFE_SELECTION || run.run.beside || !run.whole) return null
+            if (AgentContract.PLAIN_LEFT_OUT_NOTE in run.decided.notes) return null
+            return run.decided.leftOut.orEmpty().filterValues { RunStatus.Reason.of(it) == RunStatus.Reason.NO_CHANGE_REACHES }.keys.ifEmpty { null }
+        }
+
         /** [runs] in the order they started, [own] those of this checkout; [time] null where no map tells how long a test takes. */
         fun of(runs: List<Run>, own: Set<Run>, time: LeftOutTime?): Savings {
             val safe = runs.filter { it.status == RunStatus.Kind.SAFE_SELECTION.token }

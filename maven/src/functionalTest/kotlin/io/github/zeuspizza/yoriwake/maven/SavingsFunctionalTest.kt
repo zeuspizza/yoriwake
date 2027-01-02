@@ -32,7 +32,9 @@ class SavingsFunctionalTest : SelectionFunctionalFixture() {
         git(project, "commit", "-q", "-m", "another test")
         FunctionalMaven.run(version, project, "verify", "-pl", "lib").succeeded()
         editGreeter(project)
-        FunctionalMaven.run(version, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded()
+        FunctionalMaven.run(version, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output.let { output ->
+            assertTrue(Regex("""\[yoriwake] ${Regex.escape(name)}: the (test|\d+ tests) left out would take about \d.* The last 30 days: mvn yoriwake:savings""").containsMatchIn(output), output)
+        }
         return project
     }
 

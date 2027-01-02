@@ -477,6 +477,8 @@ MCP_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/McpJa
 REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReplaceWhole.kt"
 AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
 QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
+RELATED_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RelatedRender.kt"
+QUERY_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/QueryTask.kt"
 QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
 QUERY_HTML = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryHtml.kt"
 UNWATCHED_TESTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/UnwatchedTests.kt"
@@ -810,7 +812,7 @@ def unit_suite():
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
-         "--tests", "*QueryReportTest*", "--tests", "*PartlyRecordedTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
+         "--tests", "*QueryReportTest*", "--tests", "*RelatedRenderTest*", "--tests", "*PartlyRecordedTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
          # What the reports of the map may not claim.
          "--tests", "*.SurveyTest*", "--tests", "*report.RankTest*", "--tests", "*.MapReportFilesTest*",
          # What the savings report may not claim, and the runs it is made from.
@@ -1105,6 +1107,15 @@ def line_only_suite():
     return named
 
 
+def hooks_suite():
+    """The samples' git hooks, in real repositories with a build that only notes what it saw."""
+    done = gradle([":plugin:test", "--tests", "*.CommitHooksTest*", "--rerun"])
+    if done.returncode == 0:
+        return []
+    named = [l.strip() for l in (done.stdout + done.stderr).splitlines() if "Test > " in l and "FAILED" in l]
+    return named or ["the hooks suite failed without naming a test"]
+
+
 def reference_suite():
     """The checks that the reference and the contract name what the code has: flags, the extension,
     published tokens, quoted names, files, tasks and printed lines."""
@@ -1235,6 +1246,8 @@ SUITES = [
     ("dependency", dependency_suite, 8),
     # Three classes, javac in-process for one; guard_costs.json carries its measured cost.
     ("line only", line_only_suite, 8),
+    # One class of some two dozen `git init`s; an estimate until a guard run measures it.
+    ("hooks", hooks_suite, 25),
     # 5.7s for one run with a Settings.kt mutation applied, its Kotlin recompile included; a doc
     # mutation recompiles nothing.
     ("reference", reference_suite, 6),
@@ -2692,6 +2705,15 @@ MUTATIONS = [
     ("the savings report counts a test's time beside its iterations'", LEFT_OUT_TIME,
      "if (above.any(durations::containsKey)) continue", "",
      unit_suite, "a left-out test's time is its own"),
+    ("a run in a mode that leaves out more says how long the tests it left out take", SAVINGS,
+     "if (run.status.kind != RunStatus.Kind.SAFE_SELECTION || run.run.beside", "if (run.run.beside",
+     unit_suite, "a selecting run says how long the tests it left out take"),
+    ("a run that stopped early says how long the tests it is known to have left out take, as if they were all", SAVINGS,
+     "run.run.beside || !run.whole) return null", "run.run.beside) return null",
+     unit_suite, "a selecting run says how long the tests it left out take"),
+    ("a run that left out whole JUnit 4 classes says how long the other tests it left out take", SAVINGS,
+     "if (AgentContract.PLAIN_LEFT_OUT_NOTE in run.decided.notes) return null", "",
+     unit_suite, "a selecting run says how long the tests it left out take"),
     ("the savings report takes a changed tree for a clean one", CLEAN_START,
      "return ignored.split('\\u0000').toHashSet().containsAll(paths)", "return true",
      unit_suite, "a tree is clean when git ignores every file"),
@@ -12537,6 +12559,70 @@ MUTATIONS = [
     # ------------------------------------------------ the query and its MCP server
     #
     # Each makes an answer narrower than the selecting run, which an agent acting on it cannot see.
+    ('a commit is tested with files it does not hold', "samples/demo/hooks/pre-commit",
+     'if [ "$YORIWAKE_HOOK" = run ]; then\n        say "no test',
+     'if false; then\n        say "no test',
+     hooks_suite, 'beside other edits the run form stops before it builds, and every file and the index stay'),
+    ('a push is tested with files it does not hold', "samples/demo/hooks/pre-push",
+     'if [ "$YORIWAKE_HOOK" = run ]; then\n        say "no test',
+     'if false; then\n        say "no test',
+     hooks_suite, 'beside staged, edited or untracked files the run form of a push stops, and changes none of them'),
+    ('a hook does not see an untracked file the build compiles', "samples/demo/hooks/pre-commit",
+     '--untracked-files=normal',
+     '--untracked-files=no',
+     hooks_suite, 'beside other edits the run form stops before it builds, and every file and the index stay'),
+    ('a hook passes over a file git is told not to look at', "samples/demo/hooks/pre-commit",
+     '    text "$hidden" | LC_ALL=C sed -n \'s/^[a-zS] //p\'\n',
+     '',
+     hooks_suite, 'a file git is told not to look at, or a submodule that is not there, is not passed over'),
+    ('a hook writes the index', "samples/demo/hooks/pre-commit",
+     'GIT_OPTIONAL_LOCKS=0 ',
+     '',
+     hooks_suite, 'the hook writes not one byte of the index, in either form'),
+    ('what is staged while the tests run is committed untested', "samples/demo/hooks/pre-commit",
+     ' || [ "$(committed)" != "$commit" ]',
+     '',
+     hooks_suite, 'a file edited, added or staged while the tests run refuses the commit'),
+    ('a commit made while the tests run is taken for the pushed one', "samples/demo/hooks/pre-push",
+     ' || [ "$(committed)" != "$commit" ]',
+     '',
+     hooks_suite, 'a commit made while the tests of a push run refuses it'),
+    ('a hook takes an answer without a command for nothing to run', "samples/demo/hooks/pre-commit",
+     'elif [ -z "$(told \'/\\[yoriwake\\] .*no test to run$/p\')" ]; then',
+     'elif false; then',
+     hooks_suite, 'where nothing would say that a test failed, the run form refuses'),
+    ('a hook runs tests whose failures the build ignores', "samples/demo/hooks/pre-commit",
+     'if [ -n "$(told \'/\\[yoriwake\\] .*a failing test does not fail this build$/p\')" ]; then',
+     'if false; then',
+     hooks_suite, 'where nothing would say that a test failed, the run form refuses'),
+    ("a push is compared with its last commit's parent", "samples/demo/hooks/pre-push",
+     'base=$(git merge-base --octopus HEAD $bases 2> /dev/null)',
+     'base=$(git rev-parse HEAD~1)',
+     hooks_suite, 'a push to several branches is compared with what all of them have'),
+    ('a push of a branch that is not checked out is reported as tested', "samples/demo/hooks/pre-push",
+     '!= "$commit" ]; then\n        say "$ref',
+     '= none ]; then\n        say "$ref',
+     hooks_suite, 'a ref that is not checked out, or is deleted, is named as not tested'),
+    ('a hook runs the listed tests and lets a failing one pass', "samples/demo/hooks/pre-commit",
+     '< /dev/null || exit 1\n',
+     '< /dev/null\n',
+     hooks_suite, 'every command the build names is run, and one that fails refuses the commit'),
+    ('a push hook runs the listed tests and lets a failing one pass', "samples/demo/hooks/pre-push",
+     '< /dev/null || exit 1\n',
+     '< /dev/null\n',
+     hooks_suite, 'a push is compared with what the remote has, and a red run refuses it'),
+    ("the Maven list does not say that the build ignores a failing test", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RelatedMojo.kt",
+     "else if (task in passedOver && ", "else if (false && ",
+     maven_suite, "the hooks list and run the tests a change reaches, and a failing one refuses it"),
+    ("the list names no class the map has never seen", RELATED_RENDER,
+     "QueryReport.NOT_IN_MAP -> also.notInMapClasses", 'QueryReport.NOT_IN_MAP -> return ""',
+     unit_suite, "what only the run can add is named, and keeps its task in the command"),
+    ("the command leaves out a task whose list is open", RELATED_RENDER,
+     " || answer.incompleteReasons.isNotEmpty()", "",
+     unit_suite, "what only the run can add is named, and keeps its task in the command"),
+    ("the command leaves out the tests of a project without the plugin", QUERY_TASK,
+     "if (everyTask) beside.unwatched.map { it.first } else emptyList()", "emptyList<String>()",
+     functional_suite, "one command runs the tasks of every project, those without the plugin too, and leaves out the one no test of which is reached"),
     ("the query names no test class the map has never seen", QUERY_REPORT,
      "                notInMapClasses = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(testOutputs) - answer.knownClasses,\n",
      "                notInMapClasses = emptyList(),\n",
@@ -14014,7 +14100,7 @@ MUTATIONS = [
      "tasks.stream().map(BuildQuery::quoted)", "tasks.stream()",
      mcp_unit_suite, "theCommandIsOneAShellReadsWhereAProjectsNameHoldsASpace"),
     ("a query's command splits a project's name", SELECTING_COMMAND,
-     "${LeftOutTests.quoted(task)}", "$task",
+     "LeftOutTests.quoted(task)", "task",
      unit_suite, "the command turns configure on demand off only where the build has it on"),
     # The changed-coverage report calls a line unexecuted only when nothing speaks against it: a gate
     # that fails a build for a line some test runs is worse than none.
@@ -14287,6 +14373,7 @@ SUITE_TESTS = {
     "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
+    "hooks": ("plugin/src/test/", "samples/demo/hooks/", "samples/demo-maven/hooks/"),
     "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "docs/getting-started.md", "llms.txt"),
     # The agent `test` task puts the boot fixture on the boot class path, so it proves agent guards.
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
@@ -14314,7 +14401,7 @@ SUITE_TESTS = {
 # them in SUITE_TESTS would select every guard of the suite.
 TEST_DOCUMENTS = {"everyAgentGetsTheRulesWhole": (AGENT_SKILL, AGENT_RULES, "llms.txt")}
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
-GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
+GRADLE_SUITES = {"decoder", "maven unit", "line only", "hooks", "agent", "jdk identity", "unit", "configuration guards", "functional",
                  "replay", "break", "sbom", "mcp", "mcp unit", "pitest unit", "pitest", "dependency", "portal", "reference", "maven",
                  "maven break"}
 # Run with NOTHING beside them. The functional suite has failed unmutated in a worker while only
@@ -14326,7 +14413,7 @@ EXCLUSIVE_SUITES = {"functional", "configuration guards", "break", "pitest"}
 # Gradle suites that start no TestKit build and compare no file timestamps, so they run in parallel
 # across the workers, each in its own worktree. Named rather than the locked ones listed, so a
 # suite added later runs under the lock until shown safe.
-UNLOCKED_SUITES = {"agent", "unit", "decoder", "maven unit", "line only", "reference"}
+UNLOCKED_SUITES = {"agent", "unit", "decoder", "maven unit", "line only", "hooks", "reference"}
 
 
 # Functional guards run two at a time in the alone phase, each class in one tree only, so each of
@@ -14556,7 +14643,7 @@ def prepare_workers(count):
 # these first, one tree at a time, and the parallel phase only recompiles what a mutation touched.
 WARM_UP = {
     "unit": ":plugin:testClasses", "decoder": ":plugin:testClasses", "reference": ":plugin:testClasses",
-    "line only": ":plugin:testClasses", "dependency": ":plugin:testClasses",
+    "line only": ":plugin:testClasses", "hooks": ":plugin:testClasses", "dependency": ":plugin:testClasses",
     "agent": ":agent:testClasses", "jdk identity": ":agent:testClasses",
     "functional": ":plugin:functionalTestClasses",
     "configuration guards": ":plugin:functionalTestClasses",

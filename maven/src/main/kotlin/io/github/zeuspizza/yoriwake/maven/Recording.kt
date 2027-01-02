@@ -820,6 +820,7 @@ internal class Recording(
             answers = runAnswers?.let { it to run.mapDir.name },
             narrowsPlainRunners = settingsOf(project)[SettingsCatalog.narrowPlainRunners],
             selectCommand = "mvn verify -D${SettingNames.SELECT}".takeIf { settingsOf(project)[SettingsCatalog.namedTestsHint] },
+            savingsCommand = "mvn yoriwake:savings",
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
             heapSetting = "MAVEN_OPTS or .mvn/jvm.config",

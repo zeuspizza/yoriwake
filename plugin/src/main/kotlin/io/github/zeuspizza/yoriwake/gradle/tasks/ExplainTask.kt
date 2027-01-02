@@ -328,6 +328,8 @@ internal abstract class ExplainTask : DefaultTask() {
         /** `--html`: whether the answer is asked for as a page too, and who holds its part of one. */
         val html: org.gradle.api.provider.Provider<Boolean>,
         val sections: org.gradle.api.provider.Provider<QuerySections>,
+        /** Whether the project lists the answer on the console: then this task prints none, and writes one only into a directory it is given. */
+        val listed: Boolean,
     )
 
     /**
@@ -988,7 +990,9 @@ internal abstract class ExplainTask : DefaultTask() {
     private fun writeQuery(answer: QueryReport.Answer, classes: (() -> List<QueryHtml.ChangedClass>)? = null) {
         val outputDir = query?.outputDir?.orNull?.let(::File)
         val file = QueryReport.fileFor(mapDir, outputDir, MapLocation.sanitize(answer.task))
-        QueryReport.write(file, answer, filter = namedTestsReason.orNull)
+        val listed = query?.takeIf { it.listed }
+        listed?.sections?.get()?.leave(answer, namedTestsReason.orNull)
+        if (listed == null || outputDir != null) QueryReport.write(file, answer, filter = namedTestsReason.orNull)
         query?.takeIf { it.html.getOrElse(false) }?.let { options ->
             val git = ChangeDetection.directRunner(rootDir)
             // The answer is written: a page that cannot say it must not turn it into a full run.
@@ -996,7 +1000,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 .onSuccess { options.sections.get().leave(it) }
                 .onFailure { logger.warn("[yoriwake] ${answer.task}: the page cannot show this answer: $it") }
         }
-        logger.lifecycle("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
+        if (listed == null) logger.lifecycle("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 
     /**
@@ -1031,7 +1035,10 @@ internal abstract class ExplainTask : DefaultTask() {
         const val ANSWER_FILE = "yoriwakeAnswer"
 
         /** The task that answers a query for [testName]; run through the project's `yoriwakeQuery`. */
-        fun queryNameFor(testName: String) = "yoriwakeQuery${testName.replaceFirstChar(Char::uppercase)}"
+        fun queryNameFor(testName: String) = askedNameFor(QueryTask.NAME, testName)
+
+        /** The task that answers for [testName] what the project's task [asker] was asked. */
+        fun askedNameFor(asker: String, testName: String) = asker + testName.replaceFirstChar(Char::uppercase)
 
         /**
          * Registers the task beside [testName]. Configured only when something asks for it, which
@@ -1045,6 +1052,8 @@ internal abstract class ExplainTask : DefaultTask() {
             environment: EnvironmentFingerprint.Rules,
             declarations: List<Declarations.Declaration>,
             query: TaskProvider<QueryTask>,
+            related: TaskProvider<QueryTask>,
+            relatedBase: String,
             outcome: (Test) -> Triple<File, ScopeOutcome, TestPatterns?>,
         ) {
             fun configure(task: ExplainTask) {
@@ -1074,7 +1083,9 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.declinedKind = scope.kind.token
                     return
                 }
-                task.settingValues.set(SettingSnapshot.of(values, ProjectSettings.ENTRIES))
+                task.settingValues.set(SettingSnapshot.of(values, ProjectSettings.ENTRIES).let {
+                    if (task.query?.listed == true) SettingSnapshot(it.values + (SettingsCatalog.base.name to relatedBase)) else it
+                })
                 // Read when the entry is stored; the classpath's half is read in the action.
                 task.parallelProperties.set(project.provider {
                     test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
@@ -1183,27 +1194,31 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.description = "Reports what predictive test selection would do, without running tests"
                 configure(task)
             }
-            // No group: run through the project's `yoriwakeQuery`, which carries the options.
-            project.tasks.register(queryNameFor(testName), ExplainTask::class.java) { task ->
-                task.description = "Answers which tests a selecting run of $testName would run, into query.json"
-                val sections = QuerySections.of(project)
+            // No group: run through the project's own task, which carries the options.
+            fun answering(asker: String, query: TaskProvider<QueryTask>, about: String, listed: Boolean) = project.tasks.register(askedNameFor(asker, testName), ExplainTask::class.java) { task ->
+                task.description = about
+                val sections = QuerySections.of(project, asker)
                 task.query = QueryOptions(
                     files = query.flatMap { it.askedFiles },
                     classes = query.flatMap { it.askedClasses },
                     patch = query.flatMap { it.askedPatch },
                     outputDir = query.flatMap { it.askedOutputDir },
-                    limit = query.flatMap { it.limit }.map { it.toInt() },
+                    // The list cuts itself, and counts all.
+                    limit = if (listed) project.provider<Int> { null } else query.flatMap { it.limit }.map { it.toInt() },
                     variants = query.flatMap { it.variants },
                     alwaysRun = ProjectSettings.alwaysRun(values, settings),
                     classGranularity = settings.classGranularity,
                     html = query.flatMap { it.html },
                     sections = sections,
+                    listed = listed,
                 )
                 task.usesService(sections)
                 configure(task)
                 // Where it answers unless asked for another directory, for the plugin that hands the answer to PIT.
-                task.extensions.extraProperties.set(ANSWER_FILE, QueryReport.fileFor(task.mapDir, null, ""))
+                if (!listed) task.extensions.extraProperties.set(ANSWER_FILE, QueryReport.fileFor(task.mapDir, null, ""))
             }
+            answering(QueryTask.NAME, query, "Answers which tests a selecting run of $testName would run, into query.json", listed = false)
+            answering(QueryTask.RELATED, related, "Answers which tests of $testName the project's yoriwakeRelated lists", listed = true)
         }
     }
 }

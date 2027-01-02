@@ -220,9 +220,9 @@ Python one). Then run `--guard "<label>"` and watch it fire, before and after th
 
 ## AI-assisted contributions
 
-Welcome, and they must be labelled: a `Co-Authored-By` trailer or a note in the pull request saying
-which tool contributed. The same bar applies as to any other change. The private-reference scan
-accepts that label in the commit messages and the pull request of a fork.
+Welcome. You don't have to label them, but you may. The same bar applies as to any other change: you
+have read it, you understand it, and it is tested. The private-reference scan accepts such a label in
+the commit messages and the pull request of a fork.
 
 ## Reporting a bug
 
