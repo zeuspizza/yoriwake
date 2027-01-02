@@ -26,9 +26,10 @@ class JvmStartTest {
             },
         )
         val agent = "jacocoagent.jar=destfile=build/jacoco/test.exec"
+        assertEquals(digest("-Xmx1g", "-Dport=4711"), digest("-Xmx1g", "-Dport=4712"))
         assertEquals(digest("-Xmx1g", "-javaagent:/a/$agent"), digest("-Xmx1g", "-javaagent:/b/c/$agent"))
         val different = listOf(
-            digest(), digest("-Xmx1g"), digest("-Xmx8m"), digest("-Da=1, -Xmx8m"), digest("-Da=1", "-Xmx8m"), digest("-javaagent:/a/$agent"),
+            digest(), digest("-Xmx1g"), digest("-Xmx8m"), digest("-Xss1m, -Xmx8m"), digest("-Xss1m", "-Xmx8m"), digest("-javaagent:/a/$agent"),
             digest("-javaagent:/a/$agent,append=false"), digest { maxParallelForks = 2 }, digest { forkEvery = 1 }, digest { workingDir = dir.parentFile },
             digest { workingDir = File(dir, "not there") }.also { File(dir, "not there").mkdirs() }, digest { workingDir = File(dir, "not there") },
         )

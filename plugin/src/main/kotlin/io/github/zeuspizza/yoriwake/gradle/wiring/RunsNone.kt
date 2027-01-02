@@ -66,11 +66,16 @@ internal class RunsNone(
     fun look(test: Test): Answer = runCatching {
         val why = ofTheCheckout(test) ?: ofTheTask(test) ?: ofThePaths(test) ?: refusals.firstNotNullOfOrNull { it(test) }
         if (why != null) return Answer(why, null)
-        // Under way beside the step, as git takes as long as all the rest.
-        val moved = tree()
-        val decided = ofTheDecision(test)
-        decided.whyItMayRun?.let { return decided }
-        moved()?.let { Answer(it, null) } ?: decided
+        TestHolders((test.testClassesDirs.files + test.classpath.files).filterNot(::isAgentJar), emptySet()).use { holders ->
+            // What no change moves is asked before what takes longer: the run asks git and takes its step again.
+            holders.isNoKnownJUnit()?.let { return Answer(it, null) }
+            if (scoped.isNotEmpty()) return Answer("a dependsOn entry may name a changed path for some tests", null)
+            // Under way beside the step, as git takes as long as all the rest.
+            val moved = tree()
+            val decided = ofTheDecision(test, holders)
+            decided.whyItMayRun?.let { return decided }
+            moved()?.let { Answer(it, null) } ?: decided
+        }
     }.getOrElse { Answer("what it would run could not be told ($it)", null) }
 
     /**
@@ -85,7 +90,7 @@ internal class RunsNone(
     /** Whether the task is as [wired], with nothing of the build's own that acts before or beside its tests. */
     private fun ofTheTask(test: Test): String? {
         val names = LastLook.actionNames(test)
-        val own = untrustedAction(test, jacocoOn) ?: unnamedOfTheBuild(test) ?: OwnTestType.action(test)
+        val own = untrustedAction(test, jacocoOn) ?: unnamedOfTheBuild(test) ?: OwnTestType.action(test) ?: TestListeners.of(test)
         return when {
             test.options !is JUnitPlatformOptions -> "it does not run on the JUnit Platform"
             MapReader.noMap(mapDir) -> "there is no map"
@@ -128,7 +133,7 @@ internal class RunsNone(
         }?.let { "$it may reach its class path" }
     }
 
-    private fun ofTheDecision(test: Test): Answer {
+    private fun ofTheDecision(test: Test, holders: TestHolders): Answer {
         val java = facts.testJvm() ?: return Answer("the Java version of its test JVM is not known", null)
         val scratch = Files.createTempDirectory("yoriwake-look").toFile()
         try {
@@ -142,7 +147,7 @@ internal class RunsNone(
             val inputs = FilterRule.resolveInputs { handed(it) }
             val ids = MapReader.read(mapDir, inputs.apply(AgentContract.UNION_FILTER_PROPERTY)).entries().map { it.testId() }
             QueryAnswer.runsOne(inputs, FilterRule.decisionFrom(inputs, mapDir, java.toString()), ids)?.let { return Answer(it, null) }
-            ofTheClasses(test, ids)?.let { return Answer(it, null) }
+            ofTheClasses(test, holders, ids)?.let { return Answer(it, null) }
             // Set by the run's own actions, after this.
             told[AgentContract.CHANGE_SET_MAP_PROPERTY] = FilterRule.mapIdentity(mapDir)
             leftOutOfTheEnvironment(test).takeIf { it.isNotEmpty() }
@@ -165,18 +170,15 @@ internal class RunsNone(
     }
 
     /** What the test JVM alone finds: a tag, a listener, and a test the map has no row of. */
-    private fun ofTheClasses(test: Test, ids: List<String>): String? {
-        if (scoped.isNotEmpty()) return "a dependsOn entry may name a changed path for some tests"
-        val outputs = test.testClassesDirs.files
-        return TestHolders((outputs + test.classpath.files).filterNot(::isAgentJar), emptySet()).use { holders ->
-            val tags = QueryScan.declared(holders.files) ?: return "the tags in its classes could not be read"
-            when {
-                tags.alwaysRun -> "a class on its classpath holds the ${AlwaysRun.TAG} tag"
-                tags.globs.isNotEmpty() -> "a ${DependsOn.TAG_PREFIX} tag may name a changed path"
-                tags.unstarted != null -> "JUnit calls ${tags.unstarted} though no test starts"
-                else -> holders.runsUnstarted(tags.junits)
-                    ?: RecordedTests.unrecorded(outputs, holders, ids)?.let { "$it may hold a test the map lacks, or code that runs as it is read" }
-            }
+    private fun ofTheClasses(test: Test, holders: TestHolders, ids: List<String>): String? {
+        val tags = QueryScan.declared(holders.files) ?: return "the tags in its classes could not be read"
+        return when {
+            tags.alwaysRun -> "a class on its classpath holds the ${AlwaysRun.TAG} tag"
+            tags.globs.isNotEmpty() -> "a ${DependsOn.TAG_PREFIX} tag may name a changed path"
+            tags.unstarted != null -> "JUnit calls ${tags.unstarted} though no test starts"
+            else -> holders.runsUnstarted(tags.junits)
+                ?: RecordedTests.unrecorded(test.testClassesDirs.files, holders, ids)
+                    ?.let { "$it may hold a test the map lacks, or code that runs as it is read" }
         }
     }
 
@@ -243,6 +245,9 @@ internal class RunsNone(
         fun stands(test: Test): Boolean = runCatching { lookedAt[test] == handed(test) }.getOrDefault(false)
 
         private fun handed(test: Test): List<Any?> =
-            listOf(test.allJvmArgs, test.environment.mapValues { it.value?.toString() }, test.workingDir.path, LastLook.actionNames(test))
+            listOf(
+                test.allJvmArgs, test.environment.mapValues { it.value?.toString() }, test.workingDir.path, LastLook.actionNames(test),
+                test.classpath.files.map(File::getPath), test.testClassesDirs.files.map(File::getPath),
+            )
     }
 }

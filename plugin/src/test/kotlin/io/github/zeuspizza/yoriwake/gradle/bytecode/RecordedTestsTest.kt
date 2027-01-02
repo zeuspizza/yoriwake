@@ -157,7 +157,8 @@ class RecordedTestsTest {
         java.util.jar.JarOutputStream(archive.outputStream()).use { it.putNextEntry(java.util.jar.JarEntry("a.txt")) }
         assertEquals("classes.bin is an archive whose classes were not looked at", runsUnstarted(junit + launcher + archive))
         assertNull(runsUnstarted(junit + launcher + File(dir, "a.so").apply { writeText("no archive") }))
-        assertEquals("no junit-platform-launcher on its classpath says its version", runsUnstarted((junit + launcher).filterNot { "launcher" in it.name }))
+        assertEquals("no junit-platform-launcher on its classpath says its version", TestHolders((junit + launcher).filterNot { "launcher" in it.name }, emptySet()).use { it.isNoKnownJUnit() })
+        assertNull(TestHolders(junit + launcher, emptySet()).use { it.isNoKnownJUnit() })
     }
 
     /** The JVM loads the first copy, whichever jar says what it is. */

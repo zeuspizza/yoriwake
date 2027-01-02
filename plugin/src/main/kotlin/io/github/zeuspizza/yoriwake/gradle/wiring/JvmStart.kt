@@ -29,13 +29,14 @@ internal object JvmStart {
 
     /**
      * A digest of how the test JVMs of [test] are started, as far as Gradle takes it for no input of the task: how the
-     * classes are dealt out to them, where they start, and what the build's argument providers give, such as a heap size.
+     * classes are dealt out to them, where they start, and what the build's argument providers give, such as a heap size. A
+     * `-D` of theirs is compared with the map's own environment instead, and may be one each run has another value of.
      */
     fun digestOf(test: Test): String {
         val directory = test.workingDir
         val parts = listOf("${test.maxParallelForks}", "${test.forkEvery}", directory.path, "${directory.isDirectory}") +
             // JaCoCo's agent lies where each build unpacks it, and is told by its name and options.
-            test.jvmArgumentProviders.flatMap { it.asArguments() }.map { AGENT_PLACE.replace(it, "-javaagent:") }
+            test.jvmArgumentProviders.flatMap { it.asArguments() }.filterNot { it.startsWith("-D") }.map { AGENT_PLACE.replace(it, "-javaagent:") }
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         parts.forEach { digest.update("${it.length}:$it".toByteArray()) }
         return digest.digest().joinToString("") { "%02x".format(it) }

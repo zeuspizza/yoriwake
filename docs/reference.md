@@ -4093,8 +4093,8 @@ What it does not show:
 - This holds on Gradle 8.14, 9.4.1, 9.8.0 and 9.9.4, with JUnit 5.11.4, 5.12.2, 5.13.4, 5.14.5, 6.0.3 or
   6.1.3. Elsewhere, and where yoriwake cannot tell beforehand that no test runs, the change stays an input of
   the task, and another change executes it. It can tell for a task whose tests are all JUnit Jupiter's own,
-  each with a passing row in the map, whose class path the change does not touch, and which has nothing of
-  the build's that acts beside its tests: no action (`doFirst`, `doLast`) or task type, no Java agent but
+  each with a passing row in the map (a skipped test has none, so one `@Disabled` is enough), whose class path the change does not touch, and which has nothing of
+  the build's that acts beside its tests: no action (`doFirst`, `doLast`), listener (`afterSuite`) or task type, no Java agent but
   JaCoCo's, no JUnit extension or listener registered as a service, no name generator or orderer, no
   `yoriwake-depends-on:` or always-run tag, no `dependsOn` entry for single tests. Of the settings, only these
   may be off their defaults: `base`, `alwaysRun` by name, `trustedMaps`, `fullRunBranches`, `fullRunEveryDays`,

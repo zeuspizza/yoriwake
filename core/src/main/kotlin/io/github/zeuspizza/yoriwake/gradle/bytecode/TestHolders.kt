@@ -143,6 +143,10 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
     /** The files of the class path, those a jar's manifest names included. */
     val files: List<File> get() = opened
 
+    /** Why the tests here are not Jupiter's alone, of a JUnit whose rules were checked; null when they are. */
+    fun isNoKnownJUnit(): String? = engines.firstOrNull { it !in JUPITER_ALONE }?.let { "$it finds tests by its own rules" }
+        ?: JUnitTypes.unknown(entries.filterIsInstance<Jar>().mapNotNull(Jar::ofJUnit))
+
     /**
      * What the class path holds that JUnit, or the JVM, may run though no test and no container starts, but for
      * yoriwake's own and the classes [QueryScan.declared] looks at; null for nothing. [junits] are the entries it found a
@@ -154,7 +158,6 @@ internal class TestHolders(classpath: Iterable<File>, private val recorded: Set<
     } ?: entries.filterIsInstance<Jar>().firstOrNull { it.unscanned }?.let { "${it.name} is an archive whose classes were not looked at" }
         ?: entries.firstOrNull { it.file in junits && (it as? Jar)?.ofJUnit() == null }
             ?.let { "${it.file.name} holds classes in JUnit's packages and does not say which JUnit it is" }
-        ?: JUnitTypes.unknown(entries.filterIsInstance<Jar>().mapNotNull(Jar::ofJUnit))
 
     /**
      * Whether an annotation on [own], a type above it or a class in either, or on a method of these, holds or defaults
