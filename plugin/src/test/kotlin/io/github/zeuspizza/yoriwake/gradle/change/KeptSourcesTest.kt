@@ -123,6 +123,17 @@ class KeptSourcesTest {
         assertFalse(KeptSources.leavesOut(map, changed), "counted by the last look, before it began")
 
         note()
+        KeptSources.write(map, root, changed, sources, counted = emptySet(), input())
+        KeptSources.keepAll(map, begun = true)
+        assertFalse(KeptSources.leavesOut(map, changed), "its own note, not the one another build has waiting")
+        KeptSources.begin(map)
+        assertTrue(KeptSources.leavesOut(map, changed))
+        KeptSources.forgetLeftOut(map)
+        assertFalse(File(map, KeptSources.FILE).exists())
+        note(sources[0])
+        KeptSources.forgetLeftOut(map)
+        assertTrue(File(map, KeptSources.FILE).exists(), "one that counts a source keeps an earlier input from standing again")
+
         KeptSources.write(map, root, changed, sources = emptyList(), counted = emptySet(), input())
         KeptSources.begin(map)
         assertFalse(File(map, KeptSources.FILE).exists(), "a run with nothing to note")

@@ -335,7 +335,12 @@ internal fun TestTaskWiring.configureSelection(
         } else {
             contents[name] = value
         }
-    }?.let { tellsAll -> if (secondEditStrict) { -> tellsAll() && !KeptSources.leavesOut(mapDir, paths) } else tellsAll }
+    }?.let { tellsAll -> { -> tellsAll() && !KeptSources.leavesOut(mapDir, paths) } }
+    // Before Gradle reads the task's inputs, and so before a result of the build cache takes the place of those that are gone.
+    if (kept != null) test.onlyIf("yoriwake dropped its note of results that are gone") {
+        if (!(it as Test).binaryResultsDirectory.get().asFile.exists()) KeptSources.forgetLeftOut(mapDir)
+        true
+    }
     test.systemProperty(SELECT_PROPERTY, "true")
     // A test's declared-dependency tag is relative to its project; the agent resolves it against this.
     test.systemProperty(PROJECT_DIR_PROPERTY, projectDir)

@@ -38,7 +38,7 @@ internal class CountsSourcesOnStart(private val mapDir: File, private val counts
     /** At the start, not after the run: one that fails or is stopped has counted too. */
     @Synchronized
     private fun count() {
-        if (counts && !counted) KeptSources.keepAll(mapDir)
+        if (counts && !counted) KeptSources.keepAll(mapDir, begun = true)
         counted = true
     }
 }

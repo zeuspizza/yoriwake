@@ -4113,6 +4113,9 @@ What it does not show:
   change stays an input, and Gradle finds the task up to date as before. So the build after one whose tasks came
   from the cache this way, or ran no test, executes those tasks once. Restore no `build` directory in the job
   that is to gain.
+- Where the last run in a checkout left another module's changed source out, a further result of the task over the
+  same changed files is neither stored in the build cache nor taken from it, until its results are gone (`clean`).
+  Going back to an earlier edit, or to other options, then executes the task.
 - This holds on Gradle 8.14, 9.4.1, 9.8.0 and 9.9.4, with JUnit 5.11.4, 5.12.2, 5.13.4, 5.14.5, 6.0.3 or
   6.1.3. Elsewhere, and where yoriwake cannot tell beforehand that no test runs, the change stays an input of
   the task, and another change executes it. It can tell for a task whose tests are all JUnit Jupiter's own,

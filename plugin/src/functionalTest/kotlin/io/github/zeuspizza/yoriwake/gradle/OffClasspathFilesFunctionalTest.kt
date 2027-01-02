@@ -396,6 +396,132 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.FAILED, outcome(4, "n + n"))
     }
 
+    /**
+     * The root project, whose test fails over `n = 4` of beta's source and reads it only with `-Phand`, which hands it
+     * over and has the run refused: it then counts every source, and without it leaves the source out. In optimistic mode
+     * such a run records no map, which would be another reason to run again. A file `build/stop` stops a run before its tests.
+     */
+    private fun handedOnDemand(dir: File): (n: Int, options: List<String>) -> TaskOutcome? {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        val (path, test) = walkingTest("System.getProperty(\"sources\", \"src/main\")")
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\nbuildCache { local { directory = rootDir.resolveSibling(rootDir.name + \"-cache\") } }\n",
+            "build.gradle.kts" to rootBuild("val stop = layout.buildDirectory.file(\"stop\")\n    doFirst { check(!stop.get().asFile.exists()) }"),
+            "beta/build.gradle.kts" to "plugins { java }\nif (hasProperty(\"hand\")) rootProject.tasks.withType<Test>().configureEach { systemProperty(\"sources\", file(\"src/main\").path) }\n",
+            oneClass, oneTest, source to text(3),
+            path to test.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)").replace("try (Stream", "new Alpha().twice(1); try (Stream")
+                .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(false, Files.readString(found).contains(\"n = 4\"))"),
+        )
+        committed(dir)
+        runner(dir, ":test").build()
+        return { n, options ->
+            File(dir, source).writeText(text(n))
+            runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic", *options.toTypedArray()).run().task(":test")?.outcome
+        }
+    }
+
+    @Test
+    fun `a run that stopped before its tests leaves what the run before it counted`(@TempDir root: File) {
+        val dir = File(root, "build").apply { mkdirs() }
+        val outcome = handedOnDemand(dir)
+        val stop = File(dir, "build/stop")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(2, listOf("-Phand")))
+        stop.writeText("")
+        assertEquals(TaskOutcome.FAILED, outcome(2, emptyList()))
+        stop.delete()
+        assertEquals(TaskOutcome.FAILED, outcome(4, listOf("-Phand")))
+    }
+
+    /** The second run leaves the source out, and its note would stand beside the first one's result, which counted it. */
+    @Test
+    fun `a result from the build cache stands beside no note of another run`(@TempDir root: File) {
+        val outcome = handedOnDemand(File(root, "build").apply { mkdirs() })
+        val handed = listOf("--build-cache", "-Phand")
+
+        assertEquals(
+            listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.FAILED),
+            listOf(outcome(2, handed), outcome(2, listOf("--build-cache")), outcome(2, handed), outcome(4, handed)),
+        )
+    }
+
+    @Test
+    fun `a task whose results are gone comes from the build cache though its last run left a source out`(@TempDir root: File) {
+        val dir = File(root, "build").apply { mkdirs() }
+        val outcome = handedOnDemand(dir)
+        val cached = listOf("--build-cache")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(2, cached))
+        File(dir, "build").deleteRecursively()
+        assertEquals(TaskOutcome.FROM_CACHE, outcome(2, cached))
+    }
+
+    /**
+     * A clean checkout with the build cache on, where yoriwake looks before the run whether a test starts: a listener of
+     * the build's and a JUnit it does not know keep it from telling, a property of an argument provider does not.
+     */
+    @Test
+    fun `under secondEditStrict a second edit counts whatever keeps yoriwake from telling that no test runs`(@TempDir root: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        val reads = """
+            package dev.sample;
+            import java.nio.file.*;
+            class TextTest {
+                @org.junit.jupiter.api.Test void reads() throws Exception {
+                    new Alpha().twice(1);
+                    if (Files.readString(Path.of(String.join("/", "..", "beta", "src", "main", "java", "dev", "beta", "Max.java"))).contains("n = 4")) throw new AssertionError();
+                }
+            }
+        """.trimIndent()
+        val kinds = mapOf(
+            "listening" to minimalBuild + "\nclass Silent : TestListener {\n    override fun beforeSuite(suite: TestDescriptor) = Unit\n    override fun afterSuite(suite: TestDescriptor, result: TestResult) = Unit\n" +
+                "    override fun beforeTest(testDescriptor: TestDescriptor) = Unit\n    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) = Unit\n}\ntasks.test { addTestListener(Silent()) }\n",
+            "foreign" to minimalBuild.replace("junit-bom:5.11.4", "junit-bom:5.10.2"),
+            "provided" to minimalBuild + "\nclass Given : CommandLineArgumentProvider { override fun asArguments() = listOf(\"-Dgiven=1\") }\ntasks.test { jvmArgumentProviders.add(Given()) }\n",
+        )
+        val modules = kinds.flatMap { (kind, script) -> listOf("$kind-pinned" to "$script\nyoriwake { alwaysRun.add(\"*TextTest*\") }\n", "$kind-idle" to script) }.toMap()
+        val wrong = listOf(emptyList(), listOf("-Pyoriwake.secondEditStrict")).flatMap { flags ->
+            val dir = File(root, "build${flags.size}").apply { mkdirs() }
+            build(
+                dir, source to text(5), "beta/build.gradle.kts" to "plugins { java }\n",
+                *modules.flatMap { (name, script) ->
+                    listOf("$name/build.gradle.kts" to script, "$name/${oneClass.first}" to oneClass.second, "$name/${oneTest.first}" to oneTest.second, "$name/src/test/java/dev/sample/TextTest.java" to reads)
+                }.toTypedArray(),
+            )
+            File(dir, "settings.gradle.kts").writeText(
+                "rootProject.name = \"sample\"\ninclude(\"beta\", ${modules.keys.joinToString { "\"$it\"" }})\n" +
+                    "buildCache { local { directory = rootDir.resolveSibling(rootDir.name + \"-cache\") } }\n",
+            )
+            committed(dir)
+            val tasks = modules.keys.map { ":$it:test" }.toTypedArray()
+            fun outcomes(vararg options: String) = runner(dir, *tasks, "--continue", "--build-cache", *options).run()
+                .let { run -> modules.keys.associateWith { run.task(":$it:test")?.outcome } }
+            assertEquals(modules.keys.associateWith { TaskOutcome.SUCCESS }, outcomes())
+            fun cleaned() = modules.keys.forEach { File(dir, "$it/build").deleteRecursively() }
+            fun selecting(n: Int): Map<String, TaskOutcome?> {
+                File(dir, source).writeText(text(n))
+                return outcomes("-Pyoriwake.select", "-Pyoriwake.base=HEAD", *flags.toTypedArray())
+            }
+            cleaned()
+            selecting(3)
+            // A task told to run no test executes once more, now that the checkout holds its result.
+            selecting(3)
+            val second = selecting(4)
+            cleaned()
+            val clean = selecting(4)
+            modules.keys.flatMap { name ->
+                val pinned = name.endsWith("-pinned")
+                listOfNotNull(
+                    second[name].takeIf { it != if (pinned && flags.isNotEmpty()) TaskOutcome.FAILED else TaskOutcome.UP_TO_DATE }?.let { "$flags, second edit, $name: $it" },
+                    clean[name].takeIf { (it == TaskOutcome.FAILED) != pinned }?.let { "$flags, clean checkout, $name: $it" },
+                )
+            }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
     /** A result from the build cache leaves no note: the last one is of a run that started nothing, and tells nothing of it. */
     @Test
     fun `under secondEditStrict a second edit of a source a test reads runs it again after a result from the build cache`(@TempDir root: File) {

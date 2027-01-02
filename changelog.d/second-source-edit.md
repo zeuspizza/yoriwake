@@ -4,4 +4,5 @@
 
 ### Fixed
 
-- Gradle: a source deleted after an edit runs the tests that listed its directory. Map: left alone.
+- Gradle: a second edit of another module's source that a test reads was missed after a deletion of the source, a run that
+  stopped before its tests, or a result from the build cache. Map: left alone.

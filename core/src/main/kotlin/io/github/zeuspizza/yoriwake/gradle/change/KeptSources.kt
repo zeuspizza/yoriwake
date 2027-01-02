@@ -53,11 +53,11 @@ internal object KeptSources {
     }
 
     /**
-     * Counts every source of the note in [mapDir], the one that waits for [begin] first: only the last look before the
-     * tests saw what reaches them, or a test has started, which may read any.
+     * Counts every source of the note in [mapDir]: only the last look before the tests saw what reaches them, or a test
+     * has started, which may read any. Of a run that has [begun], a note that waits is another build's.
      */
-    fun keepAll(mapDir: File) {
-        val note = if (File(mapDir, PENDING).isFile) PENDING else FILE
+    fun keepAll(mapDir: File, begun: Boolean = false) {
+        val note = if (!begun && File(mapDir, PENDING).isFile) PENDING else FILE
         read(mapDir, note)?.let { rows -> write(mapDir, note, rows.map { row -> if (row[0] == LEFT) listOf(KEPT) + row.drop(1) else row }) }
     }
 
@@ -84,6 +84,14 @@ internal object KeptSources {
      */
     fun leavesOut(mapDir: File, changed: Collection<String>): Boolean =
         read(mapDir).orEmpty().let { rows -> rows.any { it[0] == LEFT } && rows.first()[1] == of(changed) }
+
+    /**
+     * Deletes a note that leaves every source out, as the results of the run it speaks for are gone. One that counts a
+     * source stays: a run of an earlier input may have read another content of it.
+     */
+    fun forgetLeftOut(mapDir: File) {
+        if (read(mapDir).orEmpty().none { it[0] == KEPT }) forget(mapDir)
+    }
 
     private fun now(rootDir: File, sources: Collection<String>) = of(sources.sorted().associateWith { contentOf(rootDir, it) })
 
