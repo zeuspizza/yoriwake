@@ -394,6 +394,56 @@ class DoctorTest {
         assertTrue(cached.recommended.isEmpty())
     }
 
+    private fun nightly(dir: File, vararg files: Pair<String, String>, host: Doctor.Host = Doctor.Host.GRADLE): String {
+        File(dir, ".github").deleteRecursively()
+        files.forEach { (name, text) -> File(dir, name).apply { parentFile.mkdirs() }.writeText(text) }
+        return Doctor.nightlyIsolation(Doctor.ciFiles(dir, host)).joinToString(" ")
+    }
+
+    @Test
+    fun `a workflow that runs the action without its isolated-capture input is told of nightly recording`(@TempDir dir: File) {
+        val uses = "steps:\n  - uses: zeuspizza/yoriwake-action@v1\n"
+        for (host in Doctor.Host.entries) {
+            val said = nightly(dir, ".github/workflows/ci.yml" to uses, host = host)
+            for (part in listOf(".github/workflows/ci.yml", "isolated-capture: nightly", "on: schedule", "0.15.0")) assertTrue(part in said, said)
+        }
+        assertTrue("a.yml, .github/workflows/b.yml run yoriwake-action" in nightly(dir, ".github/workflows/a.yml" to uses, ".github/workflows/b.yml" to uses))
+        // The forks alone turn nothing on.
+        assertTrue(nightly(dir, ".github/workflows/ci.yml" to "$uses    with:\n      isolated-capture-forks: 2\n").isNotEmpty())
+    }
+
+    @Test
+    fun `nightly recording is not offered where the input is set or the action does not run`(@TempDir dir: File) {
+        val uses = "steps:\n  - uses: zeuspizza/yoriwake-action@v1\n"
+        for (value in listOf("true", "nightly")) {
+            assertEquals("", nightly(dir, ".github/workflows/ci.yml" to "$uses    with:\n      isolated-capture: $value\n"))
+        }
+        assertEquals("", nightly(dir, ".github/workflows/a.yml" to uses, ".github/workflows/b.yml" to "$uses    with: {isolated-capture: true}\n"))
+        assertEquals("", nightly(dir, ".github/workflows/ci.yml" to "steps:\n  - run: ./gradlew test\n"))
+        assertEquals("", nightly(dir))
+        assertEquals("", nightly(dir, ".gitlab-ci.yml" to "test:\n  script: ./gradlew test # not yoriwake-action\n"))
+        assertTrue(Doctor.nightlyIsolation(null).isEmpty())
+    }
+
+    @Test
+    fun `a Maven workflow that runs the action caches the map, and one that does not is pointed to it`(@TempDir dir: File) {
+        fun build(steps: String): Doctor.Build {
+            File(dir, ".github/workflows").mkdirs()
+            File(dir, ".github/workflows/ci.yml").writeText("on: [push, pull_request]\njobs:\n  t:\n    steps:\n$steps")
+            return Doctor.build(Doctor.Host.MAVEN, "3.9.9", "3.9", Doctor.Git.Checkout(false, "abc", "x"), Doctor.ciFiles(dir, Doctor.Host.MAVEN), File(dir, "none"))
+        }
+        val action = build("      - run: ./mvnw -version\n      - uses: zeuspizza/yoriwake-action@v1\n")
+        assertTrue(action.findings.none { it.token == Doctor.Token.CI_NO_CACHE.token }, "${action.findings}")
+        assertTrue(action.recommended.isEmpty() && action.closes.isEmpty(), "$action")
+
+        val uncached = build("      - run: ./mvnw verify\n")
+        assertTrue(uncached.findings.any { it.token == Doctor.Token.CI_NO_CACHE.token })
+        assertTrue("zeuspizza/yoriwake-action" in uncached.recommended.single().line!!)
+
+        val cached = build("      - uses: actions/cache@v4\n        with:\n          path: .yoriwake\n      - run: ./mvnw verify\n")
+        assertEquals("trustedMaps", cached.closes.single().setting)
+    }
+
     @Test
     fun `git and the base are named, or why there is none`() {
         fun tokens(git: Doctor.Git) = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", git, emptyList(), File("none")).findings.map { it.token }

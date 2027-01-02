@@ -2406,7 +2406,7 @@ test that runs brings those it depends on:
 A CI job starts with no map, so every run captures and none selects unless one is restored.
 
 On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-action), at the
-release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step that runs Gradle:
+release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step that runs Gradle or Maven:
 
 ```yaml
     steps:
@@ -2713,14 +2713,16 @@ selecting builds run your tests exactly as they did.
 Not in every build, and not on pull requests: one job records with `isolatedCapture`, and the other
 builds use its map.
 
-- **On each push to the default branch**, when the extra recording time is acceptable. Recording took
+- **On each push to the default branch** (`isolated-capture: true` with yoriwake-action), when the extra
+  recording time is acceptable. Recording took
   3.48 times as long (median of 36 Gradle projects, 2 or 4 test JVMs at a time; one at a time takes longer).
 - **Nightly**, when recording is slow or merges are frequent. The map is then up to a day old, so a pull
   request may run more tests.
   - No other job may save a map over the nightly one: a full run without the setting records again as
     usual and replaces it.
-  - Not with [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) for now: it saves a map on every
-    push to the default branch too, and pull requests restore the newest. Record on each push there, in the job that
+  - With [yoriwake-action](https://github.com/zeuspizza/yoriwake-action#when-to-record-in-isolation), from
+    `v0.15.0` on, set `isolated-capture: nightly` and add an `on: schedule` trigger to the workflow. Scheduled runs then
+    record in isolation and save the map, and pushes to the default branch run every test and save none. Set it in the job that
     also runs on pull requests: a map is restored only by the workflow and job that saved it.
 
 #### Which setting to choose
@@ -5640,10 +5642,9 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   compared with the test JVM's environment either: a test that reads it runs with another value,
   when Maven is started elsewhere, without being selected for it. A complement run still compares
   it.
-- **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
+- **CI**: on GitHub Actions, yoriwake-action does this. Elsewhere, cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
   out `.yoriwake/yoriwake/*/raw`, `.yoriwake/yoriwake/*/selection.tsv` and `.yoriwake/yoriwake-runs`,
-  the runs kept for [a report](#what-selection-left-out). yoriwake-action runs
-  Gradle only.
+  the runs kept for [a report](#what-selection-left-out).
 - **Other modules**: an execution reaches a reactor module its build names anywhere: a dependency
   of any scope, an annotation processor path, a plugin, extension or plugin dependency, coordinates
   in any plugin's configuration, or a path into it, or above it, among what the fork is handed: its

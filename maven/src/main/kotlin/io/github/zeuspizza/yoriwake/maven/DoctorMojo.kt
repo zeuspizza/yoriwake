@@ -95,12 +95,13 @@ class DoctorMojo : SettingsParameters() {
             // Every copy of the plugin in this build names it alike, by an id kept on the repository
             // session every copy shares, and a later build in this JVM otherwise.
             val rootFile = DoctorReplay.RootFile(File(home, Doctor.DOCTOR_FILE), buildId(), Doctor.Host.MAVEN)
+            val ci = Doctor.ciFiles(root, Doctor.Host.MAVEN)
             val build = Doctor.build(
                 host = Doctor.Host.MAVEN,
                 version = version,
                 floor = YoriwakeLifecycle.MAVEN_FLOOR,
                 git = gitFacts,
-                ci = Doctor.ciFiles(root, Doctor.Host.MAVEN),
+                ci = ci,
                 mapRoot = home,
                 released = !YoriwakeLifecycle.PRE_RELEASE.matches(version) || YoriwakeLifecycle.allowsPreRelease(session),
                 notAttached = notAttached(),
@@ -111,7 +112,7 @@ class DoctorMojo : SettingsParameters() {
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
             val looked = ConcurrentLinkedQueue<SettingsTable.Task>()
-            val replayDir = replaySection(root, home, git, rootFile) { measured -> if (!measured) tableAtTheEnd(looked, File(home, Doctor.DOCTOR_FILE)) }
+            val replayDir = replaySection(root, home, git, rootFile, ci) { measured -> if (!measured) tableAtTheEnd(looked, File(home, Doctor.DOCTOR_FILE), ci) }
             // Read after the replay of this invocation ran, which the history reads.
             val history = if (session.userProperties.getProperty(DoctorHistory.MAVEN_PROPERTY) == null) null else historyInputs(root, git, gitFacts, replayDir)
             val withHistory = if (history == null) build else build.copy(closes = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), history))
@@ -286,7 +287,9 @@ class DoctorMojo : SettingsParameters() {
      * Answers the directory the replay was read from, and tells [measured] whether its table says
      * what each setting did.
      */
-    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile, measured: (Boolean) -> Unit): File {
+    private fun replaySection(
+        root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile, ci: List<Doctor.CiFile>?, measured: (Boolean) -> Unit,
+    ): File {
         val asked = ReplayMojo.Asked.of(session)
         val replay = session.userProperties.getProperty(SettingNames.REPLAY) != null
         val dir = ReplayMojo.output(root, asked)
@@ -326,15 +329,16 @@ class DoctorMojo : SettingsParameters() {
             section.questions.isNotEmpty()
         }
         val wizard = if (named) wizardCommand(home) else null
-        DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { log.info("[yoriwake] $it") }
+        DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty(), ci).forEach { log.info("[yoriwake] $it") }
         return dir
     }
 
     /**
      * What each setting would change, over every execution [looked] at by the end of the invocation:
      * written to the root [file], and printed unless the invocation's own first recording printed it.
+     * [ci] is the build's CI configuration.
      */
-    private fun tableAtTheEnd(looked: Collection<SettingsTable.Task>, file: File) {
+    private fun tableAtTheEnd(looked: Collection<SettingsTable.Task>, file: File, ci: List<Doctor.CiFile>?) {
         // A replayed build's doctor speaks to the trial, which prints the table itself.
         if (ReplayWiring.active(session)) return
         val atOnce = session.request.degreeOfConcurrency
@@ -342,7 +346,7 @@ class DoctorMojo : SettingsParameters() {
             val lines = try {
                 val table = SettingsTable.of(looked.toList(), Doctor.Host.MAVEN, atOnce)
                 if (table != null) runCatching { SettingsTable.addTo(file, table) }
-                table?.let { SettingsTable.lines(it, recording = false) }.orEmpty()
+                table?.let { SettingsTable.lines(it, recording = false, ci = ci) }.orEmpty()
             } catch (_: Throwable) {
                 listOf(NO_SETTINGS_TABLE)
             }
