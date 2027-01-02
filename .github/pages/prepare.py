@@ -10,6 +10,9 @@ checkout, never in a commit:
   404s on the site; they point at the file on GitHub instead. A link to a published Markdown file
   points at its page: Jekyll rewrites neither a raw HTML `href` nor a link whose text wraps a line.
 
+A code block inside an HTML element such as `<details>` is refused: Jekyll reads it as HTML, so a
+`<file>` in it opens a tag that swallows the rest of the page.
+
 `check` fails when a built page links to a file the site does not have, when a URL in llms.txt is
 neither a built page nor the GitHub address of a file the site leaves out, or when the site holds
 anything outside what it publishes.
@@ -35,6 +38,7 @@ PUBLISHED_ROOT = {"index.html", "docs", "llms.txt", "assets", "404.html"}
 MARKDOWN_LINK = re.compile(r"(\]\()([^)\s]+)")
 HTML_HREF = re.compile(r"""(\bhref=["'])([^"']+)""")
 FENCE = re.compile(r"^\s*(```|~~~)")
+HTML_BLOCK = re.compile(r"<(/?)(blockquote|details|div|p|table)\b", re.I)
 
 
 def published(path):
@@ -67,8 +71,15 @@ def rewrite(target, page):
 def prepare_text(text, page):
     out = []
     fenced = False
-    for line in text.splitlines(keepends=True):
+    inside = 0
+    for number, line in enumerate(text.splitlines(keepends=True), 1):
+        if not fenced:
+            # Not what inline code quotes.
+            for close, _ in HTML_BLOCK.findall(re.sub(r"`[^`]*`", "", line)):
+                inside = max(0, inside + (-1 if close else 1))
         if FENCE.match(line):
+            if inside and not fenced:
+                raise ValueError(f"{page}:{number}: a code block inside an HTML element, which the site reads as HTML")
             fenced = not fenced
         elif not fenced:
             line = MARKDOWN_LINK.sub(lambda m: m.group(1) + rewrite(m.group(2), page), line)

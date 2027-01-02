@@ -6007,7 +6007,7 @@ them this one tests nothing, and says so. With lint-staged (tried with 17.7.1), 
 export default { '*': () => 'sh hooks/pre-commit' }
 ```
 
-<details><summary>The <code>pre-commit</code> hook</summary>
+#### The `pre-commit` hook
 
 ```sh
 #!/bin/sh
@@ -6073,9 +6073,7 @@ if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
 fi
 ```
 
-</details>
-
-<details><summary>The <code>pre-push</code> hook</summary>
+#### The `pre-push` hook
 
 ```sh
 #!/bin/sh
@@ -6165,8 +6163,6 @@ if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
     exit 1
 fi
 ```
-
-</details>
 
 ## For coding agents
 

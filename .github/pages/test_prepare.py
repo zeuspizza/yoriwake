@@ -90,6 +90,28 @@ def case_external_links_anchors_and_code_are_left_alone():
     return expect("unchanged", prepare.prepare_text(text, "README.md"), text)
 
 
+def case_a_code_block_inside_an_html_element_is_refused():
+    block = "```sh\ngit commit <file>\n```\n"
+    failed = expect("after one that is closed", prepare.prepare_text(f"<p>\n</p>\n\n`<details>`\n\n{block}", "a.md")[-len(block):], block)
+    try:
+        prepare.prepare_text(f"<details><summary>s</summary>\n\n{block}\n</details>\n", "a.md")
+        return failed + expect("inside", "no error", "ValueError")
+    except ValueError as refused:
+        return failed + expect("inside", str(refused).split(" a code")[0], "a.md:3:")
+
+
+def case_every_page_of_this_repository_can_be_prepared():
+    checkout = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    refused = []
+    for page in prepare.markdown_pages(checkout):
+        with open(os.path.join(checkout, page), encoding="utf-8") as f:
+            try:
+                prepare.prepare_text(f.read(), page)
+            except ValueError as problem:
+                refused.append(str(problem))
+    return expect("pages the site cannot show", refused, [])
+
+
 def write(root, path, text):
     os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
     with open(os.path.join(root, path), "w", encoding="utf-8") as f:
@@ -169,6 +191,8 @@ CASES = (
     case_a_link_to_an_unpublished_file_points_at_github,
     case_a_link_to_a_published_page_points_at_its_html,
     case_external_links_anchors_and_code_are_left_alone,
+    case_a_code_block_inside_an_html_element_is_refused,
+    case_every_page_of_this_repository_can_be_prepared,
     case_a_complete_site_passes_the_check,
     case_the_check_reports_what_the_site_lacks,
     case_llms_txt_may_name_a_file_on_github_that_the_site_leaves_out,
