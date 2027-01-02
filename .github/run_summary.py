@@ -19,14 +19,24 @@ whatever the run's result, and a file it cannot read is a line in the summary, s
 job. It is appended to `$GITHUB_STEP_SUMMARY`, or printed when that is unset:
 
     NEEDS="$(cat needs.json)" python .github/run_summary.py <workflow.yml> <artifacts-dir>
+
+On a run's second attempt and later, `--repeats list` also names each test that failed in an earlier
+attempt and passed in this one, and each job that failed without such a test: a green repeat would
+otherwise hide them. `--repeats warn` leaves a warning for each too, which a release's check of the
+run's warnings (`run_warnings.py`) does not pass over. Both ask GitHub for the run's jobs and its
+older artifacts, with `gh`, a GH_TOKEN with `actions: read`, and the run's own GITHUB_* variables.
 """
 
 import argparse
+import io
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ElementTree
+import zipfile
 
 SHARD = re.compile(r"^(.+)-(\d+)-of-(\d+)$")
 # Every guard shard of the run, its own and those it kept, and the kept ones alone.
@@ -35,6 +45,24 @@ EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 # Enough to name what broke; the rest is a click away in the run.
 DETAIL_LINES = 20
 MESSAGE_LENGTH = 160
+# The artifact a job's test results are in, by the job's name; test_ci.py keeps it to the workflows'
+# own names. The unit jobs upload theirs only when they fail.
+RESULTS_OF = (
+    (r"(\w+) / Gradle ([\d.]+) / JDK (\d+) / shard (\d+) of (\d+)", r"cell-\1-\2-\3-\4-of-\5"),
+    (r"unit suites on (\w+)", r"test-results-\1-unit"),
+    (r"functional on Gradle 8\.14 \(shard (\d+)/(\d+)\)", r"functional-linux-functionalTest-\1-of-\2"),
+    (r"functional on Gradle 9 \(shard (\d+)/(\d+)\)", r"functional-linux-functionalTestGradle9-\1-of-\2"),
+    (r"functional on Maven \(shard (\d+)/(\d+)\)", r"functional-maven-functionalTest-\1-of-\2"),
+    (r"unit and agent suites \(build\)", "test-results-linux-unit"),
+    (r"unit and agent suites on windows", "test-results-windows-unit"),
+)
+# The steps of a job that fail only because another job did: that one is named, not this one.
+GATES = ("every job succeeded", "every shard succeeded", "the unit and agent suites succeeded")
+# The step that compares the cells: it fails for a job that left nothing too, and then that job is named.
+COMPARES = "check every cell"
+PASSED = ("success", "skipped", "neutral")
+# GitHub keeps ten warnings of a step: nine named, and one for the rest.
+WARNINGS = 9
 
 
 def workflow_jobs(text):
@@ -145,6 +173,162 @@ def read_artifacts(directory):
     return suites, guards, unread + missing + failing, sources
 
 
+def api(path, key):
+    """What GitHub has under `path`: every page's `key` list joined, or the answer itself in a list
+    when `key` is None."""
+    found = subprocess.run(["gh", "api", "--paginate", "--slurp", path], check=True, capture_output=True,
+                           encoding="utf-8")
+    pages = json.loads(found.stdout)
+    return pages if key is None else [item for page in pages for item in page[key]]
+
+
+def fetch(repository, artifact, directory):
+    """Unpacks an artifact by its id: a download by name gives only the newest."""
+    packed = subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{artifact['id']}/zip"], check=True,
+                            capture_output=True)
+    with zipfile.ZipFile(io.BytesIO(packed.stdout)) as archive:
+        archive.extractall(directory)
+
+
+def oldest_first(artifacts):
+    return sorted(artifacts, key=lambda artifact: (artifact["created_at"], artifact["id"]))
+
+
+def results_artifact(job_name):
+    """The name of the artifact with the job's test results, or None."""
+    for pattern, name in RESULTS_OF:
+        found = re.fullmatch(pattern, job_name)
+        if found:
+            return found.expand(name)
+    return None
+
+
+def failed_step(job):
+    return next((step["name"] for step in job.get("steps") or [] if step["conclusion"] not in PASSED), None)
+
+
+def only_reports(job, jobs):
+    """Whether a job failed because another of `jobs`, its attempt's, did."""
+    step = failed_step(job)
+    return step in GATES or step == COMPARES and any(
+        other["name"] != job["name"] and (other["conclusion"] or "success") not in PASSED for other in jobs)
+
+
+def case_statuses(directory):
+    """Each test case under `directory` as {(class, name): passed, failed or skipped}, and a file cut
+    short, as by a job that was stopped, as {("", file): unread}."""
+    statuses = {}
+    for dirpath, _, filenames in os.walk(directory):
+        for filename in sorted(filenames):
+            if not filename.endswith(".xml"):
+                continue
+            try:
+                root = ElementTree.parse(os.path.join(dirpath, filename)).getroot()
+            except ElementTree.ParseError:
+                statuses["", filename] = "unread"
+                continue
+            for case in root.iter("testcase"):
+                test = (case.get("classname") or "", case.get("name") or "")
+                if case.find("failure") is not None or case.find("error") is not None:
+                    statuses[test] = "failed"
+                else:
+                    statuses.setdefault(test, "skipped" if case.find("skipped") is not None else "passed")
+    return statuses
+
+
+def repeats(attempts, artifacts, statuses):
+    """What a repeat made green, as lines: each test that failed in an earlier attempt and did not in
+    the newest one, and each job that failed without such a test and then passed.
+
+    `attempts` is each attempt's jobs, oldest first; an attempt lists the jobs it did not repeat too,
+    with their first times. `artifacts` is the run's, oldest first, and `statuses` reads one
+    (`case_statuses`), None when it has expired. An artifact is of the attempt of its job in whose
+    time it was made."""
+    ran = {}
+    for number, jobs in enumerate(attempts, 1):
+        for job in jobs:
+            times = ran.setdefault(job["name"], [])
+            if not times or times[-1][1]["started_at"] != job["started_at"]:
+                times.append((number, job))
+    lines = []
+    for name, times in ran.items():
+        number, last = times[-1]
+        suite = results_artifact(name)
+
+        def results(job):
+            made = [artifact for artifact in artifacts if artifact["name"] == suite
+                    and job["started_at"] <= artifact["created_at"] <= (job["completed_at"] or "~")]
+            return made[-1] if made else None
+
+        failed = {}
+        for earlier, job in times[:-1]:
+            # A job nothing ran of has nothing to name: no machine took it.
+            if job["conclusion"] in PASSED or not job.get("steps"):
+                continue
+            if only_reports(job, attempts[earlier - 1]):
+                continue
+            step = failed_step(job)
+            left = results(job)
+            found = statuses(left) if left else {}
+            if found is None:
+                lines.append(f"{name} ended as {job['conclusion']} in attempt {earlier}, whose results have expired: "
+                             "what failed there is not known")
+                continue
+            tests = [test for test, status in found.items() if status == "failed"]
+            for test in tests:
+                failed.setdefault(test, []).append(str(earlier))
+            # A job that was stopped, or left a file cut short, had more wrong than the tests that failed.
+            more = job["conclusion"] != "failure" or "unread" in found.values()
+            if (more or not tests) and last["conclusion"] == "success":
+                left_behind = "left no test results, so what failed there is not known" if not found else \
+                    "has more wrong than the failed tests in its results" if tests else "has no failed test in its results"
+                lines.append(f"{name} ended as {job['conclusion']} in attempt {earlier}"
+                             + (f", in the step '{step}'" if step else "")
+                             + f", {left_behind}, and passed in attempt {number}: {job['html_url']}")
+        newest = results(last) if failed else None
+        now = (statuses(newest) if newest else None) or {}
+        for test, when in failed.items():
+            # Without results of its own, a green job passed all of it: some upload them only when they fail.
+            status = now.get(test, "missing") if newest else "passed" if last["conclusion"] == "success" else "failed"
+            if status == "failed":
+                continue
+            test = test[0].rsplit(".", 1)[-1] + "." + test[1]
+            lines.append(f"{suite}: {test} failed in attempt{'s' if len(when) > 1 else ''} {' and '.join(when)} and "
+                         + ("passed" if status == "passed" else f"is {status}") + f" in attempt {number}")
+    return lines
+
+
+def repeats_of(repository, run, attempt):
+    """`repeats` of a run on GitHub, at its attempt `attempt`. What cannot be read is a line, not an
+    error: the summary gates nothing."""
+    try:
+        attempts = [api(f"repos/{repository}/actions/runs/{run}/attempts/{number}/jobs?per_page=100", "jobs")
+                    for number in range(1, attempt + 1)]
+        artifacts = oldest_first(api(f"repos/{repository}/actions/runs/{run}/artifacts?per_page=100", "artifacts"))
+
+        def statuses(artifact):
+            if artifact.get("expired"):
+                return None
+            with tempfile.TemporaryDirectory() as directory:
+                fetch(repository, artifact, directory)
+                return case_statuses(directory)
+
+        return repeats(attempts, artifacts, statuses)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+        said = (getattr(error, "stderr", None) or b"")
+        said = said.decode("utf-8", errors="replace") if isinstance(said, bytes) else said
+        return [f"what failed before attempt {attempt} could not be read: {first_line(said) or repr(error)}"]
+
+
+def warnings_of(lines):
+    """The workflow commands that leave `lines` as warnings of the job. A test's name is free text, so
+    it may not end its command or start another."""
+    shown = lines if len(lines) <= WARNINGS + 1 else \
+        lines[:WARNINGS] + [f"{len(lines) - WARNINGS} more passed only on a repeat: the run's summary names them"]
+    return ["::warning title=passed on a repeat::" + line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            for line in shown]
+
+
 def cell(text):
     """Table-safe: a message is the test's own text, so it may hold markup or a pipe."""
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")
@@ -157,7 +341,7 @@ def overall(results):
     return "success"
 
 
-def summary(workflow_text, needs, artifacts, run_url=None):
+def summary(workflow_text, needs, artifacts, run_url=None, repeated=()):
     """The run's summary as Markdown."""
     title, jobs = workflow_jobs(workflow_text)
     names = dict(jobs)
@@ -196,6 +380,10 @@ def summary(workflow_text, needs, artifacts, run_url=None):
     if not suites and not guards:
         lines += ["No test or guard results among the run's artifacts.", ""]
 
+    if repeated:
+        lines += ["### Not green at the first attempt", ""]
+        lines += [f"- {cell(' '.join(line.split()))}" for line in repeated]
+        lines.append("")
     failed_jobs = [job for job in order if results[job] in ("failure", "cancelled")]
     if failed_jobs or detail:
         lines += ["### What failed", ""]
@@ -211,6 +399,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("workflow", help="the workflow file the run is of")
     parser.add_argument("artifacts", help="a directory of the run's downloaded artifacts")
+    parser.add_argument("--repeats", choices=("list", "warn"),
+                        help="from the second attempt on, name what failed in an earlier one and passed now")
     args = parser.parse_args(argv)
     with open(args.workflow, encoding="utf-8") as handle:
         text = handle.read()
@@ -218,7 +408,12 @@ def main(argv=None):
     server, repository, run = (os.environ.get(name) for name in
                                ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
     run_url = f"{server}/{repository}/actions/runs/{run}" if server and repository and run else None
-    markdown = summary(text, needs, args.artifacts, run_url)
+    attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1)
+    repeated = repeats_of(repository, run, attempt) if args.repeats and attempt > 1 else []
+    if args.repeats == "warn":
+        for line in warnings_of(repeated):
+            print(line)
+    markdown = summary(text, needs, args.artifacts, run_url, repeated)
     target = os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
         with open(target, "a", encoding="utf-8") as handle:

@@ -1642,12 +1642,12 @@ Tested with Kover 0.9.8 on Gradle 8.14 and 9.8.0.
 
 ### Supported matrix
 
-A release supports what its functional suite ran, green, on the release's gate commit, and again
-on the candidate when its build files or dependency versions changed after it. Each cell is one job of `.github/workflows/matrix.yml`, or on
-Windows two that each run half of the test classes: an operating system, a Gradle version and the
-JDK Gradle's daemon runs on, written `<os>/<gradle>/<jdk>` below. Each row names the cells
-that ran it and the tests that prove it, and a check on every pull request keeps the table and the
-cells in step.
+A release supports what its functional suite ran, green, on the release's gate commit, and again on
+the candidate when its build files or dependency versions changed after it. Each cell runs as the
+shards of its system (`.github/matrix-cells.json`), each a job of `.github/workflows/matrix.yml`
+with its share of the test classes: an operating system, a Gradle version and the JDK Gradle's
+daemon runs on, written `<os>/<gradle>/<jdk>` below. Each row names the cells that ran it and the
+tests that prove it, and a check on every pull request keeps the table and the cells in step.
 
 | Axis | Value | Cells | Proved by |
 |---|---|---|---|
@@ -1668,7 +1668,7 @@ cells in step.
 | Engine | Spock 2.3-groovy-4.0, narrowed | all | `EngineSupportTest.a Spock specification is captured and selected` |
 | Host | `java` | all | `SelectionFunctionalTest.a change selects only the tests that reach it` |
 
-The same run captures a map on Linux and selects against it on Linux, and shows that a map from
+The same runs capture a map on Linux and select against it on Linux, and show that a map from
 another operating system is refused: one from Linux on macOS, and one from macOS on Linux, each run
 everything as `environment-changed` ([The environment fingerprint](#the-environment-fingerprint)).
 

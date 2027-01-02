@@ -1,52 +1,82 @@
-"""Checks a supported-matrix run, and that the reference's table and the workflow's cells agree.
+"""Checks a supported-matrix run, and that the reference's table and the cells agree.
 
-A cell is an operating system, a Gradle version and a daemon JDK, labelled `<os>/<gradle>/<jdk>`. It
-is one job of `matrix.yml`, or two that each run half of the functional test classes. A row of the reference's supported matrix names the cells that prove it and
-the tests that do. A row is only as good as the run behind it, so a green job is not enough:
+A cell is an operating system, a Gradle version and a daemon JDK, labelled `<os>/<gradle>/<jdk>`.
+`matrix-cells.json` lists them, with each system's runner and number of shards: a cell is that many
+jobs of `matrix.yml`, each running its share of the functional test classes. A row of the reference's
+supported matrix names the cells that prove it and the tests that do. A row is only as good as the
+runs behind it, so a green job is not enough:
 
 - the cell ran its label's Gradle and JDK, as `MatrixCellIdentityTest` observed them, and results
   from one functional task only;
-- a cell run as two halves has both, of the same functional task, and no test ran in both;
+- it has every shard, all of the same functional task, and no test ran in two;
 - it ran the same tests as the reference cell, none failed, and none skipped unless
   `matrix-skips.txt` names the test, the cells and the reason;
 - every row's proving tests passed in every cell the row names;
-- every job ran the candidate commit.
+- every job ran the candidate commit, and each that is no cell, a unit build or a check of the maps,
+  said so after its last check.
+
+The matrix is two runs, Linux with Windows and macOS alone, so a macOS job no machine took holds up
+no other. Each run's summary job checks its own cells (`results`), macOS against a macOS reference
+cell. `runs` judges both together, from the newest artifact of each name and the newest attempt of
+each job: run it in a clone that has the candidate, with `gh` signed in.
 
 A run is late to learn of a skip nobody listed, so `test_ci.py` reads the tests' sources on every pull
 request too (`unlisted_skips`): a test that can skip has a line in `matrix-skips.txt`, or is said there
 to skip in no cell.
 
-`table` needs no run and is called from `test_ci.py` on every pull request:
+`table` needs no run and is called from `test_ci.py` on every pull request; `expand` writes the jobs of
+one run, as `matrix.yml`'s first job hands them to the others:
 
     python .github/matrix_check.py table
-    python .github/matrix_check.py results <artifacts-dir> --candidate <sha>
+    python .github/matrix_check.py expand <linux-and-windows|macos>
+    python .github/matrix_check.py results <artifacts-dir> --candidate <sha> --systems <linux-and-windows|macos>
+    python .github/matrix_check.py runs <run id>... --candidate <sha>
+
+`early-access <results-dir>` is the early-access JDK workflow's check that its one test ran and passed.
 """
 
 import argparse
 import fnmatch
 import functools
+import io
+import json
 import os
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 import xml.etree.ElementTree as ElementTree
 
+import functional_shards
+import run_summary
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKFLOW = os.path.join(HERE, "workflows", "matrix.yml")
+CELLS = os.path.join(HERE, "matrix-cells.json")
+WORKFLOW_PATH = ".github/workflows/matrix.yml"
 REFERENCE = os.path.join(os.path.dirname(HERE), "docs", "reference.md")
 SKIPS = os.path.join(HERE, "matrix-skips.txt")
 
 TABLE_HEADING = "### Supported matrix"
 REFERENCE_CELL = "linux/9.8.0/21"
+# What one dispatch runs: its systems, the cell its others are compared with when the run is judged
+# alone, the systems a map is captured on, and each (captured on, selected on).
+RUNS = {
+    "linux-and-windows": {"systems": ("linux", "windows"), "reference": REFERENCE_CELL,
+                          "captures": ("linux",), "selects": (("linux", "linux"),)},
+    "macos": {"systems": ("macos",), "reference": "macos/9.8.0/21",
+              "captures": ("linux", "macos"), "selects": (("linux", "macos"), ("macos", "linux"))},
+}
+# How `matrix.yml` names a run, so `runs` knows which of the two it was given.
+RUN_TITLE = "supported matrix, "
+# The job of each run that checks its own cells.
+SUMMARY_JOB = "every cell ran what its label says"
 IDENTITY_TEST = "MatrixCellIdentityTest.the builds run on the Gradle and daemon JDK this cell asks for"
 EARLY_ACCESS_TEST = "TestJvmRangeFunctionalTest.test JVM on the newest early-access JDK"
 # The line the early-access case prints for tests it ran beyond the ceilings' prediction: the safe
 # direction, so a warning for the release to record rather than a failure.
 EARLY_ACCESS_WIDER = "yoriwake-early-access-wider"
 
-CELL_LINE = re.compile(
-    r"^\s*-\s*\{\s*os:\s*(\w+),\s*runner:\s*([\w.-]+),\s*gradle:\s*'([\d.]+)',\s*task:\s*(\w+),"
-    r"\s*jdk:\s*'(\d+)'(?:,\s*half:\s*([12]))?\s*\}\s*$"
-)
 # What a cell's runner must start with for its OS label to be true: a label is the claim a row rests
 # on, and nothing the cell runs reports the operating system.
 RUNNERS = {"linux": "ubuntu-", "macos": "macos-", "windows": "windows-"}
@@ -58,35 +88,73 @@ OTHER_AXES = {"Test JVM JDK", "Engine", "Host"}
 OS_NAMES = {"Linux": "linux", "macOS": "macos", "Windows": "windows"}
 
 
-def cell_artifacts(workflow_text):
-    """The artifacts each cell's results lie in, by its `<os>/<gradle>/<jdk>` label in file order:
-    one, or one for each of two halves.
+def matrix_cells(text):
+    """`matrix-cells.json` as (systems, cells), refused when a cell would be checked by nothing or
+    would prove another system's row: an unknown key or system, a runner that is not the system's, a
+    label listed twice."""
+    try:
+        listed = json.loads(text)
+        systems, cells = listed["systems"], listed["cells"]
+        for name, system in systems.items():
+            if set(system) != {"runner", "shards", "table"}:
+                raise SystemExit(f"matrix-cells.json: {name} has the keys {sorted(system)}, not runner, shards and table")
+            if not system["runner"].startswith(RUNNERS.get(name, "\0")):
+                raise SystemExit(f"matrix-cells.json: the system {name} runs on {system['runner']}")
+            if type(system["shards"]) is not int or system["shards"] < 1:
+                raise SystemExit(f"matrix-cells.json: {name} has {system['shards']!r} shards")
+        seen = set()
+        for cell in cells:
+            if set(cell) != {"os", "gradle", "task", "jdk"} or not all(type(value) is str for value in cell.values()):
+                raise SystemExit(f"matrix-cells.json: cannot read the cell {cell}")
+            if cell["os"] not in systems:
+                raise SystemExit(f"matrix-cells.json: no system {cell['os']} for the cell {cell}")
+            if cell_label(cell) in seen:
+                raise SystemExit(f"matrix-cells.json: the cell {cell_label(cell)} is listed twice")
+            seen.add(cell_label(cell))
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise SystemExit(f"matrix-cells.json cannot be read: {error!r}")
+    return systems, cells
 
-    A cell line this cannot read, or whose runner is not its label's OS, stops the check: a cell
-    left out would be checked by nothing, and a mislabelled one would prove another OS's row. So do
-    halves of different tasks: the task fixes the Gradle version, and only one half observes it.
-    """
-    halves, tasks = {}, {}
-    for line in workflow_text.splitlines():
-        if not re.match(r"^\s*-\s*\{.*\bgradle:", line):
-            continue
-        match = CELL_LINE.match(line)
-        if not match:
-            raise SystemExit(f"matrix.yml: cannot read the cell line {line.strip()!r}")
-        os_name, runner, gradle, task, jdk, half = match.groups()
-        if not runner.startswith(RUNNERS.get(os_name, "\0")):
-            raise SystemExit(f"matrix.yml: the cell labelled {os_name} runs on {runner}")
-        label = f"{os_name}/{gradle}/{jdk}"
-        halves.setdefault(label, []).append(half)
-        if tasks.setdefault(label, task) != task:
-            raise SystemExit(f"matrix.yml: the halves of {label} run different tasks: {tasks[label]} and {task}")
+
+def cell_label(cell):
+    return f"{cell['os']}/{cell['gradle']}/{cell['jdk']}"
+
+
+def cell_artifacts(text, run=None):
+    """The artifacts each cell's results lie in, one per shard, by its `<os>/<gradle>/<jdk>` label in
+    file order: every cell, or those of one of the `RUNS`."""
+    systems, cells = matrix_cells(text)
     artifacts = {}
-    for label, found in halves.items():
-        if found not in ([None], ["1", "2"]):
-            raise SystemExit(f"matrix.yml: the cell {label} is neither one line nor its halves 1 and 2: {found}")
-        name = "cell-" + label.replace("/", "-")
-        artifacts[label] = [name if half is None else f"{name}-{half}-of-2" for half in found]
+    for cell in cells:
+        if run is None or cell["os"] in RUNS[run]["systems"]:
+            count = systems[cell["os"]]["shards"]
+            name = "cell-" + cell_label(cell).replace("/", "-")
+            artifacts[cell_label(cell)] = [f"{name}-{shard}-of-{count}" for shard in range(1, count + 1)]
     return artifacts
+
+
+def commit_artifacts(run):
+    """The artifacts of a run's jobs that are no cell, each holding the commit the job ran, which it
+    uploads after its last check: an absent one is a job that did not run or did not pass."""
+    return [f"sha-unit-{name}" for name in RUNS[run]["systems"]] \
+        + [f"sha-capture-{name}" for name in RUNS[run]["captures"]] \
+        + [f"sha-select-{captured}-on-{selected}" for captured, selected in RUNS[run]["selects"]]
+
+
+def expand(text, run):
+    """The jobs of one run as `matrix.yml` reads them: {output name: the matrix's list}."""
+    systems, cells = matrix_cells(text)
+    runner = lambda name: systems[name]["runner"]  # noqa: E731
+    return {
+        "cells": [{**cell, "runner": runner(cell["os"]), "table": systems[cell["os"]]["table"],
+                   "shard": shard, "shards": systems[cell["os"]]["shards"]}
+                  for cell in cells if cell["os"] in RUNS[run]["systems"]
+                  for shard in range(1, systems[cell["os"]]["shards"] + 1)],
+        "units": [{"os": name, "runner": runner(name)} for name in RUNS[run]["systems"]],
+        "captures": [{"os": name, "runner": runner(name)} for name in RUNS[run]["captures"]],
+        "selects": [{"from": captured, "os": selected, "runner": runner(selected)}
+                    for captured, selected in RUNS[run]["selects"]],
+    }
 
 
 def table_rows(reference_text):
@@ -122,11 +190,11 @@ def table_problems(labels, rows):
     """Where the table and the cell list disagree, as messages; empty when they agree."""
     problems = []
     if not labels:
-        problems.append("matrix.yml lists no cells")
+        problems.append("matrix-cells.json lists no cells")
     if not rows:
         problems.append(f"the reference has no rows under {TABLE_HEADING!r}")
     if labels and REFERENCE_CELL not in labels:
-        problems.append(f"the reference cell {REFERENCE_CELL} is not in matrix.yml")
+        problems.append(f"the reference cell {REFERENCE_CELL} is not in matrix-cells.json")
     seen = {axis: set() for axis in CELL_AXES}
     for axis, value, patterns, proofs in rows:
         row = f"row {axis} {value!r}"
@@ -140,7 +208,7 @@ def table_problems(labels, rows):
             problems.append(f"{row}: names no proving test")
         for pattern in patterns:
             if not matched([pattern], labels):
-                problems.append(f"{row}: {pattern} matches no cell in matrix.yml")
+                problems.append(f"{row}: {pattern} matches no cell in matrix-cells.json")
         if axis in CELL_AXES:
             field = CELL_AXES[axis]
             key = value.split()[0].rstrip(",")
@@ -148,12 +216,12 @@ def table_problems(labels, rows):
             seen[axis].add(key)
             expected = [label for label in labels if label.split("/")[field] == key]
             if not expected:
-                problems.append(f"{row}: no cell in matrix.yml runs {key}")
+                problems.append(f"{row}: no cell in matrix-cells.json runs {key}")
             elif matched(patterns, labels) != expected:
                 problems.append(f"{row}: names {matched(patterns, labels)}, but the cells running {key} are {expected}")
     for axis, field in CELL_AXES.items():
         for value in sorted({label.split("/")[field] for label in labels} - seen[axis]):
-            problems.append(f"matrix.yml runs {axis} {value}, which the reference's table has no row for")
+            problems.append(f"matrix-cells.json runs {axis} {value}, which the reference's table has no row for")
     return problems
 
 
@@ -539,15 +607,15 @@ def cell_problems(label, directories, candidate, allowlist):
         tasks.add(task)
         twice = sorted(set(statuses) & set(part))
         if twice:
-            problems.append(f"{label}: ran {len(twice)} test(s) in both halves: {twice[:5]}")
-        # A failure in either half stands.
+            problems.append(f"{label}: ran {len(twice)} test(s) in two shards: {twice[:5]}")
+        # A failure in any shard stands.
         statuses.update({case: status for case, status in part.items() if statuses.get(case) != "failed"})
         output += printed + "\n"
     if unreadable:
         return problems, None
-    # Only one half holds the identity test, so the other's Gradle is known by its task alone.
+    # One shard holds the identity test, so the others' Gradle is known by their task alone.
     if len(tasks) > 1:
-        problems.append(f"{label}: its halves ran different functional tasks: {sorted(tasks)}")
+        problems.append(f"{label}: its shards ran different functional tasks: {sorted(tasks)}")
     _, gradle, jdk = label.split("/")
     if statuses.get(IDENTITY_TEST) != "passed":
         problems.append(f"{label}: the identity test did not pass ({statuses.get(IDENTITY_TEST, 'absent')})")
@@ -565,20 +633,27 @@ def cell_problems(label, directories, candidate, allowlist):
     return problems, statuses
 
 
-def results_problems(artifacts, candidate, names, rows, allowlist):
-    """Every problem with a run's artifacts, and one summary line per cell. `names` is
-    `cell_artifacts`' answer: the artifacts of each cell."""
+def commit_problems(directory, candidate, expected=()):
+    """What is wrong with the commits a run's jobs that are no cell left under `directory`, each of
+    `expected` among them."""
+    problems = []
+    found = [entry for entry in sorted(os.listdir(directory)) if entry.startswith("sha-")]
+    for entry in found:
+        sha_file = os.path.join(directory, entry, "sha.txt")
+        if not os.path.isfile(sha_file):
+            problems.append(f"{entry}: no sha.txt")
+            continue
+        sha = read(sha_file).strip()
+        if sha != candidate:
+            problems.append(f"{entry}: ran {sha}, not the candidate {candidate}")
+    return problems + [f"no artifact {name}; its job did not run or did not pass" for name in expected if name not in found]
+
+
+def results_problems(artifacts, candidate, names, rows, allowlist, reference_cell=REFERENCE_CELL, classes=()):
+    """Every problem with the cells' artifacts, and one summary line per cell. `names` is
+    `cell_artifacts`' answer: the artifacts of each cell. `classes` are the test classes the sources
+    declare, each of which the reference cell ran, since no other check sees one that is in no shard."""
     problems, lines, ran = [], [], {}
-    for entry in sorted(os.listdir(artifacts)):
-        sha_file = os.path.join(artifacts, entry, "sha.txt")
-        if entry.startswith("sha-"):
-            if not os.path.isfile(sha_file):
-                problems.append(f"{entry}: no sha.txt")
-                continue
-            with open(sha_file, encoding="utf-8") as handle:
-                sha = handle.read().strip()
-            if sha != candidate:
-                problems.append(f"{entry}: ran {sha}, not the candidate {candidate}")
     for label, named in names.items():
         missing = [name for name in named if not os.path.isdir(os.path.join(artifacts, name))]
         if missing:
@@ -590,10 +665,13 @@ def results_problems(artifacts, candidate, names, rows, allowlist):
             ran[label] = statuses
             skipped = sum(1 for status in statuses.values() if status == "skipped")
             lines.append(f"{label}: {len(statuses)} tests, {skipped} skipped, {'ok' if not found else 'FAILED'}")
-    reference = ran.get(REFERENCE_CELL)
+    reference = ran.get(reference_cell)
     if reference is None:
-        problems.append(f"the reference cell {REFERENCE_CELL} has no results to compare with")
+        problems.append(f"the reference cell {reference_cell} has no results to compare with")
     else:
+        unrun = sorted({name.rsplit(".", 1)[-1] for name in classes} - {re.split(r"[.$]", case)[0] for case in reference})
+        if unrun:
+            problems.append(f"{reference_cell}: no shard ran {unrun}")
         for label, statuses in ran.items():
             missing = sorted(set(reference) - set(statuses))
             extra = sorted(set(statuses) - set(reference))
@@ -612,6 +690,83 @@ def results_problems(artifacts, candidate, names, rows, allowlist):
                 elif any(status != "passed" for status in cases.values()):
                     problems.append(f"row {axis} {value!r}: {proof} did not pass in {label}")
     return problems, lines
+
+
+def job_problems(run, jobs):
+    """Each job of a run whose newest attempt did not pass, as messages. A job no machine took leaves
+    nothing else behind, and what needed it is skipped."""
+    if run["status"] != "completed":
+        return [f"run {run['id']} is {run['status']}: judge it when it has ended"]
+    unchecked = [] if any(job["name"] == SUMMARY_JOB for job in jobs) else [f"run {run['id']} has no job {SUMMARY_JOB!r}"]
+    return unchecked + [f"run {run['id']}: {job['name']} ended as {job['conclusion']}: {job['html_url']}"
+            for job in jobs if job["conclusion"] != "success"]
+
+
+def newest(artifacts):
+    """The newest artifact of each name: a repeated job leaves one per attempt. `artifacts` is oldest
+    first."""
+    return {artifact["name"]: artifact for artifact in artifacts}
+
+
+def runs_problems(runs, candidate, text, rows, allowlist, api, fetch, classes=()):
+    """Every problem with the matrix as its runs left it, and the lines of its record. `api(path, key)`
+    lists what GitHub has under `path`, and `fetch(artifact, directory)` unpacks an artifact."""
+    problems, lines, given = [], [], {}
+    with tempfile.TemporaryDirectory() as root:
+        cells = os.path.join(root, "cells")
+        os.makedirs(cells)
+        for number in runs:
+            [run] = api(f"actions/runs/{number}", None)
+            which = (run.get("display_title") or "")[len(RUN_TITLE):]
+            if run.get("path", "").split("@")[0] != WORKFLOW_PATH or run["display_title"] != RUN_TITLE + which \
+                    or which not in RUNS:
+                problems.append(f"run {number} is no run of {WORKFLOW_PATH}: {run.get('display_title')!r}")
+                continue
+            # The workflow refuses another branch itself, but that branch may have edited it.
+            if run.get("event") != "workflow_dispatch" or not re.fullmatch(r"main|release/.+", run.get("head_branch") or ""):
+                problems.append(f"run {number} was not dispatched from a release line: {run.get('event')} on {run.get('head_branch')}")
+            if which in given:
+                problems.append(f"runs {given[which]} and {number} are both {which}: name one")
+                continue
+            given[which] = number
+            jobs = api(f"actions/runs/{number}/jobs?filter=latest&per_page=100", "jobs")
+            found = job_problems(run, jobs)
+            commits = os.path.join(root, str(number))
+            os.makedirs(commits)
+            kept = newest(run_summary.oldest_first(api(f"actions/runs/{number}/artifacts?per_page=100", "artifacts")))
+            for name, artifact in kept.items():
+                if not name.startswith(("cell-", "sha-")):
+                    continue
+                if artifact.get("expired"):
+                    found.append(f"run {number}: the artifact {name} has expired")
+                    continue
+                fetch(artifact, os.path.join(cells if name.startswith("cell-") else commits, name))
+            found += [f"run {number}: {problem}" for problem in commit_problems(commits, candidate, commit_artifacts(which))]
+            lines.append(f"{which}: run {number}, attempt {run['run_attempt']}, {len(jobs)} jobs, "
+                         f"{'ok' if not found else 'FAILED'}: {run['html_url']}")
+            problems += found
+        problems += [f"no run of {which}: the matrix is both" for which in RUNS if which not in given]
+        names = cell_artifacts(text)
+        found, cell_lines = results_problems(cells, candidate, names, rows, allowlist, classes=classes)
+    return problems + table_problems(list(names), rows) + found, lines + cell_lines
+
+
+def at_commit(commit, path):
+    """A file of this repository as `commit` has it: the candidate's own list judges its runs."""
+    shown = subprocess.run(["git", "show", f"{commit}:{os.path.relpath(path, os.path.dirname(HERE)).replace(os.sep, '/')}"],
+                           cwd=HERE, capture_output=True, encoding="utf-8")
+    if shown.returncode:
+        raise SystemExit(f"{shown.stderr.strip()}: fetch the candidate first")
+    return shown.stdout
+
+
+def classes_at(commit):
+    """The functional test classes the sources declare at `commit`."""
+    sources = os.path.relpath(functional_shards.SOURCES, os.path.dirname(HERE)).replace(os.sep, "/")
+    packed = subprocess.run(["git", "archive", commit, sources], cwd=os.path.dirname(HERE), check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as root, tarfile.open(fileobj=io.BytesIO(packed.stdout)) as archive:
+        archive.extractall(root, filter="data")
+        return functional_shards.candidates(os.path.join(root, sources))
 
 
 def early_access_problems(directory):
@@ -637,10 +792,17 @@ def read(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("table", help="check the reference's table against matrix.yml")
-    results = sub.add_parser("results", help="check a run's downloaded artifacts")
+    sub.add_parser("table", help="check the reference's table against matrix-cells.json")
+    jobs = sub.add_parser("expand", help="print one run's jobs, as the workflow's outputs")
+    jobs.add_argument("systems", choices=RUNS)
+    results = sub.add_parser("results", help="check one run's downloaded artifacts")
     results.add_argument("artifacts")
     results.add_argument("--candidate", required=True)
+    results.add_argument("--systems", choices=RUNS, required=True)
+    both = sub.add_parser("runs", help="check both runs of a candidate, as GitHub has them now")
+    both.add_argument("runs", nargs="+", type=int, metavar="run")
+    both.add_argument("--candidate", required=True)
+    both.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY") or "zeuspizza/yoriwake")
     early = sub.add_parser("early-access", help="check the early-access job's test ran and passed")
     early.add_argument("results")
     args = parser.parse_args(argv)
@@ -658,15 +820,31 @@ def main(argv=None):
             print(f"FAIL: {problem}")
         return 1 if problems else 0
 
-    names = cell_artifacts(read(WORKFLOW))
-    labels = list(names)
-    rows = table_rows(read(REFERENCE))
-    problems = table_problems(labels, rows)
+    if args.command == "expand":
+        for name, listed in expand(read(CELLS), args.systems).items():
+            print(f"{name}={json.dumps(listed)}")
+        return 0
+
+    lines = []
+    if args.command == "runs":
+        if not re.fullmatch(r"[0-9a-f]{40}", args.candidate):
+            parser.error(f"--candidate must be a full 40-character commit SHA, got {args.candidate}")
+        problems, lines = runs_problems(
+            args.runs, args.candidate, at_commit(args.candidate, CELLS),
+            table_rows(at_commit(args.candidate, REFERENCE)), skip_allowlist(at_commit(args.candidate, SKIPS)),
+            lambda path, key: run_summary.api(f"repos/{args.repository}/{path}", key),
+            lambda artifact, directory: run_summary.fetch(args.repository, artifact, directory),
+            classes_at(args.candidate))
+    else:
+        rows = table_rows(read(REFERENCE))
+        problems = table_problems(list(cell_artifacts(read(CELLS))), rows)
     if args.command == "results":
-        found, lines = results_problems(args.artifacts, args.candidate, names, rows, skip_allowlist(read(SKIPS)))
-        problems += found
-        for line in lines:
-            print(line)
+        found, lines = results_problems(
+            args.artifacts, args.candidate, cell_artifacts(read(CELLS), args.systems), rows, skip_allowlist(read(SKIPS)),
+            RUNS[args.systems]["reference"], functional_shards.candidates())
+        problems += commit_problems(args.artifacts, args.candidate, commit_artifacts(args.systems)) + found
+    for line in lines:
+        print(line)
     for problem in problems:
         print(f"FAIL: {problem}")
     return 1 if problems else 0
