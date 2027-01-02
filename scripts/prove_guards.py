@@ -13,7 +13,7 @@ an in-memory copy and checked byte for byte afterwards.
     python3 scripts/prove_guards.py --guard LABEL         # one guard, by its label
     python3 scripts/prove_guards.py --changed origin/main # the guards a change can affect
     python3 scripts/prove_guards.py --against origin/main # name guards a change removes or re-aims
-    python3 scripts/prove_guards.py --shard 3/20          # the guards CI's shard 3 of 20 runs
+    python3 scripts/prove_guards.py --shard 3/24          # the guards CI's shard 3 of 24 runs
 
 Run from the repository root. Paths in MUTATIONS are relative to it. By default the guards run in
 worker worktrees under `sandbox/prove-guards/`, and this tree is never written.
@@ -438,6 +438,8 @@ RECORDED_CODE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report
 LINE_TABLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/LineTable.kt"
 LEFT_BY_EXCEPTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/LeftByException.kt"
 CARRIED_COVERAGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CarriedCoverage.kt"
+DESELECTED_XML = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DeselectedXml.kt"
+DESELECTED_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReportDeselectedWiring.kt"
 CARRY_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/CarryWiring.kt"
 MAVEN_CHANGED_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChangedCoverageMojo.kt"
 ABSENCE_EVIDENCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/AbsenceEvidence.kt"
@@ -775,8 +777,9 @@ def portal_suite():
 
 
 def qualify_suite():
-    """The qualification harness's checks, including the one that keeps a verdict in one place."""
-    return _python_checks("bench/test_qualify.py")
+    """The qualification harness's checks, including the one that keeps a verdict in one place, and what
+    each reader of a build's JUnit XML takes for a test that ran."""
+    return [line for script in ("bench/test_qualify.py", "bench/test_junit_xml.py") for line in _python_checks(script)]
 
 
 def config_cost_suite():
@@ -1077,7 +1080,9 @@ def line_only_suite():
                    "--tests", "*LeftByExceptionTest*", "--tests", "*ChangedLinesTest*",
                    "--tests", "*ChangedCoverageRenderTest*", "--tests", "*RecordedCodeTest*",
                    # What carryCoverage gives a report of the tests a run left out.
-                   "--tests", "*CarriedCoverageTest*", "--rerun"])
+                   "--tests", "*CarriedCoverageTest*",
+                   # What reportDeselected adds to a report.
+                   "--tests", "*DeselectedXmlTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -13974,6 +13979,46 @@ MUTATIONS = [
     ("on Maven coverage is carried beside an earlier build's", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
      "                    holdsEarlier = run.afterEarlierCoverage,\n", "",
      maven_suite, "the merged report of a narrowed run is a full run's"),
+    ("a test the report already has is added to it again", DESELECTED_XML,
+     "if (!seen.add(case.key)) {", "if (!seen.add(case.key) && false) {",
+     line_only_suite, "a test that ran, in another test JVM or under the same name, is not added"),
+    ("a test that ran in another test JVM is reported as left out", DESELECTED_XML,
+     "        left.keys -= ran\n", "",
+     line_only_suite, "a test that ran, in another test JVM or under the same name, is not added"),
+    ("a test only optimistic mode left out is reported as out of the change's reach", DESELECTED_XML,
+     "reason != Verdict.SKIPPED.reasonToken() -> loosened++", "false -> loosened++",
+     line_only_suite, "what cannot be named is counted"),
+    ("a report yoriwake wrote whole counts as an account of the run",
+     "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JUnitXmlFailures.kt",
+     " && !DeselectedXml.isOurs(file) }", " }",
+     line_only_suite, "a class that ran nothing gets a report of its own, which no reader of ours takes for a run"),
+    ("an earlier run's report passes for this one's", DESELECTED_XML,
+     "reportsIn(run.reports).partition { it.lastModified() >= run.since }", "reportsIn(run.reports).partition { true }",
+     line_only_suite, "an earlier run's report is replaced, and one that cannot be read is left alone"),
+    ("a test only a retry round ran is reported as left out", DESELECTED_XML,
+     "                line.startsWith(AgentContract.RAN_LINE_PREFIX) -> ran += Tsv.split(line.removePrefix(AgentContract.RAN_LINE_PREFIX))[0]\n", "",
+     line_only_suite, "a test that only a retry round ran is not added, though the round's rows are not kept"),
+    ("a left-out test goes into the report of another class of the same display name", DESELECTED_WIRING,
+     "suiteIsClass = false,", "suiteIsClass = true,",
+     line_only_suite, "two classes of one display name keep a report each"),
+    ("a complement run reports tests that ran elsewhere as not selected", "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TestTaskWiring.kt",
+     "values[SettingsCatalog.reportDeselected] && selecting", "values[SettingsCatalog.reportDeselected] && (selecting || runPlan.complementing)",
+     functional_suite, "a run that observes selection, and a complement run, add nothing"),
+    ("a second execution's left-out tests replace what the first one reported", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
+     "run.reports, session.request.startTime.time,", "run.reports, ranMarker(CoverageDecoder.recordsDir(run.mapDir)).lastModified(),",
+     maven_suite, "what another execution of the build reported in the same directory stays"),
+    ("a test is named where the build's own filters are not known", "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/LeftOutName.java",
+     "if (!RequestFilters.known()) {", "if (false) {",
+     agent_suite, "where the build's own filters are not known, no test is named"),
+    ("the filter names tests nobody asked it to", "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/SelectionFilter.java",
+     "if (namesLeftOut && selected.excluded()", "if (run != null && selected.excluded()",
+     agent_suite, "the filter names what it leaves out, only when asked, and nothing that runs"),
+    ("the harness counts a test yoriwake left out as one that ran", "bench/junit_xml.py",
+     "    return skipped is not None and", "    return False and",
+     qualify_suite, "run.py's ran"),
+    ("a report added on Maven outlives the setting", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
+     "                runCatching { DeselectedXml.clear(File(it, REPORTS_FILE)) }\n", "",
+     maven_suite, "a failing run, a suffix, and a later build without the setting"),
     ("the deployment id takes the mark of a started upload with it", ".github/workflows/release.yml",
      "          name: central-deployment-started\n", "          name: central-deployment\n",
      ci_suite, "keeps the deployment id over its mark"),
@@ -14044,7 +14089,7 @@ SUITE_TESTS = {
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),
     "unit": ("plugin/src/test/",),
-    "qualify": ("bench/test_qualify.py",),
+    "qualify": ("bench/test_qualify.py", "bench/test_junit_xml.py"),
     "config cost": ("bench/test_config_cost.py",),
     "sbom": ("plugin/build.gradle.kts", "agent/build.gradle.kts"),
     "mcp": ("mcp/",),

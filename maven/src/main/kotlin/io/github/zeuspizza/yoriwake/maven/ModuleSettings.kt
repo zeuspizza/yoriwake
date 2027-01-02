@@ -43,6 +43,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.failFastOrder to { m: ModuleSettings -> Settings.failFastOrderOf(m.project, m.session) },
             SettingsCatalog.namedTestsHint to { m: ModuleSettings -> Settings.namedTestsHintOf(m.project, m.session) },
             SettingsCatalog.carryCoverage to { m: ModuleSettings -> Settings.carryCoverageOf(m.project, m.session) },
+            SettingsCatalog.reportDeselected to { m: ModuleSettings -> Settings.reportDeselectedOf(m.project, m.session) },
             SettingsCatalog.maxUncoveredChangedLines to { m: ModuleSettings -> Settings.maxUncoveredChangedLinesOf(m.project, m.session) },
             SettingsCatalog.pathIgnore to { m: ModuleSettings -> m.ignore.entries },
             SettingsCatalog.pathIgnoreDefaults to { m: ModuleSettings -> m.ignore.defaults },

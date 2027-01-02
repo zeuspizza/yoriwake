@@ -10,6 +10,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.makeReadable
 import io.github.zeuspizza.yoriwake.gradle.makeUnreadable
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.DeselectedXml
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
@@ -161,6 +162,38 @@ class FailedRecordingTest {
         decodeWithAnUnreadableList()
 
         assertEveryTestRunsNext()
+    }
+
+    /** What `reportDeselected` writes for a class that ran nothing. */
+    private fun addedReport() {
+        reports.mkdirs()
+        File(reports, "TEST-added.xml").writeText(
+            """<testsuite name="added"><properties><property name="${DeselectedXml.MARKER}" value="true"/></properties><testcase classname="dev.BTest" name="b()"><skipped/></testcase></testsuite>""",
+        )
+    }
+
+    @Test
+    fun `a report yoriwake added for left-out tests is no account of a red run`() {
+        olderMap()
+        records("ATest" to "SUCCESSFUL", "BTest" to "SUCCESSFUL")
+        addedReport()
+
+        decodeWithAnUnreadableList()
+
+        assertEveryTestRunsNext()
+    }
+
+    @Test
+    fun `left-out tests added to the host's reports hide no failure`() {
+        olderMap()
+        records("ATest" to "SUCCESSFUL", "BTest" to "SUCCESSFUL")
+        report(failed = "ATest")
+        File(reports, "TEST-a.xml").run { writeText(readText().replace("</testsuite>", "<testcase classname=\"dev.ATest\" name=\"left()\"><skipped/></testcase></testsuite>")) }
+        addedReport()
+
+        decodeWithAnUnreadableList()
+
+        assertEquals(mapOf("ATest" to "FAILED", "BTest" to "SUCCESSFUL"), outcomes())
     }
 
     @Test

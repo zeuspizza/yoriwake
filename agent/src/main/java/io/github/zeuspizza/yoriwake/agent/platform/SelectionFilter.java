@@ -62,6 +62,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
     /** Where the tests left out are listed for GraalVM's native test image, or null when none is made. */
     private final NativeTestIds nativeTestIds;
 
+    /** Whether the record names the tests left out as a report would. Read before any test runs, which may replace the properties. */
+    private final boolean namesLeftOut;
+
     // Under nestedLauncherStrict, where this launcher stands each time the filter applies; null without it.
     private final Supplier<PlatformEvents.Place> place;
 
@@ -122,6 +125,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             OutcomeJournal.failuresUnheard();
         }
         this.nativeTestIds = nativeTestIds;
+        this.namesLeftOut = run != null && LeftOutName.asked();
         if (run != null) {
             run.decisions().writeWith(nativeTestIds);
             if (ATTACHED) {
@@ -525,6 +529,21 @@ public class SelectionFilter implements PostDiscoveryFilter {
         }
     }
 
+    /** Null when it cannot be read, which leaves the test without a name and never changes what runs. */
+    private static String[] leftOutNameOf(TestDescriptor descriptor) {
+        try {
+            return LeftOutName.of(descriptor);
+        } catch (Throwable unreadable) {
+            return null;
+        }
+    }
+
+    private void nameLeftOut(String id, String[] names) {
+        if (names != null) {
+            run.decisions().nameLeftOut(id, names);
+        }
+    }
+
     private FilterResult decideFor(TestDescriptor descriptor) {
         FilterResult selected = select(descriptor);
         // Decided and recorded as a selecting run would, then everything runs: what it would have left
@@ -534,6 +553,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         }
         if (nativeTestIds != null && selected.excluded()) {
             nativeTestIds.leaveOut(descriptor);
+        }
+        if (namesLeftOut && selected.excluded() && !judgedThroughChildren(descriptor)) {
+            nameLeftOut(descriptor.getUniqueId().toString(), leftOutNameOf(descriptor));
         }
         // An engine is no test: JUnit asks about one that found none. Nor is a node with children left
         // out by this answer: JUnit asks about each of them, and the build's filters may keep it for them.
@@ -742,6 +764,13 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (nativeTestIds != null && !run.observing()) {
             forTheImage = VintageRunners.runWithoutSelection(runner, tests);
         }
+        // On the tree too: its class is above it.
+        List<String[]> names = new ArrayList<>();
+        if (namesLeftOut && !run.observing()) {
+            for (TestDescriptor test : tests) {
+                names.add(leftOutNameOf(test));
+            }
+        }
         // Before any row: a suite that cannot be removed runs, and its tests are judged one by one.
         if (!run.observing() && !removed(runner)) {
             return false;
@@ -753,6 +782,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 // The one reason a test is left out for; optimistic mode only words its row.
                 run.count(Selector.Decision.Reason.SKIPPED);
                 record(tests.get(index), verdicts.get(index));
+                if (!names.isEmpty()) {
+                    nameLeftOut(tests.get(index).getUniqueId().toString(), names.get(index));
+                }
             }
         }
         if (theBuildRunsOne && !run.observing()) {

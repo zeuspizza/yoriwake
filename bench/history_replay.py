@@ -94,6 +94,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import commit_replay  # noqa: E402
 import history_set  # noqa: E402
+import junit_xml  # noqa: E402
 import maven_build  # noqa: E402
 from process import STALLED  # noqa: E402
 from progress import Progress  # noqa: E402
@@ -219,6 +220,8 @@ def read_reports(paths, since, module_of=lambda path: ""):
         except (OSError, ET.ParseError):
             continue
         for case in root.iter("testcase"):
+            if junit_xml.left_out(case):
+                continue
             if case.find("skipped") is not None:
                 report.skipped += 1
                 continue

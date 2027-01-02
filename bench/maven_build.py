@@ -37,6 +37,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+import junit_xml
+
 # The project file's key, and the value that selects this module.
 BUILD_KEY = "build"
 MAVEN = "maven"
@@ -235,6 +237,8 @@ def read_results(checkout, module, since, reports):
         except ET.ParseError:
             continue
         for case in root.iter("testcase"):
+            if junit_xml.left_out(case):
+                continue
             key = (case.get("classname"), (case.get("name") or "").removesuffix("()"))
             ran.add(key)
             if case.find("failure") is not None or case.find("error") is not None:
