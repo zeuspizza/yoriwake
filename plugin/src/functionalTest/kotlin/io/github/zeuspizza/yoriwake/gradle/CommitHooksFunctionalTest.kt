@@ -1,21 +1,30 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.condition.DisabledOnOs
-import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
-/** The sample's git hooks on the sample itself, with the build's own wrapper. */
-@DisabledOnOs(OS.WINDOWS, disabledReason = "git starts a copied hook by its executable bit")
+/**
+ * The sample's git hooks on the sample itself, with the build's own wrapper: `gradlew`, which the hooks
+ * start in the shell git comes with, on Windows too.
+ */
 class CommitHooksFunctionalTest : ReplayFunctionalTestSupport() {
 
     private class Ended(val exit: Int, val output: String)
 
     private val running = mapOf("YORIWAKE_HOOK" to "run")
+    private var used: File? = null
+
+    /** Windows keeps a directory a process works in, and each build's own daemon ends a moment after its client. */
+    @AfterEach
+    fun letGo() {
+        val repo = used ?: return
+        repeat(120) { if (repo.renameTo(File(repo.parentFile, "done"))) return else Thread.sleep(250) }
+    }
 
     private fun run(where: File, vararg command: String, env: Map<String, String> = emptyMap()): Ended {
         val output = File(where.parentFile, "output.txt")
@@ -40,10 +49,12 @@ class CommitHooksFunctionalTest : ReplayFunctionalTestSupport() {
         fun replace(path: String, from: String, to: String) { files[path] = files.getValue(path).also { check(from in it) { "$path lacks $from" } }.replace(from, to) }
         replace("build.gradle.kts", "0.1.0-SNAPSHOT", version)
         replace("settings.gradle.kts", "mavenLocal()", "maven { url = uri(\"${File(localRepository).toURI()}\") }")
-        val repo = repository(dir, *files.toList().toTypedArray())
-        run(repo, "./gradlew", "--no-watch-fs", "test").let { assertEquals(0, it.exit, it.output) }
+        // No daemon outlives its build, to hold the directory or to be left behind.
+        files["gradle.properties"] = "org.gradle.daemon=false\norg.gradle.vfs.watch=false\n"
+        val repo = repository(dir, *files.toList().toTypedArray()).also { used = it }
+        run(repo, File(repo, if (windows) "gradlew.bat" else "gradlew").path, "test").let { assertEquals(0, it.exit, it.output) }
         File(repo, "build/test-results").deleteRecursively()
-        File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sample, "hooks/$name").readText()); setExecutable(true) }
+        File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sample, "hooks/$name").readText().replace("\r\n", "\n")); setExecutable(true) }
         return repo
     }
 

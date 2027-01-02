@@ -395,6 +395,8 @@ class ReferenceTest {
 
     @Test
     fun `the reference shows the hooks as they are, and its recipes gate them on no file`() {
+        // Only the hooks are checked out with '\n' on every platform.
+        val referenceOnly = referenceOnly.replace("\r\n", "\n")
         for (name in listOf("pre-commit", "pre-push")) assertTrue("```sh\n${File(root, "samples/demo/hooks/$name").readText()}```\n" in referenceOnly, "reference.md shows another $name hook than samples/demo/hooks/$name")
         assertTrue("pass_filenames: false\n        always_run: true\n" in referenceOnly && "{ '*': () =>" in referenceOnly, "a recipe no longer runs for every commit")
     }

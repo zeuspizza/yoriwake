@@ -5904,7 +5904,9 @@ The sample builds hold two hooks: [`pre-commit`](../samples/demo/hooks/pre-commi
 [`pre-push`](../samples/demo/hooks/pre-push). Maven has its own
 [`pre-commit`](../samples/demo-maven/hooks/pre-commit) and [`pre-push`](../samples/demo-maven/hooks/pre-push). Copy one into
 `.git/hooks` and make it executable, or commit them to a `hooks` directory and run
-`git config core.hooksPath hooks` in each clone. They expect the build at the top of the repository.
+`git config core.hooksPath hooks` in each clone. They expect the build at the top of the repository. Committed
+hooks need the line `hooks/* text eol=lf` in `.gitattributes`: with the line endings git gives text on Windows, a shell
+cannot read them.
 
 | Hook | The change | Compared with |
 |---|---|---|

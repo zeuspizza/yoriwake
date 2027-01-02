@@ -15,30 +15,37 @@ import org.junit.jupiter.params.provider.ValueSource
 
 /**
  * The git hooks of the samples, in real repositories with a build that only notes what it saw. First of
- * all a hook may not lose or change an edit that is not committed, however it ends.
+ * all a hook may not lose or change an edit that is not committed, however it ends. Git starts each hook,
+ * and the hook the build, in the shell git comes with, on Windows too.
  */
-@DisabledOnOs(OS.WINDOWS, disabledReason = "the stand-in for the build, its signals and its executable bits are a POSIX shell's")
 class CommitHooksTest {
 
     @TempDir lateinit var dir: File
 
     private val sources = listOf(File("../samples"), File("samples")).first(File::isDirectory)
-    private val repo by lazy { File(dir, "work").apply { mkdirs() } }
+    private val windows = System.getProperty("os.name").startsWith("Windows")
+    private lateinit var repo: File
     private val seen by lazy { File(dir, "seen") }
+
+    /** Lets a build that waits end, also one whose hook was killed and that nothing else would end. */
+    private val stop by lazy { File(dir, "seen.stop") }
+    private var started = 0
 
     private class Ended(val exit: Int, val output: String)
 
-    private fun start(where: File, vararg command: String, env: Map<String, String> = emptyMap()): Process =
-        ProcessBuilder(*command).directory(where).redirectErrorStream(true).redirectOutput(File(dir, "output")).redirectInput(File("/dev/null"))
+    private fun start(where: File, vararg command: String, env: Map<String, String> = emptyMap(), output: File = File(dir, "output${++started}")): Process =
+        ProcessBuilder(*command).directory(where).redirectErrorStream(true).redirectOutput(output)
+            .redirectInput(File(dir, "empty").apply { createNewFile() })
             .apply {
                 environment().keys.removeAll { it.startsWith("GIT_") || it.startsWith("YORIWAKE_") }
-                environment() += mapOf("GIT_CONFIG_GLOBAL" to File(dir, "gitconfig").path, "GIT_CONFIG_NOSYSTEM" to "1", "SEEN" to seen.path) + env
+                environment() += mapOf("GIT_CONFIG_GLOBAL" to File(dir, "gitconfig").path, "GIT_CONFIG_NOSYSTEM" to "1", "SEEN" to seen.invariantSeparatorsPath) + env
             }.start()
 
     private fun run(where: File, vararg command: String, env: Map<String, String> = emptyMap()): Ended {
-        val process = start(where, *command, env = env)
+        val output = File(dir, "output${++started}")
+        val process = start(where, *command, env = env, output = output)
         check(process.waitFor(60, TimeUnit.SECONDS)) { process.destroyForcibly(); "${command.toList()} hangs" }
-        return Ended(process.exitValue(), File(dir, "output").readText())
+        return Ended(process.exitValue(), output.readText())
     }
 
     private fun git(vararg arguments: String, env: Map<String, String> = emptyMap(), where: File = repo) = run(where, "git", *arguments, env = env)
@@ -50,7 +57,8 @@ class CommitHooksTest {
 
     /** A repository with the hook [name] and a build that names the one task `:test`, whose run ends as [FAIL] says. */
     private fun repository(name: String = "pre-commit") {
-        repo.mkdirs()
+        // Another directory each time, as Windows does not delete one that a process still uses.
+        repo = File(dir, "work${++started}").apply { mkdirs() }
         File(dir, "gitconfig").writeText("[user]\nname=t\nemail=t@t\n[commit]\ngpgsign=false\n[init]\ndefaultBranch=main\n[protocol \"file\"]\nallow=always\n")
         done("init", "-q")
         write("gradlew", """
@@ -69,7 +77,9 @@ class CommitHooksTest {
                 esac ;;
             *) case "${'$'}MODE" in
                 red) exit 1 ;;
-                slow) echo running >> "${'$'}SEEN"; exec sleep 50 ;;
+                slow) echo running >> "${'$'}SEEN"; i=0
+                    while [ ! -f "${'$'}SEEN.stop" ] && [ ${'$'}i -lt 50 ]; do sleep 1; i=${'$'}((i + 1)); done
+                    echo ended >> "${'$'}SEEN" ;;
                 killed) kill -9 ${'$'}${'$'} ;;
                 edits) echo more >> f ;;
                 adds) echo more > New.java ;;
@@ -86,6 +96,7 @@ class CommitHooksTest {
         write(".gitignore", "*.ign\n")
         done("add", "."); done("commit", "-qm", "first")
         File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sources, "demo/hooks/$name").readText()); setExecutable(true) }
+        assertFalse("\r" in File(repo, ".git/hooks/$name").readText(), "checked out with line endings a shell takes for part of a command")
     }
 
     private fun indexFile() = File(repo, ".git/index").readBytes().toList()
@@ -99,7 +110,7 @@ class CommitHooksTest {
             it.relativeTo(where).path to "${it.canExecute()} ${it.readBytes().toList()}"
         } + if (index) mapOf("the index" to done("ls-files", "-s", where = where), "the refs" to done("for-each-ref", where = where)) else emptyMap()
 
-    private fun builds() = if (seen.isFile) seen.readLines().filter { it != "running" } else emptyList()
+    private fun builds() = if (seen.isFile) seen.readLines().filter { it !in setOf("running", "ended") } else emptyList()
 
     private val running = mapOf("YORIWAKE_HOOK" to "run")
 
@@ -132,18 +143,19 @@ class CommitHooksTest {
         assertEquals(1, ended.exit, ended.output)
         assertEquals(before, state())
         assertEquals(emptyList(), builds())
-        for (name in listOf("f", "gone", "\"with space/a b\"", "crlf", "tool", "sub", "untracked")) assertContains(ended.output, "\n    $name\n")
+        // Windows has no executable bit to change.
+        for (name in listOf("f", "gone", "\"with space/a b\"", "crlf", "sub", "untracked") + if (windows) emptyList() else listOf("tool")) assertContains(ended.output, "\n    $name\n")
         for (name in listOf("ignored.ign", "touched")) assertFalse(name in ended.output, ended.output)
     }
 
-    /** Started by the test, as git's own work on the index would hide the hook's. */
+    /** Not by a commit, as git's own work on the index would hide the hook's. */
     @Test
     fun `the hook writes not one byte of the index, in either form`() {
         repository(); dirty()
         val files = state()
         val index = indexFile()
         for (env in listOf(emptyMap(), running)) {
-            val ended = run(repo, "sh", ".git/hooks/pre-commit", env = env)
+            val ended = git("hook", "run", "pre-commit", env = env)
             assertEquals(env.size, ended.exit, ended.output)
             assertEquals(index, indexFile())
             assertEquals(files, state())
@@ -186,7 +198,7 @@ class CommitHooksTest {
     @Test
     fun `a file edited, added or staged while the tests run refuses the commit`() {
         for (mode in listOf("edits", "adds", "stages")) {
-            repo.deleteRecursively(); repository()
+            repository()
             write("f", "changed\n"); done("add", "f")
             val ended = git("commit", "-qm", "c", env = running + ("MODE" to mode))
             assertEquals(1, ended.exit, "$mode: ${ended.output}")
@@ -241,7 +253,37 @@ class CommitHooksTest {
         assertEquals(1, builds().size)
     }
 
-    /** Nothing was put aside, so there is nothing to bring back, not even after a signal no script can catch. */
+    private fun awaitTests(hook: Process) {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!(seen.isFile && "running" in seen.readText())) { check(hook.isAlive && System.nanoTime() < until); Thread.sleep(20) }
+    }
+
+    /** Ends [hook] and all it started. What another shell started is not known to be its own on Windows, so that is asked to stop. */
+    private fun killAll(hook: Process) {
+        (listOf(hook.toHandle()) + hook.descendants().toList()).forEach { it.destroyForcibly() }
+        check(hook.waitFor(30, TimeUnit.SECONDS))
+        stop.createNewFile()
+        if (windows) repeat(50) { if ("ended" !in seen.readText()) Thread.sleep(100) }
+    }
+
+    /** Nothing was put aside, so there is nothing to bring back, not even after an end no script can catch. */
+    @Test
+    fun `a hook that is killed with all it started leaves everything as it was, and the next commit goes through`() {
+        repository()
+        write("f", "changed\n"); done("add", "f"); write("ignored.ign", "i\n")
+        val before = state()
+        val index = indexFile()
+        val hook = start(repo, "git", "hook", "run", "pre-commit", env = running + ("MODE" to "slow"))
+        awaitTests(hook)
+
+        killAll(hook)
+
+        assertEquals(index, indexFile())
+        assertEquals(before, state())
+        assertEquals(0, git("commit", "-qm", "c", env = running).exit)
+    }
+
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows sends no process another's signal; an end by force is the test above")
     @ParameterizedTest
     @ValueSource(strings = ["INT", "TERM", "KILL"])
     fun `a hook that is ended leaves everything as it was, and the next commit goes through`(signal: String) {
@@ -251,8 +293,7 @@ class CommitHooksTest {
         val index = indexFile()
         // As git starts it; git itself is left out, as its own lock outlives a KILL.
         val hook = start(repo, "sh", ".git/hooks/pre-commit", env = running + ("MODE" to "slow"))
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while (!(seen.isFile && "running" in seen.readText())) { check(hook.isAlive && System.nanoTime() < until); Thread.sleep(20) }
+        awaitTests(hook)
 
         val all = listOf(hook.toHandle()) + hook.descendants().toList()
         // The terminal's Ctrl-C reaches the build too, KILL the hook alone.
@@ -291,7 +332,7 @@ class CommitHooksTest {
     @Test
     fun `a merge, a cherry-pick and a rebase under way are concluded, or left as they are`() {
         for (way in listOf("merge", "cherry-pick", "rebase")) {
-            repo.deleteRecursively(); repository()
+            repository()
             done("checkout", "-qb", "side"); write("f", "side\n"); done("commit", "-qam", "side", "--no-verify")
             done("checkout", "-q", "main"); write("f", "main\n"); done("commit", "-qam", "main", "--no-verify")
             assertTrue(git(way, "side").exit != 0, way)
@@ -317,14 +358,11 @@ class CommitHooksTest {
         val first = state()
 
         val slow = start(linked, "git", "commit", "-qm", "linked", env = running + ("MODE" to "slow"))
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while (!(seen.isFile && "running" in seen.readText())) { check(slow.isAlive && System.nanoTime() < until); Thread.sleep(20) }
+        awaitTests(slow)
         val both = state(linked)
-        val second = ProcessBuilder("git", "commit", "-qm", "second").directory(linked).redirectErrorStream(true)
-            .apply { environment() += mapOf("GIT_CONFIG_GLOBAL" to File(dir, "gitconfig").path, "SEEN" to File(dir, "other").path, "YORIWAKE_HOOK" to "list") }.start()
-        second.inputStream.readBytes(); second.waitFor()
+        git("commit", "-qm", "second", where = linked, env = mapOf("SEEN" to File(dir, "other").invariantSeparatorsPath, "YORIWAKE_HOOK" to "list"))
         assertEquals(both.filterKeys { !it.startsWith("the ") }, state(linked).filterKeys { !it.startsWith("the ") })
-        (slow.descendants().toList() + slow.toHandle()).forEach { it.destroyForcibly() }
+        killAll(slow)
 
         assertEquals(first.filterKeys { it != "the refs" }, state().filterKeys { it != "the refs" })
     }
@@ -395,7 +433,7 @@ class CommitHooksTest {
         assertEquals(0, other.exit, other.output)
         assertContains(other.output, "refs/heads/other not tested: it is not checked out")
         assertContains(git("push", "-q", "origin", ":other", env = running).output, "refs/heads/other not tested: it is deleted")
-        assertContains(run(repo, "sh", ".git/hooks/pre-push", "origin", "somewhere", env = running).output, "nothing tested: no ref to push was named")
+        assertContains(git("hook", "run", "pre-push", "--", "origin", "somewhere", env = running).output, "nothing tested: no ref to push was named")
         assertEquals(emptyList(), builds())
     }
 
