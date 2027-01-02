@@ -10,8 +10,10 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
 
 /**
- * `reportDeselected` on Gradle: see [DeselectedXml]. Nothing removes what a run added: Gradle does it before the
- * task runs again, a report added after a failed run included, wherever the build has its reports.
+ * `reportDeselected` on Gradle: see [DeselectedXml]. Yoriwake removes nothing a run added: Gradle deletes every
+ * earlier report as it writes the next run's, one added after a failed run included. Until then that one stays as
+ * any earlier report does, and as Gradle did not see it written, the next run neither takes its result from the
+ * build cache nor stores it there.
  */
 internal object ReportDeselectedWiring {
 

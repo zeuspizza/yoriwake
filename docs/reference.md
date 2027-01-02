@@ -1555,7 +1555,8 @@ over skipped tests. It changes no selection, and no test's result.
   dashboard goes on across narrowed and full runs.
 - **Where.** In the report of its class, where Gradle's or Surefire's own content stays as it is but for the two counts. A
   class that ran nothing gets a report of its own, with the property `yoriwake.deselected`. On Maven,
-  Failsafe's reports too, never `failsafe-summary.xml`. A run whose tests fail reports them as well.
+  Failsafe's reports too, never `failsafe-summary.xml`. A run whose tests fail reports them as well. The
+  next run on Gradle then neither takes its result from the build cache nor stores it there.
 - **The reason** after `not selected: ` is the test's in `decisions.tsv`:
 
 | Reason | Meaning |
