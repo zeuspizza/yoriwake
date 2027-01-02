@@ -196,4 +196,29 @@ class RunOfNoTestFunctionalTest : CleanCheckoutSupport() {
         val small = push(dir, unread to other(3), flags = listOf("-Psmall"))
         assertEquals(TaskOutcome.SUCCESS, small.first, small.second)
     }
+
+    /**
+     * Gradle takes what such a provider gives for no input, so neither its key nor yoriwake's tells two values apart. The
+     * map does: it was recorded with one of them, and over it another runs every test.
+     */
+    @Test
+    fun `a system property an argument provider gives no key tells apart runs the tests that read it`(@TempDir root: File) {
+        val dir = File(root, "build")
+        recorded(
+            dir,
+            Shape(
+                "plain", "",
+                own = "class Given(@get:Internal val value: String) : CommandLineArgumentProvider { override fun asArguments() = listOf(\"-Dgiven=\" + value) }\n" +
+                    "tasks.test { jvmArgumentProviders.add(Given(if (project.hasProperty(\"bad\")) \"bad\" else \"good\")) }\n",
+                test = "package dev.sample;\nclass TextTest { @org.junit.jupiter.api.Test void isGood() { if (!\"good\".equals(System.getProperty(\"given\"))) throw new AssertionError(); } }\n",
+            ),
+        )
+        // The same change each time, so that the property alone differs.
+        fun given(vararg flags: String) = push(dir, unread to other(2), flags = flags.toList())
+        val runs = listOf(given(), given(), given("-Pbad"), given(), given("-Pbad"))
+        assertEquals(
+            listOf(TaskOutcome.SUCCESS, TaskOutcome.FROM_CACHE, TaskOutcome.FAILED, TaskOutcome.FROM_CACHE, TaskOutcome.FAILED),
+            runs.map { it.first }, runs[2].second,
+        )
+    }
 }
