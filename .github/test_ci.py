@@ -2859,6 +2859,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
 SKIPS_IN_NO_CELL = {
     "no cell runs as root, whom no file is denied to": (
         "ComplementFunctionalTest.a record that cannot be read runs every test, as having no record",
+        "IsolatedCaptureFunctionalTest.a recording that fails leaves the older map, which then runs the test it saw fail",
         "UnloadableChangeFunctionalTest.under otherModulesStrict an untracked file that cannot be read does not fail the build",
     ),
     "every cell installs several JDKs": (

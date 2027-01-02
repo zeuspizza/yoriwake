@@ -3,7 +3,6 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
-import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -348,22 +347,32 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir))
     }
 
-    /** With `-PfailingRecording`, every JVM's list of loaded classes is made unreadable, and a failed test does not stop that run. */
+    /**
+     * With `-PfailingRecording`, every JVM's list of loaded classes is made unreadable, as [makeUnreadable] does
+     * it on each system, and a failed test does not stop that run. Any other damage to a record is read as less
+     * evidence, and the recording goes on.
+     */
     private val failingRecording = """
         val mapRoot = file(".gradle/yoriwake")
         if (providers.gradleProperty("failingRecording").isPresent) {
             ignoreFailures = true
             doLast {
-                mapRoot.walk().filter { it.parentFile.name == "loaded" && it.extension == "txt" }.toList().forEach { it.setReadable(false) }
+                mapRoot.walk().filter { it.parentFile.name == "loaded" && it.extension == "txt" }.toList().forEach { list ->
+                    val acl = java.nio.file.Files.getFileAttributeView(list.toPath(), java.nio.file.attribute.AclFileAttributeView::class.java)
+                    if (acl == null) list.setReadable(false)
+                    else acl.acl = listOf(
+                        java.nio.file.attribute.AclEntry.newBuilder().setType(java.nio.file.attribute.AclEntryType.DENY)
+                            .setPrincipal(acl.owner).setPermissions(java.nio.file.attribute.AclEntryPermission.READ_DATA).build(),
+                    ) + acl.acl
+                }
             }
         }
     """.trimIndent()
 
     @Test
     fun `a recording that fails leaves the older map, which then runs the test it saw fail`(@TempDir dir: File) {
-        assumeFalse("windows" in System.getProperty("os.name").lowercase(), "a list there stays readable")
         val probe = File(dir, "probe").apply { writeText("") }
-        assumeTrue(makeUnreadable(probe), "this user reads every file")
+        assumeTrue(makeUnreadable(probe), "this user can read a file denied to it (root?)")
         probe.delete()
         sample(dir, hostBuild(failingRecording))
         runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
