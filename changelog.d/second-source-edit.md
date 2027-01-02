@@ -1,3 +1,7 @@
+### Added
+
+- Gradle: `secondEditStrict` runs the test task again on each further edit of another module's source. Map: left alone.
+
 ### Fixed
 
-- Gradle: a test that ran is run again once another module's source it may read is edited again. Map: left alone.
+- Gradle: a source deleted after an edit runs the tests that listed its directory. Map: left alone.

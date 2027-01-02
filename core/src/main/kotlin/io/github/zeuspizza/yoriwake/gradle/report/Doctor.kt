@@ -482,6 +482,7 @@ internal object Doctor {
         SettingsCatalog.looseSourcesUnread,
         SettingsCatalog.secretNames, SettingsCatalog.environmentInclude,
         SettingsCatalog.systemPropertyIgnore, SettingsCatalog.stampedFiles, SettingsCatalog.notReadByTests,
+        SettingsCatalog.alwaysRun,
     ) + SettingsCatalog.ENTRIES.filter { it.closes != null }
 
     /** What the task's configuration settled, read once configuration is finished. */
@@ -552,6 +553,8 @@ internal object Doctor {
         val change: Pair<String, List<String>>? = null,
         /** The paths the task's map records its test JVMs read ([PathIgnore.recordedReads]); null when it does not say. */
         val mapReads: () -> List<String>? = { null },
+        /** Why a test of the task's map runs whatever changed ([DoctorGaps.runsWhateverChanged]); null where none is known to. */
+        val runsWhateverChanged: () -> String? = { null },
         /** The tracked resources of the task git wrote with `\r\n` here ([DoctorGaps.convertedText]); null when git could not say. */
         val convertedText: () -> List<String>? = { emptyList() },
         /** The build output the task's map records its tests reading by path ([ReadByPath.readsNow]); null when it does not say. */

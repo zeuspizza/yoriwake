@@ -144,19 +144,26 @@ public final class QueryAnswer {
         if (decision.safe() != null) {
             return "optimistic mode decides twice";
         }
+        String pinned = pinned(inputs, decision, mapIds);
+        if (pinned != null) {
+            return pinned + " runs whatever changed";
+        }
+        return mapIds.stream().anyMatch(id -> id.startsWith("[engine:")) ? null : "the map knows no test";
+    }
+
+    /** The first test of {@code mapIds} that runs whatever changed for another reason than its row in the map; null for none. */
+    public static String pinned(UnaryOperator<String> inputs, Selector.Decision decision, Collection<String> mapIds) {
         AlwaysRun alwaysRun = AlwaysRun.from(inputs.apply(AgentContract.ALWAYS_RUN_PROPERTY));
-        boolean any = false;
         for (String id : mapIds) {
             if (!id.startsWith("[engine:")) {
                 continue;
             }
-            any = true;
             String test = discoveryLevel(id);
             if (pinned(alwaysRun, test) || FilterRule.engineRunsEverything(test) || decision.reportsAtRunTime(test)) {
-                return test + " runs whatever changed";
+                return test;
             }
         }
-        return any ? null : "the map knows no test";
+        return null;
     }
 
     private static String kindOf(Selector.Decision decision) {

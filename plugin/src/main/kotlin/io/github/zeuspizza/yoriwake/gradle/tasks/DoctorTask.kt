@@ -302,6 +302,9 @@ internal abstract class DoctorTask : DefaultTask() {
                 tasksBeforeUnread = !declined && !outsideProcesses.isPresent,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
                 mapReads = { PathIgnore.recordedReads(mapDir) },
+                runsWhateverChanged = {
+                    DoctorGaps.runsWhateverChanged(mapDir, settingValues.getOrElse(SettingSnapshot.DEFAULTS)[SettingsCatalog.alwaysRun], testClassesDirs.files)
+                },
                 innerAliases = {
                     InnerDirectories.aliases(
                         InnerDirectories.ofClasspath(classpath.getOrDefault(emptyList()), buildDirs, rootDir, homes), rootDir,

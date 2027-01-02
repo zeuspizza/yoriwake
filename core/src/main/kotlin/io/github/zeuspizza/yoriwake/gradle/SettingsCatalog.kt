@@ -437,6 +437,21 @@ internal object SettingsCatalog {
                 "(by joined names, a tree walk or the repository root) is skipped when only that file changed",
         ),
     )
+    val secondEditStrict = Entry(
+        "secondEditStrict", Type.Flag, false, SettingNames.SECOND_EDIT_STRICT, narrowing = false, Read.SELECTING,
+        extension = "secondEditStrict",
+        closes = Gap(
+            "second-edit",
+            "a test that ran and reads another module's Java, Kotlin, Groovy or Scala source without naming its path is not run " +
+                "again after a second edit of that source in the same checkout, with no commit between: Gradle finds the task up to date",
+            true, "true",
+            "in one checkout, each further edit of another module's source runs this task again where a test of it runs " +
+                "whatever changed: on 100 small modules that each have such a test, 19.9 s an edit instead of 2.6 s. A fresh " +
+                "checkout, as in CI, pays nothing more, nor does a module in which no test runs",
+            Level.TASK,
+        ),
+        notOnMaven = "Maven runs its tests on every build and finds none up to date",
+    )
     val ideStateStrict = Entry(
         "ideStateStrict", Type.Flag, false, SettingNames.IDE_STATE_STRICT, narrowing = false, Read.ALWAYS,
         extension = "ideStateStrict", mavenElement = "ideStateStrict", mavenProperty = SettingNames.IDE_STATE_STRICT,
@@ -647,7 +662,7 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
-        editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
+        editedTestClassStrict, otherModulesStrict, secondEditStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
         jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, doFirstEnvironmentStrict,
         complementStampStrict, attributeReadsStrict, jdkInternalsStrict, strict,

@@ -68,7 +68,7 @@ internal object SelectingStep {
          */
         fun handOver(compared: Map<String, String>, leftOutUnder: Map<String, String>): Boolean
 
-        /** Which of its [changed] paths the run [counted] before any test started, for a host that may take one run's result for the next's; see [KeptSources]. */
+        /** Which of its [changed] paths a run that leaves tests out [counted], for a host that may take one run's result for the next's; see [KeptSources]. */
         fun counted(changed: Collection<String>, counted: Set<String>) = Unit
 
         /** This run captures nothing: no records directory, and the host's coverage agent off. */
@@ -489,7 +489,8 @@ internal object SelectingStep {
         ForcingPaths.lines(host.name, forcing, host.explain, listable = offered).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
 
         val outlook = wouldRunEverything(mapDir, changed, scoped, established.copy(testClasses = ownTestClasses), widening, paths, bump, inputs.unionFilter, metadata)
-        host.counted(paths, scoped.counted)
+        // An observing run leaves out nothing, whatever a selecting one would.
+        if (!outlook.fullRun && !inputs.observing) host.counted(paths, scoped.counted)
         // The un-widened change set on purpose: an unchanged inline consumer teaches the map
         // nothing, and widening would re-capture the suite on every inline change.
         val capture = decideCapture(

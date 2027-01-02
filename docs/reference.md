@@ -1986,9 +1986,12 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   that a `dependsOn` entry or a `yoriwake-depends-on:` tag names, is an input of the test task by its
   content, so each edit runs the task again; for another module's resource or build file, every
   module's test task, which then leaves out what it does not reach. Another module's class source is
-  one unless the last run over the same changes left the source out and started no test class: that run notes
+  one unless the last run over the same changes left tests out and left the source out too: that run notes
   so (`kept-sources.tsv`, beside the map and no part of it), and a further edit of it leaves the task up to
-  date. One case leaves the task up to date, as Gradle without yoriwake does: a run that declined or
+  date, unless the file came or went. A test that did run may read that source without naming its path. It
+  does not run again for the further edit, so a failure the edit causes there is missed until the next commit,
+  a change to another file, or CI. Gradle without yoriwake misses it too. Set
+  [`secondEditStrict`](#closing-the-known-gaps) to run such a task again. One more case leaves the task up to date, as Gradle without yoriwake does: a run that declined or
   refused before it had a change set (a base git cannot diff, a map of unknown age, more changed files
   than `largeChangeThreshold`). A tag is read from the compiled classes on the test runtime classpath but not from the
   libraries in Gradle's dependency cache: for a tag only such a library's annotation carries, or a
@@ -3385,6 +3388,8 @@ The settings it suggests come in three blocks, never mixed:
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
   class orderer; `otherModulesStrict` for another module's directory a compiled class names, and on Gradle for a
   task before the tests that gets what it reads late;
+  `secondEditStrict`, on Gradle, for a build of several modules where a test runs whatever changed, or the map
+  records a test reading another module's source;
   `ideStateStrict` for a committed IDE file the map records a test reading; `lineEndingsStrict` for a
   tracked text resource this checkout holds with other line endings than git keeps;
   `javaAgentStrict` for a Java agent the test JVM starts with that is neither JaCoCo's nor reviewed;
@@ -3477,6 +3482,7 @@ offers gets a history, printed per task after the replay section and written to 
     changed class or file;
   - `lineEndingsStrict`: a commit's paths do not show which checkout the map or selection record
     comes from;
+  - `secondEditStrict`: the case is a second edit before a commit, which no commit's paths show;
   - `javaAgentStrict`: a commit's paths do not show what a Java agent rewrites;
   - `nestedLauncherStrict`: a commit's paths do not show whether a test starts a JUnit launcher;
   - `wrappedActionsStrict`: a commit's paths do not show what a wrapper around the test task's
@@ -3683,6 +3689,18 @@ element.
 
   A task that runs before the tests by order alone (`mustRunAfter`), or one of an included build, is not
   looked at.
+- `secondEditStrict` (Gradle only: Maven finds no tests up to date): a test reads a Java, Kotlin, Groovy or
+  Scala source of another module, and nothing names the path, so no run links the two. It runs for another
+  reason: `alwaysRun` or a tag pins it, it covers no class, the map does not record it as passing, or the
+  change selects it for another file. Edit that source again in the same checkout, with no commit between,
+  and Gradle finds the task up to date: the test does not run, and a failure it would show is missed until
+  the next commit, a change to another file, or CI. Set, a run in which a test or a test class started counts
+  every changed source of the other modules, so each further edit runs the task again. What it costs: on 100
+  small modules that each have a test that always runs, 19.9 s an edit instead of 2.6 s, on one Mac. A
+  module in which nothing starts stays up to date, and a fresh checkout pays nothing. A test the change does
+  not select stays out as before, also on the first edit: `otherModulesStrict` runs it, and covers this case
+  too. The doctor offers it in a build of several modules where a recorded test runs whatever changed, or read
+  another module's source.
 - `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`
   file, is no change, so a test that reads one (a shared code style, a run configuration) is
   skipped when only it changed ([When it refuses to select](#when-it-refuses-to-select)). Set, a
@@ -4039,7 +4057,7 @@ What it does not show:
   `yoriwake-depends-on:` or always-run tag, no `dependsOn` entry for single tests. Of the settings, only these
   may be off their defaults: `base`, `alwaysRun` by name, `trustedMaps`, `fullRunBranches`, `fullRunEveryDays`,
   `largeChangeThreshold`, `pathIgnore`, `notReadByTests`, `dependsOn`, `environmentInclude`,
-  `systemPropertyIgnore` and `secretNames`. `--info` says for each task what kept it; for a version or a
+  `systemPropertyIgnore`, `secretNames` and `secondEditStrict`. `--info` says for each task what kept it; for a version or a
   setting it does so as the build is configured, not from a stored configuration cache entry.
 - After such a run each test JVM says whether a test or a class started. Where one did, or a test JVM says
   nothing, yoriwake tells Gradle not to store the result, and the next build executes the task again.

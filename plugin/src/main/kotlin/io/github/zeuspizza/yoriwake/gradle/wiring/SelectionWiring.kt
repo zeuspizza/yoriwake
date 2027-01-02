@@ -187,6 +187,7 @@ internal fun TestTaskWiring.configureSelection(
     val narrowLineOnlyChanges = values[SettingsCatalog.narrowLineOnlyChanges]
     val editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict]
     val otherModulesStrict = values[SettingsCatalog.otherModulesStrict]
+    val secondEditStrict = values[SettingsCatalog.secondEditStrict]
     val loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict]
     val ideStateStrict = values[SettingsCatalog.ideStateStrict]
     val lineEndingsStrict = values[SettingsCatalog.lineEndingsStrict]
@@ -302,6 +303,7 @@ internal fun TestTaskWiring.configureSelection(
     val settingsKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
         ":other-modules-strict".takeIf { otherModulesStrict },
+        ":second-edit-strict".takeIf { secondEditStrict },
         ":loaded-classes-strict".takeIf { loadedClassesStrict },
         trackedKey.takeIf { now },
         if (now && ideStateStrict) ":ide-state-strict:" + ideStateDigest(project, paths, listOfNotNull(against, stamp), buildMemo) else null,
@@ -333,7 +335,7 @@ internal fun TestTaskWiring.configureSelection(
         } else {
             contents[name] = value
         }
-    }
+    }?.let { tellsAll -> if (secondEditStrict) { -> tellsAll() && !KeptSources.leavesOut(mapDir, paths) } else tellsAll }
     test.systemProperty(SELECT_PROPERTY, "true")
     // A test's declared-dependency tag is relative to its project; the agent resolves it against this.
     test.systemProperty(PROJECT_DIR_PROPERTY, projectDir)
@@ -419,13 +421,12 @@ internal fun TestTaskWiring.configureSelection(
             host,
         )
     }
-    val sources = CountsSourcesOnStart(mapDir)
-    test.addTestListener(sources)
+    test.addTestListener(CountsSourcesOnStart(mapDir, counts = secondEditStrict))
     test.doFirst(YORIWAKE_ACTION) {
         // Each source counts until the step below left it out: a run refused before it, or in it, runs every test.
         val otherSources = KeptSources.among(paths, classpathFacts.moduleDirs, classpathFacts.ownPath)
         val sourcesInput = KeptSources.input(mapDir, rootDir, paths, otherSources)
-        val note = { counted: Set<String> -> sources.atStart { KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput) } }
+        val note = { counted: Set<String> -> KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput) }
         note(paths.toSet())
         // Decided by a check below, which runs before this action and captures.
         if (refusedAtExecution(test)) {
@@ -1390,7 +1391,9 @@ private class GradleSelectingHost(
             )
         }.isSuccess
 
-    override fun counted(changed: Collection<String>, counted: Set<String>) = noteCounted(counted)
+    override fun counted(changed: Collection<String>, counted: Set<String>) {
+        if (test.systemProperties[SELECT_PROPERTY]?.toString() == "true") noteCounted(counted)
+    }
 
     override fun captureNothingButKeep(everyTest: Boolean): Boolean {
         val kind = test.systemProperties[REFUSED_KIND_PROPERTY]?.toString()

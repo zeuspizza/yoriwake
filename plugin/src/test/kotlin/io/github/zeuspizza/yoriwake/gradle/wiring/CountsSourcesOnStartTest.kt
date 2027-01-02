@@ -24,7 +24,7 @@ class CountsSourcesOnStartTest {
     }
 
     /** Whether a second edit of a source the run left out moves the task's input after a run in which [happened]. */
-    private fun counted(happened: TestListener.(TestDescriptor) -> Unit): Boolean {
+    private fun counted(counts: Boolean = true, happened: TestListener.(TestDescriptor) -> Unit): Boolean {
         val path = "beta/src/main/java/Max.java"
         val map = File(root, "map")
         fun edit(text: String) = File(root, path).apply { parentFile.mkdirs() }.writeText(text)
@@ -34,8 +34,8 @@ class CountsSourcesOnStartTest {
         val first = input()
         val run = Named("Gradle Test Run :test", null)
         val worker = Named("Gradle Test Executor 1", run)
-        CountsSourcesOnStart(map).run {
-            atStart { KeptSources.write(map, root, listOf(path), listOf(path), counted = emptySet(), first) }
+        CountsSourcesOnStart(map, counts).run {
+            KeptSources.write(map, root, listOf(path), listOf(path), counted = emptySet(), first)
             assertFalse(File(map, KeptSources.FILE).exists(), "the run has not started")
             beforeSuite(run)
             beforeSuite(worker)
@@ -53,5 +53,6 @@ class CountsSourcesOnStartTest {
         assertFalse(counted {}, "a test JVM alone")
         assertTrue(counted { beforeSuite(Named("A", it, "A")) }, "a class")
         assertTrue(counted { beforeTest(Named("a()", it, "A")) }, "a test")
+        assertFalse(counted(counts = false) { beforeTest(Named("a()", it, "A")) }, "without the setting")
     }
 }

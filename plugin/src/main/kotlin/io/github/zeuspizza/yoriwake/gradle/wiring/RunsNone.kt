@@ -210,7 +210,7 @@ internal class RunsNone(
             SettingsCatalog.select, SettingsCatalog.base, SettingsCatalog.enabled, SettingsCatalog.alwaysRun, SettingsCatalog.trustedMaps,
             SettingsCatalog.fullRunBranches, SettingsCatalog.fullRunEveryDays, SettingsCatalog.largeChangeThreshold, SettingsCatalog.pathIgnore,
             SettingsCatalog.notReadByTests, SettingsCatalog.dependsOn, SettingsCatalog.environmentInclude, SettingsCatalog.systemPropertyIgnore,
-            SettingsCatalog.secretNames,
+            SettingsCatalog.secretNames, SettingsCatalog.secondEditStrict,
         )
 
         /** The first of [entries] that [values] has at another value than its default, but for [ASKED]; null for none. */

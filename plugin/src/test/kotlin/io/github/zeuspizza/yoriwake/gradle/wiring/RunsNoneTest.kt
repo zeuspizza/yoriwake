@@ -181,7 +181,8 @@ class RunsNoneTest {
             RunsNone.setting(SettingSnapshot(values.associate { (entry, value) -> entry.name to value }), SettingsCatalog.ENTRIES)
         assertNull(setting())
         assertNull(setting(SettingsCatalog.pathIgnore to listOf("docs/**"), SettingsCatalog.alwaysRun to listOf("*.A"), SettingsCatalog.select to true))
-        val flags = SettingsCatalog.ENTRIES.filter { it.type == SettingsCatalog.Type.Flag && it !in listOf(SettingsCatalog.select, SettingsCatalog.enabled) }
+        assertNull(setting(SettingsCatalog.secondEditStrict to true), "it asks for more only where a test starts")
+        val flags = SettingsCatalog.ENTRIES.filter { it.type == SettingsCatalog.Type.Flag && it !in listOf(SettingsCatalog.select, SettingsCatalog.enabled, SettingsCatalog.secondEditStrict) }
         flags.forEach { assertEquals(it.name, setting(it to (it.default != true))) }
         assertTrue(SettingsCatalog.doFirstEnvironmentStrict in flags)
         assertEquals("fullRunEveryBuilds", setting(SettingsCatalog.fullRunEveryBuilds to 5))

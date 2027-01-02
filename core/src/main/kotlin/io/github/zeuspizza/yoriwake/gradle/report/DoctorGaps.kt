@@ -1,13 +1,19 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun
+import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.agent.select.LetterCase
+import io.github.zeuspizza.yoriwake.agent.select.MapReader
+import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
+import io.github.zeuspizza.yoriwake.gradle.change.KeptSources
 import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
@@ -79,6 +85,7 @@ internal object DoctorGaps {
         SettingsCatalog.nativeReviewedStrict to Detector.Task(::reviewedNatives),
         SettingsCatalog.editedTestClassStrict to Detector.Task(::discoveryHooks),
         SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
+        SettingsCatalog.secondEditStrict to Detector.Task(::secondEdits),
         SettingsCatalog.ideStateStrict to Detector.Task(::ideStateReads),
         SettingsCatalog.lineEndingsStrict to Detector.Task(::convertedResources),
         SettingsCatalog.javaAgentStrict to Detector.Task(::javaAgents),
@@ -134,6 +141,8 @@ internal object DoctorGaps {
                 "a changed resource of the sources counts by its own path, ignored or not, unless notReadByTests lists it",
         SettingsCatalog.nativeReviewedStrict.closes!!.token to
             "a commit's paths do not show whether a reviewed native library reads a changed class or file",
+        SettingsCatalog.secondEditStrict.closes!!.token to
+            "the case is a second edit before a commit, which no commit's paths show",
         SettingsCatalog.lineEndingsStrict.closes!!.token to
             "a commit's paths do not show which checkout the map or selection record comes from",
         SettingsCatalog.javaAgentStrict.closes!!.token to
@@ -482,6 +491,41 @@ internal object DoctorGaps {
             listOf(firstOf(named)),
             roots = if (maven) named.flatMap { listOf("$it/src", "$it/pom.xml") } else named,
         )
+    }
+
+    /**
+     * In a build of several modules, a test that runs whatever changed, or one the map records reading another module's
+     * class source: a second edit of such a source leaves the task up to date. Not under `otherModulesStrict`, whose
+     * key holds each such file.
+     */
+    private fun secondEdits(facts: Doctor.TaskFacts): Outcome? {
+        if (facts.host == Doctor.Host.MAVEN || facts.moduleDirs.values.distinct().size < 2 || facts.settings[SettingsCatalog.otherModulesStrict]) return null
+        val own = facts.taskPath.substringBeforeLast(':').ifEmpty { ":" }
+        fun ofOthers(paths: Collection<String>) = KeptSources.among(paths, facts.moduleDirs, own)
+        // An empty root project beside the one with the code has no source to edit.
+        if (facts.trackedDirs?.let(::ofOthers)?.isEmpty() == true) return null
+        val read = ofOthers(facts.mapReads().orEmpty().distinct())
+        val found = listOfNotNull(facts.runsWhateverChanged(), read.takeIf { it.isNotEmpty() }?.let { "a test JVM of the last recording read ${firstOf(it)}" })
+        return if (found.isEmpty()) null else Evidence(
+            "if a test of this task reads another module's source, a second edit of it before a commit leaves the task up to date, and the test does not run",
+            found,
+        )
+    }
+
+    /** Why a test of the map at [mapDir] runs whatever changed, pinned by [alwaysRun] or a tag in [testOutputs] among them; null where none is known to. */
+    fun runsWhateverChanged(mapDir: File, alwaysRun: List<String>, testOutputs: Collection<File>): String? {
+        if (MapReader.noMap(mapDir)) return null
+        val none = mapOf(
+            AgentContract.SELECT_PROPERTY to "true", AgentContract.ACCOUNTED_PROPERTY to "true", AgentContract.CHANGED_CLASSES_PROPERTY to "",
+            AgentContract.ABSENCE_PROVABLE_PROPERTY to "", AgentContract.ALWAYS_RUN_PROPERTY to alwaysRun.joinToString(","),
+        )
+        val decision = FilterRule.decisionFrom({ none[it] }, mapDir, null)
+        // A map that cannot be used says nothing of its tests.
+        if (decision.isFullRun) return null
+        if (decision.selectedCount() > 0) return "${decision.selectedCount()} recorded test(s) run whatever changed, as none of them is known to pass or to cover a class"
+        QueryAnswer.pinned({ none[it] }, decision, MapReader.read(mapDir).entries().map { it.testId() })?.let { return "$it runs whatever changed" }
+        if (AlwaysRun.from(alwaysRun.joinToString(",")).hasAnnotations()) return "alwaysRun names an annotation, whose tests run whatever changed"
+        return "a test class holds the ${AlwaysRun.TAG} tag".takeIf { QueryScan.declared(testOutputs)?.alwaysRun == true }
     }
 
     /**

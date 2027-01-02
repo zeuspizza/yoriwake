@@ -3,6 +3,8 @@ package io.github.zeuspizza.yoriwake.gradle.change
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -12,13 +14,16 @@ import java.security.MessageDigest
  * and which ones a run counted, rather than leaving them out, is known only once it judged its change set.
  *
  * So a run notes them. While each one the last run counted holds the same, the input is that run's; without
- * a note over the same changes, it is the content of them all. A run in which a test starts counts each,
- * as nobody asked what it reads.
+ * a note over the same changes, it is the content of them all. A run that runs every test counts each, as
+ * nobody asked what its tests read.
  */
 internal object KeptSources {
 
     /** Beside the map, for the test task's next run in this checkout; no part of the map. */
     const val FILE = "kept-sources.tsv"
+
+    /** The note of a run that has not started its tests: until then the result that stands is the one of the run before. */
+    private const val PENDING = "$FILE.pending"
 
     private const val NOTED = "noted"
     private const val KEPT = "kept"
@@ -31,20 +36,29 @@ internal object KeptSources {
     }.sorted()
 
     /**
-     * Notes for a run over [changed], whose [input] this gave, each of [sources], [counted] ones as such and
+     * Notes, until [begin], for a run over [changed], whose [input] this gave, each of [sources], [counted] ones as such and
      * the others in case a later look needs them.
      */
     fun write(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>, counted: Set<String>, input: String) {
-        if (sources.isEmpty()) return forget(mapDir)
+        if (sources.isEmpty()) return forget(mapDir, PENDING)
         write(
-            mapDir,
+            mapDir, PENDING,
             listOf(listOf(NOTED, of(changed), input)) + sources.sorted().map { listOf(if (it in counted) KEPT else LEFT, it, contentOf(rootDir, it)) },
         )
     }
 
-    /** Counts every source noted in [mapDir]: whatever a test of the run started for, it may read one. */
+    /** Makes what [write] noted the note, as the run starts its tests; there is none where it noted nothing. */
+    fun begin(mapDir: File) {
+        runCatching { Files.move(File(mapDir, PENDING).toPath(), File(mapDir, FILE).toPath(), StandardCopyOption.REPLACE_EXISTING) }.onFailure { forget(mapDir) }
+    }
+
+    /**
+     * Counts every source of the note in [mapDir], the one that waits for [begin] first: only the last look before the
+     * tests saw what reaches them, or a test has started, which may read any.
+     */
     fun keepAll(mapDir: File) {
-        read(mapDir)?.let { rows -> write(mapDir, rows.map { row -> if (row[0] == LEFT) listOf(KEPT) + row.drop(1) else row }) }
+        val note = if (File(mapDir, PENDING).isFile) PENDING else FILE
+        read(mapDir, note)?.let { rows -> write(mapDir, note, rows.map { row -> if (row[0] == LEFT) listOf(KEPT) + row.drop(1) else row }) }
     }
 
     /** What [sources] give the test task of [mapDir] as an input, for a run over [changed]. */
@@ -53,41 +67,41 @@ internal object KeptSources {
         val rows = read(mapDir) ?: return now
         val (kind, changes, input) = rows.first()
         if (kind != NOTED || changes != of(changed)) return now
-        // One left out counts where it came or went: a test may have listed its directory.
-        val same = rows.drop(1).all { (kind, path, held) ->
-            if (kind == KEPT) contentOf(rootDir, path) == held else File(rootDir, path).exists() == (held != ABSENT)
-        }
-        if (same) return input
+        // One left out counts once it came or went: a test may have listed its directory.
+        if (rows.any { (kind, path, held) -> kind == LEFT && File(rootDir, path).exists() == (held == ABSENT) }) return digest("$now\u0000$input".toByteArray())
+        if (rows.all { (kind, path, held) -> kind != KEPT || contentOf(rootDir, path) == held }) return input
         // Never the last run's again: it may have had this content as its input, and read another.
         return digest("$now\u0000$input".toByteArray())
     }
 
-    /**
-     * Whether that is what they hold, and tells nothing of an earlier run: a result under it may be another checkout's.
-     * False beside a note of one left out, which speaks for the run that wrote it alone: a result taken from elsewhere
-     * would leave it standing, and the next edit would find the task up to date.
-     */
+    /** Whether that is what they hold, and tells nothing of an earlier run: a result under it may be another checkout's. */
     fun tellsAll(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>): Boolean =
-        input(mapDir, rootDir, changed, sources) == now(rootDir, sources) &&
-            read(mapDir).orEmpty().let { rows -> rows.none { it[0] == LEFT } || rows.first()[1] != of(changed) }
+        input(mapDir, rootDir, changed, sources) == now(rootDir, sources)
+
+    /**
+     * Whether the last run over [changed] left a source out. Its note speaks for that run alone: beside a result taken from
+     * elsewhere it would stand on, and call the next edit no change.
+     */
+    fun leavesOut(mapDir: File, changed: Collection<String>): Boolean =
+        read(mapDir).orEmpty().let { rows -> rows.any { it[0] == LEFT } && rows.first()[1] == of(changed) }
 
     private fun now(rootDir: File, sources: Collection<String>) = of(sources.sorted().associateWith { contentOf(rootDir, it) })
 
-    private fun read(mapDir: File): List<List<String>>? = runCatching {
-        File(mapDir, FILE).readText().removeSuffix("\n").lines().map { Tsv.split(it).toList() }.takeIf { rows -> rows.all { it.size == 3 } }
+    private fun read(mapDir: File, note: String = FILE): List<List<String>>? = runCatching {
+        File(mapDir, note).readText().removeSuffix("\n").lines().map { Tsv.split(it).toList() }.takeIf { rows -> rows.all { it.size == 3 } }
     }.getOrNull()
 
     /** Never an older run's note beside this one's result: without one, every source is asked. */
-    private fun write(mapDir: File, rows: List<List<String>>) {
+    private fun write(mapDir: File, note: String, rows: List<List<String>>) {
         runCatching {
             mapDir.mkdirs()
-            writeAtomically(File(mapDir, FILE), rows.joinToString("\n", postfix = "\n") { Tsv.join(*it.toTypedArray()) })
-        }.onFailure { forget(mapDir) }
+            writeAtomically(File(mapDir, note), rows.joinToString("\n", postfix = "\n") { Tsv.join(*it.toTypedArray()) })
+        }.onFailure { forget(mapDir, note) }
     }
 
     /** Deletes the note. */
-    fun forget(mapDir: File) {
-        runCatching { File(mapDir, FILE).delete() }
+    fun forget(mapDir: File, note: String = FILE) {
+        runCatching { File(mapDir, note).delete() }
     }
 
     private fun of(changed: Collection<String>) = digest(changed.sorted().joinToString("\u0000").toByteArray())
