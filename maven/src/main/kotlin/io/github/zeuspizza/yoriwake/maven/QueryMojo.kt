@@ -142,17 +142,24 @@ class QueryMojo : AbstractMojo() {
             failuresIgnored = executions.filter { passesOver(it, fork) }.map { it.name },
             leftOut = session.allProjects.map(::moduleName) - session.projects.map(::moduleName).toSet(),
             profileModules = profileModules(root),
-            directories = session.allProjects.map { it.basedir },
+            // And by its POM, as a profile may name a module, beside another in its directory.
+            directories = session.allProjects.flatMap { listOfNotNull(it.basedir) + poms(it) },
             root = root,
             unreached = executions.filterNot { it.inVerify }.map { it.name },
         )
     }
 
+    /** The one it was read from, and the one a plugin such as flatten put in its place. */
+    private fun poms(module: MavenProject) = setOfNotNull(module.originalModel.pomFile, module.file)
+
     /** By directory, as nothing read their POMs. */
     private fun profileModules(root: File): List<String> {
-        val built = session.allProjects.flatMap { listOf(it.basedir, it.file) }.mapNotNull { it?.canonicalFile }.toSet()
+        val poms = session.allProjects.flatMap(::poms).map { it.canonicalFile }.toSet()
+        val directories = session.allProjects.mapNotNull { it.basedir?.canonicalFile }.toSet()
+        // By its POM where it has one of the usual name, as another project may have its directory.
+        fun built(module: File) = File(module, "pom.xml").let { if (it.isFile) it.canonicalFile in poms else module in poms || module in directories }
         return session.allProjects.flatMap { module -> module.originalModel.profiles.flatMap { it.modules }.map { File(module.basedir, it).canonicalFile } }
-            .filter { it !in built }.map { it.relativeToOrSelf(root.canonicalFile).invariantSeparatorsPath }.distinct()
+            .filterNot(::built).map { it.relativeToOrSelf(root.canonicalFile).invariantSeparatorsPath }.distinct()
     }
 
     /**

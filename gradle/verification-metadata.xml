@@ -2762,6 +2762,27 @@
             <sha256 value="7fb5e63362b2d52d77dca3b754aebad635751d3fc520191e9500ece9e2345b71" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.pitest" name="pitest" version="1.15.0">
+         <artifact name="pitest-1.15.0.jar">
+            <sha256 value="c68d72773e74128f02b9cd9c5222c5599c29d7f36c726c6906dda8c9b71a72bc" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="pitest-1.15.0.pom">
+            <sha256 value="d84c7e64744f1e4171756f14d28d0980c4fcddba56d98efabc543a7a7676dcd0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.pitest" name="pitest-entry" version="1.15.0">
+         <artifact name="pitest-entry-1.15.0.jar">
+            <sha256 value="57bb7aa9387826c03b5e9983d105663eb631fde6fe32f37ebc5604d0b81ffca3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="pitest-entry-1.15.0.pom">
+            <sha256 value="252c71162aabce25851a89aa3d1c7ad0292c2a6040c2d188b9cec6fbfb8a129f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.pitest" name="pitest-parent" version="1.15.0">
+         <artifact name="pitest-parent-1.15.0.pom">
+            <sha256 value="68a80c00ebf6e3a0bdc1e4cc878b17fb35a7a1628409ddc295424339860801f8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.slf4j" name="jcl-over-slf4j" version="2.0.19">
          <artifact name="jcl-over-slf4j-2.0.19.jar">
             <sha256 value="efc3848f79638d9fa74ccbae3fd18c8735dcc0127b393ae53dce638827f8a2f3" origin="Maven Central and its mirror"/>

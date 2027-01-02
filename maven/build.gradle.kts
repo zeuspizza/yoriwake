@@ -283,7 +283,7 @@ dependencies {
 
 // The suite's local repository keeps a release version once resolved; a rebuild at that version must reach it.
 val cleanFunctionalRepository by tasks.registering(Delete::class) {
-    delete(functionalRepository, layout.buildDirectory.dir("functional-m2/io/github/zeuspizza/yoriwake-maven-plugin"))
+    delete(functionalRepository, listOf("yoriwake-maven-plugin", "yoriwake-pitest").map { layout.buildDirectory.dir("functional-m2/io/github/zeuspizza/$it") })
 }
 tasks.named("publishMavenPluginPublicationToFunctionalRepository") { dependsOn(cleanFunctionalRepository) }
 
@@ -292,12 +292,16 @@ fun Test.overRealMaven() {
     testClassesDirs = functionalTest.output.classesDirs
     classpath = functionalTest.runtimeClasspath
     useJUnitPlatform()
-    dependsOn("publishMavenPluginPublicationToFunctionalRepository")
+    dependsOn("publishMavenPluginPublicationToFunctionalRepository", ":pitest:publishPluginMavenPublicationToBuildLocalRepository")
     val repo = functionalRepository
     val dists = gradle.gradleUserHomeDir.resolve("yoriwake-maven-distributions")
     inputs.dir(repo).withPropertyName("functionalRepository")
     inputs.dir(rootProject.layout.projectDirectory.dir("samples/demo-maven")).withPropertyName("demo")
     systemProperty("yoriwake.functionalRepo", repo.get().asFile.absolutePath)
+    // The PIT plugin of this build, which a POM names beside yoriwake's.
+    val pitestRepo = project(":pitest").layout.buildDirectory.dir("local-repository")
+    inputs.dir(pitestRepo).withPropertyName("pitestRepository")
+    systemProperty("yoriwake.pitestRepo", pitestRepo.get().asFile.absolutePath)
     systemProperty("yoriwake.localRepo", layout.buildDirectory.dir("functional-m2").get().asFile.absolutePath)
     // Read-only repositories behind it, as CI restores them: what they hold is not downloaded again.
     systemProperty("yoriwake.localRepoTail", providers.environmentVariable("YORIWAKE_MAVEN_REPO_TAIL").orElse("").get())

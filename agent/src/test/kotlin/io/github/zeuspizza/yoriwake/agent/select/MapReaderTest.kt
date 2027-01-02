@@ -46,7 +46,7 @@ class MapReaderTest {
 
         assertFalse(result.isUsable())
         assertContains(result.unusableReason(), "was never finished")
-        assertContains(result.unusableReason(), "could not update the map")
+        assertContains(result.unusableReason(), "until a capture completes")
         assertFalse(
             result.unusableReason().contains("predates format versioning"),
             "a crashed capture must not be blamed on format age: ${result.unusableReason()}",

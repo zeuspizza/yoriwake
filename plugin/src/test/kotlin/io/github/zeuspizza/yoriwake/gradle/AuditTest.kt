@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.establish
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.AuditConsole
 import io.github.zeuspizza.yoriwake.gradle.report.Payback
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.audit
 import io.github.zeuspizza.yoriwake.gradle.report.blockers
 import io.github.zeuspizza.yoriwake.gradle.report.ownClassCoverage
@@ -1150,6 +1151,25 @@ class AuditTest {
             blockers.none { it.token == "recorded-no-coverage" },
             "a refused merge was reported as a capture that recorded nothing",
         )
+    }
+
+    @Test
+    fun `a refused merge claims an older map only where one is left`(@TempDir dir: File) {
+        Audit.TaskFacts.recordDecodeRefusal(dir, "java.lang.OutOfMemoryError: Java heap space")
+        fun detail() = Audit.blockers(Audit.TaskFacts.read(dir), hasMap = SettingsTable.hasMap(dir)).single { it.token == "decode-refused" }.detail
+        assertFalse("still answers" in detail(), detail())
+
+        File(dir, AgentContract.COVERAGE_FILE).writeText("SUCCESSFUL\t1\tcom.acme.A\tt\n")
+        val unfinished = audit(dir)
+        assertContains(unfinished.text(), "the last recording did not finish: java.lang.OutOfMemoryError: Java heap space.")
+
+        Audit.TaskFacts.recordDecodeRefusal(dir, Audit.TaskFacts.GIVEN_UP + "why")
+        assertContains(audit(dir).text(), "so the map was given up: why.")
+        assertEquals("the map was given up: why, so no test can be left out", detail())
+
+        Audit.TaskFacts.recordDecodeRefusal(dir, "java.lang.OutOfMemoryError: Java heap space")
+        File(dir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
+        assertContains(detail(), "so the map still answers from before that run")
     }
 
     @Test

@@ -258,6 +258,10 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("the classpath this task reads, built by the tasks it depends on")
     var facts: ClasspathFacts? = null
 
+    /** Where the `main` source set's classes are compiled: the test classpath may hold them as a jar. Null without that source set. */
+    @get:Internal("read only to name the classes of this project; the classpath's tasks build them")
+    var mainOutputs: org.gradle.api.file.FileCollection? = null
+
     /** What a dependency bump is judged against, as the run judges it; null for a declined task. */
     @get:Internal("read from the test task and the project's classpaths; the task is untracked")
     var dependencies: DependencyFacts? = null
@@ -849,7 +853,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     return
                 }
                 val answer = QueryAnswer.of(inputs, decision, ids)
-                answerDecided(options, base, stamp, strictness, scoped, answer) { QueryHtml.changed(scoped, established, widening, decision, answer) }
+                answerDecided(options, base, stamp, strictness, scoped, answer, ids) { QueryHtml.changed(scoped, established, widening, decision, answer) }
                 return
             }
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
@@ -953,6 +957,8 @@ internal abstract class ExplainTask : DefaultTask() {
         strictness: Strictness,
         scoped: io.github.zeuspizza.yoriwake.gradle.change.ScopedChange,
         answer: QueryAnswer,
+        /** Every id of the map. */
+        ids: List<String>,
         /** What the page says of each changed class; asked only where there is one. */
         classes: () -> List<QueryHtml.ChangedClass>,
     ) {
@@ -965,6 +971,7 @@ internal abstract class ExplainTask : DefaultTask() {
             changedClasses = scoped.change.classPrefixes.size,
             unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
             known = answer.known,
+            narrowings = SettingsCatalog.narrowings(strictness.token(), values[SettingsCatalog.narrowLineOnlyChanges]),
         )
         val facts = facts!!
         writeQuery(
@@ -972,6 +979,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 common, answer, scoped, facts.testOutputs.files, facts.classpath.files, ::isAgentJar, options.alwaysRun,
                 scopedDependsOn = scopedDeclared.map { it.second },
                 platform = onPlatform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
+                mapIds = ids, mainOutputs = mainOutputs?.files,
             ),
             classes,
         )
@@ -1018,6 +1026,9 @@ internal abstract class ExplainTask : DefaultTask() {
 
     internal companion object {
         fun nameFor(testName: String) = "yoriwakeExplain${testName.replaceFirstChar(Char::uppercase)}"
+
+        /** The extra property of a query task that names its answer's file; read by `yoriwake-pitest`. */
+        const val ANSWER_FILE = "yoriwakeAnswer"
 
         /** The task that answers a query for [testName]; run through the project's `yoriwakeQuery`. */
         fun queryNameFor(testName: String) = "yoriwakeQuery${testName.replaceFirstChar(Char::uppercase)}"
@@ -1121,6 +1132,8 @@ internal abstract class ExplainTask : DefaultTask() {
                 // resolution.
                 val facts = classpathFacts(project, test, changedPaths = null)
                 task.facts = facts
+                task.mainOutputs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
+                    ?.findByName(org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME)?.output?.classesDirs
                 TaskLookups.of(project).before(test, reporter = task)
                 val outputs = dependencyOutputs(project, test)
                 val rootDir = project.rootDir
@@ -1188,6 +1201,8 @@ internal abstract class ExplainTask : DefaultTask() {
                 )
                 task.usesService(sections)
                 configure(task)
+                // Where it answers unless asked for another directory, for the plugin that hands the answer to PIT.
+                task.extensions.extraProperties.set(ANSWER_FILE, QueryReport.fileFor(task.mapDir, null, ""))
             }
         }
     }

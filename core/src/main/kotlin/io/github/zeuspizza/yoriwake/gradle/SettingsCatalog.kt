@@ -298,6 +298,11 @@ internal object SettingsCatalog {
         "carryCoverage", Type.Flag, false, SettingNames.CARRY_COVERAGE, narrowing = false, Read.ALWAYS,
         extension = "carryCoverage", mavenElement = "carryCoverage", mavenProperty = SettingNames.CARRY_COVERAGE,
     )
+    /** Off by default: it changes the counts a dashboard or a gate reads from the build's JUnit XML report. */
+    val reportDeselected = Entry(
+        "reportDeselected", Type.Flag, false, SettingNames.REPORT_DESELECTED, narrowing = false, Read.ALWAYS,
+        extension = "reportDeselected", mavenElement = "reportDeselected", mavenProperty = SettingNames.REPORT_DESELECTED,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -642,7 +647,7 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines, carryCoverage,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, looseSourcesUnread, failFastOrder, namedTestsHint, maxUncoveredChangedLines, carryCoverage, reportDeselected,
         measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
@@ -658,6 +663,15 @@ internal object SettingsCatalog {
      * setting whose closing needs the user's input, such as a file, has none and is left out.
      */
     val COVERED_BY_STRICT: List<Entry<*>> = ENTRIES.filter { it.closes?.value != null }
+
+    /**
+     * The settings in force, of a run that decides under [mode] and with [lineOnly] as its
+     * `narrowLineOnlyChanges`, that may leave out a test that reached a changed class, by the name a query's
+     * variants use. Every other narrowing setting decides which changes count or how the map is
+     * recorded, so a class that did change still runs every test that reached it.
+     */
+    fun narrowings(mode: String, lineOnly: Boolean): List<String> =
+        listOfNotNull(OPTIMISTIC.takeIf { mode != this.mode.default }, narrowLineOnlyChanges.name.takeIf { lineOnly })
 
     /** [entry]'s value when it is not given: its closing value under [strict], else its default. */
     fun <T> unset(entry: Entry<T>, strict: Boolean): T =

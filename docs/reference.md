@@ -241,6 +241,8 @@ yoriwake adds nothing to a result file.
 | `First recording done. The table of what each setting would change could not be worked out here…` | the same, where a map could not be read or the table took over five seconds; the recording stands. The doctor has no such limit |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
+| `:test could not update the map (<error>), so …` | the recording's tests ran, and then its map could not be written. Then `the older map stays as it was`, or stays `with the N test(s) this run saw fail or skip marked to run`, or `the next selecting run runs every test`: there was no older map, this run had begun to replace it, or not every test that failed could be marked in it. Where memory ran out, the line names the setting to raise |
+| `the last recording did not finish (<error>), …`, `the map was given up (<why>), …` | on a selecting run: there is no map to select with, so every test runs. The next run that records makes one with the settings it has itself: to have one recorded with `isolatedCapture` again, set `isolatedCapture` on that run. Without an error in the line, the recording was stopped |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
 | `:test: no test classes here, …`, `:test: no tests ran here, …` | Maven: the execution has no test, so there is nothing to record. Nothing to fix; the doctor and the audit (`NO TESTS`) say the same, on Gradle too |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
@@ -1535,6 +1537,53 @@ A run that cannot carry is as without the setting (on Gradle it leaves no file),
 </execution>
 ```
 
+## Left-out tests in the JUnit XML report
+
+A left-out test is in no report of the build's, so a CI dashboard shows a narrowed run as one that lost
+tests. With `reportDeselected = true` in the extension (`-Pyoriwake.reportDeselected` for one invocation;
+on Maven `<reportDeselected>` or `-Dyoriwake.reportDeselected`), a selecting run adds them to the JUnit XML the
+build wrote, as skipped tests:
+
+```xml
+<testcase name="sub()" classname="com.acme.CalcTest" time="0.0">
+  <skipped message="not selected: SKIPPED">yoriwake left this test out of the run: …</skipped>
+</testcase>
+```
+
+Off by default: **it raises the report's `tests` and `skipped` counts**, and some dashboards and gates fail a build
+over skipped tests. It changes no selection, and no test's result.
+
+- **The names are the build's own.** A test has the class and name it has when it runs, so its history on a
+  dashboard goes on across narrowed and full runs.
+- **Where.** In the report of its class, where Gradle's or Surefire's own content stays as it is but for the two counts. A
+  class that ran nothing gets a report of its own, with the property `yoriwake.deselected`. On Maven,
+  Failsafe's reports too, never `failsafe-summary.xml`. A run whose tests fail reports them as well. The
+  next run on Gradle then neither takes its result from the build cache nor stores it there.
+- **The reason** after `not selected: ` is the test's in `decisions.tsv`:
+
+| Reason | Meaning |
+|---|---|
+| `SKIPPED` | The change reaches nothing the test used when the map was recorded |
+
+- **What is not added,** and counted in the line the run prints, as is a test whose report could not be written:
+  - a parameterized, repeated or dynamic test, a Spock feature with a `where:` block and a Kotest spec: a report lists
+    their invocations, which have no names until they run;
+  - a test of an engine whose names in a report are not known. Known are JUnit Jupiter, Vintage, plain JUnit 4,
+    Spock and the Platform's TestNG engine, and on Gradle ArchUnit;
+  - a test the report already has under the same class and name, such as one that a `@Suite` also runs;
+  - a test only [optimistic mode](#optimistic-mode) left out, which may reach the change.
+  - every test on a JUnit Platform older than 1.8, which does not say what the build's own filter leaves out.
+- **Never added:** a test the build's own filter leaves out, and those a complement run leaves out, which ran
+  elsewhere.
+- The run also says when a test JVM left no whole record, as one that was killed: its left-out tests may be missing.
+- **Nothing is written** where the XML report is switched off, or on Maven where its directory cannot be told or its
+  reporter names tests by their display names (`usePhrased…`).
+- **On Maven without `clean`** Surefire leaves the reports of classes it did not run. One of an earlier build whose
+  classes this run reports is replaced or removed.
+- Gradle's HTML report and build scans do not show them: both are made from Gradle's own results.
+
+Tested on Gradle 8.14 and 9.8.0, and with Surefire and Failsafe 3.0.0, 3.5.6 and 3.6.1.
+
 ## GraalVM native tests
 
 GraalVM's native plugins (`org.graalvm.buildtools.native` on Gradle,
@@ -2722,9 +2771,11 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
 - **Every run that records needs the setting.** A later full run without it, an
   [observing](#observing-before-you-select) one included, records again as usual and replaces the map: most
   edits then run every test again. A selecting run leaves the map alone.
-- **A very large suite needs more memory to record this way.** Recording 15,118 tests of rxjava with
-  `isolatedCapture`, Gradle's daemon ran out of it as it wrote the map, and later runs found none they
-  could use. Give it more, such as `org.gradle.jvmargs=-Xmx2g`.
+- **A very large suite takes memory to record this way**, in the build tool's own process, as it writes the
+  map. Recording rxjava's 1,354 test classes, each in a JVM of its own, writing it takes about 200 MB of
+  heap, and fits in the 512 MB Gradle has by default. Up to 0.14.0 it took about 1 GB and ran out there. If a
+  larger suite still runs out, the line says which setting to raise: `org.gradle.jvmargs` on Gradle,
+  `MAVEN_OPTS` or `.mvn/jvm.config` on Maven.
 - **Every project measured, one by one:** [results](results.md).
 
 #### When a test fails only in its own JVM
@@ -4367,6 +4418,103 @@ git cannot find the merge base. So a gate needs a run that records the change fi
 Code that runs only after the last test, as in a shutdown hook, is recorded nowhere, and its lines read
 as not executed.
 
+## Mutation testing with PIT
+
+[PIT](https://pitest.org) changes the code under test and checks that a test fails. It first runs every
+test class once, to learn which test covers which line. With yoriwake's answer it mutates only the
+classes the change touches, and covers them with only the tests that can reach them. Each mutant gets
+the status, and the killing tests, that the same PIT run over every test gives it, with
+[two exceptions](#what-the-pit-result-rests-on).
+
+On Gradle, beside the plugin `info.solidsoft.pitest`:
+
+```kotlin
+plugins {
+    java
+    jacoco
+    id("io.github.zeuspizza.yoriwake") version "VERSION"
+    id("info.solidsoft.pitest") version "1.19.0"
+    id("io.github.zeuspizza.yoriwake-pitest") version "VERSION"
+}
+```
+
+```bash
+./gradlew test                                  # records the map, once
+./gradlew pitest -Pyoriwake.base=origin/main    # mutates what the branch changed
+```
+
+On Maven, as a dependency of PIT's plugin, where its JUnit 5 plugin already is:
+
+```xml
+<plugin>
+  <groupId>org.pitest</groupId>
+  <artifactId>pitest-maven</artifactId>
+  <version>1.31.1</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.pitest</groupId>
+      <artifactId>pitest-junit5-plugin</artifactId>
+      <version>1.2.3</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.zeuspizza</groupId>
+      <artifactId>yoriwake-pitest</artifactId>
+      <version>VERSION</version>
+    </dependency>
+  </dependencies>
+</plugin>
+```
+
+```bash
+mvn verify
+mvn package -Dmaven.test.skip.exec=true org.pitest:pitest-maven:mutationCoverage -Dyoriwake.base=origin/main
+```
+
+`-DskipTests` would skip PIT too. In a build of one module, `test-compile` does in place of `package`.
+
+Tested with PIT 1.15.0 and 1.31.1, and the Gradle plugin of PIT at 1.15.0 and 1.19.0. Your `targetClasses`, `targetTests`,
+exclusions, mutators, thresholds and PIT plugins all still hold: yoriwake only takes classes away. The
+change is a selecting run's: everything since [the base](#giving-selection-a-base), by default the
+default branch, uncommitted edits included. When it touches no class PIT mutates, PIT mutates
+nothing and passes, also under `failWhenNoMutations`. A threshold then judges the changed classes alone,
+and the report is not the whole project's score.
+
+### When PIT runs as configured
+
+PIT's log says, in one line that starts with `[yoriwake]`, what was narrowed or why nothing was. PIT
+runs over every class and test you configured when:
+
+- a selecting run would run every test, as for a build file, without a map, or for a test task that
+  yoriwake [does not select for](#when-it-refuses-to-select);
+- the build sets `narrowLineOnlyChanges` or `mode=optimistic`, under which a test that reaches a changed
+  class can be left out;
+- a test may be pinned by the tag `yoriwake-always-run`, or the query could not look for it; a pin by
+  `alwaysRun` is fine;
+- PIT mutates classes of another module as well (`additionalMutableCodePaths`, or `crossModule` on Maven);
+- PIT takes its tests from another source set than `test`;
+- the query did not run in this build: with `-x yoriwakeQueryTest`, or on Maven where PIT's goal runs without
+  `test-compile`.
+
+To run PIT without yoriwake, turn its feature off: `features = listOf("-yoriwake")` in `pitest { }`, or
+`<features><feature>-yoriwake</feature></features>` in the configuration of PIT's Maven plugin.
+
+### What the PIT result rests on
+
+A mutant changes one class. PIT runs every test the map saw execute that class, every test that ran after the
+class was first used in its JVM, and every test class that is not in the map or declares a test the map does
+not hold, such as one the `test` task leaves out by its tag. Any other test did not reach the class when it
+was recorded. PIT then measures its own coverage and picks each mutant's tests from that, as always.
+
+**One exception: tests that depend on each other's order.** When one test leaves a static value behind
+that makes a later one take another path, what the later one covers depends on which tests ran
+before it in PIT's own JVM. PIT over every test has the same dependence, on its own order. With fewer
+tests the order differs, so such a mutant can get another status.
+
+**The other: tests that run differently under PIT.** The map says what a test reached in the `test` task. PIT
+starts JVMs of its own, without that task's system properties, environment variables and JVM arguments unless you give PIT the
+same (`jvmArgs`). A test that takes another path for it can reach a class under PIT that it never
+reached in the task, and a narrowed run does not know that.
+
 ## What selection left out
 
 `./gradlew yoriwakeSavingsTest` (`mvn yoriwake:savings`) reports what the selecting runs of a task left
@@ -5389,7 +5537,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
   `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`, `-Dyoriwake.namedTestsHint`,
-  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`,
+  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`, `-Dyoriwake.reportDeselected`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -5405,7 +5553,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>` and `<carryCoverage>`, which their `-D`
+  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>`, `<carryCoverage>` and `<reportDeselected>`, which their `-D`
   overrides, and `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
@@ -5836,7 +5984,8 @@ pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
 2. runs the safe selection in all of them, and in full the JVM test tasks yoriwake does not watch (of a
    project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
    with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline,
-   on Gradle with configure on demand off, under which yoriwake declines (steps 1 and 2 alike), and
+   on Gradle with configure on demand off, under which yoriwake declines, and without watching the file system, so
+   that Gradle looks at the files itself (steps 1 and 2 alike), and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 
@@ -5858,15 +6007,12 @@ place to start from than the working directory.
 
 - a test task yoriwake declines or does not watch, which ran in full: the build's exit code alone speaks for it. Where the
   build ignores its failures (`ignoreFailures`, `testFailureIgnore`, `-fn`, or Failsafe without its
-  `verify` goal, read as the task ends), Develocity runs or picks its tests, a filter narrows this one
-  run, or nothing says that the task ran or that the build skipped it, that is a no;
+  `verify` goal, read as the task ends) or nothing says whether it does, Develocity runs or picks its
+  tests, a filter narrows this one run, or nothing says that the task ran or that the build skipped it, that is a no;
 - a test task the build itself skips, and a Maven execution `mvn verify` does not come to;
 - a module only a Maven profile that is off adds. The project leaves it out of its own `mvn verify`, and
-  two profiles may exclude each other, so its presence alone is no reason for a no. A change in it since
-  a map was recorded, or not yet committed, is one: name the profile in `.mvn/maven.config` or
-  `MAVEN_ARGS` to have it tested. A change already committed there is not noticed without a map, with
-  one recorded after the change, or where the only maps are of executions yoriwake declines or
-  `mvn verify` does not come to: the yes names the module, but not that it changed;
+  two profiles may exclude each other, so its presence alone is no reason for a no. [A change in it
+  is](#a-module-whose-maven-profile-is-off);
 - tests of included builds and of `buildSrc`, and Kotlin Multiplatform's test tasks for JavaScript, Native
   and Wasm, which did not run. Where nothing else ran either, that is a no;
 - selected tests that did not execute, tests an assumption ended, and tests a retry passed.
@@ -5890,6 +6036,32 @@ digest of the files as its run left them, `done`, and `moved` where files change
 [integrations](../integrations/README.md)' opt-in stop hook compares the files with it, so that an agent does
 not stop on an edit that no check has seen. The file is no proof of a pass: nothing reads `done` from it, and
 anybody can write it.
+
+#### A module whose Maven profile is off
+
+The check runs none of its tests, so a change in it is a no: one not yet committed, one since a map was
+recorded, and one since the branch left the default branch of a remote (`refs/remotes/<remote>/HEAD`, which
+`git clone` sets). With neither a map nor such a branch nothing tells whether it changed, and that is a no too.
+A map tells it by its commit, unless yoriwake declines the execution or `mvn verify` does not come to it; a
+commit git does not have counts as a change.
+
+To have its tests run, name the profile in `.mvn/maven.config` or `MAVEN_ARGS` and check again. Once that check
+says yes, the profile can be off again until the module has files no check has tested. It needs a no before it:
+where the first check has the profile on, the next one with it off is a no over a change all the same. A `mvn
+verify` with the profile does not do: the maps do not tell it from one without.
+
+Until then the no stays, whatever is recorded, committed or pushed meanwhile, unless the change is undone and
+that is committed. The check keeps a digest of each such module's files in `unbuilt-modules.json` beside the jar.
+Where it cannot read that file, or not write it before the tests run, it does not judge.
+
+What it does not notice, though the yes names the module as not built:
+
+- a change that reached the remote's default branch before a check saw the module with exactly those files, once
+  every map is newer than it or there is none: it may be anybody's, as after a pull;
+- where git knows no default branch of a remote: a change that got a map before a check saw it, by a `mvn verify`
+  after the commit or [fetched from another worktree](#several-worktrees-of-one-clone);
+- a module that only the POM of such a module names, outside its directory, and one outside the git repository;
+- sources beside a second POM in the directory of a module that is built: of that one the POM alone is compared.
 
 ## Properties and tasks
 
@@ -5927,7 +6099,7 @@ that names the release that wrote the list rather than one that reads like a cha
 purge the cache over it: the default branch's next run restores narrowing.
 
 Two other messages are not upgrades: a map holding records but no `schema-version` is a capture
-that died partway (delete the directory and capture again), and a directory with neither predates
+that died partway, which the next run of the whole task replaces, and a directory with neither predates
 format versioning.
 
 ### From 0.1.0 to 0.2.0

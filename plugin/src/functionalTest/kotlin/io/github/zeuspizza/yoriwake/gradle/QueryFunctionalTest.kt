@@ -52,6 +52,8 @@ class QueryFunctionalTest : FunctionalTestSupport() {
         assertEquals(before, mapFiles(dir), "the query changed the map's directory")
         assertContains(json, "\"run\": \"selected\"")
         assertContains(json, "\"runCommand\": \"./gradlew :test -Pyoriwake.select\"")
+        assertContains(json, "\"mutableClasses\": [\"dev.sample.Beta\"]")
+        assertContains(json, "\"narrowings\": []")
         assertFalse("\"pluginVersion\": \"unknown\"" in json, "the answer names no plugin version for the MCP server to compare: $json")
         val listed = listedIds(json)
         assertTrue(listed.any { "BetaTest" in it }, json)

@@ -28,14 +28,18 @@ internal object QueryScan {
      * Every class in [dirs] that discovery could run as a test, by binary name: anonymous and local
      * classes (a numeric `$` segment) and synthetic ones are left out, since no engine discovers them.
      */
-    fun testClasses(dirs: Collection<File>): List<String> = dirs.filter(File::isDirectory).flatMap { dir ->
+    fun testClasses(dirs: Collection<File>): List<String> = named(dirs) { name, file ->
+        name.split('$').drop(1).none { part -> part.firstOrNull()?.isDigit() == true } &&
+            !runCatching { ClassReader(file.readBytes()).access and Opcodes.ACC_SYNTHETIC != 0 }.getOrDefault(false)
+    }
+
+    /** Every class in [dirs], by binary name, the anonymous and synthetic ones too. */
+    fun classes(dirs: Collection<File>): List<String> = named(dirs) { _, _ -> true }
+
+    private fun named(dirs: Collection<File>, kept: (String, File) -> Boolean): List<String> = dirs.filter(File::isDirectory).flatMap { dir ->
         dir.walkTopDown().filter { it.isFile && it.name.endsWith(".class") && it.name != "module-info.class" && it.name != "package-info.class" }
-            .mapNotNull { file ->
-                val name = file.relativeTo(dir).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.')
-                if (name.split('$').drop(1).any { part -> part.firstOrNull()?.isDigit() == true }) return@mapNotNull null
-                val synthetic = runCatching { ClassReader(file.readBytes()).access and Opcodes.ACC_SYNTHETIC != 0 }.getOrDefault(false)
-                name.takeUnless { synthetic }
-            }.toList()
+            .map { it.relativeTo(dir).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.') to it }
+            .filter { (name, file) -> kept(name, file) }.map { it.first }.toList()
     }.distinct().sorted()
 
     /** Which of [TAGS] the scanned entries hold, and why the scan stopped short, or null when it finished. */
