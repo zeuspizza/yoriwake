@@ -121,6 +121,13 @@ class DeselectedXmlTest {
     }
 
     @Test
+    fun `the report of a test that printed one of ours is still read`() {
+        report("dev.ATest", gradles.replace("inner", "<property name=\"${DeselectedXml.MARKER}\" value=\"true\"/>"))
+
+        assertEquals(setOf("dev.ATest"), JUnitXmlFailures.classes(reports))
+    }
+
+    @Test
     fun `a test that ran, in another test JVM or under the same name, is not added`() {
         report("dev.ATest", gradles)
         val retried = left("dev.ATest", "again()")

@@ -245,7 +245,8 @@ internal object DeselectedXml {
 
     /** Whether yoriwake wrote [report] whole, for a class that ran nothing. */
     fun isOurs(report: File): Boolean = runCatching {
-        report.inputStream().use { String(it.readNBytes(HEAD), Charsets.UTF_8) }.contains(MARKER_ELEMENT)
+        // Before its first test: after that, it may be what a test printed.
+        report.inputStream().use { String(it.readNBytes(HEAD), Charsets.UTF_8) }.substringBefore("<testcase").contains(MARKER_ELEMENT)
     }.getOrDefault(false)
 
     private fun reportsIn(dir: File): List<File> =
