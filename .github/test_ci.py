@@ -28,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unittest.mock
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +38,7 @@ import ci  # noqa: E402
 import functional_shards  # noqa: E402
 import guard_shards  # noqa: E402
 import matrix_check  # noqa: E402
+import repeat  # noqa: E402
 import pin_dependencies  # noqa: E402
 import run_summary  # noqa: E402
 import run_warnings  # noqa: E402
@@ -990,6 +992,13 @@ def matrix_dispatch_problems(text):
         problems.append("it cannot be dispatched on a named candidate")
     if text.count("inputs.candidate") != 1 or "CANDIDATE: ${{ inputs.candidate }}\n" not in text:
         problems.append("a job reads the input itself, or a dispatch can fall back to the branch head")
+    options = re.search(r"^      systems:\n(?:        .*\n)*?        required: true\n        type: choice\n        options:\n"
+                        r"((?:          - .*\n)+)", text, re.M)
+    if not options or re.findall(r"- (.*)", options.group(1)) != list(matrix_check.RUNS):
+        problems.append("a dispatch does not choose one of the matrix's two runs")
+    # By the run's name `matrix_check.py runs` tells which of the two it is.
+    if f"\nrun-name: {matrix_check.RUN_TITLE}${{{{ inputs.systems }}}}\n" not in text:
+        problems.append("the run's name does not say which systems it ran")
     # Every checkout but the candidate job's own, which checks out the branch to test ancestry on,
     # and the run summary's, which reads only this run's own script and workflow.
     if text.count("ref: ${{ needs.candidate.outputs.sha }}") != text.count("uses: actions/checkout@") - 2 or \
@@ -1007,6 +1016,8 @@ def case_the_matrix_tests_only_the_candidate_a_dispatch_names():
          "fall back"),
         (text.replace("ref: ${{ needs.candidate.outputs.sha }}", "ref: ${{ inputs.candidate }}", 1), "reads the input"),
         (text.replace("ref: ${{ needs.candidate.outputs.sha }}\n", "", 1), "do not all test the candidate"),
+        (text.replace("          - macos\n", ""), "one of the matrix's two runs"),
+        (text.replace("run-name: supported matrix, ", "run-name: matrix, "), "which systems it ran"),
     ):
         if edited == text:
             problems += fail(f"the fixture edit for {expected!r} no longer applies to matrix.yml")
@@ -1125,10 +1136,10 @@ IDENTITY = "the builds run on the Gradle and daemon JDK this cell asks for(File)
 JDK_11 = "test JVM on JDK 11(File)"
 
 
-def _cell(artifacts, label, sha="a" * 40, cases=None, observed=None, task="functionalTest", half=""):
+def _cell(artifacts, label, sha="a" * 40, cases=None, observed=None, task="functionalTest", shard=""):
     """A cell's artifact as the workflow uploads it: `sha.txt` and one task's JUnit XML."""
     _, gradle, jdk = label.split("/")
-    directory = os.path.join(artifacts, "cell-" + label.replace("/", "-") + half)
+    directory = os.path.join(artifacts, "cell-" + label.replace("/", "-") + shard)
     os.makedirs(os.path.join(directory, task))
     with open(os.path.join(directory, "sha.txt"), "w", encoding="utf-8") as handle:
         handle.write(sha + "\n")
@@ -1163,8 +1174,7 @@ def _expect(problems, fragment, what):
 
 def case_the_reference_table_and_the_matrix_cells_agree():
     """On the real files: every table row has its cells, every cell its rows."""
-    with open(matrix_check.WORKFLOW, encoding="utf-8") as handle:
-        labels = list(matrix_check.cell_artifacts(handle.read()))
+    labels = list(matrix_check.cell_artifacts(matrix_check.read(matrix_check.CELLS)))
     with open(matrix_check.REFERENCE, encoding="utf-8") as handle:
         rows = matrix_check.table_rows(handle.read())
     problems = 0
@@ -1202,29 +1212,89 @@ def case_a_malformed_row_or_axis_is_reported():
     return problems
 
 
-def case_a_cell_line_that_cannot_be_read_or_lies_about_its_os_stops_the_check():
+CELLS_FILE = {
+    "systems": {"linux": {"runner": "ubuntu-24.04", "shards": 2, "table": "linux"},
+                "macos": {"runner": "macos-latest", "shards": 1, "table": "linux"},
+                "windows": {"runner": "windows-latest", "shards": 1, "table": "windows"}},
+    "cells": [{"os": name, "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "21"}
+              for name in ("linux", "macos", "windows")],
+}
+
+
+def _cells_file(**system):
+    """`CELLS_FILE` with the Linux system's keys replaced."""
+    return {**CELLS_FILE, "systems": {**CELLS_FILE["systems"], "linux": {**CELLS_FILE["systems"]["linux"], **system}}}
+
+
+def case_a_cells_file_that_cannot_be_read_or_lies_about_its_os_stops_the_check():
     problems = 0
-    half = "- {{ os: linux, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTestGradle9, jdk: '21'{} }}\n"
-    for line, what in (
-        ("          - { os: linux, runner: ubuntu-latest, gradle: '9.8.0', jdk: '21', task: functionalTestGradle9 }",
-         "reordered keys"),
-        ("          - { os: macos, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTestGradle9, jdk: '21' }",
-         "a macOS label on a Linux runner"),
-        ("          - { os: linux, runner: ubuntu-latest, gradle: '9.8.0', task: functionalTest, jdk: '21', half: 2 }",
-         "a second half without a first"),
-        ("- { os: windows, runner: windows-latest, gradle: '9.8.0', task: functionalTest, jdk: '21', half: 1 }\n"
-         "- { os: windows, runner: windows-latest, gradle: '9.8.0', task: functionalTestGradle9, jdk: '21', half: 2 }",
-         "two halves of different tasks"),
-        (half.format(", half: 1"), "a first half without a second"),
-        (half.format(", half: 1") * 2, "the same half twice"),
-        (half.format(", half: 2") + half.format(", half: 1"), "the halves in reverse"),
-        (half.format("") + half.format(", half: 1"), "a whole cell and a half of it"),
+    cell = CELLS_FILE["cells"][0]
+    matrix_check.matrix_cells(json.dumps(CELLS_FILE))
+    for listed, what in (
+        ({**CELLS_FILE, "cells": [{**cell, "half": "1"}]}, "a cell with a key nothing reads"),
+        ({**CELLS_FILE, "cells": [{key: value for key, value in cell.items() if key != "task"}]}, "a cell without a task"),
+        ({**CELLS_FILE, "cells": [{**cell, "jdk": 21}]}, "a JDK that is a number"),
+        ({**CELLS_FILE, "cells": [{**cell, "os": "solaris"}]}, "a cell on a system nobody listed"),
+        ({**CELLS_FILE, "cells": [cell, {**cell, "task": "functionalTest"}]}, "one label with two tasks"),
+        (_cells_file(runner="macos-latest"), "a Linux label on a macOS runner"),
+        *(({**CELLS_FILE, "systems": {**CELLS_FILE["systems"], name: {**CELLS_FILE["systems"][name], "runner": "ubuntu-24.04"}}},
+           f"a {name} label on a Linux runner") for name in ("macos", "windows")),
+        (_cells_file(shards=0), "no shard"),
+        (_cells_file(shards="8"), "a shard count that is text"),
+        (_cells_file(half=1), "a system with a key nothing reads"),
+        ({"cells": []}, "no systems"),
     ):
         try:
-            matrix_check.cell_artifacts(line)
+            matrix_check.matrix_cells(json.dumps(listed))
         except SystemExit:
             continue
         problems += fail(f"{what} was accepted")
+    return problems
+
+
+def case_the_two_runs_together_expand_to_every_cell_shard_once():
+    problems = 0
+    text = matrix_check.read(matrix_check.CELLS)
+    systems, cells = matrix_check.matrix_cells(text)
+    runs = {run: matrix_check.expand(text, run) for run in matrix_check.RUNS}
+    wanted = sorted((matrix_check.cell_label(cell), cell["task"], shard, systems[cell["os"]]["runner"])
+                    for cell in cells for shard in range(1, systems[cell["os"]]["shards"] + 1))
+    found = sorted((matrix_check.cell_label(job), job["task"], job["shard"], job["runner"])
+                   for jobs in runs.values() for job in jobs["cells"])
+    if found != wanted:
+        problems += fail(f"the two runs hold {found}")
+    if {job["os"] for job in runs["macos"]["cells"]} != {"macos"}:
+        problems += fail("the macOS run has another system's cells")
+    if sorted(unit["os"] for jobs in runs.values() for unit in jobs["units"]) != sorted(systems):
+        problems += fail("the two runs do not build each system once")
+    if any("macos" in json.dumps(jobs) for jobs in runs["linux-and-windows"].values()):
+        problems += fail("the run of the other systems waits for a macOS machine")
+    # What each run does beside its cells. Every check that touches macOS is in the macOS run.
+    beside = {run: ([capture["os"] for capture in jobs["captures"]], [(select["from"], select["os"]) for select in jobs["selects"]])
+              for run, jobs in runs.items()}
+    if beside != {"linux-and-windows": (["linux"], [("linux", "linux")]),
+                  "macos": (["linux", "macos"], [("linux", "macos"), ("macos", "linux")])}:
+        problems += fail(f"the runs capture and select {beside}")
+    for run, jobs in runs.items():
+        if matrix_check.RUNS[run]["reference"] not in matrix_check.cell_artifacts(text, run):
+            problems += fail(f"{run} is compared with a cell it does not run")
+        captured = {capture["os"] for capture in jobs["captures"]}
+        if not {select["from"] for select in jobs["selects"]} <= captured:
+            problems += fail(f"{run} selects against a map it does not capture")
+        # GitHub's limit on the jobs of one matrix.
+        if len(jobs["cells"]) > 256:
+            problems += fail(f"{run} has {len(jobs['cells'])} cell jobs")
+        names = [name for named in matrix_check.cell_artifacts(text, run).values() for name in named]
+        uploaded = [f"cell-{job['os']}-{job['gradle']}-{job['jdk']}-{job['shard']}-of-{job['shards']}" for job in jobs["cells"]]
+        if names != uploaded:
+            problems += fail(f"{run}'s summary looks for {names}")
+    # A new test class costs each suite one table entry, in the table both Linux and macOS read.
+    with open(functional_shards.TABLE, encoding="utf-8") as handle:
+        table = json.load(handle)
+    for cell in cells:
+        system = systems[cell["os"]]
+        if str(system["shards"]) not in table.get(f"plugin/{system['table']}/{cell['task']}", {}):
+            problems += fail(f"{matrix_check.cell_label(cell)}: no shard table for {system['shards']} shards, so every class hashes")
     return problems
 
 
@@ -1238,14 +1308,15 @@ def case_a_complete_run_is_green():
     return problems
 
 
-def case_a_cell_run_as_two_halves_counts_as_one():
+def case_a_cell_run_in_shards_counts_as_one():
     problems = 0
-    line = "- {{ os: linux, runner: ubuntu-latest, gradle: '8.14', task: functionalTest, jdk: '21', half: {} }}\n"
-    names = {"linux/9.8.0/21": ["cell-linux-9.8.0-21"], **matrix_check.cell_artifacts(line.format(1) + line.format(2))}
+    names = {"linux/9.8.0/21": ["cell-linux-9.8.0-21"],
+             "linux/8.14/21": ["cell-linux-8.14-21-1-of-2", "cell-linux-8.14-21-2-of-2"]}
     identity, jdk_11 = ("MatrixCellIdentityTest", IDENTITY, "passed"), ("TestJvmRangeFunctionalTest", JDK_11, "passed")
     failed = ("TestJvmRangeFunctionalTest", JDK_11, "failed")
     for first, second, expected in (([identity], [jdk_11], None), ([identity], None, "8.14-21-2-of-2"),
-                                    ([identity], [], "ran no tests"), ([identity, jdk_11], [jdk_11], "in both halves"),
+                                    ([identity], [], "ran no tests"), ([identity, jdk_11], [jdk_11], "in two shards"),
+                                    ([identity, jdk_11], [identity], "in two shards"),
                                     ([identity], [failed], "JDK 11 failed"),
                                     ([identity, failed], [jdk_11], "JDK 11 failed"),
                                     ([jdk_11], [("OnlyHereTest", "extra(File)", "passed")], "identity test did not pass")):
@@ -1253,36 +1324,289 @@ def case_a_cell_run_as_two_halves_counts_as_one():
             _cell(artifacts, "linux/9.8.0/21")
             for number, cases in ((1, first), (2, second)):
                 if cases is not None:
-                    _cell(artifacts, "linux/8.14/21", cases=cases, half=f"-{number}-of-2")
+                    _cell(artifacts, "linux/8.14/21", cases=cases, shard=f"-{number}-of-2")
             found = _results(artifacts, names=names)
             if expected is None:
-                problems += sum(fail(f"two complete halves reported {problem}") for problem in found)
+                problems += sum(fail(f"two complete shards reported {problem}") for problem in found)
             else:
-                problems += _expect(found, expected, f"the halves {first} and {second}")
-    # The half without the identity test ran another task, so another Gradle.
+                problems += _expect(found, expected, f"the shards {first} and {second}")
+    # The shard without the identity test ran another task, so another Gradle.
     with tempfile.TemporaryDirectory() as artifacts:
         _cell(artifacts, "linux/9.8.0/21")
-        _cell(artifacts, "linux/8.14/21", cases=[identity], half="-1-of-2")
-        _cell(artifacts, "linux/8.14/21", cases=[jdk_11], half="-2-of-2", task="functionalTestGradle9")
-        problems += _expect(_results(artifacts, names=names), "halves ran different functional tasks",
-                            "a half that ran another task")
+        _cell(artifacts, "linux/8.14/21", cases=[identity], shard="-1-of-2")
+        _cell(artifacts, "linux/8.14/21", cases=[jdk_11], shard="-2-of-2", task="functionalTestGradle9")
+        problems += _expect(_results(artifacts, names=names), "shards ran different functional tasks",
+                            "a shard that ran another task")
     return problems
 
 
-def case_a_halved_cell_runs_and_uploads_each_half_as_its_own():
-    """A job that ran the whole suite, or the other half, would upload under a half's name."""
+def case_a_test_class_no_shard_ran_is_reported():
+    """Every cell leaves it out by the same table, so no comparison of cells sees it."""
+    problems = 0
+    with tempfile.TemporaryDirectory() as artifacts:
+        for label in LABELS:
+            _cell(artifacts, label, cases=[("MatrixCellIdentityTest", IDENTITY, "passed"),
+                                           ("TestJvmRangeFunctionalTest$Nested", JDK_11, "passed")])
+        names = {label: ["cell-" + label.replace("/", "-")] for label in LABELS}
+        for classes, expected in ((["io.example.MatrixCellIdentityTest", "io.example.TestJvmRangeFunctionalTest"], []),
+                                  (["io.example.GoneTest"], ["linux/9.8.0/21: no shard ran ['GoneTest']"])):
+            found = matrix_check.results_problems(artifacts, "a" * 40, names, [], [], classes=classes)[0]
+            if [problem for problem in found if "no shard ran" in problem] != expected:
+                problems += fail(f"classes {classes} gave {found}")
+    return problems
+
+
+def case_a_cell_s_shard_runs_and_uploads_as_its_own():
+    """A job that ran the whole suite, or another shard, would upload under a shard's name."""
     with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
         job = _job_block(handle.read(), "cell")
     problems = 0
-    suite = job.split("- name: build, with this cell's functional suite only\n")[-1].split("\n      - ")[0]
-    for needed in ("          HALF: ${{ matrix.cell.half }}\n",
-                   '            ${HALF:+-Pyoriwake.functional.shard="$HALF/2"} \\\n'):
+    suite = job.split("- name: run the suite's shard\n")[-1].split("\n      - ")[0]
+    for needed in ("          SHARD: ${{ matrix.cell.shard }}/${{ matrix.cell.shards }}\n",
+                   "          TABLE: ${{ matrix.cell.table }}\n",
+                   '-Pyoriwake.functional.shard="$SHARD" -Pyoriwake.functional.shardTable="$TABLE"'):
         if needed not in suite:
             problems += fail(f"matrix.yml's suite step lacks {needed.strip()!r}")
     if "name: cell-${{ matrix.cell.os }}-${{ matrix.cell.gradle }}-${{ matrix.cell.jdk }}" \
-            "${{ matrix.cell.half && format('-{0}-of-2', matrix.cell.half) }}\n" not in job:
-        problems += fail("matrix.yml uploads both halves of a cell under one name")
+            "-${{ matrix.cell.shard }}-of-${{ matrix.cell.shards }}\n" not in job:
+        problems += fail("matrix.yml uploads the shards of a cell under one name")
     return problems
+
+
+def _matrix_runs(edit=lambda github: None):
+    """Both runs of a candidate as GitHub answers, every shard and job green, changed by `edit`: what
+    `matrix_check.py runs` says of them. An artifact is its name and what `write` puts in its
+    directory."""
+    sha = "a" * 40
+    identity, jdk_11 = ("MatrixCellIdentityTest", IDENTITY, "passed"), ("TestJvmRangeFunctionalTest", JDK_11, "passed")
+    github = {"runs": [1, 2], "rows": [], "classes": ["io.example.MatrixCellIdentityTest"], "run": {}, "jobs": {}, "artifacts": {}}
+
+    def commit(directory, sha=sha):
+        os.makedirs(directory)
+        with open(os.path.join(directory, "sha.txt"), "w", encoding="utf-8") as handle:
+            handle.write(sha + "\n")
+
+    github["commit"], github["cell"] = commit, lambda cases, sha=sha: lambda directory: shutil.copytree(
+        _cell(tempfile.mkdtemp(dir=github["root"]), "x/9.8.0/21", sha=sha, cases=cases, task="functionalTestGradle9"), directory)
+    with tempfile.TemporaryDirectory() as github["root"]:
+        for number, which in ((1, "linux-and-windows"), (2, "macos")):
+            github["run"][number] = {"id": number, "path": matrix_check.WORKFLOW_PATH, "status": "completed", "run_attempt": 1,
+                                     "event": "workflow_dispatch", "head_branch": "main", "display_title": f"supported matrix, {which}", "html_url": f"https://example.org/{number}"}
+            artifacts = []
+            for label, names in matrix_check.cell_artifacts(json.dumps(CELLS_FILE), which).items():
+                parts = [[identity], [jdk_11]] if len(names) == 2 else [[identity, jdk_11]]
+                artifacts += [(name, github["cell"](cases)) for name, cases in zip(names, parts)]
+            artifacts += [(name, commit) for name in matrix_check.commit_artifacts(which)]
+            github["artifacts"][number] = [
+                {"name": name, "id": at, "created_at": "2026-12-29T01:00:00Z", "expired": False, "write": write}
+                for at, (name, write) in enumerate(artifacts)]
+            github["jobs"][number] = [{"name": name, "conclusion": "success", "html_url": "https://example.org/job"}
+                                      for name in [*(name for name, _ in artifacts), matrix_check.SUMMARY_JOB]]
+        edit(github)
+
+        def api(path, key):
+            number = int(re.match(r"actions/runs/(\d+)", path).group(1))
+            if key == "jobs" and "filter=latest" not in path:
+                raise AssertionError(f"{path} lists every attempt's jobs")
+            return [github["run"][number]] if key is None else github[key][number]
+
+        rows = [("Gradle", "9.8.0", ["*/9.8.0/*"], ["MatrixCellIdentityTest"]),
+                ("Daemon JDK", "21", ["*/*/21"], ["MatrixCellIdentityTest"])] \
+            + [("OS", name, [f"{os_name}/*/*"], ["MatrixCellIdentityTest"]) for name, os_name in matrix_check.OS_NAMES.items()] \
+            + github["rows"]
+        return matrix_check.runs_problems(github["runs"], sha, json.dumps(CELLS_FILE), rows, [], api,
+                                          lambda artifact, directory: artifact["write"](directory), github["classes"])
+
+
+def case_the_verdict_over_both_runs_is_red_for_anything_absent_or_not_green():
+    problems = 0
+    found, lines = _matrix_runs()
+    if found or len(lines) != 5 or "linux-and-windows: run 1, attempt 1, 8 jobs, ok: https://example.org/1" not in lines:
+        problems += fail(f"two complete runs gave {found}, {lines}")
+
+    def drop(number, name, jobs=True):
+        def edit(github):
+            for kind in ("artifacts", "jobs") if jobs else ("artifacts",):
+                kept = [entry for entry in github[kind][number] if entry["name"] != name]
+                assert len(kept) < len(github[kind][number]), name
+                github[kind][number] = kept
+        return edit
+
+    def ended(number, name, conclusion):
+        """As GitHub leaves a job that failed or that no machine took: nothing uploaded."""
+        def edit(github):
+            drop(number, name, jobs=False)(github)
+            next(job for job in github["jobs"][number] if job["name"] == name)["conclusion"] = conclusion
+        return edit
+
+    def again(number, name, older=False, **to):
+        def edit(github):
+            first = next(artifact for artifact in github["artifacts"][number] if artifact["name"] == name)
+            github["artifacts"][number].insert(0, {**first, "id": 99, "created_at": "2026-12-29T0%d:00:00Z" % (0 if older else 2),
+                                                   **({"write": to["write"](github)} if "write" in to else to)})
+        return edit
+
+    other = lambda github: lambda directory: github["commit"](directory, "b" * 40)  # noqa: E731
+    failing = lambda github: github["cell"]([("TestJvmRangeFunctionalTest", JDK_11, "failed")])  # noqa: E731
+    shard = "cell-linux-9.8.0-21-2-of-2"
+    for what, edit, expected in (
+        ("one macOS shard absent", drop(2, "cell-macos-9.8.0-21-1-of-1"), "macos/9.8.0/21: no artifact"),
+        ("a job on another commit", again(1, "sha-unit-windows", write=other), "sha-unit-windows: ran bbb"),
+        ("the Linux and Windows run alone", lambda github: github.update(runs=[1]), "no run of macos"),
+        ("the macOS run alone", lambda github: github.update(runs=[2]), "no run of linux-and-windows"),
+        ("one run named twice", lambda github: github.update(runs=[1, 1, 2]), "runs 1 and 1 are both linux-and-windows"),
+        ("a select no machine took", ended(2, "sha-select-linux-on-macos", "cancelled"), "sha-select-linux-on-macos ended as cancelled"),
+        ("a select of which nothing is left", drop(2, "sha-select-linux-on-macos"), "no artifact sha-select-linux-on-macos"),
+        ("a failed select", ended(2, "sha-select-macos-on-linux", "failure"), "no artifact sha-select-macos-on-linux"),
+        ("an absent macOS unit job", drop(2, "sha-unit-macos"), "no artifact sha-unit-macos"),
+        ("a red macOS unit job", ended(2, "sha-unit-macos", "failure"), "sha-unit-macos ended as failure"),
+        ("a skipped job", ended(1, "sha-select-linux-on-linux", "skipped"), "ended as skipped"),
+        ("a run still going", lambda github: github["run"][2].update(status="in_progress"), "run 2 is in_progress"),
+        ("another workflow's run", lambda github: github["run"][1].update(path=".github/workflows/verify.yml"), "run 1 is no run of"),
+        ("a run without the choice in its name", lambda github: github["run"][1].update(display_title="supported matrix"), "run 1 is no run of"),
+        ("a table row no cell proves", lambda github: github["rows"].append(
+            ("Engine", "x", ["*/7.0/*"], ["MatrixCellIdentityTest"])), "*/7.0/* matches no cell"),
+        ("a run of another branch", lambda github: github["run"][1].update(head_branch="feature"), "not dispatched from a release line"),
+        ("a run a push started", lambda github: github["run"][2].update(event="push"), "not dispatched from a release line"),
+        ("a release branch's run", lambda github: github["run"][1].update(head_branch="release/1.2"), None),
+        ("a run without its summary job", lambda github: github["jobs"][1].pop(), "run 1 has no job"),
+        ("a class in no shard", lambda github: github["classes"].append("io.example.GoneTest"), "no shard ran ['GoneTest']"),
+        ("an expired artifact", lambda github: github["artifacts"][1][0].update(expired=True), "has expired"),
+        ("a newer artifact with a failure", again(1, shard, write=failing), "JDK 11 failed"),
+        ("an older artifact with a failure", again(1, shard, older=True, write=failing), None),
+    ):
+        found, lines = _matrix_runs(edit)
+        if expected is None:
+            problems += sum(fail(f"{what} gave {problem}") for problem in found)
+        else:
+            problems += _expect(found, expected, what)
+    return problems
+
+
+TABLE_TEXT = "### Supported matrix\n" + "".join(f"| {row} | `MatrixCellIdentityTest` |\n" for row in (
+    "Gradle | 9.8.0 | `*/9.8.0/*`", "Daemon JDK | 21 | `*/*/21`", "OS | Linux | `linux/*/*`", "OS | macOS | `macos/*/*`",
+    "OS | Windows | `windows/*/*`"))
+
+
+@contextlib.contextmanager
+def _matrix_files(root, cells=CELLS_FILE):
+    """`matrix_check` reading a cells file, a table and a class of its own, under `root`."""
+    paths = {"CELLS": ".github/matrix-cells.json", "REFERENCE": "docs/reference.md", "SKIPS": ".github/matrix-skips.txt"}
+    sources = os.path.join(root, "plugin", "src", "functionalTest", "kotlin")
+    for path, text in ((paths["CELLS"], json.dumps(cells)), (paths["REFERENCE"], TABLE_TEXT), (paths["SKIPS"], ""),
+                       ("plugin/src/functionalTest/kotlin/A.kt", "package a\n\nclass MatrixCellIdentityTest {\n    @Test\n    fun a() {}\n}\n")):
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), "w", encoding="utf-8") as handle:
+            handle.write(text)
+    candidates = functional_shards.candidates
+    with unittest.mock.patch.multiple(matrix_check, HERE=os.path.join(root, ".github"),
+                                      **{name: os.path.join(root, path) for name, path in paths.items()}), \
+            unittest.mock.patch.multiple(functional_shards, SOURCES=sources,
+                                         candidates=lambda directory=sources: candidates(directory)):
+        yield
+
+
+def case_a_run_s_own_check_wants_its_unit_job_its_classes_and_its_reference_cell():
+    """As the summary job calls it, on a macOS run alone."""
+    problems, sha = 0, "a" * 40
+    for what, left_out, source, expected in (
+            ("a whole run", None, None, None),
+            ("no unit job", "sha-unit-macos", None, "no artifact sha-unit-macos"),
+            ("no select", "sha-select-linux-on-macos", None, "no artifact sha-select-linux-on-macos"),
+            ("a class in no shard", None, "package a\n\nclass GoneTest {\n    @Test\n    fun a() {}\n}\n", "macos/9.8.0/21: no shard ran ['GoneTest']")):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as artifacts, _matrix_files(root):
+            _cell(artifacts, "macos/9.8.0/21", cases=[("MatrixCellIdentityTest", IDENTITY, "passed")], shard="-1-of-1",
+                  task="functionalTestGradle9")
+            for name in matrix_check.commit_artifacts("macos"):
+                if name != left_out:
+                    os.makedirs(os.path.join(artifacts, name))
+                    with open(os.path.join(artifacts, name, "sha.txt"), "w", encoding="utf-8") as handle:
+                        handle.write(sha)
+            if source:
+                with open(os.path.join(functional_shards.SOURCES, "B.kt"), "w", encoding="utf-8") as handle:
+                    handle.write(source)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = matrix_check.main(["results", artifacts, "--candidate", sha, "--systems", "macos"])
+        if (code != 0) is not (expected is not None) or (expected or "") not in out.getvalue():
+            problems += fail(f"{what}: exit {code}, {out.getvalue()!r}")
+    return problems
+
+
+def case_the_verdict_reads_the_cells_table_and_classes_of_the_candidate():
+    """A clone stands at another commit than the candidate, whose lists are the ones its runs had."""
+    problems = 0
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            matrix_check.main(["runs", "1", "2", "--candidate", "abc"])
+            problems += fail("a short candidate was accepted")
+        except SystemExit as refused:
+            if refused.code != 2:
+                problems += fail(f"a short candidate ended as {refused.code}")
+    with tempfile.TemporaryDirectory() as root:
+        with _matrix_files(root):
+            for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "A"]):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *command], cwd=root, check=True, capture_output=True)
+            sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+            for path in (matrix_check.CELLS, matrix_check.REFERENCE, matrix_check.SKIPS, os.path.join(functional_shards.SOURCES, "A.kt")):
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("changed since")
+            given = []
+            with unittest.mock.patch.object(matrix_check, "runs_problems", lambda *args: (given.extend(args), ([], []))[1]):
+                code = matrix_check.main(["runs", "1", "2", "--candidate", sha])
+    if code != 0 or given[:3] != [[1, 2], sha, json.dumps(CELLS_FILE)] or len(given[3]) != 5 or given[4] \
+            or given[7] != {"a.MatrixCellIdentityTest"}:
+        problems += fail(f"the verdict was asked with {given}")
+    return problems
+
+
+def case_the_matrix_workflow_hands_each_list_to_its_job():
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    candidate = _job_block(text, "candidate")
+    if '          SYSTEMS: ${{ inputs.systems }}\n        run: python3 .github/matrix_check.py expand "$SYSTEMS" >> "$GITHUB_OUTPUT"\n' \
+            not in candidate + "\n":
+        problems += fail("matrix.yml does not expand the systems the dispatch chose")
+    for job, name, key in (("unit", "units", "unit"), ("cell", "cells", "cell"), ("capture", "captures", "include"),
+                           ("select", "selects", "include")):
+        if f"      {name}: ${{{{ steps.jobs.outputs.{name} }}}}\n" not in candidate \
+                or f"        {key}: ${{{{ fromJSON(needs.candidate.outputs.{name}) }}}}\n" not in _job_block(text, job):
+            problems += fail(f"matrix.yml's {job} job does not read its own list, {name}")
+    if set(matrix_check.expand(json.dumps(CELLS_FILE), "macos")) != {"units", "cells", "captures", "selects"}:
+        problems += fail("a list of jobs is read by no job")
+    summary = _job_block(text, "summary") + "\n"
+    for needed in ("    needs: [candidate, unit, cell, capture, select]\n", "          SYSTEMS: ${{ inputs.systems }}\n",
+                   'matrix_check.py results results --candidate "$CANDIDATE" --systems "$SYSTEMS"\n'):
+        if needed not in summary:
+            problems += fail(f"matrix.yml's summary lacks {needed.strip()!r}")
+    if "    needs: [candidate, capture]\n" not in _job_block(text, "select"):
+        problems += fail("matrix.yml's select does not wait for its map")
+    # A red or hung shard leaves what it has, in time for the run to be repeated.
+    cell = _job_block(text, "cell")
+    if "      - name: collect the shard's results\n        if: always()\n" not in cell \
+            or not re.search(r"upload-artifact@[^\n]*\n        if: always\(\)\n", cell) or "    timeout-minutes: 60\n" not in cell:
+        problems += fail("matrix.yml: a red shard leaves no results, or a hung one holds its machine")
+    return problems
+
+
+def case_the_verdict_s_names_are_the_workflow_s():
+    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    problems = 0
+    if f"    name: {matrix_check.SUMMARY_JOB}\n" not in (_job_block(text, "summary") or ""):
+        problems += fail("matrix.yml's summary job is not named as the verdict looks for it")
+    uploaded = re.findall(r"^          name: (sha-[^\n]+)$", text, re.M)
+    if uploaded != ["sha-unit-${{ matrix.unit.os }}", "sha-capture-${{ matrix.os }}", "sha-select-${{ matrix.from }}-on-${{ matrix.os }}"]:
+        problems += fail(f"matrix.yml's jobs upload their commit as {uploaded}")
+    return problems
+
+
+def case_the_candidate_s_own_sources_say_which_classes_must_run():
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", functional_shards.SOURCES]).returncode:
+        return 0
+    found = matrix_check.classes_at("HEAD")
+    return 0 if found == functional_shards.candidates() else fail(f"the classes at HEAD are {sorted(found)}")
 
 
 def case_a_cell_missing_a_test_the_reference_ran_fails_naming_it():
@@ -1386,7 +1710,9 @@ def case_a_job_that_ran_another_commit_fails():
         os.makedirs(os.path.join(artifacts, "sha-select-linux-on-macos"))
         with open(os.path.join(artifacts, "sha-select-linux-on-macos", "sha.txt"), "w", encoding="utf-8") as handle:
             handle.write("b" * 40)
-        problems += _expect(_results(artifacts), "sha-select-linux-on-macos: ran", "a cross-OS job on another sha")
+        found = matrix_check.commit_problems(artifacts, "a" * 40, ["sha-select-linux-on-macos", "sha-unit-macos"])
+        problems += _expect(found, "sha-select-linux-on-macos: ran", "a cross-OS job on another sha")
+        problems += _expect(found, "no artifact sha-unit-macos", "a unit job that left nothing")
     with tempfile.TemporaryDirectory() as artifacts:
         _cell(artifacts, "linux/9.8.0/21")
         _cell(artifacts, "linux/8.14/21", sha="c" * 40)
@@ -1667,6 +1993,26 @@ def case_the_table_takes_the_mean_of_each_class_over_the_runs_that_have_it():
     return problems
 
 
+def case_the_table_reads_each_matrix_cell_of_its_system_and_task():
+    suite = "plugin/windows/functionalTestGradle9"
+    with tempfile.TemporaryDirectory() as root:
+        for artifact, task, name, seconds in (
+                ("cell-windows-9.8.0-21-1-of-2", "functionalTestGradle9", "a.AlphaTest", 2),
+                ("cell-windows-9.8.0-21-2-of-2", "functionalTestGradle9", "a.BetaTest$Nested", 8),
+                ("cell-windows-9.8.0-25", "functionalTestGradle9", "a.AlphaTest", 4),
+                ("cell-windows-8.14-21-1-of-2", "functionalTest", "a.AlphaTest", 90),
+                ("cell-linux-9.8.0-21", "functionalTestGradle9", "a.AlphaTest", 90)):
+            os.makedirs(os.path.join(root, artifact, task))
+            with open(os.path.join(root, artifact, task, "TEST-1.xml"), "w", encoding="utf-8") as handle:
+                handle.write(f'<testsuite><testcase classname="{name}" name="t()" time="{seconds}"/></testsuite>')
+        means = functional_shards.mean_times([root], suite)
+        with contextlib.redirect_stderr(io.StringIO()):
+            maven = functional_shards.mean_times([root], "maven/linux/functionalTestGradle9")
+    if maven:
+        return fail(f"a Maven suite took the Gradle cells' times: {maven}")
+    return 0 if means == {"a.AlphaTest": 3.0, "a.BetaTest": 8.0} else fail(f"the matrix's Windows times were {means}")
+
+
 def case_a_test_class_with_no_shard_table_entry_is_named_with_the_entry_to_add():
     problems = 0
     suite = "plugin/linux/functionalTest"
@@ -1683,6 +2029,10 @@ def case_a_test_class_with_no_shard_table_entry_is_named_with_the_entry_to_add()
                                             "maven/linux/functionalTest": {"4": whole, "5": partly}}, modules)
         if len(maven) != 1 or 'to "maven/linux/functionalTest", "5"' not in maven[0]:
             problems += fail(f"a class missing from one Maven count was reported as {maven}")
+        # Only the matrix runs a Windows suite, and its shards have room for a class that hashes.
+        windows = functional_shards.unplaced({"plugin/windows/functionalTest": {"12": partly}}, modules)
+        if windows:
+            problems += fail(f"a class missing from a Windows suite was refused: {windows}")
     # The shard the build files give the name: its CRC32, 1212344287, % 5 + 1.
     if len(found) != 1 or f'add "a.BetaTest": 3 to "{suite}", "5"' not in found[0]:
         problems += fail(f"a class missing from the table was reported as {found}")
@@ -1715,7 +2065,7 @@ def case_the_table_command_reports_what_no_run_measured():
                     table = json.load(handle)[suite]["2"]
                 if got != code or table != placed or said not in printed.getvalue():
                     problems += fail(f"table over {entries} exited {got} with {table}: {printed.getvalue()}")
-                if f"{empty} has no functional-linux-functionalTest-* results" not in printed.getvalue():
+                if f"{empty} has no results of plugin/linux/functionalTest" not in printed.getvalue():
                     problems += fail(f"a run with no results was not named: {printed.getvalue()}")
         finally:
             functional_shards.TABLE, functional_shards.MODULES = before
@@ -1794,10 +2144,12 @@ def case_the_committed_table_is_usable_and_names_only_suites_the_workflow_shards
                           r" -Pyoriwake\.functional\.shardTable=(\w+)", job)
         if found:
             sharded.add((f"{found.group(1)}/{found.group(4)}/{found.group(2)}", found.group(3)))
+    systems, listed = matrix_check.matrix_cells(matrix_check.read(matrix_check.CELLS))
+    cells = {(f"plugin/{systems[cell['os']]['table']}/{cell['task']}", str(systems[cell["os"]]["shards"])) for cell in listed}
     for suite, counts in table.items():
         for count in counts:
-            if (suite, count) not in sharded:
-                problems += fail(f"shard table: {suite} at {count} shards is run by no job of verify.yml")
+            if (suite, count) not in sharded | cells:
+                problems += fail(f"shard table: {suite} at {count} shards is run by no job of verify.yml or matrix.yml")
     for suite, count in sorted(sharded - {(s, c) for s, counts in table.items() for c in counts}):
         problems += fail(f"verify.yml shards {suite} {count} ways with no table entry: every class hashes")
     return problems
@@ -3804,12 +4156,14 @@ def case_a_changelog_workflow_that_skips_or_stops_checking_is_reported():
     return problems
 
 
-def _reverts_check(squash_onto_main, release=False, joined=True, edit_shared=False):
+def _reverts_check(squash_onto_main, release=False, joined=True, edit_shared=False, changelog=None,
+                   began=""):
     """`ci.py reverts`' exit code and output for a branch begun at A while main moved to B, which
     changes `shared.txt` and adds `added.txt` and a fragment. The branch edits `own.txt`, then is
     squashed onto main with `git reset --soft`, keeping A's index, or rebased onto it. A release
     branch also deletes B's fragment and changes the changelog, with the fragment's entry in it when
-    `joined`; `edit_shared` has the branch edit another line of `shared.txt` too."""
+    `joined`, or with the text `changelog`, main's being `began` from the start; `edit_shared` has the branch edit another line of
+    `shared.txt` too."""
     with tempfile.TemporaryDirectory() as root:
         def git(*args):
             return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *args], cwd=root,
@@ -3823,6 +4177,8 @@ def _reverts_check(squash_onto_main, release=False, joined=True, edit_shared=Fal
         git("init", "-q", "-b", "main")
         for path in ("shared.txt", "own.txt", "CHANGELOG.md"):
             write(path, f"{path} at A\n" + "".join(f"line {n}\n" for n in range(8)))
+        if began:
+            write("CHANGELOG.md", began)
         git("add", "-A")
         git("commit", "-q", "-m", "A")
         git("checkout", "-q", "-b", "task")
@@ -3842,8 +4198,9 @@ def _reverts_check(squash_onto_main, release=False, joined=True, edit_shared=Fal
                 shared = handle.read()
             write("shared.txt", shared.replace("line 7\n", "line 7 on the branch\n"))
         if release:
-            os.remove(os.path.join(root, "changelog.d", "b.md"))
-            write("CHANGELOG.md", FRAGMENT if joined else "joined\n")
+            # A squashed branch never had it: its older index leaves it out.
+            shutil.rmtree(os.path.join(root, "changelog.d"), ignore_errors=True)
+            write("CHANGELOG.md", changelog or (FRAGMENT if joined else "joined\n"))
         git("add", "-A")
         git("commit", "-q", "-m", "work")
         if squash_onto_main:
@@ -3883,6 +4240,73 @@ def case_a_squash_onto_a_moved_main_that_undoes_its_change_fails():
     if code != 0:
         problems += fail(f"a rebased branch editing a file main changed failed: {out!r}")
     return problems
+
+
+def case_a_release_may_wrap_an_entry_again_and_is_warned_of_one_it_rewrote():
+    """The check once compared an entry's first line, so a release that wrapped it again was red."""
+    problems = 0
+    version = "## [1.2.0]\n\n### Fixed\n\n"
+    wrapped = "- A recording build hashes\n  ignored files once. Map: left\n  alone.\n"
+    entry = "- A recording build hashes ignored files once. Map: left alone."
+    for what, changelog, squash, red, warned in (
+        ("wrapped again in a release", version + wrapped, False, False, False),
+        ("wrapped again without a release", wrapped, False, False, False),
+        ("left out of a release", version + "- Another.\n", False, False, True),
+        ("with its second line left out", version + "- A recording build hashes ignored files once.\n", False, False, True),
+        ("with its second line left out, without a release", "- A recording build hashes ignored files once.\n", False, True, False),
+        ("left out under an older heading alone", "## [Unreleased]\n\n- Another.\n", False, True, False),
+        # The release also carries the older shared.txt.
+        ("joined by a release that restores a file", version + wrapped, True, True, False),
+    ):
+        code, out, b = _reverts_check(squash, release=True, changelog=changelog)
+        if (code != 0) is not red or ("::warning" in out) is not warned or (warned and entry not in out):
+            problems += fail(f"an entry {what}: exit {code}, {out!r}")
+        if warned and "::warning title=changelog entry not found as written::changelog.d/b.md: " not in out:
+            problems += fail(f"an entry {what}: the warning names no fragment: {out!r}")
+        if squash and (f"shared.txt: sets main back to its state before {b}" not in out or "changelog.d/b.md" in out):
+            problems += fail(f"an entry {what}: {out!r}")
+    # A per cent sign starts an escape in a workflow command.
+    with unittest.mock.patch.dict(globals(), FRAGMENT="### Fixed\n\n- A run is 10%0A faster.\n"):
+        _, out, _ = _reverts_check(False, release=True, changelog=version + "- Another.\n")
+    if "A run is 10%250A faster." not in out:
+        problems += fail(f"an entry with a per cent sign was printed as {out!r}")
+    return problems
+
+
+def case_an_entry_lost_beside_an_older_release_is_no_release():
+    """A changelog always has version headings: only one the change adds makes it a release."""
+    older = "## [Unreleased]\n\n## [1.1.0]\n\n- Older.\n"
+    code, out, b = _reverts_check(False, release=True, changelog=older + "- Edited.\n", began=older)
+    if code == 0 or "::warning" in out or f"changelog.d/b.md: sets main back to its state before {b}" not in out:
+        return fail(f"an entry lost beside an older release: exit {code}, {out!r}")
+    return 0
+
+
+def case_a_release_that_drops_a_commit_with_its_fragment_fails_on_both():
+    """An older index leaves out a merged commit's new files and its fragment. Reading the fragment as
+    an entry in other words hid the files too."""
+    with tempfile.TemporaryDirectory() as root:
+        def commit(message, **files):
+            for name, text in files.items():
+                path = os.path.join(root, name.replace("__", "/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+            for command in (["add", "-A"], ["commit", "-q", "-m", message]):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *command], cwd=root, check=True, capture_output=True)
+
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True, capture_output=True)
+        commit("A", **{"CHANGELOG.md": "## [Unreleased]\n"})
+        commit("B", **{"changelog.d__b.md": FRAGMENT})
+        commit("C", **{"new.txt": "new\n", "changelog.d__c.md": FRAGMENT.replace("A recording", "Another recording")})
+        shutil.rmtree(os.path.join(root, "changelog.d"))
+        os.remove(os.path.join(root, "new.txt"))
+        commit("release", **{"CHANGELOG.md": "## [Unreleased]\n\n## [1.2.0]\n\n- In other words.\n"})
+        reworded = []
+        found = ci.reverted_main_changes("HEAD~1", "HEAD", cwd=root, reworded=reworded)
+    if [path for path, _ in found] != ["changelog.d/c.md", "new.txt"] or [path for path, _ in reworded] != ["changelog.d/b.md"]:
+        return fail(f"a dropped commit gave {found}, and as reworded {reworded}")
+    return 0
 
 
 def case_a_deletion_or_an_older_state_outside_the_window_passes():
@@ -4745,14 +5169,6 @@ def case_the_unit_job_names_the_command_for_a_missing_checksum():
     return 0
 
 
-def case_the_matrix_cell_builds_through_the_download_rerun():
-    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
-        text = handle.read()
-    if not re.search(r"\.github/ci\.py rerun-on-download-failure -- \./gradlew build", text):
-        return fail("matrix.yml: the cell's build does not run through the download rerun")
-    return 0
-
-
 def bare_gradle_calls(job):
     """The lines of a job's text that call `./gradlew` other than through the download rerun."""
     return [line.strip() for line in job.splitlines()
@@ -4760,11 +5176,11 @@ def bare_gradle_calls(job):
             and "ci.py rerun-on-download-failure -- ./gradlew" not in line]
 
 
-def case_the_matrix_capture_and_select_build_through_the_download_rerun():
+def case_the_matrix_builds_through_the_download_rerun():
     with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
         jobs = release_jobs(handle.read())
     problems = 0
-    for name in ("capture", "select"):
+    for name in ("unit", "cell", "capture", "select"):
         if "./gradlew" not in jobs.get(name, ""):
             problems += fail(f"matrix.yml: the {name} job runs no Gradle build this case can read")
         for line in bare_gradle_calls(jobs.get(name, "")):
@@ -5299,18 +5715,17 @@ def windows_functional_problems(verify, matrix):
             if ran:
                 problems.append(f"verify.yml: {job} runs {', '.join(sorted(ran))} on Windows, "
                                 "which only the release check runs")
-    cells = re.findall(r"- \{ os: windows,[^}]*task: (\w+)", matrix)
+    cells = [cell["task"] for cell in json.loads(matrix)["cells"] if cell["os"] == "windows"]
     for task in FUNCTIONAL_TASKS:
         if task not in cells:
-            problems.append(f"matrix.yml: no Windows cell runs {task}, and no pull request does either")
+            problems.append(f"matrix-cells.json: no Windows cell runs {task}, and no pull request does either")
     return problems
 
 
 def case_the_windows_functional_suites_run_in_the_release_check_only():
     with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
         verify = handle.read()
-    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
-        matrix = handle.read()
+    matrix = matrix_check.read(matrix_check.CELLS)
     problems = sum(fail(problem) for problem in windows_functional_problems(verify, matrix))
     unit = "./gradlew build -x functionalTest -x functionalTestGradle9 "
     for what, edited_verify, edited_matrix, expected in (
@@ -5319,7 +5734,8 @@ def case_the_windows_functional_suites_run_in_the_release_check_only():
         ("a Windows job running a functional suite", verify.replace(unit, "./gradlew :plugin:functionalTest "),
          matrix, "build-windows runs functionalTest "),
         ("a matrix without a Windows Gradle 9 cell", verify,
-         re.sub(r" *- \{ os: windows,[^}]*functionalTestGradle9[^}]*\}\n", "", matrix),
+         json.dumps({"cells": [cell for cell in json.loads(matrix)["cells"]
+                               if (cell["os"], cell["task"]) != ("windows", "functionalTestGradle9")]}),
          "no Windows cell runs functionalTestGradle9"),
     ):
         if (edited_verify, edited_matrix) == (verify, matrix):
@@ -9465,16 +9881,20 @@ def case_a_suite_step_starts_with_its_suite():
             problems += fail(f"verify.yml {job}: the build step is sharded or the suite step is not")
     with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
         matrix = handle.read()
-    warm = re.search(r"- name: build, without this cell's functional suite\n((?:        [^\n]*\n)*)", matrix)
-    suite = re.search(r"- name: build, with this cell's functional suite only\n((?:        [^\n]*\n)*)", matrix)
-    if not warm or not suite or warm.start() > suite.start():
-        problems += fail("matrix.yml: the cell's suite step does not follow a build without the suite")
+    warm = re.search(r"- name: build what the suite runs on\n((?:        [^\n]*\n)*)      - name: run the suite's shard\n",
+                     _job_block(matrix, "cell") or "")
+    suite = re.search(r"- name: run the suite's shard\n((?:        [^\n]*\n)*)", _job_block(matrix, "cell") or "")
+    needed = ":plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository " \
+             ":plugin:mergeSbom --"
+    if not warm or not suite:
+        problems += fail("matrix.yml: the cell's suite step does not follow a build of what it runs on")
+    elif f"./gradlew {needed}" not in re.sub(r"\\\n\s*", "", warm.group(1)) or f"./gradlew {needed}" not in verify:
+        problems += fail("matrix.yml: the build before the cell's suite builds other tasks than verify.yml's")
     else:
         properties = lambda step: sorted(re.findall(r"-P\S+", step))  # noqa: E731
         if properties(warm.group(1)) != properties(suite.group(1)) \
-                or '-x ":plugin:$TASK"' not in warm.group(1) or "-x " in suite.group(1):
-            problems += fail("matrix.yml: the build before the cell's suite does not leave out the suite "
-                             "alone with the same properties")
+                or ":plugin:$TASK" in warm.group(1) or './gradlew ":plugin:$TASK" ' not in suite.group(1):
+            problems += fail("matrix.yml: the build before the cell's suite runs the suite, or has other properties")
     with open(os.path.join(WORKFLOWS, "guards.yml"), encoding="utf-8") as handle:
         guards = handle.read()
     proving = [step for step in guards.split("\n      - ")
@@ -9994,6 +10414,345 @@ def case_a_push_to_main_names_the_run_it_reused_or_why_none():
     return problems
 
 
+def _ran(name, conclusion, started, completed, steps=(("Run tests", "success"),), number=7):
+    """A job as GitHub lists it; its times are hours of one day."""
+    return {"id": number, "name": name, "conclusion": conclusion, "runner_id": 7 if steps else 0,
+            "started_at": f"2026-12-29T{started:02}:00:00Z", "completed_at": f"2026-12-29T{completed:02}:00:00Z",
+            "html_url": f"https://example.org/job/{number}", "steps": [{"name": step, "conclusion": end} for step, end in steps]}
+
+
+RED_SUITE = (("Set up job", "success"), ("run the suite's shard", "failure"), ("collect", "skipped"))
+SHARD_JOB, SHARD_RESULTS = "linux / Gradle 8.14 / JDK 21 / shard 3 of 8", "cell-linux-8.14-21-3-of-8"
+
+
+def case_what_passed_only_on_a_repeat_is_named():
+    problems = 0
+    flaky, other = ("dev.demo.AlphaTest", "one(File)"), ("dev.demo.AlphaTest", "two(File)")
+
+    def told(*attempts, name=SHARD_JOB):
+        """`attempts` are (conclusion, the results it left or None, its steps): what the summary of the
+        last one says. Results of \"expired\" are an artifact GitHub no longer has."""
+        jobs, artifacts = [], []
+        for number, (conclusion, results, steps) in enumerate(attempts, 1):
+            jobs.append([_ran(name, conclusion, number * 2, number * 2 + 1, steps),
+                         _ran("another job", "success", 1, 2)])
+            if results is not None:
+                artifacts.append({"name": run_summary.results_artifact(name), "created_at": f"2026-12-29T{number * 2:02}:30:00Z",
+                                  "results": results})
+        return run_summary.repeats(jobs, artifacts, lambda a: None if a["results"] == "expired" else a["results"])
+
+    named = f"{SHARD_RESULTS}: AlphaTest.one(File) failed in attempt 1 and passed in attempt 2"
+    green = ("success", {flaky: "passed", other: "passed"}, RED_SUITE[:1])
+    red = ("failure", {flaky: "failed", other: "passed"}, RED_SUITE)
+    for what, attempts, expected in (
+        ("a test that passed on the repeat", (red, green), [named]),
+        ("a test that failed in both", (red, red), []),
+        ("a test that failed twice", (red, red, green),
+         [f"{SHARD_RESULTS}: AlphaTest.one(File) failed in attempts 1 and 2 and passed in attempt 3"]),
+        ("a test that passed beside a new failure", (red, ("failure", {flaky: "passed", other: "failed"}, RED_SUITE)), [named]),
+        ("a test the repeat did not run", (red, ("success", {other: "passed"}, RED_SUITE[:1])),
+         [f"{SHARD_RESULTS}: AlphaTest.one(File) failed in attempt 1 and is missing in attempt 2"]),
+        ("a repeat that left no results", (red, ("failure", None, RED_SUITE)), []),
+        ("a job that left no results", (("cancelled", None, RED_SUITE), green),
+         [f"{SHARD_JOB} ended as cancelled in attempt 1, in the step 'run the suite's shard', left no test results, so what failed "
+          "there is not known, and passed in attempt 2: https://example.org/job/7"]),
+        ("a job stopped beside a failed test", (("cancelled", {flaky: "failed"}, RED_SUITE), green),
+         [f"{SHARD_JOB} ended as cancelled in attempt 1, in the step 'run the suite's shard', has more wrong than the failed tests in "
+          "its results, and passed in attempt 2: https://example.org/job/7", named]),
+        ("a failed test beside a file cut short", (("failure", {flaky: "failed", ("", "TEST-b.xml"): "unread"}, RED_SUITE), green),
+         [f"{SHARD_JOB} ended as failure in attempt 1, in the step 'run the suite's shard', has more wrong than the failed tests in "
+          "its results, and passed in attempt 2: https://example.org/job/7", named]),
+        ("a job that left results without a failure", (("failure", {other: "passed"}, RED_SUITE), green),
+         [f"{SHARD_JOB} ended as failure in attempt 1, in the step 'run the suite's shard', has no failed test in its results, "
+          "and passed in attempt 2: https://example.org/job/7"]),
+        ("a job no machine took", (("cancelled", None, ()), green), []),
+        ("expired results", (("failure", "expired", RED_SUITE), green),
+         [f"{SHARD_JOB} ended as failure in attempt 1, whose results have expired: what failed there is not known"]),
+        ("a job without a failed test, red again", (("failure", {other: "passed"}, RED_SUITE), red), []),
+        ("one attempt", (red,), []),
+    ):
+        if (found := told(*attempts)) != expected:
+            problems += fail(f"{what} gave {found}")
+    # The unit build uploads its results only when it fails.
+    found = told(red, ("success", None, RED_SUITE[:1]), name="unit and agent suites (build)")
+    if found != ["test-results-linux-unit: AlphaTest.one(File) failed in attempt 1 and passed in attempt 2"]:
+        problems += fail(f"a unit test that passed on a repeat gave {found}")
+    # A job that only says another failed is not named, and one that was not repeated is no attempt of its own.
+    for step in run_summary.GATES:
+        if found := told(("failure", None, ((step, "failure"),)), green, name="every cell ran what its label says"):
+            problems += fail(f"a job that failed in the step {step!r} gave {found}")
+    # The comparison of the cells fails for a job no machine took, which a failed step before it does not
+    # always say; where every other job passed, the cells themselves disagreed.
+    for beside, expected in ((NO_MACHINE, 0), (_ran("another job", "success", 1, 2), 1)):
+        compared = _ran("every cell ran what its label says", "failure", 3, 4, steps=(("check every cell", "failure"),))
+        after = _ran("every cell ran what its label says", "success", 5, 6)
+        found = run_summary.repeats([[beside, compared], [beside, after]], [], lambda _: {})
+        if len(found) != expected:
+            problems += fail(f"a red comparison beside {beside['name']} gave {found}")
+    kept = _ran(SHARD_JOB, "success", 1, 2)
+    if found := run_summary.repeats([[kept], [dict(kept)]], [], lambda _: {}):
+        problems += fail(f"a job kept from the first attempt gave {found}")
+    texts = [open(os.path.join(WORKFLOWS, name), encoding="utf-8").read() for name in ("matrix.yml", "verify.yml")]
+    for step in (*run_summary.GATES, run_summary.COMPARES):
+        if not any(f"- name: {step}\n" in text for text in texts):
+            problems += fail(f"no job of matrix.yml or verify.yml has the step {step!r}")
+    return problems
+
+
+def case_a_results_file_cut_short_is_read_as_such():
+    with tempfile.TemporaryDirectory() as root:
+        _junit(root, "a", {"AlphaTest.one": "boom", "AlphaTest.two": "skipped", "AlphaTest.three": None})
+        with open(os.path.join(root, "a", "TEST-b.xml"), "w", encoding="utf-8") as handle:
+            handle.write("<testsuite><testcase")
+        with open(os.path.join(root, "a", "TEST-c.xml"), "w", encoding="utf-8") as handle:
+            handle.write('<testsuite><testcase classname="dev.demo.AlphaTest" name="four"><error/></testcase></testsuite>')
+        found = run_summary.case_statuses(root)
+    alpha = "dev.demo.AlphaTest"
+    expected = {(alpha, "one"): "failed", (alpha, "two"): "skipped", (alpha, "three"): "passed",
+                (alpha, "four"): "failed", ("", "TEST-b.xml"): "unread"}
+    return 0 if found == expected else fail(f"the results were read as {found}")
+
+
+def case_a_repeat_s_finding_warns_in_the_matrix_and_is_a_line_in_verify():
+    problems = 0
+    lines = ["cell-a: T.one%0A::error::x\n::error::y failed"]
+    if run_summary.warnings_of(lines) != [
+            "::warning title=passed on a repeat::cell-a: T.one%250A::error::x%0A::error::y failed"]:
+        problems += fail(f"a name with a command in it left {run_summary.warnings_of(lines)}")
+    for count in (9, 10, 11, 30):
+        left = run_summary.warnings_of([f"t{n}" for n in range(count)])
+        if len(left) != min(count, 10) or (count > 10 and f"{count - 9} more" not in left[-1]):
+            problems += fail(f"{count} findings left {left}")
+    with tempfile.TemporaryDirectory() as root:
+        text = run_summary.summary(SUMMARY_WORKFLOW, {}, root, None, lines)
+        if "### Not green at the first attempt\n\n- cell-a: T.one%0A::error::x ::error::y failed\n" not in text:
+            problems += fail(f"the summary does not list it:\n{text}")
+        if "first attempt" in run_summary.summary(SUMMARY_WORKFLOW, {}, root):
+            problems += fail("a summary without a repeat speaks of one")
+    saved = run_summary.repeats_of
+    run_summary.repeats_of = lambda repository, run, attempt: [f"{repository} {run} {attempt}"]
+    environment = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "5", "GITHUB_SERVER_URL": "https://github.com", "NEEDS": "{}"}
+    try:
+        for mode, attempt, listed, warned in ((None, 2, False, False), ("list", 2, True, False), ("warn", 2, True, True),
+                                              ("warn", 1, False, False)):
+            out = io.StringIO()
+            with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(out):
+                workflow = os.path.join(root, "w.yml")
+                with open(workflow, "w", encoding="utf-8") as handle:
+                    handle.write(SUMMARY_WORKFLOW)
+                with unittest.mock.patch.dict(os.environ, {**environment, "GITHUB_RUN_ATTEMPT": str(attempt)}):
+                    os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                    run_summary.main([workflow, root] + (["--repeats", mode] if mode else []))
+            if attempt == 1 and "o/r 5" in out.getvalue():
+                problems += fail(f"the first attempt was compared with none: {out.getvalue()!r}")
+            if ("- o/r 5 2" in out.getvalue()) is not listed or ("::warning title=passed on a repeat::o/r 5 2" in out.getvalue()) is not warned:
+                problems += fail(f"--repeats {mode} at attempt {attempt} printed {out.getvalue()!r}")
+    finally:
+        run_summary.repeats_of = saved
+    # Nothing GitHub says can turn the summary red.
+    def refused(path, key):
+        raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 403: no access\n")
+    saved, run_summary.api = run_summary.api, refused
+    try:
+        found = run_summary.repeats_of("o/r", "5", 2)
+    finally:
+        run_summary.api = saved
+    if found != ["what failed before attempt 2 could not be read: HTTP 403: no access"]:
+        problems += fail(f"an answer GitHub refused gave {found}")
+    for name, mode in (("matrix.yml", "warn"), ("verify.yml", "list")):
+        with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
+            block = _job_block(handle.read(), "run-summary")
+        if f"run_summary.py .github/workflows/{name} results --repeats {mode}\n" not in block \
+                or "      actions: read\n" not in block or "GH_TOKEN: ${{ github.token }}" not in block:
+            problems += fail(f"{name}: run-summary cannot read the run's earlier attempts, or does not {mode}")
+    return problems
+
+
+def case_each_results_artifact_is_found_by_its_job_s_name():
+    """A job or an artifact renamed alone would leave what its repeat made green unnamed."""
+    problems, seen = 0, set()
+    for workflow in ("matrix.yml", "verify.yml"):
+        with open(os.path.join(WORKFLOWS, workflow), encoding="utf-8") as handle:
+            text = handle.read()
+        for job in re.findall(r"^  ([\w-]+):$", text.split("\njobs:\n", 1)[1], re.M):
+            if job == "run-summary":
+                continue
+            block = _job_block(text, job)
+            title = re.search(r"^    name: (.+)$", block, re.M)
+            for name in re.findall(r"upload-artifact@[^\n]*\n(?:        [^\n]*\n)*?          name: ((?:functional|cell|test-results)-[^\n]+)", block):
+                # Each expression gets a value of the kind it has: a shard's number, a system, a version.
+                values = {"shard": "3", "shards": "8", "os": "macos", "gradle": "9.8.0", "jdk": "25"}
+                fill = lambda text: re.sub(r"\$\{\{ matrix\.(?:\w+\.)?(\w+) \}\}", lambda found: values[found.group(1)], text)  # noqa: E731
+                seen.add(job)
+                if run_summary.results_artifact(fill(title.group(1))) != fill(name):
+                    problems += fail(f"{workflow} {job}: {fill(title.group(1))!r} gives "
+                                     f"{run_summary.results_artifact(fill(title.group(1)))}, not {fill(name)}")
+    if seen != {"unit", "cell", "build", "maven-shard", "functional-shard", "functional-gradle9-shard", "build-windows"}:
+        problems += fail(f"the jobs with test results are {sorted(seen)}")
+    return problems
+
+
+NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
+
+
+def _repeatable(*jobs, attempt=1, conclusion="failure"):
+    return {"status": "completed", "conclusion": conclusion, "run_attempt": attempt}, list(jobs), {3: [NOT_ACQUIRED]}
+
+
+NO_MACHINE = _ran("build a map on macos", "cancelled", 1, 2, steps=(), number=3)
+GATED = _ran("every cell ran what its label says", "failure", 3, 4, steps=(("every job succeeded", "failure"),), number=4)
+
+
+def case_only_a_run_with_a_job_no_runner_took_is_repeated():
+    """The jobs are those of a matrix run whose macOS jobs got no machine in three attempts."""
+    problems = 0
+    red = _ran(SHARD_JOB, "failure", 1, 2, steps=RED_SUITE, number=5)
+    green = _ran("unit suites on linux", "success", 1, 2, number=6)
+    skipped = {**_ran("select on ${{ matrix.os }}", "skipped", 1, 1, steps=()), "runner_id": None}
+    stopped = _ran("unit suites on macos", "cancelled", 1, 2, steps=RED_SUITE, number=3)
+    for what, given, expected in (
+        ("a map's job and a red shard", _repeatable(NO_MACHINE, red, green, skipped, GATED), (True, [red])),
+        ("a select alone, at the second attempt", _repeatable(NO_MACHINE, green, GATED, attempt=2), (True, [])),
+        ("a select alone, at the third", _repeatable(NO_MACHINE, green, attempt=3), (True, [])),
+        ("a select alone, seen by the comparison of the cells", _repeatable(NO_MACHINE, green, _ran(
+            "every cell ran what its label says", "failure", 3, 4, steps=(("check every cell", "failure"),), number=4)), (True, [])),
+        ("a run a person cancelled", _repeatable(NO_MACHINE, green, conclusion="cancelled"), (False, [])),
+        ("a red test alone", _repeatable(red, green, GATED), (False, [])),
+        ("a job stopped in a step", _repeatable(stopped, green), (False, [])),
+        ("a job a machine took and that left no step", _repeatable({**NO_MACHINE, "runner_id": 7}), (False, [])),
+        ("a skipped job with the annotation", _repeatable({**NO_MACHINE, "conclusion": "skipped"}), (False, [])),
+        ("a job without the annotation", (*_repeatable(NO_MACHINE)[:2], {3: ["Canceled"]}), (False, [])),
+        ("the fifth attempt", _repeatable(NO_MACHINE, attempt=5), (True, [])),
+        ("the sixth attempt", _repeatable(NO_MACHINE, attempt=6), (False, [])),
+    ):
+        if (found := repeat.decide(*given)) != expected:
+            problems += fail(f"{what} gave {found}")
+    if repeat.describe(red) != f"{SHARD_JOB} ended as failure in the step 'run the suite's shard' and is repeated too: " \
+                               "https://example.org/job/5":
+        problems += fail(f"a red job is described as {repeat.describe(red)!r}")
+    return problems
+
+
+def case_a_repeat_waits_for_its_run_and_asks_again():
+    problems = 0
+    red = _ran("a\r\n::error::b%0A", "failure", 1, 2, steps=RED_SUITE, number=5)
+    ended = lambda attempt, conclusion="failure": {"status": "completed", "conclusion": conclusion, "run_attempt": attempt}  # noqa: E731
+    going = {"status": "in_progress", "conclusion": None, "run_attempt": 2}
+    dropped = subprocess.CalledProcessError(1, "gh", stderr="HTTP 502\n")
+
+    def play(answers, jobs, refused=0):
+        """The attempts repeated and what was printed, GitHub answering for the run and for an attempt's
+        jobs in turn, and refusing the first `refused` repeats."""
+        calls, out, left = [], io.StringIO(), list(answers)
+        now, jobs = [0.0], {number: listed if isinstance(listed, tuple) else (listed,) for number, listed in jobs.items()}
+
+        def next_of(waiting):
+            answer, rest = waiting[0], waiting[1:] or waiting[:1]
+            if isinstance(answer, Exception):
+                return rest, answer
+            return rest, [answer]
+
+        def api(path, key):
+            nonlocal left
+            if "/annotations" in path:
+                return [[{"message": NOT_ACQUIRED}]]
+            if "/jobs" in path:
+                number = int(re.search(r"attempts/(\d+)/", path).group(1))
+                jobs[number], answer = next_of(jobs[number])
+                if isinstance(answer, list):
+                    return answer[0]
+            else:
+                left, answer = next_of(left)
+                if isinstance(answer, list):
+                    return answer
+            raise answer
+
+        def rerun(path):
+            calls.append(path)
+            if len(calls) <= refused:
+                raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 403: already running\n")
+
+        clock = type("Clock", (), {"monotonic": staticmethod(lambda: now[0]),
+                                   "sleep": staticmethod(lambda seconds: now.__setitem__(0, now[0] + seconds))})
+        with unittest.mock.patch.multiple(repeat, api=api, rerun=rerun, time=clock), contextlib.redirect_stdout(out), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            code = repeat.main("9", "1")
+        return code, calls, out.getvalue()
+
+    path = "repos/o/r/actions/runs/9"
+    for what, answers, jobs, repeated, said in (
+        ("a repeat that passed", [ended(1), going, dropped, going, ended(2, "success")], {1: [NO_MACHINE, red], 2: []}, 1,
+         "::warning title=repeat::a%0D%0A::error::b%250A ended as failure"),
+        ("a repeat without a machine again", [ended(1), ended(1), going, ended(2), ended(3, "success")],
+         {1: [NO_MACHINE], 2: [NO_MACHINE], 3: []}, 2, "attempt 3 is not repeated"),
+        ("a repeat that left a red test", [ended(1), ended(2)], {1: [NO_MACHINE], 2: [red]}, 1, "attempt 2 is not repeated"),
+        ("a run somebody repeated", [ended(2)], {}, 0, "attempt 1 was already repeated"),
+        ("a run started again at the same number", [{**ended(1), "status": "in_progress"}], {1: [NO_MACHINE]}, 0,
+         "attempt 1 was already repeated"),
+        ("an answer that is no JSON", [ended(1), ValueError("no JSON"), ended(2, "success")], {1: [NO_MACHINE], 2: []}, 1,
+         "attempt 2 is not repeated"),
+        ("a run repeated while this waited", [going], {}, 0, "attempt 1 was already repeated"),
+        ("a repeat that never ends", [ended(1), going], {1: [NO_MACHINE]}, 1, "re-run the failed jobs by hand: https://github.com/o/r/actions/runs/9"),
+        ("jobs GitHub did not list at first", [ended(1), ended(2), ended(3, "success")],
+         {1: [NO_MACHINE], 2: (dropped, [NO_MACHINE]), 3: []}, 2, "attempt 3 is not repeated"),
+        ("a run GitHub did not show at first", [dropped, ended(1), ended(2, "success")], {1: [NO_MACHINE], 2: []}, 1,
+         "attempt 2 is not repeated"),
+        ("a repeat a person asked for first", [ended(1), going, ended(2, "success")], {1: [NO_MACHINE], 2: []}, (1, 1),
+         "attempt 2 is not repeated"),
+        ("a repeat refused once", [ended(1), ended(1), ended(2, "success")], {1: [NO_MACHINE], 2: []}, (2, 1),
+         "attempt 2 is not repeated"),
+        ("a repeat refused for good", [ended(1)], {1: [NO_MACHINE]}, (3, 3), "::warning title=repeat::GitHub did not repeat attempt 1"),
+    ):
+        repeated, refused = repeated if isinstance(repeated, tuple) else (repeated, 0)
+        code, calls, out = play(answers, jobs, refused)
+        if code != 0 or calls != [path] * repeated or said not in out:
+            problems += fail(f"{what}: exit {code}, repeated {calls}, said {out!r}")
+    # GitHub keeps ten warnings of a step: every failure is on the job's page.
+    with tempfile.TemporaryDirectory() as root:
+        page, out = os.path.join(root, "summary.md"), io.StringIO()
+        many = [_ran(f"shard {n}", "failure", 1, 2, steps=RED_SUITE) for n in range(14)]
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": page}), contextlib.redirect_stdout(out):
+            repeat.name_others(many)
+        with open(page, encoding="utf-8") as handle:
+            listed = handle.read().splitlines()
+        warned = out.getvalue().splitlines()
+        if len(listed) != 14 or len(warned) != 10 or "5 more failed jobs" not in warned[-1]:
+            problems += fail(f"14 failed jobs: {len(listed)} on the page, warnings {warned}")
+    return problems
+
+
+def case_the_repeat_workflow_runs_the_default_branch_s_code_for_the_matrix_alone():
+    """Its token can start runs, so nothing of the run it looks at is checked out or downloaded."""
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "repeat.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
+        name = re.search(r"^name: (.+)$", handle.read(), re.M).group(1)
+    for needed, why in (
+        (f"  workflow_run:\n    workflows: [{name}]\n    types: [completed]\n", "it does not follow the matrix's runs alone"),
+        ("\npermissions:\n  contents: read\n\n", "its token can write outside its job"),
+        ("    permissions:\n      contents: read\n      actions: write\n      checks: read\n    steps:\n", "its job's token"),
+        ("          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n", "its checkout"),
+        ("  group: repeat-${{ github.event.workflow_run.id }}\n  cancel-in-progress: false\n", "two may judge one run at once"),
+        ("    if: >-\n      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'workflow_dispatch'\n"
+         "      && startsWith(github.event.workflow_run.path, '.github/workflows/matrix.yml')\n",
+         "a run a person cancelled, or a pull request's workflow of the same name, starts it"),
+    ):
+        if needed not in text:
+            problems += fail(f"repeat.yml: {why}")
+    if not all(line in text for line in ("          RUN: ${{ github.event.workflow_run.id }}\n",
+                                         "          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}\n",
+                                         'run: python3 .github/repeat.py "$RUN" "$ATTEMPT"\n')):
+        problems += fail("repeat.yml does not hand over the run that ended")
+    if text.count("uses:") != 1 or "head_sha" in text or "head_branch" in text:
+        problems += fail("repeat.yml takes more than the default branch's code")
+    limit = int(re.search(r"^    timeout-minutes: (\d+)$", text, re.M).group(1))
+    if not repeat.WAIT_MINUTES + repeat.POLL_SECONDS / 60 < limit <= 360:
+        problems += fail(f"repeat.yml's job ends at {limit} minutes, before its wait of {repeat.WAIT_MINUTES} does")
+    return problems
+
+
 # What branch protection requires on main; the run summary must never be one of them.
 REQUIRED_CHECKS = (
     "unit and agent suites", "unit and agent suites on windows", "functional on Gradle 8.14",
@@ -10224,7 +10983,7 @@ CASES = (
     case_every_job_running_the_gradle_suite_reads_the_seed,
     case_a_gradle_suite_job_without_the_seed_is_reported,
     case_a_dropped_or_rate_limited_download_is_a_download_failure,
-    case_the_matrix_capture_and_select_build_through_the_download_rerun,
+    case_the_matrix_builds_through_the_download_rerun,
     case_every_corpus_job_starts_from_the_dependency_pack,
     case_a_failure_that_is_not_a_download_is_not_rerun,
     case_a_build_that_failed_on_a_download_runs_once_more,
@@ -10243,7 +11002,6 @@ CASES = (
     case_on_windows_the_wrapper_script_runs_as_its_batch_file,
     case_output_the_console_cannot_encode_passes_through_untouched,
     case_the_unit_job_names_the_command_for_a_missing_checksum,
-    case_the_matrix_cell_builds_through_the_download_rerun,
     case_the_matrix_tests_only_the_candidate_a_dispatch_names,
     case_only_every_guard_runs_on_a_schedule_once_a_day,
     case_code_scanning_runs_on_main_never_on_pull_requests,
@@ -10265,6 +11023,9 @@ CASES = (
     case_the_changelog_check_runs_on_every_pull_request_and_push_to_main,
     case_a_changelog_workflow_that_skips_or_stops_checking_is_reported,
     case_a_squash_onto_a_moved_main_that_undoes_its_change_fails,
+    case_a_release_may_wrap_an_entry_again_and_is_warned_of_one_it_rewrote,
+    case_an_entry_lost_beside_an_older_release_is_no_release,
+    case_a_release_that_drops_a_commit_with_its_fragment_fails_on_both,
     case_a_deletion_or_an_older_state_outside_the_window_passes,
     case_a_reverts_check_git_cannot_read_fails_the_check,
     case_a_fragment_in_the_changelogs_own_shape_passes,
@@ -10300,6 +11061,7 @@ CASES = (
     case_no_downloaded_shard_is_every_shard_missing,
     case_the_table_puts_each_class_in_one_shard_longest_first,
     case_the_table_takes_the_mean_of_each_class_over_the_runs_that_have_it,
+    case_the_table_reads_each_matrix_cell_of_its_system_and_task,
     case_a_test_class_with_no_shard_table_entry_is_named_with_the_entry_to_add,
     case_the_table_command_reports_what_no_run_measured,
     case_a_shard_table_change_names_the_modules_whose_entries_moved,
@@ -10350,11 +11112,19 @@ CASES = (
     case_the_reference_table_and_the_matrix_cells_agree,
     case_a_table_that_drifts_from_the_cells_is_reported,
     case_a_malformed_row_or_axis_is_reported,
-    case_a_cell_line_that_cannot_be_read_or_lies_about_its_os_stops_the_check,
+    case_a_cells_file_that_cannot_be_read_or_lies_about_its_os_stops_the_check,
+    case_the_two_runs_together_expand_to_every_cell_shard_once,
     case_a_complete_run_is_green,
     case_a_cell_missing_a_test_the_reference_ran_fails_naming_it,
-    case_a_cell_run_as_two_halves_counts_as_one,
-    case_a_halved_cell_runs_and_uploads_each_half_as_its_own,
+    case_a_cell_run_in_shards_counts_as_one,
+    case_a_test_class_no_shard_ran_is_reported,
+    case_a_cell_s_shard_runs_and_uploads_as_its_own,
+    case_the_verdict_over_both_runs_is_red_for_anything_absent_or_not_green,
+    case_a_run_s_own_check_wants_its_unit_job_its_classes_and_its_reference_cell,
+    case_the_verdict_reads_the_cells_table_and_classes_of_the_candidate,
+    case_the_matrix_workflow_hands_each_list_to_its_job,
+    case_the_verdict_s_names_are_the_workflow_s,
+    case_the_candidate_s_own_sources_say_which_classes_must_run,
     case_a_skip_passes_only_where_the_allowlist_names_it,
     case_a_cell_with_no_tests_fails,
     case_a_cell_that_ran_the_defaults_under_another_label_fails,
@@ -10438,6 +11208,13 @@ CASES = (
     case_an_unreadable_file_is_a_line_not_an_exit_code,
     case_skipped_and_cancelled_jobs_and_no_results_are_said_as_such,
     case_a_push_to_main_names_the_run_it_reused_or_why_none,
+    case_what_passed_only_on_a_repeat_is_named,
+    case_a_results_file_cut_short_is_read_as_such,
+    case_a_repeat_s_finding_warns_in_the_matrix_and_is_a_line_in_verify,
+    case_each_results_artifact_is_found_by_its_job_s_name,
+    case_only_a_run_with_a_job_no_runner_took_is_repeated,
+    case_a_repeat_waits_for_its_run_and_asks_again,
+    case_the_repeat_workflow_runs_the_default_branch_s_code_for_the_matrix_alone,
     case_each_run_ends_in_one_summary_that_waits_for_every_job_and_gates_nothing,
     case_a_run_summary_that_misses_a_job_or_gates_is_reported,
     case_every_job_that_measures_restores_the_one_published_plugin,

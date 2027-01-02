@@ -26,11 +26,14 @@ script puts in shard `I`. Over `1..N` that is every candidate, each once.
 `table` writes, into the shard table (.github/functional-shards.json), the
 suite's classes assigned longest first to `N` shards by their mean test time over the runs given,
 so the shards take about equal time. Each `<run-dir>` holds one run's downloaded shard artifacts,
-at any count and of any suites (`gh run download <run> -p 'functional-*' -D <run-dir>`).
+at any count and of any suites (`gh run download <run> -p 'functional-*' -D <run-dir>`). A run of the
+supported matrix is read too (`-p 'cell-*'`): each of its cells of the suite's operating system and
+task is a measurement of its own, and the only one there is of a Windows suite.
 
 The shard filters read the table; a class it lacks hashes, whatever its time, so test_ci.py fails
-on a test class with no entry (`unplaced`). An entry chosen by estimate is enough until the table is
-next written from measured times.
+on a test class with no Linux entry (`unplaced`). An entry chosen by estimate is enough until the
+table is next written from measured times. A Windows suite's entry may lack: it runs in the matrix
+alone, whose shards have room for a class that hashed.
 """
 
 import argparse
@@ -159,29 +162,39 @@ def artifact_prefix(suite):
 
 
 def class_times(run_dir, suite):
-    """Seconds of tests per top-level class in the suite's shard artifacts under `run_dir`."""
-    times = {}
+    """Seconds of tests per top-level class, one answer per time the suite ran in the run: its shard
+    artifacts under `run_dir`, and each matrix cell of its operating system and task."""
+    measured = {}
+    _, os_name, task = suite.split("/")
     prefix = artifact_prefix(suite)
     for entry in sorted(os.listdir(run_dir)):
-        if not entry.startswith(prefix) or not SHARD_DIR.search(entry):
+        sharded = SHARD_DIR.search(entry)
+        if entry.startswith(prefix) and sharded:
+            ran, where = prefix, os.path.join(run_dir, entry)
+        elif entry.startswith(f"cell-{os_name}-") and suite.startswith("plugin/"):
+            # A cell's directory holds its one task's results under the task's name.
+            ran, where = entry[:sharded.start()] if sharded else entry, os.path.join(run_dir, entry, task)
+        else:
             continue
-        for path in glob.glob(os.path.join(run_dir, entry, "**", "*.xml"), recursive=True):
+        times = measured.setdefault(ran, {})
+        for path in glob.glob(os.path.join(where, "**", "*.xml"), recursive=True):
             for case in ElementTree.parse(path).getroot().iter("testcase"):
                 name = (case.get("classname") or "").split("$", 1)[0]
                 if name:
                     times[name] = times.get(name, 0.0) + float(case.get("time") or 0)
-    return times
+    return [times for times in measured.values() if times]
 
 
 def mean_times(run_dirs, suite):
-    """Each class's mean seconds over the runs that have it: a run cut short lacks some."""
+    """Each class's mean seconds over the times it ran: a run cut short lacks some."""
     measured = {}
     for run_dir in run_dirs:
-        times = class_times(run_dir, suite)
-        if not times:
-            print(f"{run_dir} has no {artifact_prefix(suite)}* results: left out of the mean", file=sys.stderr)
-        for name, seconds in times.items():
-            measured.setdefault(name, []).append(seconds)
+        ran = class_times(run_dir, suite)
+        if not ran:
+            print(f"{run_dir} has no results of {suite}: left out of the mean", file=sys.stderr)
+        for times in ran:
+            for name, seconds in times.items():
+                measured.setdefault(name, []).append(seconds)
     return {name: sum(seconds) / len(seconds) for name, seconds in measured.items()}
 
 
@@ -218,11 +231,14 @@ def table_problems(table):
 
 
 def unplaced(table, modules=None):
-    """Each functional test class a suite's shards in `table` have no entry for, as a line naming the
-    entry to add. The shard it names is the one the class hashes to, as the build files hash it."""
+    """Each functional test class a Linux suite's shards in `table` have no entry for, as a line naming
+    the entry to add. The shard it names is the one the class hashes to, as the build files hash it.
+    A Windows suite may lack one (see above), so a new test class needs no measurement there."""
     problems = []
     found = {module: candidates(*where) for module, where in (modules or MODULES).items()}
     for suite, counts in sorted(table.items()):
+        if suite.split("/")[1] != "linux":
+            continue
         for count, shards in sorted(counts.items()):
             for name in sorted(found[suite.split("/", 1)[0]] - set(shards)):
                 index = shard_of(name, int(count))
@@ -241,7 +257,7 @@ def write_table(run_dirs, suite, count, path=TABLE, sources=None):
     if sources is not None:
         times = {name: seconds for name, seconds in times.items() if name in sources}
     if not times:
-        raise SystemExit(f"no {artifact_prefix(suite)}* test results under {', '.join(run_dirs)}")
+        raise SystemExit(f"no test results of {suite} under {', '.join(run_dirs)}")
     table = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as handle:
