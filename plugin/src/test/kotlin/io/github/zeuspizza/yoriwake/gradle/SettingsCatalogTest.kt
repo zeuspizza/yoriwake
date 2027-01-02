@@ -54,6 +54,28 @@ class SettingsCatalogTest {
     }
 
     /**
+     * Mutation testing takes an answer for every test that reaches a changed class unless it names a
+     * setting that leaves one out, so a narrowing setting added later is named there or stands here with its reason.
+     */
+    @Test
+    fun `every narrowing setting is named in an answer, or keeps every test that reaches a changed class`() {
+        val keepsThem = mapOf(
+            SettingsCatalog.isolatedCapture to "records the same classes of a test, in a JVM of its own",
+            SettingsCatalog.isolatedCaptureBudget to "records the same classes of a test, in a JVM of its own",
+            SettingsCatalog.recordSequentially to "records the same classes of a test, one test at a time",
+            SettingsCatalog.narrowPlainRunners to "leaves out a JUnit 4 class that reached no changed class",
+            SettingsCatalog.narrowDependencies to "judges jars, not the project's classes",
+            SettingsCatalog.testWrittenPathsUnread to "judges files that no class is compiled from",
+            SettingsCatalog.looseSourcesUnread to "judges sources that no source set compiles",
+        )
+        val named = setOf(SettingsCatalog.mode, SettingsCatalog.narrowLineOnlyChanges)
+
+        assertEquals(SettingsCatalog.ENTRIES.filter { it.narrowing }.map { it.name }.toSet(), (keepsThem.keys + named).map { it.name }.toSet())
+        assertEquals(listOf("optimistic", "narrowLineOnlyChanges"), SettingsCatalog.narrowings("optimistic", lineOnly = true))
+        assertEquals(emptyList(), SettingsCatalog.narrowings(SettingsCatalog.mode.default, lineOnly = false))
+    }
+
+    /**
      * The Maven elements [text] does not read: one counts as read only as the quoted argument of a
      * reader call outside a comment, not as a literal in a message or a KDoc.
      */

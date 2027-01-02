@@ -153,6 +153,7 @@ class QueryReportTest {
         listOf(
             reasons(QueryReport.AlsoRuns(notInMapClasses = listOf("a.New"))),
             reasons(QueryReport.AlsoRuns(changedTestClasses = listOf("a.OldTest"))),
+            reasons(QueryReport.AlsoRuns(partlyRecordedClasses = listOf("a.MixedTest"))),
             reasons(QueryReport.AlsoRuns(alwaysRunPatterns = listOf("*Smoke*"))),
             reasons(QueryReport.AlsoRuns(tags = listOf("yoriwake-always-run"))),
             reasons(QueryReport.AlsoRuns(tagScanIncomplete = "too big")),
@@ -292,5 +293,24 @@ class QueryReportTest {
         assertContains(json, "\"default\": { \"fullRun\": true, \"fullRunKind\": \"map-unusable\", \"reason\": \"why\", \"known\": 0 }")
         assertContains(json, "\"optimistic\": { \"fullRun\": false, \"fullRunKind\": null, \"reason\": null, \"known\": 3, \"selected\": 1, \"tests\": [\"[engine:e]/[class:a.T]/[method:m()]\"]")
         assertFalse("\"variants\"" in QueryReport.Answer(task = ":test", pluginVersion = "1", runCommand = "x", fullRun = true).toJson())
+    }
+
+    @Test
+    fun `the classes to mutate are the module's own of the changed files, as the selection tells them`() {
+        val main = File(dir, "main").apply { mkdirs() }
+        listOf("a/Alpha", "a/Alpha\$1", "a/Alpha\$Part", "a/AlphaKt", "a/AlphaBeta", "a/Gamma", "a/package-info").forEach {
+            File(main, "$it.class").apply { parentFile.mkdirs() }.writeBytes(ByteArray(0))
+        }
+
+        // Of `a.Elsewhere`, another module's, this one holds no class.
+        val own = QueryReport.ownChangedClasses(listOf(main, File(dir, "absent")), setOf("a.Alpha", "a.Elsewhere"))
+
+        assertEquals(listOf("a.Alpha", "a.Alpha\$1", "a.Alpha\$Part", "a.AlphaKt"), own)
+        fun json(fullRun: Boolean) = QueryReport.Answer(
+            task = ":test", pluginVersion = "1", runCommand = "x", fullRun = fullRun, mutableClasses = own, narrowings = listOf("optimistic"),
+        ).toJson()
+        assertContains(json(fullRun = false), "\"mutableClasses\": [\"a.Alpha\", ")
+        assertContains(json(fullRun = false), "\"narrowings\": [\"optimistic\"]")
+        assertFalse("mutableClasses" in json(fullRun = true), "a full run lists no test, so it names no class they were listed for")
     }
 }

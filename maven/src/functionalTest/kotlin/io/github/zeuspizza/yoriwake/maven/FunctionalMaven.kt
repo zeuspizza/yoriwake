@@ -56,6 +56,7 @@ object FunctionalMaven {
 
     private val distributions = File(property("yoriwake.mavenDistributions"))
     private val functionalRepo = File(property("yoriwake.functionalRepo"))
+    private val pitestRepo = File(property("yoriwake.pitestRepo"))
     /** The local repository every build shares; a test that installs into it removes what it installed. */
     val localRepo = File(property("yoriwake.localRepo"))
     /** Read-only local repositories Maven reads after [localRepo], comma-separated; empty for none. */
@@ -191,6 +192,11 @@ object FunctionalMaven {
                 <pluginRepository>
                   <id>yoriwake-functional</id>
                   <url>${functionalRepo.toURI()}</url>
+                  <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
+                </pluginRepository>
+                <pluginRepository>
+                  <id>yoriwake-pitest</id>
+                  <url>${pitestRepo.toURI()}</url>
                   <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
                 </pluginRepository>${seeds("pluginRepository", version, tail)}${mirrored("pluginRepository")}
                 <pluginRepository>

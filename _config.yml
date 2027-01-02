@@ -41,6 +41,7 @@ exclude:
   - integrations
   - maven
   - mcp
+  - pitest
   - plugin
   - samples
   - scripts

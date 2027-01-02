@@ -132,6 +132,8 @@ changes, yoriwake runs them all. Recording each class in its own JVM helps:
   [Claude Code, Codex, Copilot and others](integrations/README.md).
 - <a id="reading-what-it-decided"></a>**A reason for every test,** run or skipped:
   [what it prints](docs/reference.md#what-it-prints).
+- **Mutation testing of a change:** PIT mutates [what the branch changed](docs/reference.md#mutation-testing-with-pit),
+  with only the tests that can reach it.
 - **Your own rules:** new tests always run, and you can [pin others](docs/commands.md#properties-and-tasks).
 
 ## How it works

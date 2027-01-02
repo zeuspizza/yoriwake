@@ -10,6 +10,7 @@
   "functional/KoverFunctionalTest",
   "maven/CarryCoverageFunctionalTest",
   "maven/ChangedCoverageFunctionalTest",
+  "maven/PitestFunctionalTest",
   "maven/QueryHtmlFunctionalTest"
  ],
  "suites": {
@@ -185,6 +186,7 @@
   "maven/NativeTestIdsFunctionalTest": {"baseline": 20, "guard": 17},
   "maven/OptimisticModeFunctionalTest": {"baseline": 20, "guard": 20},
   "maven/PathsNoTestReadsFunctionalTest": {"baseline": 30, "guard": 28},
+  "maven/PitestFunctionalTest": {"baseline": 90, "guard": 60},
   "maven/QueryHtmlFunctionalTest": {"baseline": 60, "guard": 40},
   "maven/ReleasedDependenciesFunctionalTest": {"baseline": 46, "guard": 48},
   "maven/ReplayFunctionalTest": {"baseline": 126, "guard": 74},

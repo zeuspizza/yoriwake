@@ -4365,6 +4365,103 @@ git cannot find the merge base. So a gate needs a run that records the change fi
 Code that runs only after the last test, as in a shutdown hook, is recorded nowhere, and its lines read
 as not executed.
 
+## Mutation testing with PIT
+
+[PIT](https://pitest.org) changes the code under test and checks that a test fails. It first runs every
+test class once, to learn which test covers which line. With yoriwake's answer it mutates only the
+classes the change touches, and covers them with only the tests that can reach them. Each mutant gets
+the status, and the killing tests, that the same PIT run over every test gives it, with
+[two exceptions](#what-the-pit-result-rests-on).
+
+On Gradle, beside the plugin `info.solidsoft.pitest`:
+
+```kotlin
+plugins {
+    java
+    jacoco
+    id("io.github.zeuspizza.yoriwake") version "VERSION"
+    id("info.solidsoft.pitest") version "1.19.0"
+    id("io.github.zeuspizza.yoriwake-pitest") version "VERSION"
+}
+```
+
+```bash
+./gradlew test                                  # records the map, once
+./gradlew pitest -Pyoriwake.base=origin/main    # mutates what the branch changed
+```
+
+On Maven, as a dependency of PIT's plugin, where its JUnit 5 plugin already is:
+
+```xml
+<plugin>
+  <groupId>org.pitest</groupId>
+  <artifactId>pitest-maven</artifactId>
+  <version>1.31.1</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.pitest</groupId>
+      <artifactId>pitest-junit5-plugin</artifactId>
+      <version>1.2.3</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.zeuspizza</groupId>
+      <artifactId>yoriwake-pitest</artifactId>
+      <version>VERSION</version>
+    </dependency>
+  </dependencies>
+</plugin>
+```
+
+```bash
+mvn verify
+mvn package -Dmaven.test.skip.exec=true org.pitest:pitest-maven:mutationCoverage -Dyoriwake.base=origin/main
+```
+
+`-DskipTests` would skip PIT too. In a build of one module, `test-compile` does in place of `package`.
+
+Tested with PIT 1.15.0 and 1.31.1, and the Gradle plugin of PIT at 1.15.0 and 1.19.0. Your `targetClasses`, `targetTests`,
+exclusions, mutators, thresholds and PIT plugins all still hold: yoriwake only takes classes away. The
+change is a selecting run's: everything since [the base](#giving-selection-a-base), by default the
+default branch, uncommitted edits included. When it touches no class PIT mutates, PIT mutates
+nothing and passes, also under `failWhenNoMutations`. A threshold then judges the changed classes alone,
+and the report is not the whole project's score.
+
+### When PIT runs as configured
+
+PIT's log says, in one line that starts with `[yoriwake]`, what was narrowed or why nothing was. PIT
+runs over every class and test you configured when:
+
+- a selecting run would run every test, as for a build file, without a map, or for a test task that
+  yoriwake [does not select for](#when-it-refuses-to-select);
+- the build sets `narrowLineOnlyChanges` or `mode=optimistic`, under which a test that reaches a changed
+  class can be left out;
+- a test may be pinned by the tag `yoriwake-always-run`, or the query could not look for it; a pin by
+  `alwaysRun` is fine;
+- PIT mutates classes of another module as well (`additionalMutableCodePaths`, or `crossModule` on Maven);
+- PIT takes its tests from another source set than `test`;
+- the query did not run in this build: with `-x yoriwakeQueryTest`, or on Maven where PIT's goal runs without
+  `test-compile`.
+
+To run PIT without yoriwake, turn its feature off: `features = listOf("-yoriwake")` in `pitest { }`, or
+`<features><feature>-yoriwake</feature></features>` in the configuration of PIT's Maven plugin.
+
+### What the PIT result rests on
+
+A mutant changes one class. PIT runs every test the map saw execute that class, every test that ran after the
+class was first used in its JVM, and every test class that is not in the map or declares a test the map does
+not hold, such as one the `test` task leaves out by its tag. Any other test did not reach the class when it
+was recorded. PIT then measures its own coverage and picks each mutant's tests from that, as always.
+
+**One exception: tests that depend on each other's order.** When one test leaves a static value behind
+that makes a later one take another path, what the later one covers depends on which tests ran
+before it in PIT's own JVM. PIT over every test has the same dependence, on its own order. With fewer
+tests the order differs, so such a mutant can get another status.
+
+**The other: tests that run differently under PIT.** The map says what a test reached in the `test` task. PIT
+starts JVMs of its own, without that task's system properties, environment variables and JVM arguments unless you give PIT the
+same (`jvmArgs`). A test that takes another path for it can reach a class under PIT that it never
+reached in the task, and a narrowed run does not know that.
+
 ## What selection left out
 
 `./gradlew yoriwakeSavingsTest` (`mvn yoriwake:savings`) reports what the selecting runs of a task left

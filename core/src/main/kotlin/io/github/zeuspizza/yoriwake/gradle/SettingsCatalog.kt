@@ -659,6 +659,15 @@ internal object SettingsCatalog {
      */
     val COVERED_BY_STRICT: List<Entry<*>> = ENTRIES.filter { it.closes?.value != null }
 
+    /**
+     * The settings in force, of a run that decides under [mode] and with [lineOnly] as its
+     * `narrowLineOnlyChanges`, that may leave out a test that reached a changed class, by the name a query's
+     * variants use. Every other narrowing setting decides which changes count or how the map is
+     * recorded, so a class that did change still runs every test that reached it.
+     */
+    fun narrowings(mode: String, lineOnly: Boolean): List<String> =
+        listOfNotNull(OPTIMISTIC.takeIf { mode != this.mode.default }, narrowLineOnlyChanges.name.takeIf { lineOnly })
+
     /** [entry]'s value when it is not given: its closing value under [strict], else its default. */
     fun <T> unset(entry: Entry<T>, strict: Boolean): T =
         if (strict && entry in COVERED_BY_STRICT) entry.closes!!.value else entry.default
