@@ -86,7 +86,8 @@ It reads the maps, runs no test, and writes `changed-coverage.md` and `.json` un
 
 ## Before a commit or a push
 
-- **Answers:** which tests the change since `HEAD` reaches, and the command that runs them.
+- **Answers:** which tests the change since `HEAD` reaches, the command that runs them, and which changed
+  classes no recorded test executes.
 - **Use it:** by hand, or from the git hooks it comes with.
 - **Gradle:** `./gradlew -q yoriwakeRelated`. **Maven:** `mvn package -DskipTests yoriwake:related`.
 

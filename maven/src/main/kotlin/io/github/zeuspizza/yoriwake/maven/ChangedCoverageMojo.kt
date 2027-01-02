@@ -40,7 +40,7 @@ class ChangedCoverageMojo : SettingsParameters() {
 
     override fun execute() {
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
-        val modules = session.allProjects.map { module(root, it) }
+        val modules = modulesOf(session, root) { Settings.maxUncoveredChangedLinesOf(it, session) }
         val cap = ChangedCoverage.capOf(reachingCap)
             ?: throw MojoExecutionException("[yoriwake] -Dyoriwake.changedCoverage.reachingCap is '$reachingCap'; it must be a whole number, 1 or more.")
         val named = executions?.split(",")?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
@@ -69,14 +69,16 @@ class ChangedCoverageMojo : SettingsParameters() {
         found.name, MapLocation.forTask(File(root, Recording.MAPS_HOME), found.key),
     )
 
-    private fun module(root: File, project: MavenProject): ChangedCoverage.Module {
-        fun relative(paths: List<String?>) = paths.filterNotNull().mapNotNull { File(it).relativeToOrNull(root)?.invariantSeparatorsPath }.distinct()
-        return ChangedCoverage.Module(
-            "${project.groupId}:${project.artifactId}", project.basedir.relativeTo(root).invariantSeparatorsPath, project.build.directory,
-            relative(project.compileSourceRoots + project.build.resources.orEmpty().map { it.directory }),
-            relative(project.testCompileSourceRoots + project.build.testResources.orEmpty().map { it.directory }),
-            // The Kotlin, Groovy and Scala plugins name their source directories only as they run.
-            byLayout = true, threshold = Settings.maxUncoveredChangedLinesOf(project, session),
-        )
-    }
+}
+
+/** The reactor's modules, and what of each is a test source; [threshold] is a module's `maxUncoveredChangedLines`. */
+internal fun modulesOf(session: MavenSession, root: File, threshold: (MavenProject) -> Int? = { null }): List<ChangedCoverage.Module> = session.allProjects.map { project ->
+    fun relative(paths: List<String?>) = paths.filterNotNull().mapNotNull { File(it).relativeToOrNull(root)?.invariantSeparatorsPath }.distinct()
+    ChangedCoverage.Module(
+        "${project.groupId}:${project.artifactId}", project.basedir.relativeTo(root).invariantSeparatorsPath, project.build.directory,
+        relative(project.compileSourceRoots + project.build.resources.orEmpty().map { it.directory }),
+        relative(project.testCompileSourceRoots + project.build.testResources.orEmpty().map { it.directory }),
+        // The Kotlin, Groovy and Scala plugins name their source directories only as they run.
+        byLayout = true, threshold = threshold(project),
+    )
 }

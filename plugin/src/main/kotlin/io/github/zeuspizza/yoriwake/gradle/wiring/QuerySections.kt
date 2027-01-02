@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCode
 import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
@@ -37,6 +38,13 @@ internal abstract class QuerySections : BuildService<BuildServiceParameters.None
         /** What is said beside the lists, which every project may know. */
         val notes: Collection<String>,
         val command: (Collection<String>) -> String,
+        /** The command that reports the changed lines against a revision. */
+        val coverage: (String) -> String,
+        val project: String,
+        /** Every project of the build with a test task. */
+        val projects: Collection<String>,
+        /** Whether a test task of the project, or one nothing watches, has no answer here: one of its tests may run any class. */
+        val incomplete: Boolean,
     )
 
     /** Keeps a test task's [answer], and what narrows its run beside the build's own definition of it. */
@@ -57,6 +65,10 @@ internal abstract class QuerySections : BuildService<BuildServiceParameters.None
         val any = listings.firstOrNull() ?: return
         val log = Logging.getLogger(QuerySections::class.java)
         listings.flatMap { it.notes }.toSortedSet().forEach(log::quiet)
+        val answered = listings.mapTo(HashSet()) { it.project }
+        if (listings.none { it.incomplete } && listings.all { answered.containsAll(it.projects) }) {
+            ChangedCode.uncovered(answers.values.map { it.first })?.let { RelatedRender.uncovered(it, any.coverage).forEach(log::quiet) }
+        }
         val toRun = listings.flatMap { it.toRun }.toSortedSet()
         log.quiet(if (toRun.isEmpty()) "[yoriwake] ${RelatedRender.NOTHING}" else RelatedRender.RUN + any.command(toRun))
     }

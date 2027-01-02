@@ -204,6 +204,8 @@ internal object QueryReport {
         val mainOutputs: List<String> = emptyList(),
         /** What breaks that promise: [SettingsCatalog.narrowings] in force. */
         val narrowings: List<String> = emptyList(),
+        /** What the map says of each changed production class; null when that was not judged. */
+        val changedCode: List<ChangedCode.Entry>? = null,
     ) {
         /** [tests] as far as [limit] lets them be listed. */
         val listedTests: List<QueryAnswer.Test> get() = if (limit == null) tests else tests.take(limit)
@@ -273,6 +275,12 @@ internal object QueryReport {
                 field("mainOutputs", Json.strings(mainOutputs))
             }
             field("narrowings", Json.strings(narrowings))
+            // Absent when nothing was judged: none found is another answer.
+            changedCode?.let { judged ->
+                append("  \"changedCode\": [")
+                append(judged.joinToString(",") { "\n    " + it.toJson() })
+                append(if (judged.isEmpty()) "],\n" else "\n  ],\n")
+            }
             field("runCommand", Json.string(runCommand))
             append("  \"alsoRuns\": { \"notInMapClasses\": ${Json.strings(alsoRuns.notInMapClasses)}, ")
             append("\"changedTestClasses\": ${Json.strings(alsoRuns.changedTestClasses)}, ")
@@ -339,7 +347,7 @@ internal object QueryReport {
             base = common.base, mapCommit = common.mapCommit, mode = common.mode,
             fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
             inputs = common.inputs, changedClasses = changed.size, unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
-            known = answer.known, variants = common.variants, narrowings = common.narrowings,
+            known = answer.known, variants = common.variants, narrowings = common.narrowings, changedCode = common.changedCode,
         )
         if (answer.fullRun) return head
         val tags = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.tags(classpath + testOutputs, isAgent)
@@ -365,6 +373,7 @@ internal object QueryReport {
             mutableClasses = mainOutputs?.let { ownChangedClasses(it, changed) },
             mainOutputs = mainOutputs.orEmpty().map { it.absolutePath },
             narrowings = common.narrowings,
+            changedCode = common.changedCode,
         )
     }
 

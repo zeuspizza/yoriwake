@@ -208,6 +208,9 @@ internal abstract class QueryTask : DefaultTask() {
                 others.map { "[yoriwake] $it: starts no JVM tests, so the list and the command leave it out" } +
                 (toRun + unwatched).filter { it in beside.failuresIgnored }.map { "[yoriwake] $it: ${RelatedRender.FAILURES_IGNORED}" },
             command = { SelectingCommand.of(it, onDemand.getOrElse(false), base) },
+            coverage = { SelectingCommand.coverage(buildPath, onDemand.getOrElse(false), it) },
+            project = projectPath, projects = projects,
+            incomplete = !everyTask || unwatched.isNotEmpty() || answers.values.any { it == null },
         ))
     }
 

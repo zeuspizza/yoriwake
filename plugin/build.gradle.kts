@@ -535,6 +535,7 @@ tasks.test {
         rootProject.file("samples/demo/hooks"),
         rootProject.file("samples/demo-maven/hooks"),
         rootProject.file("llms.txt"),
+        rootProject.file("mcp/src/test/resources/uncovered-cases.json"),
     )
         .withPropertyName("checkedDocs")
         .withPathSensitivity(PathSensitivity.RELATIVE)

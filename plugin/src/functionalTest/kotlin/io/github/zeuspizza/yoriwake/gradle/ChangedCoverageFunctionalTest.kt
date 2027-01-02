@@ -156,6 +156,20 @@ class ChangedCoverageFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `against HEAD the report is of what nobody committed`(@TempDir dir: File) {
+        branched(dir, "build.gradle.kts" to minimalBuild, calculator, unused, divides)
+        write(dir, calculator.first to guarded)
+        runner(dir, "test").build()
+        File(dir, unused.first).writeText(unused.second.replace("7", "8"))
+        File(dir, "$main/Fresh.java").writeText("package dev.sample;\nclass Fresh {\n    int one() { return 1; }\n}\n")
+
+        val now = report(dir, "-Pyoriwake.base=HEAD").second
+        assertEquals(setOf("class-not-executed 4"), claims(now, "Unused"))
+        assertEquals(setOf("unjudged new-since-recording 2-3"), claims(now, "Fresh"))
+        assertEquals(2, files(now).size, "the committed edit is no part of it: $now")
+    }
+
+    @Test
     fun `what a map cannot tell is never called unexecuted`(@TempDir dir: File) {
         val thrown = """
             package dev.sample;

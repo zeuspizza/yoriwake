@@ -113,6 +113,8 @@ final class BuildQuery {
         final List<Map<String, Object>> tasks;
         final List<String> unanswered;
         final List<TestTask> testTasks = new ArrayList<>();
+        /** Those of {@link #tasks} a run of the whole build comes to. */
+        final List<Map<String, Object>> reached = new ArrayList<>();
         /** Directories below the root whose untracked files are no change. */
         final TreeSet<String> buildOutput = new TreeSet<>();
         /** Test tasks whose failures do not fail the build, of projects without the plugin too. */
@@ -256,7 +258,18 @@ final class BuildQuery {
             return "mvn verify -Dyoriwake.select" + (base == null ? "" : " -Dyoriwake.base=" + base);
         }
         return "./gradlew " + tasks.stream().map(BuildQuery::quoted).collect(java.util.stream.Collectors.joining(" ")) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base)
-                + (answers.tasks.stream().anyMatch(task -> String.valueOf(task.get("runCommand")).endsWith(" " + WHOLE_BUILD)) ? " " + WHOLE_BUILD : "");
+                + wholeBuild(answers);
+    }
+
+    /** The switch a build needs that would otherwise configure only what is asked for, as its own commands have it. */
+    private static String wholeBuild(Answers answers) {
+        return (answers.tasks.stream().anyMatch(task -> String.valueOf(task.get("runCommand")).endsWith(" " + WHOLE_BUILD)) ? " " + WHOLE_BUILD : "");
+    }
+
+    /** What reports the changed lines no recorded test executes, compared with {@code base}. */
+    String coverageCommand(String base, Answers answers) {
+        return host == Host.MAVEN ? "mvn package -DskipTests yoriwake:changed-coverage -Dyoriwake.base=" + quoted(base)
+                : "./gradlew yoriwakeChangedCoverage -Pyoriwake.base=" + quoted(base) + wholeBuild(answers);
     }
 
     /** As a shell takes it for one argument, a project's name may hold a space; as the plugin's {@code LeftOutTests.quoted}. */
@@ -538,6 +551,7 @@ final class BuildQuery {
         TreeSet<String> answered = new TreeSet<>();
         List<Map<String, Object>> said = new ArrayList<>();
         List<TestTask> testTasks = new ArrayList<>();
+        List<Map<String, Object>> reached = new ArrayList<>();
         boolean anyProject = false;
         for (File file : written == null ? new File[0] : written) {
             if (!file.getName().startsWith("project-") || !file.getName().endsWith(".json")) {
@@ -555,6 +569,9 @@ final class BuildQuery {
                 }
                 Map<String, Object> told = (Map<String, Object>) readJson(task);
                 tasks.add(told);
+                if (!names(project, "unreached").contains(answer.getKey())) {
+                    reached.add(told);
+                }
                 testTasks.add(new TestTask(answer.getKey(), (String) project.get("project"), (String) answer.getValue(),
                         !Boolean.FALSE.equals(told.get("selectable")), names(project, "failuresIgnored").contains(answer.getKey()),
                         names(project, "unreached").contains(answer.getKey())));
@@ -568,6 +585,7 @@ final class BuildQuery {
         Answers answers = new Answers(tasks, new ArrayList<>(projects));
         said.forEach(answers::add);
         answers.testTasks.addAll(testTasks);
+        answers.reached.addAll(reached);
         // Those of projects without the plugin, which each project that has it names.
         TreeMap<String, String> unwatched = new TreeMap<>();
         for (Map<String, Object> project : said) {
