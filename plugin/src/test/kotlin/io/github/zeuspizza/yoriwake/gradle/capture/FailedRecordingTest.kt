@@ -84,7 +84,7 @@ class FailedRecordingTest {
                 override fun warn(message: String) { said += message }
                 override fun info(message: String) = Unit
             },
-            host = host, noTestStarted = { noTestStarted }, firstToAdvise = { false },
+            host = host, heapSetting = "the heap's setting", noTestStarted = { noTestStarted }, firstToAdvise = { false },
         ).run()
     }
 
@@ -448,14 +448,14 @@ class FailedRecordingTest {
 
     @Test
     fun `a heap that ran out is answered with the setting of the build tool it ran in`() {
-        val gradle = DecodeRun.heapAdvice(Doctor.Host.GRADLE, 512)
-        assertContains(gradle, "Gradle had 512 MB of heap: give it -Xmx1024m or more in org.gradle.jvmargs (gradle.properties)")
-        assertContains(DecodeRun.heapAdvice(Doctor.Host.GRADLE, 989), "give it more than that", message = "-Xmx1g under a collector that leaves a survivor space out")
-        val maven = DecodeRun.heapAdvice(Doctor.Host.MAVEN, 4096)
-        assertContains(maven, "Maven had 4096 MB of heap: give it more than that in MAVEN_OPTS or .mvn/jvm.config")
-        assertEquals("", DecodeRun.heapAdvice(Doctor.Host.GRADLE, OutOfMemoryError("Metaspace")))
-        assertEquals("", DecodeRun.heapAdvice(Doctor.Host.GRADLE, java.io.IOException("Java heap space")))
-        assertContains(DecodeRun.heapAdvice(Doctor.Host.GRADLE, OutOfMemoryError("Java heap space")), "org.gradle.jvmargs")
+        val gradle = DecodeRun.heapAdvice(Doctor.Host.GRADLE, "the setting", 512)
+        assertContains(gradle, "Gradle had 512 MB of heap: give it -Xmx1024m or more in the setting, then record again")
+        assertContains(DecodeRun.heapAdvice(Doctor.Host.GRADLE, "", 989), "give it more than that", message = "-Xmx1g under a collector that leaves a survivor space out")
+        val maven = DecodeRun.heapAdvice(Doctor.Host.MAVEN, "the setting", 4096)
+        assertContains(maven, "Maven had 4096 MB of heap: give it more than that in the setting")
+        assertEquals("", DecodeRun.heapAdvice(Doctor.Host.GRADLE, "the setting", OutOfMemoryError("Metaspace")))
+        assertEquals("", DecodeRun.heapAdvice(Doctor.Host.GRADLE, "the setting", java.io.IOException("Java heap space")))
+        assertContains(DecodeRun.heapAdvice(Doctor.Host.GRADLE, "the setting", OutOfMemoryError("Java heap space")), "in the setting")
     }
 
     private companion object {

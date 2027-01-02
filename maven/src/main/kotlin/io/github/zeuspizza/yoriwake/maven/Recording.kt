@@ -778,6 +778,7 @@ internal class Recording(
             selectCommand = "mvn verify -D${SettingNames.SELECT}".takeIf { settingsOf(project)[SettingsCatalog.namedTestsHint] },
             failurePolicy = run.failurePolicy,
             host = Doctor.Host.MAVEN,
+            heapSetting = "MAVEN_OPTS or .mvn/jvm.config",
             firstToAdvise = { AdvisedOnce.first(session) },
             recorded = { first -> tableTask?.let { recorded += SettingsTable.Recorded(it, first) } },
             testJava = {

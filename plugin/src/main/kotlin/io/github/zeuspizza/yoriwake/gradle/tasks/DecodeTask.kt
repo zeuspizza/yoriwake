@@ -351,6 +351,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 retriesAllBelow = retriesAllBelow.getOrElse(0), everyJvmRuns = true,
             ),
             host = Doctor.Host.GRADLE,
+            heapSetting = "org.gradle.jvmargs (gradle.properties)",
             budgetBeside = settingsOn.budget != null,
             includedBuild = treePath.orNull.let { it != null && it != taskPath },
             firstToAdvise = { advised.get().first() },

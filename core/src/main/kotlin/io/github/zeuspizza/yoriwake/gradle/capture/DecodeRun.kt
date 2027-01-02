@@ -155,6 +155,8 @@ internal class DecodeRun(
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
     /** The build tool, whose settings [SharedJvmAdvice] names. */
     private val host: Doctor.Host,
+    /** Where the build tool's own process is given its heap. */
+    private val heapSetting: String,
     /** Whether a budget is set beside `isolatedCapture`, and so holds once that is off. */
     private val budgetBeside: Boolean = false,
     /** Whether the build tool left some of the task's test classes out by their files, as Surefire's `excludes` do. */
@@ -771,7 +773,7 @@ internal class DecodeRun(
                     null -> ", so the next selecting run runs every test"
                     0 -> ", so the older map stays as it was"
                     else -> ", so the older map stays, with the $kept test(s) this run saw fail or skip marked to run"
-                } + ".${heapAdvice(host, it)}"
+                } + ".${heapAdvice(host, heapSetting, it)}"
             )
             return
         }
@@ -1037,20 +1039,15 @@ internal class DecodeRun(
         private const val ENOUGH_HEAP_MB = 1024L
 
         /** What to change after [problem], where it is this process's heap that ran out; empty for any other. */
-        fun heapAdvice(host: Doctor.Host, problem: Throwable): String =
+        fun heapAdvice(host: Doctor.Host, setting: String, problem: Throwable): String =
             if (problem !is OutOfMemoryError || HEAP_RAN_OUT.none { it in problem.message.orEmpty() }) ""
-            else heapAdvice(host, Runtime.getRuntime().maxMemory() / (1024 * 1024))
+            else heapAdvice(host, setting, Runtime.getRuntime().maxMemory() / (1024 * 1024))
 
-        /** How [host]'s process, with [heapMb] of heap, is given more. Some collectors count a part of `-Xmx` out of it. */
-        fun heapAdvice(host: Doctor.Host, heapMb: Long): String {
-            val setting = when (host) {
-                Doctor.Host.GRADLE -> "org.gradle.jvmargs (gradle.properties)"
-                Doctor.Host.MAVEN -> "MAVEN_OPTS or .mvn/jvm.config"
-            }
-            return " ${host.tool} had $heapMb MB of heap: give it " +
+        /** How [host]'s process, with [heapMb] of heap, is given more in [setting]. Some collectors count a part of `-Xmx` out of it. */
+        fun heapAdvice(host: Doctor.Host, setting: String, heapMb: Long): String =
+            " ${host.tool} had $heapMb MB of heap: give it " +
                 (if (heapMb < ENOUGH_HEAP_MB * 85 / 100) "-Xmx${ENOUGH_HEAP_MB}m or more" else "more than that") +
                 " in $setting, then record again."
-        }
 
         private const val OVERLAPPED = Audit.TaskFacts.GIVEN_UP + "another build ran this test task at the same time"
         private const val UNMARKED = Audit.TaskFacts.GIVEN_UP + "not every test that failed in a later run could be marked in it"
