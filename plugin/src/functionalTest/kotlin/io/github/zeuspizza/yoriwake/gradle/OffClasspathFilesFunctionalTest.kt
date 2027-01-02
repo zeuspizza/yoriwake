@@ -284,6 +284,310 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     /**
+     * Nothing links these tests to the source, its path put together as they run: each runs for another reason, but for
+     * the one of `idle`, which does not run. Without the setting every task is up to date after the second edit, and
+     * turning it on runs them.
+     */
+    @Test
+    fun `under secondEditStrict a second edit of a source a test reads runs the test again, whatever the test ran for`(@TempDir root: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        fun reader(annotations: String = "", covers: Boolean = true, refused: String = "4") = """
+            package ${if (covers) "dev.sample" else "elsewhere"};
+            import java.nio.file.*;
+            class TextTest {
+                $annotations @org.junit.jupiter.api.Test void reads() throws Exception {
+                    ${if (covers) "new Alpha().twice(1);" else ""}
+                    String held = Files.readString(Path.of(String.join("/", "..", "beta", "src", "main", "java", "dev", "beta", "Max.java")));
+                    if (held.matches("(?s).*n = [$refused];.*")) throw new AssertionError(held);
+                }
+            }
+        """.trimIndent()
+        val test = "src/test/java/dev/sample/TextTest.java"
+        // A test alone, in a package of no module's classes: its row in the map covers no class.
+        val bare = "uncovered"
+        val modules = mapOf(
+            bare to reader(covers = false), "pinned" to reader(), "tagged" to reader("@org.junit.jupiter.api.Tag(\"yoriwake-always-run\")"),
+            "failed" to reader(refused = "45"), "added" to null, "selected" to reader(), "idle" to reader(),
+        )
+        val strict = "-Pyoriwake.secondEditStrict"
+        val wrong = listOf(emptyList(), listOf(strict), listOf(strict, "--build-cache")).flatMap { flags ->
+            val dir = File(root, "build${flags.size}").apply { mkdirs() }
+            build(
+                dir, source to text(5), "beta/build.gradle.kts" to "plugins { java }\n",
+                *modules.flatMap { (name, reads) ->
+                    listOfNotNull(
+                        "$name/build.gradle.kts" to minimalBuild + if (name == "pinned") "\nyoriwake { alwaysRun.add(\"*TextTest*\") }\n" else "",
+                        reads?.let { "$name/${if (name == bare) test.replace("dev/sample", "elsewhere") else test}" to it },
+                    ) + if (name == bare) emptyList() else listOf("$name/${oneClass.first}" to oneClass.second, "$name/${oneTest.first}" to oneTest.second)
+                }.toTypedArray(),
+            )
+            File(dir, "settings.gradle.kts").writeText(
+                "rootProject.name = \"sample\"\ninclude(\"beta\", ${modules.keys.joinToString { "\"$it\"" }})\n" +
+                    "buildCache { local { directory = rootDir.resolveSibling(rootDir.name + \"-cache\") } }\n",
+            )
+            committed(dir)
+            val tasks = modules.keys.map { ":$it:test" }.toTypedArray()
+            fun outcomes(vararg options: String) = runner(dir, *tasks, "--continue", *flags.toTypedArray(), *options).run()
+                .let { run -> modules.keys.associateWith { run.task(":$it:test")?.outcome } }
+            assertEquals(modules.keys.associateWith { if (it == "failed") TaskOutcome.FAILED else TaskOutcome.SUCCESS }, outcomes())
+            if (flags.isEmpty()) {
+                runner(dir, *modules.keys.map { ":$it:yoriwakeDoctorTest" }.toTypedArray()).build()
+                val maps = File(dir, ".gradle/yoriwake").listFiles().orEmpty()
+                listOf(
+                    "uncovered" to "1 recorded test(s) run whatever changed", "failed" to "1 recorded test(s) run whatever changed",
+                    "pinned" to "[method:reads()] runs whatever changed", "tagged" to "holds the yoriwake-always-run tag",
+                    "idle" to "read $source", "added" to null,
+                ).forEach { (module, why) ->
+                    val said = File(maps.single { it.name.startsWith("$module-test-") }, "doctor.json").readText()
+                    assertEquals(why != null, "secondEditStrict closes a gap" in said, "$module\n$said")
+                    if (why != null) assertContains(said, why)
+                }
+            }
+            File(dir, "added/$test").writeText(reader())
+            File(dir, "selected/${oneClass.first}").writeText(oneClass.second.replace("n * 2", "n + n"))
+            listOf(
+                3 to modules.keys.associateWith { TaskOutcome.SUCCESS }, 3 to modules.keys.associateWith { TaskOutcome.UP_TO_DATE },
+                4 to modules.keys.associateWith { if (it == "idle" || flags.isEmpty()) TaskOutcome.UP_TO_DATE else TaskOutcome.FAILED },
+                4 to modules.keys.associateWith { if (it != "idle") TaskOutcome.FAILED else if (flags.isEmpty()) TaskOutcome.SUCCESS else TaskOutcome.UP_TO_DATE },
+            ).flatMapIndexed { at, (n, expected) ->
+                File(dir, source).writeText(text(n))
+                outcomes("-Pyoriwake.select", "-Pyoriwake.base=HEAD", *listOfNotNull(strict.takeIf { at == 3 && it !in flags }).toTypedArray()).filter { (name, outcome) -> outcome != expected[name] }
+                    .map { (name, outcome) -> "$flags, step ${at + 1}, $name: $outcome" }
+            }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    /** An action of the build's stops the run between the two edits, and Gradle keeps the result of the one before it. */
+    @Test
+    fun `under secondEditStrict a second edit of a source a test reads runs it again after a run that stopped before its tests`(@TempDir dir: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "beta/build.gradle.kts" to "plugins { java }\n",
+            "build.gradle.kts" to rootBuild("val stop = layout.buildDirectory.file(\"stop\")\n    doFirst { check(!stop.get().asFile.exists()) }"),
+            oneClass, oneTest, source to text(3),
+            "src/test/java/dev/sample/TextTest.java" to """
+                package dev.sample;
+                import java.nio.file.*;
+                class TextTest {
+                    @org.junit.jupiter.api.Test void reads() throws Exception {
+                        new Alpha().twice(1);
+                        if (Files.readString(Path.of(String.join("/", "beta", "src", "main", "java", "dev", "beta", "Max.java"))).contains("n = 4")) throw new AssertionError();
+                    }
+                }
+            """.trimIndent(),
+        )
+        committed(dir)
+        runner(dir, ":test").build()
+        // The test runs for its own module's class, which it covers.
+        fun outcome(n: Int, twice: String): TaskOutcome? {
+            File(dir, source).writeText(text(n))
+            File(dir, oneClass.first).writeText(oneClass.second.replace("n * 2", twice))
+            return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.secondEditStrict").run().task(":test")?.outcome
+        }
+        val stop = File(dir, "build/stop")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(2, "n + n"))
+        stop.writeText("")
+        assertEquals(TaskOutcome.FAILED, outcome(2, "2 * n"))
+        stop.delete()
+        assertEquals(TaskOutcome.FAILED, outcome(4, "n + n"))
+    }
+
+    /**
+     * The root project, whose test fails over `n = 4` of beta's source and reads it only with `-Phand`, which hands it
+     * over and has the run refused: it then counts every source, and without it leaves the source out. In optimistic mode
+     * such a run records no map, which would be another reason to run again. A file `build/stop` stops a run before its tests.
+     */
+    private fun handedOnDemand(dir: File): (n: Int, options: List<String>) -> TaskOutcome? {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        val (path, test) = walkingTest("System.getProperty(\"sources\", \"src/main\")")
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\nbuildCache { local { directory = rootDir.resolveSibling(rootDir.name + \"-cache\") } }\n",
+            "build.gradle.kts" to rootBuild("val stop = layout.buildDirectory.file(\"stop\")\n    doFirst { check(!stop.get().asFile.exists()) }"),
+            "beta/build.gradle.kts" to "plugins { java }\nif (hasProperty(\"hand\")) rootProject.tasks.withType<Test>().configureEach { systemProperty(\"sources\", file(\"src/main\").path) }\n",
+            oneClass, oneTest, source to text(3),
+            path to test.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)").replace("try (Stream", "new Alpha().twice(1); try (Stream")
+                .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(false, Files.readString(found).contains(\"n = 4\"))"),
+        )
+        committed(dir)
+        runner(dir, ":test").build()
+        return { n, options ->
+            File(dir, source).writeText(text(n))
+            runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic", *options.toTypedArray()).run().task(":test")?.outcome
+        }
+    }
+
+    @Test
+    fun `a run that stopped before its tests leaves what the run before it counted`(@TempDir root: File) {
+        val dir = File(root, "build").apply { mkdirs() }
+        val outcome = handedOnDemand(dir)
+        val stop = File(dir, "build/stop")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(2, listOf("-Phand")))
+        stop.writeText("")
+        assertEquals(TaskOutcome.FAILED, outcome(2, emptyList()))
+        stop.delete()
+        assertEquals(TaskOutcome.FAILED, outcome(4, listOf("-Phand")))
+    }
+
+    /** The second run leaves the source out, and its note would stand beside the first one's result, which counted it. */
+    @Test
+    fun `a result from the build cache stands beside no note of another run`(@TempDir root: File) {
+        val outcome = handedOnDemand(File(root, "build").apply { mkdirs() })
+        val handed = listOf("--build-cache", "-Phand")
+
+        assertEquals(
+            listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.FAILED),
+            listOf(outcome(2, handed), outcome(2, listOf("--build-cache")), outcome(2, handed), outcome(4, handed)),
+        )
+    }
+
+    @Test
+    fun `a task whose results are gone comes from the build cache though its last run left a source out`(@TempDir root: File) {
+        val dir = File(root, "build").apply { mkdirs() }
+        val outcome = handedOnDemand(dir)
+        val cached = listOf("--build-cache")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(2, cached))
+        File(dir, "build").deleteRecursively()
+        assertEquals(TaskOutcome.FROM_CACHE, outcome(2, cached))
+    }
+
+    /**
+     * A clean checkout with the build cache on, where yoriwake looks before the run whether a test starts: a listener of
+     * the build's and a JUnit it does not know keep it from telling, a property of an argument provider does not.
+     */
+    @Test
+    fun `under secondEditStrict a second edit counts whatever keeps yoriwake from telling that no test runs`(@TempDir root: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        val reads = """
+            package dev.sample;
+            import java.nio.file.*;
+            class TextTest {
+                @org.junit.jupiter.api.Test void reads() throws Exception {
+                    new Alpha().twice(1);
+                    if (Files.readString(Path.of(String.join("/", "..", "beta", "src", "main", "java", "dev", "beta", "Max.java"))).contains("n = 4")) throw new AssertionError();
+                }
+            }
+        """.trimIndent()
+        val kinds = mapOf(
+            "listening" to minimalBuild + "\nclass Silent : TestListener {\n    override fun beforeSuite(suite: TestDescriptor) = Unit\n    override fun afterSuite(suite: TestDescriptor, result: TestResult) = Unit\n" +
+                "    override fun beforeTest(testDescriptor: TestDescriptor) = Unit\n    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) = Unit\n}\ntasks.test { addTestListener(Silent()) }\n",
+            "foreign" to minimalBuild.replace("junit-bom:5.11.4", "junit-bom:5.10.2"),
+            "provided" to minimalBuild + "\nclass Given : CommandLineArgumentProvider { override fun asArguments() = listOf(\"-Dgiven=1\") }\ntasks.test { jvmArgumentProviders.add(Given()) }\n",
+        )
+        val modules = kinds.flatMap { (kind, script) -> listOf("$kind-pinned" to "$script\nyoriwake { alwaysRun.add(\"*TextTest*\") }\n", "$kind-idle" to script) }.toMap()
+        val wrong = listOf(emptyList(), listOf("-Pyoriwake.secondEditStrict")).flatMap { flags ->
+            val dir = File(root, "build${flags.size}").apply { mkdirs() }
+            build(
+                dir, source to text(5), "beta/build.gradle.kts" to "plugins { java }\n",
+                *modules.flatMap { (name, script) ->
+                    listOf("$name/build.gradle.kts" to script, "$name/${oneClass.first}" to oneClass.second, "$name/${oneTest.first}" to oneTest.second, "$name/src/test/java/dev/sample/TextTest.java" to reads)
+                }.toTypedArray(),
+            )
+            File(dir, "settings.gradle.kts").writeText(
+                "rootProject.name = \"sample\"\ninclude(\"beta\", ${modules.keys.joinToString { "\"$it\"" }})\n" +
+                    "buildCache { local { directory = rootDir.resolveSibling(rootDir.name + \"-cache\") } }\n",
+            )
+            committed(dir)
+            val tasks = modules.keys.map { ":$it:test" }.toTypedArray()
+            fun outcomes(vararg options: String) = runner(dir, *tasks, "--continue", "--build-cache", *options).run()
+                .let { run -> modules.keys.associateWith { run.task(":$it:test")?.outcome } }
+            assertEquals(modules.keys.associateWith { TaskOutcome.SUCCESS }, outcomes())
+            fun cleaned() = modules.keys.forEach { File(dir, "$it/build").deleteRecursively() }
+            fun selecting(n: Int): Map<String, TaskOutcome?> {
+                File(dir, source).writeText(text(n))
+                return outcomes("-Pyoriwake.select", "-Pyoriwake.base=HEAD", *flags.toTypedArray())
+            }
+            cleaned()
+            selecting(3)
+            // A task told to run no test executes once more, now that the checkout holds its result.
+            selecting(3)
+            val second = selecting(4)
+            cleaned()
+            val clean = selecting(4)
+            modules.keys.flatMap { name ->
+                val pinned = name.endsWith("-pinned")
+                listOfNotNull(
+                    second[name].takeIf { it != if (pinned && flags.isNotEmpty()) TaskOutcome.FAILED else TaskOutcome.UP_TO_DATE }?.let { "$flags, second edit, $name: $it" },
+                    clean[name].takeIf { (it == TaskOutcome.FAILED) != pinned }?.let { "$flags, clean checkout, $name: $it" },
+                )
+            }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    /** A result from the build cache leaves no note: the last one is of a run that started nothing, and tells nothing of it. */
+    @Test
+    fun `under secondEditStrict a second edit of a source a test reads runs it again after a result from the build cache`(@TempDir root: File) {
+        val dir = File(root, "build").apply { mkdirs() }
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        build(
+            dir, "build.gradle.kts" to minimalBuild, "beta/build.gradle.kts" to "plugins { java }\n", oneClass, oneTest, source to text(3),
+            "src/test/java/dev/sample/TextTest.java" to """
+                package dev.sample;
+                import java.nio.file.*;
+                class TextTest {
+                    @org.junit.jupiter.api.Test void reads() throws Exception {
+                        new Alpha().twice(1);
+                        if (Files.readString(Path.of(String.join("/", "beta", "src", "main", "java", "dev", "beta", "Max.java"))).contains("n = 4")) throw new AssertionError();
+                    }
+                }
+            """.trimIndent(),
+        )
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(\"beta\")\nbuildCache { local { directory = rootDir.resolveSibling(\"cache\") } }\n")
+        committed(dir)
+        runner(dir, ":test").build()
+        fun outcome(n: Int, vararg options: String): TaskOutcome? {
+            File(dir, source).writeText(text(n))
+            return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.secondEditStrict", "--build-cache", *options).run().task(":test")?.outcome
+        }
+        val pinned = "-Pyoriwake.alwaysRun=*TextTest*"
+
+        assertEquals(
+            listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.FAILED),
+            listOf(outcome(2, pinned), outcome(2), outcome(2, pinned), outcome(4, pinned)),
+        )
+    }
+
+    /** The first edit selects nothing; the file going does, as the test listed its directory. */
+    @Test
+    fun `a source deleted after an edit runs the test that listed its directory`(@TempDir dir: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to minimalBuild,
+            "beta/build.gradle.kts" to "plugins { java }\n", oneClass, oneTest, source to "package dev.beta;\nclass Max { int n = 3; }\n",
+            // Keeps the package there, whose going would run the task by itself.
+            "beta/src/main/java/dev/beta/Spare.java" to "package dev.beta;\nclass Spare {}\n",
+            "src/test/java/dev/sample/ListTest.java" to """
+                package dev.sample;
+                import java.io.File;
+                class ListTest {
+                    @org.junit.jupiter.api.Test void finds() {
+                        new Alpha().twice(1);
+                        org.junit.jupiter.api.Assertions.assertEquals(2, new File(String.join("/", "beta", "src", "main", "java", "dev", "beta")).list().length);
+                    }
+                }
+            """.trimIndent(),
+        )
+        committed(dir)
+        runner(dir, ":test").build()
+        fun outcome() = runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().task(":test")?.outcome
+
+        File(dir, source).writeText("package dev.beta;\nclass Max { int n = 4; }\n")
+        assertEquals(TaskOutcome.SUCCESS, outcome())
+        assertEquals(emptySet(), ranTests(dir))
+        File(dir, source).delete()
+        assertEquals(TaskOutcome.FAILED, outcome())
+    }
+
+    /**
      * The run between the two edits is refused, as its tests start with another property, and so judges no source. In
      * optimistic mode it records no map either, which would be another reason to run again.
      */

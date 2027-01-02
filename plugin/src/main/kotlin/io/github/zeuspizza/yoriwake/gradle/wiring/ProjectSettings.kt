@@ -167,6 +167,9 @@ internal object ProjectSettings {
         SettingsCatalog.otherModulesStrict to { s: Source ->
             s.settings.otherModulesStrict ?: s.extension { it.otherModulesStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.secondEditStrict to { s: Source ->
+            s.settings.secondEditStrict ?: s.extension { it.secondEditStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.ideStateStrict to { s: Source ->
             s.settings.ideStateStrict ?: s.extension { it.ideStateStrict.getOrElse(false) } ?: false
         },

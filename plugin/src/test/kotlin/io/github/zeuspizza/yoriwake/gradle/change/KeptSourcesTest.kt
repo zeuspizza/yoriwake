@@ -22,7 +22,10 @@ class KeptSourcesTest {
 
     private fun input(changes: List<String> = changed) = KeptSources.input(map, root, changes, sources)
 
-    private fun note(vararg kept: String) = KeptSources.write(map, root, changed, sources, kept.toSet(), input())
+    private fun note(vararg kept: String) {
+        KeptSources.write(map, root, changed, sources, kept.toSet(), input())
+        KeptSources.begin(map)
+    }
 
     @BeforeEach
     fun written() = sources.forEach { write(it, "one") }
@@ -91,6 +94,59 @@ class KeptSourcesTest {
         assertEquals(first, input())
         write(sources[1], "two")
         assertNotEquals(first, input())
+    }
+
+    @Test
+    fun `a source left out counts once it is gone or back`() {
+        note()
+        val first = input()
+        File(root, sources[0]).delete()
+        val gone = input()
+        assertNotEquals(first, gone)
+        note()
+        assertEquals(gone, input())
+        write(sources[0], "one")
+        assertNotEquals(gone, input())
+    }
+
+    @Test
+    fun `a run that has not begun leaves the note of the one before`() {
+        note(*sources.toTypedArray())
+        KeptSources.write(map, root, changed, sources, counted = emptySet(), input())
+        assertFalse(KeptSources.leavesOut(map, changed))
+        KeptSources.begin(map)
+        assertTrue(KeptSources.leavesOut(map, changed))
+
+        KeptSources.write(map, root, changed, sources, counted = emptySet(), input())
+        KeptSources.keepAll(map)
+        KeptSources.begin(map)
+        assertFalse(KeptSources.leavesOut(map, changed), "counted by the last look, before it began")
+
+        note()
+        KeptSources.write(map, root, changed, sources, counted = emptySet(), input())
+        KeptSources.keepAll(map, begun = true)
+        assertFalse(KeptSources.leavesOut(map, changed), "its own note, not the one another build has waiting")
+        KeptSources.begin(map)
+        assertTrue(KeptSources.leavesOut(map, changed))
+        KeptSources.forgetLeftOut(map)
+        assertFalse(File(map, KeptSources.FILE).exists())
+        note(sources[0])
+        KeptSources.forgetLeftOut(map)
+        assertTrue(File(map, KeptSources.FILE).exists(), "one that counts a source keeps an earlier input from standing again")
+
+        KeptSources.write(map, root, changed, sources = emptyList(), counted = emptySet(), input())
+        KeptSources.begin(map)
+        assertFalse(File(map, KeptSources.FILE).exists(), "a run with nothing to note")
+    }
+
+    @Test
+    fun `a note leaves a source out for the changes it is over alone`() {
+        assertFalse(KeptSources.leavesOut(map, changed), "no run noted anything")
+        note(*sources.toTypedArray())
+        assertFalse(KeptSources.leavesOut(map, changed), "each counts")
+        note(sources[0])
+        assertTrue(KeptSources.leavesOut(map, changed.reversed()))
+        assertFalse(KeptSources.leavesOut(map, changed + "more"))
     }
 
     @Test

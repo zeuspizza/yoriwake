@@ -811,6 +811,14 @@ public abstract class YoriwakeExtension {
     public abstract val otherModulesStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Runs this project's test task again on each further edit of another module's class source, where a test of the
+     * last run started: `secondEditStrict = true`, or `-Pyoriwake.secondEditStrict` for one invocation. For a test
+     * that reads such a source without naming its path, which Gradle else finds up to date after a second edit in
+     * the same checkout. [otherModulesStrict] covers it too. Off by default.
+     */
+    public abstract val secondEditStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Counts a change to a tracked IDE file (under `.idea`, `.vscode` or `.fleet`, or a `*.iml`
      * file) as any other file's: `ideStateStrict = true`, or `-Pyoriwake.ideStateStrict` for one
      * invocation. For a test that reads a committed one; an untracked one is still no change. Off by
@@ -967,6 +975,8 @@ public abstract class YoriwakeExtension {
         editedTestClassStrict.convention(false)
         @Suppress("LeakingThis")
         otherModulesStrict.convention(false)
+        @Suppress("LeakingThis")
+        secondEditStrict.convention(false)
         @Suppress("LeakingThis")
         ideStateStrict.convention(false)
         @Suppress("LeakingThis")

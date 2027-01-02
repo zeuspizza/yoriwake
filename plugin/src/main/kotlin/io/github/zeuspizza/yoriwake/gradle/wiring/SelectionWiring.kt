@@ -187,6 +187,7 @@ internal fun TestTaskWiring.configureSelection(
     val narrowLineOnlyChanges = values[SettingsCatalog.narrowLineOnlyChanges]
     val editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict]
     val otherModulesStrict = values[SettingsCatalog.otherModulesStrict]
+    val secondEditStrict = values[SettingsCatalog.secondEditStrict]
     val loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict]
     val ideStateStrict = values[SettingsCatalog.ideStateStrict]
     val lineEndingsStrict = values[SettingsCatalog.lineEndingsStrict]
@@ -302,6 +303,7 @@ internal fun TestTaskWiring.configureSelection(
     val settingsKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
         ":other-modules-strict".takeIf { otherModulesStrict },
+        ":second-edit-strict".takeIf { secondEditStrict },
         ":loaded-classes-strict".takeIf { loadedClassesStrict },
         trackedKey.takeIf { now },
         if (now && ideStateStrict) ":ide-state-strict:" + ideStateDigest(project, paths, listOfNotNull(against, stamp), buildMemo) else null,
@@ -333,6 +335,11 @@ internal fun TestTaskWiring.configureSelection(
         } else {
             contents[name] = value
         }
+    }?.let { tellsAll -> { -> tellsAll() && !KeptSources.leavesOut(mapDir, paths) } }
+    // Before Gradle reads the task's inputs, and so before a result of the build cache takes the place of those that are gone.
+    if (kept != null) test.onlyIf("yoriwake dropped its note of results that are gone") {
+        if (!(it as Test).binaryResultsDirectory.get().asFile.exists()) KeptSources.forgetLeftOut(mapDir)
+        true
     }
     test.systemProperty(SELECT_PROPERTY, "true")
     // A test's declared-dependency tag is relative to its project; the agent resolves it against this.
@@ -419,6 +426,7 @@ internal fun TestTaskWiring.configureSelection(
             host,
         )
     }
+    test.addTestListener(CountsSourcesOnStart(mapDir, counts = secondEditStrict))
     test.doFirst(YORIWAKE_ACTION) {
         // Each source counts until the step below left it out: a run refused before it, or in it, runs every test.
         val otherSources = KeptSources.among(paths, classpathFacts.moduleDirs, classpathFacts.ownPath)

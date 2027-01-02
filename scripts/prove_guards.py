@@ -233,6 +233,7 @@ REFUSED_STORE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiri
 JVM_START = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JvmStart.kt"
 HAND_OVER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/HandOver.java"
 ATTESTATION = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/Attestation.java"
+COUNTS_SOURCES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/CountsSourcesOnStart.kt"
 KEPT_SOURCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/KeptSources.kt"
 LINKED_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/LinkedPaths.kt"
 REAL_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/RealPaths.kt"
@@ -884,7 +885,7 @@ def unit_suite():
          # Which class files an isolated recording lets share a JVM, and what Gradle sees of its two rounds.
          "--tests", "*TestHoldersTest*", "--tests", "*TwoRoundsTest*",
          # Which test classes the map has a row for each test of, and what may run a test, or code, all the same.
-         "--tests", "*RecordedTestsTest*", "--tests", "*RunsNoneTest*", "--tests", "*JUnitTypesTest*", "--tests", "*JvmStartTest*", "--tests", "*RefusedStoreTest*",
+         "--tests", "*RecordedTestsTest*", "--tests", "*RunsNoneTest*", "--tests", "*JUnitTypesTest*", "--tests", "*JvmStartTest*", "--tests", "*RefusedStoreTest*", "--tests", "*CountsSourcesOnStartTest*",
          # An answer about the tree is shared only by those who asked before it was begun.
          "--tests", "*AskedTogetherTest*",
          # The JaCoCo a class is judged by: the map's and this run's, how the map keeps the older
@@ -7698,12 +7699,48 @@ MUTATIONS = [
     ("a run the step refused notes a source as left out", SELECTION_WIRING,
      "        if (test.systemProperties[SELECT_PROPERTY]?.toString() == \"true\") noteCounted(counted)", "        noteCounted(counted)",
      functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
-    ("a refused run leaves an earlier run's note of kept sources", SELECTION_WIRING,
-     "        note(paths.toSet())\n", "",
+    ("a run refused before it judged its change notes each source as left out", SELECTION_WIRING,
+     "        note(paths.toSet())\n", "        note(emptySet())\n",
      functional_suite, "a second edit of a sibling's class source counts after a run that was refused for another reason"),
     ("an earlier input stands again for a source that moved back", KEPT_SOURCES,
      "        return digest(\"$now\\u0000$input\".toByteArray())", "        return now",
      unit_suite, "a content an earlier input stood for is no input again once a counted source moved"),
+    ("a run that starts a test counts no other source", COUNTS_SOURCES,
+     "        if (counts && !counted) KeptSources.keepAll(mapDir, begun = true)\n", "",
+     functional_suite, "under secondEditStrict a second edit of a source a test reads runs the test again, whatever the test ran for"),
+    ("a run that starts a test counts every source without the setting", SELECTION_WIRING,
+     "counts = secondEditStrict)", "counts = true)",
+     functional_suite, "under secondEditStrict a second edit of a source a test reads runs the test again, whatever the test ran for"),
+    ("the test task's key leaves out secondEditStrict", SELECTION_WIRING,
+     "        \":second-edit-strict\".takeIf { secondEditStrict },\n", "",
+     functional_suite, "under secondEditStrict a second edit of a source a test reads runs the test again, whatever the test ran for"),
+    ("a run that noted nothing keeps the note of one before it", KEPT_SOURCES,
+     ".onFailure { forget(mapDir) }\n    }\n\n    /**\n     * Counts every", "\n    }\n\n    /**\n     * Counts every",
+     unit_suite, "a run that has not begun leaves the note of the one before"),
+    ("a class that starts counts no source", COUNTS_SOURCES,
+     "RefusedStore.workerOf(suite) == null) count()", "false) count()",
+     unit_suite, "a run counts each source once a class or a test of it starts, and none where nothing does"),
+    ("a run that stops before its tests replaces the last one's note of kept sources", SELECTION_WIRING,
+     "                noteCounted = note,\n", "                noteCounted = { note(it); KeptSources.begin(mapDir) },\n",
+     functional_suite, "a run that stopped before its tests leaves what the run before it counted"),
+    ("a cached result is taken beside a note of a source left out", SELECTION_WIRING,
+     "tellsAll() && !KeptSources.leavesOut(mapDir, paths)", "tellsAll()",
+     functional_suite, "a result from the build cache stands beside no note of another run"),
+    ("a note outlives the results it speaks for", SELECTION_WIRING,
+     "KeptSources.forgetLeftOut(mapDir)", "Unit",
+     functional_suite, "a task whose results are gone comes from the build cache though its last run left a source out"),
+    ("a note that counts a source goes with the results", KEPT_SOURCES,
+     ".none { it[0] == KEPT }) forget(mapDir)", ".any { it[0] == LEFT }) forget(mapDir)",
+     unit_suite, "a run that has not begun leaves the note of the one before"),
+    ("a run that started counts the sources of another build's note", KEPT_SOURCES,
+     "if (!begun && File(mapDir, PENDING).isFile)", "if (File(mapDir, PENDING).isFile)",
+     unit_suite, "a run that has not begun leaves the note of the one before"),
+    ("a source left out may come or go unseen", KEPT_SOURCES,
+     "kind == LEFT && File(rootDir, path).exists() == (held == ABSENT)", "false",
+     functional_suite, "a source deleted after an edit runs the test that listed its directory"),
+    ("the doctor offers secondEditStrict under otherModulesStrict", DOCTOR_GAPS,
+     " || facts.settings[SettingsCatalog.otherModulesStrict]) return null\n        val own", ") return null\n        val own",
+     unit_suite, "a module of several with a test that runs whatever changed is offered secondEditStrict"),
     # Where a selecting run runs no test, another change's result stands for it: each way a test may run is asked for
     # before the run, and after it each test JVM has to show that none did.
     ("a run that started a test is stored as one that ran none", SELECTION_WIRING,

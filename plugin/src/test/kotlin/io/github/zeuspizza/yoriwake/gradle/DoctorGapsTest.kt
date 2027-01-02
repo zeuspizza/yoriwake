@@ -537,6 +537,28 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a module of several with a test that runs whatever changed is offered secondEditStrict`() {
+        val modules = mapOf("" to ":", "app" to ":app", "beta" to ":beta")
+        val tracked = facts(listOf("beta/src/main/java/Max.java", "app/src/main/java/A.java"))
+        val always = tracked.copy(moduleDirs = modules, runsWhateverChanged = { "T.t() runs whatever changed" })
+        val offered = closes(always).single()
+        assertEquals("yoriwake { secondEditStrict = true }", offered.line)
+        assertTrue("T.t() runs whatever changed" in offered.details, "$offered")
+        assertEquals(SettingsCatalog.secondEditStrict.closes!!.cost, offered.remedy, "the price")
+
+        fun reading(vararg paths: String) = tracked.copy(moduleDirs = modules, mapReads = { paths.toList() })
+        assertTrue("beta/src/main/java/Max.java" in closes(reading("beta/src/main/java/Max.java", "app/src/main/java/A.java")).single().details.last())
+        assertTrue(closes(reading("app/src/main/java/A.java", "beta/notes.txt")).isEmpty(), "its own source, and a file each edit of which counts")
+
+        assertTrue(closes(tracked.copy(moduleDirs = modules)).isEmpty(), "no such test")
+        assertTrue(closes(always.copy(trackedDirs = listOf("app/src/main/java/A.java", "beta/build.gradle.kts"))).isEmpty(), "no source in another module")
+        assertTrue(closes(always.copy(moduleDirs = mapOf("" to ":app"))).isEmpty(), "one module")
+        assertTrue(closes(always.copy(host = Doctor.Host.MAVEN)).isEmpty())
+        listOf(SettingsCatalog.secondEditStrict, SettingsCatalog.otherModulesStrict)
+            .forEach { assertTrue(closes(always.copy(settings = SettingSnapshot(mapOf(it.name to true)))).isEmpty(), it.name) }
+    }
+
+    @Test
     fun `a task before the tests that gets another module's files late is offered otherModulesStrict`() {
         val token = SettingsCatalog.otherModulesStrict.closes!!.token
         val action = ":app:copied: Execute doFirst {} action, from class Build_gradle"
