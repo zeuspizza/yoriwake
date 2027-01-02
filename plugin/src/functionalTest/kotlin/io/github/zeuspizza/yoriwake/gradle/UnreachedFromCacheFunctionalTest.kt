@@ -64,9 +64,6 @@ class UnreachedFromCacheFunctionalTest : CleanCheckoutSupport() {
             outcomes.map { it.first }, outcomes[1].second,
         )
         assertContains(outcomes[1].second, "this checkout holds results of an earlier run")
-        // A report someone deleted is one result less, and no clean checkout.
-        File(dir, "app/build/reports").deleteRecursively()
-        assertContains(push(dir, unread to other(7), here = true).second, "this checkout holds results of an earlier run")
     }
 
     @Test

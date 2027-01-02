@@ -74,12 +74,13 @@ internal class RunsNone(
     }.getOrElse { Answer("what it would run could not be told ($it)", null) }
 
     /**
-     * Whether this checkout holds results of the task: any file or directory it declares as an output, whoever put it there.
-     * Gradle can then find it up to date at once, and a look before every build would only slow those down. One that is
-     * wrong here costs time alone: no look leaves the change in the key, and a look is as sure in any checkout.
+     * Whether this checkout holds results of the task: what Gradle itself keeps of its tests, whoever put it there. Gradle can
+     * then find it up to date at once, and a look before every build would only slow those down. Another output of the task
+     * may be one git tracks or modules share. To be wrong here costs time alone: no look leaves the change in the key, and
+     * a look is as sure in any checkout.
      */
     private fun ofTheCheckout(test: Test): String? =
-        "this checkout holds results of an earlier run".takeIf { test.outputs.files.files.any(File::exists) }
+        "this checkout holds results of an earlier run".takeIf { test.binaryResultsDirectory.get().asFile.exists() }
 
     /** Whether the task is as [wired], with nothing of the build's own that acts before or beside its tests. */
     private fun ofTheTask(test: Test): String? {

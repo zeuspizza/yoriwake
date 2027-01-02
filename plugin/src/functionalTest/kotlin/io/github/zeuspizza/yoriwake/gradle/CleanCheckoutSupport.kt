@@ -86,7 +86,7 @@ abstract class CleanCheckoutSupport : FunctionalTestSupport() {
         git(dir, "clean", "-q", "-d", "-f")
         listOf("app", "beta", "gamma").forEach { File(dir, "$it/build").deleteRecursively() }
         if (!noted) {
-            File(dir, ".gradle/yoriwake").deleteRecursively()
+            listOf("yoriwake", "yoriwake-may-run").forEach { File(dir, ".gradle/$it").deleteRecursively() }
             File(dir.path + "-map").copyRecursively(File(dir, ".gradle/yoriwake"))
         }
         return built(dir, edits, flags)

@@ -34,7 +34,8 @@ flowchart LR
   Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and what the working tree held when
   a recording started (`.gradle/yoriwake-capture-snapshot.pending`,
   `.gradle/yoriwake-capture-stats.pending`), and a file per run for [a report](#what-selection-left-out)
-  (`.gradle/yoriwake-runs/`). With the configuration cache on, Gradle also writes its
+  (`.gradle/yoriwake-runs/`). Where a run [told to run no test](#observing-before-you-select) ran one, a note of it stays
+  (`.gradle/yoriwake-may-run/`). With the configuration cache on, Gradle also writes its
   own report under the root's `build/reports/configuration-cache/` in every run that is not disabled,
   because of what yoriwake reads while the build is configured. Newer Gradle versions (seen on 9.8, not
   on 8.14) write one with `-Pyoriwake.disabled` too, since they list each Gradle property a plugin asks for.
@@ -4084,9 +4085,10 @@ What it does not show:
   recording's result never serves a selecting run, so the first one after a new recording executes these tasks.
   A change that adds or removes a class, or a file that `pathIgnore` leaves out, takes only the result of one
   that did the same.
-- A checkout that holds results of the task, be it one report, is no such place: there the change stays an
-  input, and Gradle finds the task up to date as before. So the next build in a checkout whose results came from
-  the cache this way executes those tasks once. Restore no `build` directory in the job that is to gain.
+- A checkout that holds results of the task (`build/test-results/<task>/binary`) is no such place: there the
+  change stays an input, and Gradle finds the task up to date as before. So the build after one whose tasks came
+  from the cache this way, or ran no test, executes those tasks once. Restore no `build` directory in the job
+  that is to gain.
 - This holds on Gradle 8.14, 9.4.1, 9.8.0 and 9.9.4, with JUnit 5.11.4, 5.12.2, 5.13.4, 5.14.5, 6.0.3 or
   6.1.3. Elsewhere, and where yoriwake cannot tell beforehand that no test runs, the change stays an input of
   the task, and another change executes it. It can tell for a task whose tests are all JUnit Jupiter's own,

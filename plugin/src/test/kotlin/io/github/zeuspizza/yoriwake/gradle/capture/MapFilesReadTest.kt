@@ -43,7 +43,6 @@ class MapFilesReadTest {
         "RUN_FILE" to "a trial run's test counts, read only by the trial's verdict",
         "CLASSES_FILE" to "a trial run's test class count, read only by the trial's verdict",
         "TESTS_FILE" to "a trial run's result per test, read only by the replay's re-runs",
-        "MAY_RUN_FILE" to "a note that this checkout's next run may run a test; with it a task runs where it might have come from the cache",
         "MODULES_FILE" to "the library jars a capturing run's test JVMs are told of, machine paths, deleted by the decode",
     )
 

@@ -73,25 +73,26 @@ internal class RefusedStore(private val directory: File, private val mapDir: Fil
     }.getOrElse { "what ran could not be told ($it)" }
 
     /**
-     * Has Gradle not store the result, and notes beside the map that no run over it is to be told to run none again. In this
-     * checkout the result itself keeps the next one from that ([RunsNone]); the note does where `build` is gone, which
-     * Gradle does not always see, and would then take the run refused here for up to date.
+     * Has Gradle not store the result, and notes that no run over this map is to be told to run none again. In this checkout
+     * the result itself keeps the next one from that ([RunsNone]); the note does where `build` is gone, which Gradle does
+     * not always see, and would then take the run refused here for up to date.
      */
     fun refuse(task: Task) {
         // Where nothing can be written beside the map, a selecting run has no change set to hand over and runs every test.
-        runCatching { note(mapDir).writeText(FilterRule.mapIdentity(mapDir)) }
+        runCatching { note(mapDir).apply { parentFile.mkdirs() }.writeText(FilterRule.mapIdentity(mapDir)) }
         // Throws where Gradle does: a task that fails stores nothing either.
         checkNotNull(METHOD).invoke(task.outputs)
     }
 
     companion object {
-        private fun note(mapDir: File) = File(mapDir, MAY_RUN_FILE)
+        /** In the project's cache directory, not with the maps: it has to live as long as what Gradle remembers of the run there. */
+        private fun note(mapDir: File) = File(mapDir.absoluteFile.parentFile.resolveSibling(MAY_RUN), mapDir.name)
 
         /** Whether an earlier run over this very map was told to run none and could not show it. */
         fun isRefused(mapDir: File): Boolean = note(mapDir).run { isFile && readText() == FilterRule.mapIdentity(mapDir) }
 
         private val WORKER = Regex("Gradle Test Executor (\\d+)")
-        private const val MAY_RUN_FILE = "yoriwake-may-run"
+        private const val MAY_RUN = "yoriwake-may-run"
 
         /** The Gradle versions whose refusal a test of this build has seen work, by exact number. */
         private val TESTED = setOf("8.14", "9.4.1", "9.8.0", "9.9.4")
