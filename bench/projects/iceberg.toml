@@ -197,3 +197,8 @@ history_latest = 10
 # (Apache HttpClient's retry strategy), so the suite did not end within the slice's hour (0.9.0
 # sweep). Skipped by name; the draw takes the next candidate. Remove the entry to try it again.
 mutation_skipped = { "core/src/main/java/org/apache/iceberg/rest/auth/OAuth2Util.java::constant::AUTHORIZATION_HEADER" = "every REST catalog test retries the rejected request with pauses and the suite does not end" }
+
+# Its recording within an isolated-capture budget takes longer than the minutes a sweep's job has left
+# beside the isolated recording. The sweep still tries, and only warns when it runs out of time.
+# Remove this once the recording is there: the sweep's run page says so.
+budget_recording_may_lack = "its isolated recording takes the whole job"

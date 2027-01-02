@@ -271,6 +271,53 @@ def case_each_build_is_clean_and_only_the_second_goes_without_yoriwake():
     return failures
 
 
+def case_the_record_names_the_tests_that_failed_with_yoriwake_or_says_it_cannot():
+    failures = 0
+    real = run.gradle
+    a, b = ("p.A", "x"), ("p.B$N", "y")
+    wrong = "* What went wrong:\nExecution failed for task ':lib:{}'.\n> {}\n\n"
+    counted = ("> Task :lib:test\n7 tests completed, {} failed, 1 skipped\n"
+               + wrong.format("test", "There were failing tests"))
+    passed = "> Task :lib:test\n"
+    crashed = passed + "7 tests completed, 1 failed\n" + wrong.format("test", "Process finished with exit 134")
+    for what, builds, wanted in (
+            ("both builds read", ((1, counted.format(2), {a, b}), (0, passed, set()), (1, counted.format(1), {a})),
+             {"with": ["p.A::x", "p.B$N::y"], "again": ["p.A::x"]}),
+            # A report that could not be read is missing from the names, and from nothing else.
+            ("fewer names than failures", ((1, counted.format(2), {a}), (0, passed, set()), (1, counted.format(1), {a})),
+             {"with": None, "again": ["p.A::x"]}),
+            ("another task that failed beside the tests",
+             ((1, counted.format(1) + wrong.format("yoriwakeDecodeTest", "no map"), {a}), (0, passed, set()),
+              (1, counted.format(1), {a})), {"with": None, "again": ["p.A::x"]}),
+            ("no count", ((1, passed + wrong.format("test", "There were failing tests"), {a}), (0, passed, set()),
+                          (1, counted.format(1), {a})), {"with": None, "again": ["p.A::x"]}),
+            ("a failure without its class", ((1, counted.format(1), {(None, "x")}), (0, passed, set()),
+                                             (1, counted.format(1), {a})), {"with": None, "again": ["p.A::x"]}),
+            ("a test task that did not end through failing tests",
+             ((1, counted.format(1), {a}), (0, passed, set()), (1, crashed, {a})), {"with": ["p.A::x"], "again": None}),
+            ("a build that passed", ((0, passed, set()),), None)):
+        project, left = {"name": "demo", "module": "lib"}, iter(builds)
+        answers = {}
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as scratch:
+            _checkout(root)
+
+            def gradle(checkout, _project, args, log, before_rerun=None):
+                code, text, answers[log] = next(left)
+                with open(log, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                return code, 5.0
+
+            run.gradle = gradle
+            try:
+                record = run.run_first_build(root, project, run.Seams(project, root), scratch, ":lib:test",
+                                             lambda since, log: (set(), answers[log]))[0]
+            finally:
+                run.gradle = real
+        if record.get("failed_tests") != wanted:
+            failures += fail(f"{what}: {record}")
+    return failures
+
+
 def case_the_first_build_says_which_tests_failed_in_it():
     """Each build with yoriwake that reached the tests answers, read before the next one's clean; one
     that was killed as stalled answers nothing."""
@@ -370,6 +417,8 @@ def case_the_workflows_read_the_statuses_this_module_and_the_merge_write():
                                    f'[ "$code" = {first_build.PROJECT_BROKEN} ]',
                                    f"--arg status {merge.PROJECT_BROKEN} --arg cause {first_build.PROJECT}")),
             ("sweep.yml", (f'select(.value.status == "{first_build.OWN}")',
+                           f'select(.value.status == "{first_build.KNOWN}")',
+                           f'.status != "{merge.EXPECTED}"', f'select(.status == "{merge.EXPECTED}")',
                            f'.status != "{merge.PROJECT_BROKEN}"',
                            f')" = {merge.PROJECT_BROKEN} ]',
                            '[ "${#unbuilt[@]}" -eq 0 ]',

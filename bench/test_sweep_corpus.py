@@ -1242,6 +1242,12 @@ def case_the_headline_states_misses_against_the_rows_that_could_miss_and_the_und
                    "1 undetermined", "2 projects from 2 codebases"):
         if phrase not in text:
             failures += fail(f"the headline does not say {phrase!r}: {text}")
+    if "not reached" in text:
+        failures += fail(f"the headline names tests not reached in a sweep without any: {text}")
+    projects["demo"]["rows"][0].update(full_failures=3, not_reached=["T::n"])
+    text = readme_charts.headline(projects, {"demo": "demo", "okio": "okio"})
+    if "0 missed of 2 failures" not in text or "1 not reached by a build that timed out" not in text:
+        failures += fail(f"a test not reached is at risk, or unnamed: {text}")
     if re.search(r"saved|\d s\b|seconds", text):
         failures += fail(f"the headline quotes time, which is per project and paired only: {text}")
     try:

@@ -26,12 +26,14 @@ What a Maven arm is (measured on `samples/demo-maven` with Maven 3.9.16):
 import difflib
 import glob
 import hashlib
+import http.client
 import os
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import tomllib
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -426,6 +428,30 @@ def distributions_dir():
     return os.path.join(home, "yoriwake-maven-distributions")
 
 
+# Seconds before a download that failed is asked for once more.
+DOWNLOAD_PAUSE = 15
+
+
+def download(url, path, problem):
+    """Fetches `url` to `path`, once more after a pause when it fails: None, or why it is not there.
+
+    `problem(path)` says what is wrong with a file that arrived, None when nothing is. A file that is
+    wrong counts as a failed attempt, as a download cut short ends without an error."""
+    for pause in (DOWNLOAD_PAUSE, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response, open(path, "wb") as out:
+                shutil.copyfileobj(response, out)
+            why = problem(path)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            why = f"{type(error).__name__}: {error}"
+        if why is None:
+            return None
+        if pause is not None:
+            print(f"    fetching {url} again in {pause}s, once: {why}", flush=True)
+            time.sleep(pause)
+    return why
+
+
 def distribution(version=MAVEN_VERSION, expected=MAVEN_SHA512):
     """The unpacked pinned Maven, downloaded and checked against its SHA-512 on first use, then
     moved into place whole, so a cut-short download is never reused."""
@@ -439,13 +465,15 @@ def distribution(version=MAVEN_VERSION, expected=MAVEN_SHA512):
         name = f"apache-maven-{version}-bin.tar.gz"
         url = f"https://archive.apache.org/dist/maven/maven-3/{version}/binaries/{name}"
         archive = os.path.join(staging, name)
-        with urllib.request.urlopen(url, timeout=60) as response, open(archive, "wb") as out:
-            shutil.copyfileobj(response, out)
-        with open(archive, "rb") as handle:
-            actual = hashlib.sha512(handle.read()).hexdigest()
-        if actual != expected:
-            raise SystemExit(f"Maven {version}'s archive has SHA-512 {actual}, not the published "
-                             f"{expected}; refusing to build with it")
+
+        def problem(path):
+            with open(path, "rb") as handle:
+                actual = hashlib.sha512(handle.read()).hexdigest()
+            return None if actual == expected else f"its SHA-512 is {actual}, not the published {expected}"
+
+        why = download(url, archive, problem)
+        if why is not None:
+            raise SystemExit(f"Maven {version}'s archive was not fetched: {why}; refusing to build without it")
         with tarfile.open(archive) as packed:
             packed.extractall(staging, filter="data")
         try:
@@ -460,11 +488,13 @@ def distribution(version=MAVEN_VERSION, expected=MAVEN_SHA512):
 
 def executable(checkout, project=None):
     """The guest's own wrapper when it has one, its chosen Maven; otherwise the pinned one. A
-    project file's `maven_wrapper = false` takes the pinned one over a wrapper pinning a Maven the
+    wrapper's jar is fetched first where the checkout has none (`fetch_wrapper_jar`). A project file's
+    `maven_wrapper = false` takes the pinned one over a wrapper pinning a Maven the
     plugin declines."""
     windows = os.name == "nt"
     wrapper = os.path.join(checkout, "mvnw.cmd" if windows else "mvnw")
     if os.path.isfile(wrapper) and (project or {}).get("maven_wrapper", True):
+        fetch_wrapper_jar(checkout)
         return wrapper
     return os.path.join(distribution(), "bin", "mvn.cmd" if windows else "mvn")
 
@@ -580,6 +610,67 @@ def wrapper_jar_version(checkout):
         if found:
             return found.group(1)
     return None
+
+
+CENTRAL = "https://repo.maven.apache.org/maven2"
+
+
+def wrapper_properties(checkout):
+    """The checkout's `maven-wrapper.properties` as a dict, empty without the file."""
+    try:
+        with open(os.path.join(checkout, ".mvn", "wrapper", "maven-wrapper.properties"),
+                  encoding="utf-8", errors="replace") as handle:
+            lines = [line.strip() for line in handle]
+    except OSError:
+        return {}
+    pairs = (line.partition("=") for line in lines if line and line[0] not in "#!")
+    return {key.strip(): value.strip().replace("\\:", ":") for key, _, value in pairs}
+
+
+def fetch_wrapper_jar(checkout):
+    """Puts the Maven Wrapper's jar where the checkout's `mvnw` looks for it, when it has none.
+
+    The script fetches it itself, in one attempt whose failure ends the build. Nothing is asked for
+    where the jar is there, or where the script needs none or names no version. A jar that cannot be
+    fetched, or is not the one its properties name, is left out and said: the script then tries."""
+    jar = os.path.join(checkout, ".mvn", "wrapper", "maven-wrapper.jar")
+    if os.path.exists(jar) or not os.path.isfile(os.path.join(checkout, "mvnw")):
+        return
+    properties = wrapper_properties(checkout)
+    version = wrapper_jar_version(checkout)
+    if version is None or properties.get("distributionType") == "only-script":
+        return
+    url = properties.get("wrapperUrl") or (
+        f"{(os.environ.get('MVNW_REPOURL') or CENTRAL).rstrip('/')}/org/apache/maven/wrapper/maven-wrapper/"
+        f"{version}/maven-wrapper-{version}.jar")
+    if not url.startswith(("https://", "http://")):
+        return
+    expected = properties.get("wrapperSha256Sum")
+
+    def problem(path):
+        if expected:
+            with open(path, "rb") as handle:
+                actual = hashlib.sha256(handle.read()).hexdigest()
+            return None if actual == expected.lower() else f"its SHA-256 is {actual}, not {expected}"
+        try:
+            with zipfile.ZipFile(path) as archive:
+                broken = archive.testzip()
+        except zipfile.BadZipFile as error:
+            return f"it is no readable jar ({error})"
+        return f"its entry {broken} is damaged" if broken else None
+
+    os.makedirs(os.path.dirname(jar), exist_ok=True)
+    handle, staged = tempfile.mkstemp(prefix="maven-wrapper-", suffix=".part", dir=os.path.dirname(jar))
+    os.close(handle)
+    try:
+        why = download(url, staged, problem)
+        if why is None:
+            os.replace(staged, jar)
+        else:
+            print(f"    the Maven Wrapper's jar was not fetched, so mvnw tries itself: {why}", flush=True)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
 
 
 def environment(project, find_jdk, base=None, checkout=None):
