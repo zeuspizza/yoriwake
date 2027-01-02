@@ -41,6 +41,8 @@ abstract class CleanCheckoutSupport : FunctionalTestSupport() {
         val recordedWith: List<String> = emptyList(),
         /** Whether a push that changes [unread] alone runs no test, so that its result is there to be taken. */
         val none: Boolean = true,
+        /** A class whose factory gives no test: Gradle 9 reports the factory as a test that passed, Gradle 8 reports nothing. */
+        val empty: String? = null,
         /** What the build says, at `--info`, of why the result of that push stands for no other. */
         val says: String? = null,
         /** Done to the recorded map before any push. */
@@ -112,7 +114,7 @@ abstract class CleanCheckoutSupport : FunctionalTestSupport() {
             fun pushed(n: Int, here: Boolean = false) =
                 push(dir, (shape.changed ?: source) to content(n), *listOfNotNull(shape.beside?.let { it to "2\n" }).toTypedArray(), flags = shape.flags, here = here)
             val unrelated = push(dir, unread to other(2), flags = shape.flags)
-            val left = ran(dir)
+            val left = ran(dir) - setOfNotNull(shape.empty)
             when {
                 unrelated.first != TaskOutcome.SUCCESS || shape.none != left.isEmpty() -> "${shape.name}, the unrelated push: ${unrelated.first}, ran $left\n${unrelated.second}"
                 shape.says != null && shape.says !in unrelated.second -> "${shape.name}, the unrelated push did not say: ${shape.says}\n${unrelated.second}"
