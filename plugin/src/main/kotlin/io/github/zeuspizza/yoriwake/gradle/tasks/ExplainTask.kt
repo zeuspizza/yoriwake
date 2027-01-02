@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCode
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
@@ -755,6 +756,19 @@ internal abstract class ExplainTask : DefaultTask() {
                 copy, properties, strictness, dependencies?.narrowDependencies ?: false, values[SettingsCatalog.narrowLineOnlyChanges],
                 ExplainingHost(taskPath, properties) { logger.lifecycle(it) },
             )
+            // What a query says of each changed class: of a run that runs everything too, as that is when it is asked why.
+            // It decides only where nothing has: a decision reads the whole map.
+            fun changedCode(decided: Pair<io.github.zeuspizza.yoriwake.agent.select.Selector.Decision, QueryAnswer>? = null, runsEverything: Boolean = false): List<ChangedCode.Entry>? {
+                val (decision, answer) = decided ?: runCatching {
+                    val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
+                    val decision = FilterRule.decisionFrom(inputs, copy, null)
+                    decision to QueryAnswer.of(inputs, decision, map.entries().map { it.testId() })
+                }.getOrNull() ?: return null
+                return ChangedCode.judge(
+                    taskPath, mapDir, facts, step, decision, answer, ChangedCode.modules(facts),
+                    { commit -> ChangeDetection.changedPaths(git, rootDir, commit, buildOutput.get()) }, runsEverything,
+                )
+            }
             // A query's variants: each the build's own settings with its flags on, decided as a run
             // with those flags would decide it, from the same map and change set. Before the run's
             // own refusals below, since a variant's flags can lift one (a bump narrowDependencies
@@ -814,6 +828,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     base,
                     io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                     refused, refusalKind = properties.getProperty(AgentContract.REFUSED_KIND_PROPERTY), branch = branch,
+                    changedCode = if (query == null) null else changedCode(),
                 )
                 return
             }
@@ -851,11 +866,11 @@ internal abstract class ExplainTask : DefaultTask() {
                 options.alwaysRun.takeIf { it.isNotEmpty() }?.let { properties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(",")) }
                 val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
                 if (offPlatformRunsEverything(false)) {
-                    answerEverything(base, null, offPlatformReason(), null)
+                    answerEverything(base, null, offPlatformReason(), null, changedCode = changedCode(runsEverything = true))
                     return
                 }
                 val answer = QueryAnswer.of(inputs, decision, ids)
-                answerDecided(options, base, stamp, strictness, scoped, answer, ids) { QueryHtml.changed(scoped, established, widening, decision, answer) }
+                answerDecided(options, base, stamp, strictness, scoped, answer, ids, changedCode(decision to answer)) { QueryHtml.changed(scoped, established, widening, decision, answer) }
                 return
             }
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
@@ -928,9 +943,10 @@ internal abstract class ExplainTask : DefaultTask() {
         refusalKind: String? = null,
         branch: String? = null,
         selectable: Boolean = true,
+        changedCode: List<ChangedCode.Entry>? = null,
     ) {
         if (query == null) writeUnanswered(mapDir, taskPath.get(), base, kind, reason, refusalKind, branch)
-        else answerEverything(base, kind, reason, refusalKind, selectable)
+        else answerEverything(base, kind, reason, refusalKind, selectable, changedCode)
     }
 
     private fun runCommand(): String =
@@ -942,6 +958,7 @@ internal abstract class ExplainTask : DefaultTask() {
         reason: String,
         refusalKind: String?,
         selectable: Boolean = true,
+        changedCode: List<ChangedCode.Entry>? = null,
     ) = writeQuery(
         QueryReport.Answer(
             task = taskPath.get(), pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(),
@@ -949,6 +966,9 @@ internal abstract class ExplainTask : DefaultTask() {
             refusalKind = refusalKind, reason = reason, inputs = asked?.inputs ?: QueryReport.Inputs(),
             // Whatever made this answer everything makes every variant's too, unless each was decided.
             variants = variants ?: requestedVariants?.associate { it.name to QueryReport.VariantAnswer.everything(kind?.token(), reason) },
+            mapCommit = if (changedCode == null) null else readCaptureStamp(mapDir),
+            // A task without a test executes nothing, whatever settled its answer.
+            changedCode = changedCode ?: facts?.takeIf { Audit.TaskFacts.noTestClasses(it.testOutputs.files) }?.let { emptyList() },
         )
     )
 
@@ -961,6 +981,7 @@ internal abstract class ExplainTask : DefaultTask() {
         answer: QueryAnswer,
         /** Every id of the map. */
         ids: List<String>,
+        changedCode: List<ChangedCode.Entry>?,
         /** What the page says of each changed class; asked only where there is one. */
         classes: () -> List<QueryHtml.ChangedClass>,
     ) {
@@ -974,6 +995,7 @@ internal abstract class ExplainTask : DefaultTask() {
             unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
             known = answer.known,
             narrowings = SettingsCatalog.narrowings(strictness.token(), values[SettingsCatalog.narrowLineOnlyChanges]),
+            changedCode = changedCode,
         )
         val facts = facts!!
         writeQuery(

@@ -5,6 +5,10 @@ import io.github.zeuspizza.yoriwake.agent.select.Verdict
 import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCode
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCoverage
+import io.github.zeuspizza.yoriwake.gradle.report.Json
+import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -40,6 +44,16 @@ class QueryReportTest {
         assertContains(json, "\"run\": \"everything\"")
         assertFalse("\"tests\"" in json, json)
         assertContains(json, "\"complete\": true")
+    }
+
+    @Test
+    fun `what was not judged is absent, and no changed class is an empty list`() {
+        fun json(code: List<ChangedCode.Entry>?) =
+            QueryReport.Answer(task = ":test", pluginVersion = "1", runCommand = "", fullRun = true, changedCode = code).toJson()
+        assertFalse("changedCode" in json(null))
+        assertEquals(emptyList<Any>(), (Json.parse(json(emptyList())) as Map<*, *>)["changedCode"])
+        val one = ChangedCode.Entry("a.A", listOf("src/A.java"), ChangedCoverage.State.CLASS_NOT_EXECUTED, runEffect = QueryHtml.State.UNTESTED)
+        assertEquals("class-not-executed", (((Json.parse(json(listOf(one))) as Map<*, *>)["changedCode"] as List<*>).single() as Map<*, *>)["state"])
     }
 
     @Test

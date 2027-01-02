@@ -21,6 +21,11 @@ internal object SelectingCommand {
     fun of(tasks: Collection<String>, onDemand: Boolean, base: String?): String =
         "./gradlew ${tasks.joinToString(" ") { task -> LeftOutTests.quoted(task) }} -P${Settings.SELECT}" + (base?.let { " -P${Settings.BASE}=${LeftOutTests.quoted(it)}" } ?: "") + (if (onDemand) " $WHOLE_BUILD" else "")
 
+    /** The command that reports the changed lines no recorded test executes, for the build at [buildPath] of the build tree. */
+    fun coverage(buildPath: String, onDemand: Boolean, base: String): String =
+        "./gradlew ${LeftOutTests.quoted(if (buildPath.isEmpty()) ChangedCoverageTask.NAME else "$buildPath:${ChangedCoverageTask.NAME}")} " +
+            "-P${Settings.BASE}=${LeftOutTests.quoted(base)}" + (if (!onDemand) "" else " $WHOLE_BUILD")
+
     /**
      * Whether a build that says nothing of it is configured on demand here. This one is not, or yoriwake had
      * declined it: a `-D` or flag of its own may say so, which the next command does not have.

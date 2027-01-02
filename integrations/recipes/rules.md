@@ -8,6 +8,8 @@ Before and after editing, call yoriwake_select_tests (or ./gradlew yoriwakeQuery
 mvn package -DskipTests yoriwake:query).
 Run the tests with the answer's runCommand, never with --tests built from its list.
 complete: false is normal: the run also runs tests the list cannot name.
+A line UNCOVERED (without the tool, state class-not-executed in query.json's changedCode) names changed
+classes no recorded test ran: offer a test for them, or name them in your report.
 run: "everything" means the whole suite; read reason first.
 When a test fails, read changedClasses in its entry under failures, in raw/last-run.json of the task's
 map directory (below .gradle/yoriwake/, on Maven .yoriwake/yoriwake/): the changed code it ran when the

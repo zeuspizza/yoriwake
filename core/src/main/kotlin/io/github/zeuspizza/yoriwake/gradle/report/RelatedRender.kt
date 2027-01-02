@@ -28,7 +28,7 @@ internal object RelatedRender {
     fun lines(answer: QueryReport.Answer, filter: String? = null): List<String> = buildList {
         val task = "[yoriwake] ${answer.task}"
         if (answer.fullRun || !answer.selectable) {
-            add("$task: every test runs: ${answer.reason}")
+            add("$task: every test runs: ${plain(answer.reason.orEmpty())}")
         } else {
             add("$task: ${answer.tests.size} of ${answer.known} known tests related")
             val classes = answer.tests.groupBy { it.className ?: it.id }.toSortedMap()
@@ -54,6 +54,31 @@ internal object RelatedRender {
         val more = names.size - CLASSES
         return ": " + names.take(CLASSES).joinToString() + if (more > 0) " and $more more" else ""
     }
+
+    /**
+     * The changed classes of [uncovered], and by [command] how to see which of their lines no test runs,
+     * from the revision the change was compared with.
+     */
+    fun uncovered(uncovered: ChangedCode.Uncovered, command: (String) -> String): List<String> = buildList {
+        val commits = uncovered.commits.map { it.take(COMMIT) }.distinct()
+        val maps = (if (commits.size == 1) "map at " else "maps at ") + commits.take(COMMITS).joinToString() + if (commits.size > COMMITS) " and others" else ""
+        add("[yoriwake] changed classes no recorded test executes ($maps): ${uncovered.classes.size}")
+        uncovered.classes.take(CLASSES).forEach { add("[yoriwake]     ${it.className}" + it.sources.firstOrNull()?.let { path -> " in ${plain(path)}" }.orEmpty()) }
+        if (uncovered.classes.size > CLASSES) add("[yoriwake]     and ${uncovered.classes.size - CLASSES} more classes")
+        if (uncovered.untold.isNotEmpty()) {
+            add("[yoriwake]     not known of ${uncovered.untold.values.sum()} more: " + uncovered.untold.entries.joinToString { (reason, count) -> "$reason ($count)" })
+        }
+        uncovered.bases.forEach { add("[yoriwake]     which lines: ${command(it)}") }
+    }
+
+    private const val COMMIT = 12
+    private const val COMMITS = 3
+
+    /** [text] as a line may hold it: a path could break the line, or hold [RUN] itself, which a hook hands to a shell. */
+    fun plain(text: String): String = text.replace(Regex("\\p{Cntrl}"), "?").replace("[yoriwake]", "(yoriwake)")
+
+    /** A whole [line] logged beside the list, which may name paths too, without what a hook would take for [RUN]. */
+    fun beside(line: String): String = line.replace(RUN, "(yoriwake) run: ")
 
     /** Whether the command has to run the task of [answer]: it has a test to run, or may have one that no list names. */
     fun runsTests(answer: QueryReport.Answer): Boolean =
