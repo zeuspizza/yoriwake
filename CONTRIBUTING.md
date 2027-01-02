@@ -16,9 +16,13 @@ functional suite in shards by test class;
 `-Pyoriwake.functional.shard=2/8 -Pyoriwake.functional.shardTable=linux` runs the same classes
 as a CI job's shard 2 of 8, to reproduce one; without the table property every class hashes.
 A new functional test class needs an entry in the shard table, `.github/functional-shards.json`, in
-each suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to add.
+each Linux suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to
+add. The supported matrix reads the same table on Linux and macOS, and one of its own on Windows
+(`.github/matrix-cells.json` has each system's shards), where a class with no entry hashes until
+`functional_shards.py table` next writes it from a matrix run's results.
 A release's rehearsal runs the same shards (`release.yml`): a change to their number, tasks or table
-goes into `verify.yml` and `release.yml` together, which the same command checks.
+goes into `verify.yml`, `release.yml` and, for a Gradle suite, `.github/matrix-cells.json` together, which
+the same command checks.
 `functionalTest --tests X` runs X on Gradle 8.14 only; add `:plugin:functionalTestGradle9 --tests X`
 to run it on 9.x too.
 `-Pyoriwake.functional.gradleVersion=<v>` runs `functionalTestGradle9` on another Gradle, and

@@ -993,7 +993,7 @@ def changelog_join(top):
 REVERT_DEPTH = 50
 
 
-def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
+def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH, reworded=None):
     """Each path `head` changes since its merge base with `base` whose content at `head` (or absence)
     is what main held just before one of its last `depth` first-parent commits, one that changed it,
     as (path, that commit); None when git cannot say.
@@ -1005,9 +1005,19 @@ def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
 
     A deletion that only undoes the commit that added the file is a deletion like any other, and
     counts only when the change sets back another path of that commit too. A changelog fragment the
-    change deletes passes when its entries are in the changelog at `head` (a release joining them),
-    and counts alone when the change edits the changelog without them."""
+    change deletes passes when its entries are in the changelog at `head`, however their lines are
+    wrapped (a release joining them), and counts alone when the change edits the changelog without them.
+    A release (its changelog has a version heading the merge base's lacks) may have put an entry in
+    other words. Nothing here tells that from an entry left out, so each is added to the list
+    `reworded`, as (path, entry), for a person to look for. It counts after all when the change also
+    sets back another path of the commit that added the fragment: then that commit was dropped."""
     absent = re.compile(r"^0+$")
+
+    def flat(text):
+        return " ".join(text.split())
+
+    def versions(text):
+        return set(re.findall(r"^## \[\d[^\]]*\]", text, re.M))
 
     def blob(rev, path):
         found = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{rev}:{path}"], capture_output=True,
@@ -1024,17 +1034,24 @@ def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
         window = f"{oldest}..{merge_base}" if oldest else merge_base
         changelog = _git(["show", f"{head}:{CHANGELOG}"], cwd) \
             if CHANGELOG in paths and blob(head, CHANGELOG) else None
-        found, creations = [], []
+        before = _git(["show", f"{merge_base}:{CHANGELOG}"], cwd) if blob(merge_base, CHANGELOG) else ""
+        released = changelog is not None and bool(versions(changelog) - versions(before))
+        found, creations, absent_entries = [], [], {}
         for path in paths:
             at_head = blob(head, path)
             # A release that deletes a fragment whose entries it did not join loses them.
             unjoined = False
-            if at_head is None and changelog is not None and path.startswith(f"{FRAGMENTS}/"):
-                entries = [row for row in _git(["show", f"{merge_base}:{path}"], cwd).split("\n")
-                           if row.startswith("- ")]
-                if all(row in changelog for row in entries):
+            if at_head is None and changelog is not None and path.startswith(f"{FRAGMENTS}/") \
+                    and os.path.basename(path) != FRAGMENTS_README:
+                text = _git(["show", f"{merge_base}:{path}"], cwd)
+                entries = [text] if fragment_problems(path, text) else \
+                    ["\n".join(entry) for section in fragment_entries(text).values() for entry in section]
+                missing = [flat(entry) for entry in entries if flat(entry) not in flat(changelog)]
+                if not missing:
                     continue
-                unjoined = True
+                if released and reworded is not None:
+                    absent_entries[path] = missing
+                unjoined = not absent_entries.get(path)
             # Per commit: a NUL, its hash, then the path's raw diff line, whose third field is the
             # path's blob before the commit (all zeros: absent).
             log = _git(["log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--no-abbrev",
@@ -1050,8 +1067,13 @@ def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
                     break
     except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
         return None
-    dropped = {commit for _, commit in found}
+    dropped = {commit for _, commit in found} \
+        | {commit for path, commit in creations if path not in absent_entries
+           and any(other in absent_entries and by == commit for other, by in creations)}
     found += [(path, commit) for path, commit in creations if commit in dropped]
+    for path, missing in absent_entries.items():
+        if path not in {path for path, _ in found}:
+            reworded += [(path, entry) for entry in missing]
     return sorted(found)
 
 
@@ -1740,10 +1762,15 @@ def main(argv=None):
             print(problem)
         return 1 if problems else 0
     if args.command == "reverts":
-        found = reverted_main_changes(args.base, args.head)
+        reworded = []
+        found = reverted_main_changes(args.base, args.head, reworded=reworded)
         if found is None:
             print(f"git could not compare {args.head} with main's history from {args.base}", file=sys.stderr)
             return 1
+        for path, entry in reworded:
+            entry = entry.replace("%", "%25")
+            print(f"::warning title=changelog entry not found as written::{path}: find it in the new version's "
+                  f"section in other words, or put it back: {entry}")
         for path, commit in found:
             subject = _git(["log", "-1", "--format=%h %s", commit], None).strip()
             print(f"{path}: sets main back to its state before {subject}")
