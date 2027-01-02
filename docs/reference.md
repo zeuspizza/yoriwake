@@ -231,6 +231,7 @@ yoriwake adds nothing to a result file.
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
+| `:test: the N tests left out would take about <time> of test time: …` | the sum of the durations the map holds for the tests this run left out: an estimate of test time, [not how much sooner the build ended](#what-selection-left-out), and with yoriwake's own work not taken off. Not printed by a run that left nothing out, left out whole JUnit 4 classes, ran tests named for it, is in [optimistic mode](#optimistic-mode) or ran beside another build, nor where not all it left out is known (it stopped at a failure, or a test JVM died) or the map holds no duration for any of them |
 | `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out. From 50 such tests on, when they are a quarter of the suite or more; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test: <class> failed in a Java process (a test JVM) of its own, …` | a recording with `isolatedCapture` or `isolatedCaptureBudget` had failing tests in classes it ran alone, which may need tests that usually run before them, or be failing anyway; five by name, with the command that tells. See [When a test fails only in its own JVM](#when-a-test-fails-only-in-its-own-jvm) |
 | `… BYPASS (…): …`, `… Filtered run (…): …`, `… Complement run: …` | a run asked to select or to complement that does not verify the change by itself, and what it ran; see [What a run says of itself](#what-a-run-says-of-itself) |
@@ -4524,6 +4525,8 @@ It writes `build/reports/yoriwake/savings/test.md`, named for the test task, and
 Maven `target/reports/yoriwake/savings/<execution id>.md` in each module, the id preceded by `surefire-`
 or `failsafe-` where both plugins have an execution of that name. `-Dyoriwake.execution=<id>` picks one
 execution. It looks 30 days back, or as many as `--days=<n>` (`-Dyoriwake.days`) says.
+A selecting run under the safe rule prints the time of the tests it left out itself, estimated in the same way, where [all of
+them are known](#what-it-prints), and names this report.
 
 | Section | Holds | What it cannot say |
 |---|---|---|

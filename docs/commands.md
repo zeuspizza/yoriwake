@@ -70,7 +70,8 @@ does not say how often a test failed. [Slowest and failed tests](reference.md#sl
 
 It reads what yoriwake kept of each run, runs no test, and writes Markdown and JSON under
 `build/reports/yoriwake/savings/` (`target/` on Maven), failures first. The time is an estimate, not
-how much sooner a build ended. [What selection left out](reference.md#what-selection-left-out).
+how much sooner a build ended. A selecting run prints the time of the tests it left out itself and names
+this command. [What selection left out](reference.md#what-selection-left-out).
 
 ## Changed coverage
 

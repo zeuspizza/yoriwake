@@ -59,6 +59,19 @@ internal object SavingsRender {
         return "${asked.task}: ${of}savings report written to $markdown"
     }
 
+    /**
+     * What a selecting run of [task] says of the [tests] tests it left out, which take [time]; null where the map has no
+     * duration for any. Test time alone, never worded as what a build gained. [command] writes the report over many runs.
+     */
+    fun line(task: String, tests: Int, time: LeftOutTime.Sum, buildFilter: Boolean, command: String): String? {
+        if (time.timed == 0) return null
+        val untimed = if (time.untimed == 0) "" else " (${time.untimed} of them ${if (time.untimed == 1) "has" else "have"} no duration in the map)"
+        val filtered = if (buildFilter) " The build's own filter may have dropped some of them anyway." else ""
+        return "[yoriwake] $task: the ${if (tests == 1) "test" else "$tests tests"} left out would take ${if (time.nanos < 1_000_000) "" else "about "}${duration(time.nanos)} of test time$untimed: " +
+            "an estimate from the map's durations, added up, and not how much sooner the build ended.$filtered " +
+            "yoriwake's own work is not taken off. The last ${SavingsRequest.DAYS} days: $command"
+    }
+
     fun markdown(asked: SavingsRequest, savings: Savings, read: RunHistory.Read, missing: List<File>): String = buildString {
         append("# What selection left out of ${code(asked.task)}\n\n")
         missing.forEach { append("${code(it.path)} is no directory, so no runs were read from it.\n\n") }
