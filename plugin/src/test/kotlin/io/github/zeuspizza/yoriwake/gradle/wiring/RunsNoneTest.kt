@@ -127,6 +127,23 @@ class RunsNoneTest {
     @Test
     fun `a test JVM whose Java is not known may run a test`() = assertContains(mayRun(java = null), "Java version")
 
+    /** Whoever put them there: a run, a copy of the directory, or a cache that restored it. */
+    @Test
+    fun `a task that has any of its results in this checkout is not looked at`() {
+        val test = task()
+        assertContains(mayRun(test), "the step")
+        val results = listOf(File(dir, "results/binary/output.bin"), File(dir, "report.txt"))
+        test.outputs.file(results[1])
+        results.forEach { result ->
+            result.parentFile.mkdirs()
+            result.writeText("")
+            assertContains(mayRun(test), "holds results of an earlier run")
+            result.delete()
+            File(dir, "results").deleteRecursively()
+        }
+        assertContains(mayRun(test), "the step")
+    }
+
     /** A look over some hundred thousand tests once kept a build waiting for an hour. */
     @Test
     fun `a map of more rows than a look goes through may run a test, and is not read for one`() {
@@ -138,18 +155,10 @@ class RunsNoneTest {
     fun `a task whose last run could not show that none ran may run a test`() {
         val test = task()
         val mapDir = File(dir, "map")
-        val store = RefusedStore(File(dir, "said"), mapDir)
         assertContains(mayRun(test), "the step")
-        store.mark(test, refused = true)
-        assertContains(mayRun(test), "could not show it")
-        File(dir, "results").deleteRecursively()
+        RefusedStore(File(dir, "said"), mapDir).refuse(test)
         assertContains(mayRun(test), "could not show it")
         File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).writeText("another map's")
-        assertContains(mayRun(test), "the step")
-        store.mark(test, refused = true)
-        File(mapDir, "yoriwake-may-run").delete()
-        assertContains(mayRun(test), "could not show it")
-        store.mark(test, refused = false)
         assertContains(mayRun(test), "the step")
     }
 

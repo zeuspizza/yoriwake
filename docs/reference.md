@@ -4084,6 +4084,9 @@ What it does not show:
   recording's result never serves a selecting run, so the first one after a new recording executes these tasks.
   A change that adds or removes a class, or a file that `pathIgnore` leaves out, takes only the result of one
   that did the same.
+- A checkout that holds results of the task, be it one report, is no such place: there the change stays an
+  input, and Gradle finds the task up to date as before. So the next build in a checkout whose results came from
+  the cache this way executes those tasks once. Restore no `build` directory in the job that is to gain.
 - This holds on Gradle 8.14, 9.4.1, 9.8.0 and 9.9.4, with JUnit 5.11.4, 5.12.2, 5.13.4, 5.14.5, 6.0.3 or
   6.1.3. Elsewhere, and where yoriwake cannot tell beforehand that no test runs, the change stays an input of
   the task, and another change executes it. It can tell for a task whose tests are all JUnit Jupiter's own,

@@ -69,7 +69,7 @@ class RefusedStoreFunctionalTest : FunctionalTestSupport() {
             val first = push(2, clean = true)
             val outcomes = listOf(first, push(4, clean = false), push(3, clean = true), push(4, clean = true)).map { it.outcomes() }
             val expected = listOf(
-                listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS), listOf(TaskOutcome.FAILED, TaskOutcome.UP_TO_DATE),
+                listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS), listOf(TaskOutcome.FAILED, TaskOutcome.SUCCESS),
                 listOf(TaskOutcome.SUCCESS, TaskOutcome.FROM_CACHE), listOf(TaskOutcome.FAILED, TaskOutcome.FROM_CACHE),
             )
             when {

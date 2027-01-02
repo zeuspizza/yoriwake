@@ -24,10 +24,6 @@ internal class RefusedStore(private val directory: File, private val mapDir: Fil
     private val workers = HashSet<String>()
     private var started = false
 
-    /** Whether the results the run found in this checkout were refused, which its own then are too. */
-    var refusedBefore = false
-        private set
-
     @Synchronized
     override fun beforeSuite(suite: TestDescriptor) {
         // The run itself is the one suite without a parent.
@@ -49,11 +45,6 @@ internal class RefusedStore(private val directory: File, private val mapDir: Fil
     @Synchronized
     override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
         started = true
-    }
-
-    /** Of any run, before its tests replace what the last one left. */
-    fun starting(test: Test) {
-        refusedBefore = isRefused(test, mapDir)
     }
 
     /** As the run starts: a new directory for its test JVMs to say in what they ran. */
@@ -82,36 +73,25 @@ internal class RefusedStore(private val directory: File, private val mapDir: Fil
     }.getOrElse { "what ran could not be told ($it)" }
 
     /**
-     * Notes whether the run was [refused], beside the task's own results, which Gradle keeps with them, and beside the
-     * map, where the note outlives a `build` directory someone deleted and Gradle did not see go.
+     * Has Gradle not store the result, and notes beside the map that no run over it is to be told to run none again. In this
+     * checkout the result itself keeps the next one from that ([RunsNone]); the note does where `build` is gone, which
+     * Gradle does not always see, and would then take the run refused here for up to date.
      */
-    fun mark(test: Test, refused: Boolean) {
-        val results = inResults(test)
-        if (!refused) {
-            results.delete()
-            return
-        }
-        results.run { parentFile.mkdirs(); writeText(NOTE) }
-        // With no room beside the map the note among the results stands alone.
-        runCatching { besideMap(mapDir).writeText(FilterRule.mapIdentity(mapDir)) }
+    fun refuse(task: Task) {
+        // Where nothing can be written beside the map, a selecting run has no change set to hand over and runs every test.
+        runCatching { note(mapDir).writeText(FilterRule.mapIdentity(mapDir)) }
+        // Throws where Gradle does: a task that fails stores nothing either.
+        checkNotNull(METHOD).invoke(task.outputs)
     }
 
     companion object {
-        private fun inResults(test: Test) = File(test.binaryResultsDirectory.get().asFile, MAY_RUN_FILE)
-        private fun besideMap(mapDir: File) = File(mapDir, MAY_RUN_FILE)
+        private fun note(mapDir: File) = File(mapDir, MAY_RUN_FILE)
 
-        /** Whether an earlier run told to run none could not show it: in this checkout's results, or over this very map. */
-        fun isRefused(test: Test, mapDir: File): Boolean = inResults(test).exists() ||
-            besideMap(mapDir).run { isFile && readText() == FilterRule.mapIdentity(mapDir) }
-
-        /** Throws where Gradle does: a task that fails stores nothing either. */
-        fun refuse(task: Task) {
-            checkNotNull(METHOD).invoke(task.outputs)
-        }
+        /** Whether an earlier run over this very map was told to run none and could not show it. */
+        fun isRefused(mapDir: File): Boolean = note(mapDir).run { isFile && readText() == FilterRule.mapIdentity(mapDir) }
 
         private val WORKER = Regex("Gradle Test Executor (\\d+)")
         private const val MAY_RUN_FILE = "yoriwake-may-run"
-        private const val NOTE = "A test started in a run that was told to run none.\n"
 
         /** The Gradle versions whose refusal a test of this build has seen work, by exact number. */
         private val TESTED = setOf("8.14", "9.4.1", "9.8.0", "9.9.4")

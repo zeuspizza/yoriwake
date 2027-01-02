@@ -548,14 +548,13 @@ private fun keyOnWhatRuns(
 
 /**
  * After a run told to run no test, whose test JVMs were to be handed [expected], keeps its result only when
- * each of them shows it ([RefusedStore]). One refused before stays so in this checkout.
+ * each of them shows it ([RefusedStore]).
  */
 private fun keepOnlyWhatWasShown(test: Test, mapDir: File, expected: (Test) -> String?) {
     val store = RefusedStore(File(test.temporaryDir, "yoriwake-attestation"), mapDir)
     test.addTestListener(store)
     test.doFirst(YORIWAKE_ACTION) { each ->
         val task = each as Test
-        store.starting(task)
         if (expected(task) != null) store.expect(task)
     }
     test.doLast(YORIWAKE_ACTION) { each ->
@@ -564,9 +563,8 @@ private fun keepOnlyWhatWasShown(test: Test, mapDir: File, expected: (Test) -> S
         val why = handed?.let(store::whyNot)
         if (why != null) {
             task.logger.info("[yoriwake] ${task.path}: this result stands for no other change, as $why")
-            RefusedStore.refuse(task)
+            store.refuse(task)
         }
-        store.mark(task, refused = why != null || handed == null && store.refusedBefore)
     }
 }
 
