@@ -46,7 +46,7 @@ EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 DETAIL_LINES = 20
 MESSAGE_LENGTH = 160
 # The artifact a job's test results are in, by the job's name; test_ci.py keeps it to the workflows'
-# own names. The unit jobs upload theirs only when they fail.
+# own names. The unit jobs upload theirs only when they fail, but for the one on Windows.
 RESULTS_OF = (
     (r"(\w+) / Gradle ([\d.]+) / JDK (\d+) / shard (\d+) of (\d+)", r"cell-\1-\2-\3-\4-of-\5"),
     (r"unit suites on (\w+)", r"test-results-\1-unit"),

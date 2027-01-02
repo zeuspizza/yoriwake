@@ -1171,7 +1171,8 @@ jobs:
       - if: needs.changes.outputs.unit != 'false'
         shell: bash
         run: ./gradlew build -x functionalTest -x functionalTestGradle9 -Pyoriwake.functional.coverage=false --continue --build-cache --console=plain
-      # A person reads it when the Windows unit build failed, or for the classes its time goes to, also of one cut off.
+      # A person reads it when the Windows unit build failed, or for where its time goes; of a run cut off it
+      # holds the suites that had ended.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -36,7 +36,9 @@ class CommitHooksTest {
     private companion object {
         /** Holds each kind of repository once, for the tests to copy. */
         @TempDir @JvmStatic lateinit var shared: File
-        val made = mutableSetOf<String>()
+
+        /** By [shared] and kind, as the class may run again in one JVM. */
+        val made = mutableMapOf<String, File>()
     }
 
     private class Ended(val exit: Int, val output: String)
@@ -70,21 +72,25 @@ class CommitHooksTest {
      */
     private fun repository(name: String = "pre-commit", dirty: Boolean = false) {
         File(dir, "gitconfig").writeText(
-            "[user]\nname=t\nemail=t@t\n[commit]\ngpgsign=false\n[init]\ndefaultBranch=main\n[protocol \"file\"]\nallow=always\n" +
+            "[user]\nname=t\nemail=t@t\n[commit]\ngpgsign=false\n[init]\ndefaultBranch=main\ndefaultRefFormat=files\n[protocol \"file\"]\nallow=always\n" +
                 "[gc]\nauto=0\n[maintenance]\nauto=false\n",
         )
-        val kept = File(shared, if (dirty) "dirty" else "clean")
-        if (made.add(kept.name)) {
-            if (dirty) repository()
-            repo = kept
-            if (dirty) { copy(File(shared, "clean"), kept); dirty() } else clean()
-        }
+        val kept = kept(dirty)
         // Another directory each time, as Windows does not delete one that a process still uses.
         val own = File(dir, "work${++started}")
         copy(kept, own)
         repo = own
         File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sources, "demo/hooks/$name").readText()); setExecutable(true) }
         assertFalse("\r" in File(repo, ".git/hooks/$name").readText(), "checked out with line endings a shell takes for part of a command")
+    }
+
+    /** The repository of its kind to copy, made on first use; only a whole one is kept. */
+    private fun kept(dirty: Boolean): File = made.getOrPut("$shared $dirty") {
+        val clean = if (dirty) kept(false) else null
+        val at = Files.createTempDirectory(shared.toPath(), "kept").toFile()
+        repo = File(at, "repo")
+        if (clean == null) clean() else { copy(clean, repo); dirty(File(at, "library")) }
+        repo
     }
 
     /** With times and executable bits. Git still finds each file another one than it noted, and so compares it. */
@@ -134,7 +140,8 @@ class CommitHooksTest {
 
     private fun indexFile() = File(repo, ".git/index").readBytes().toList()
 
-    private fun refs() = File(repo, ".git/refs").walk().filter(File::isFile).sorted().joinToString { "${it.name} ${it.readText()}" }
+    private fun refs() = (File(repo, ".git/refs").walk() + File(repo, ".git/packed-refs")).filter(File::isFile).sorted()
+        .joinToString { "${it.relativeTo(repo).invariantSeparatorsPath} ${it.readText()}" }
 
     /**
      * Every file of [where] with its bytes and its executable bit, and what the index holds. Not the index
@@ -149,8 +156,8 @@ class CommitHooksTest {
 
     private val running = mapOf("YORIWAKE_HOOK" to "run")
 
-    private fun dirty() {
-        val library = File(shared, "library").apply { mkdirs() }
+    private fun dirty(library: File) {
+        library.mkdirs()
         done("init", "-q", where = library)
         File(library, "inner").writeText("1\n")
         done("add", ".", where = library); done("commit", "-qm", "library", where = library)
@@ -279,6 +286,13 @@ class CommitHooksTest {
         val ended = git("commit", "-qm", "c", env = running)
         assertEquals(1, ended.exit, ended.output)
         for (name in listOf("f", "crlf", "sub")) assertContains(ended.output, "\n    $name\n")
+
+        // Still a submodule to git, whatever became of the file that describes it.
+        done("update-index", "--no-assume-unchanged", "f"); done("update-index", "--no-skip-worktree", "crlf")
+        done("checkout", "-q", "--", "f", "crlf"); done("rm", "-q", "-f", ".gitmodules")
+        val undescribed = git("commit", "-qm", "c", env = running)
+        assertEquals(1, undescribed.exit, undescribed.output)
+        assertContains(undescribed.output, "\n    sub\n")
     }
 
     @Test
