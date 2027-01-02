@@ -1986,7 +1986,7 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   that a `dependsOn` entry or a `yoriwake-depends-on:` tag names, is an input of the test task by its
   content, so each edit runs the task again; for another module's resource or build file, every
   module's test task, which then leaves out what it does not reach. Another module's class source is
-  one unless the last run over the same changes left tests out and left the source out too: that run notes
+  one unless the last run over the same changes left the source out and started no test class: that run notes
   so (`kept-sources.tsv`, beside the map and no part of it), and a further edit of it leaves the task up to
   date. One case leaves the task up to date, as Gradle without yoriwake does: a run that declined or
   refused before it had a change set (a base git cannot diff, a map of unknown age, more changed files

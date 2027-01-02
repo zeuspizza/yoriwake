@@ -229,7 +229,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         val source = "beta/src/main/java/dev/beta/Max.java"
         fun text(n: Int, comment: String = "") = "package dev.beta;\nclass Max { int n = $n; }$comment\n"
         val property = "System.getProperty(\"sources\")"
-        class Shape(val name: String, val beta: String = "", val own: String = "", val read: String = property, val changed: String = source, val runs: Boolean = true, val beside: String? = null)
+        class Shape(val name: String, val beta: String = "", val own: String = "", val read: String = property, val changed: String = source, val runs: Boolean = true, val body: String = "", val beside: String? = null)
         val handed = "systemProperty(\"sources\", at)"
         val joined = "String.join(\"/\", \"beta\", \"src\", \"main\")"
         fun byBeta(action: String) = "rootProject.tasks.withType<Test>().configureEach { val at = file(\"src\").path; $action }\n"
@@ -243,7 +243,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             Shape("named by the class", read = "\"beta/src/main/java/dev/beta/Max.java\""),
             Shape("a test source of a dependency", byBeta(handed), "\ndependencies { testImplementation(project(\":beta\")) }\n", changed = "beta/src/test/java/dev/beta/Max.java"),
             Shape("a dependency's, its text handed over", byBeta(handed), "\ndependencies { testImplementation(project(\":beta\")) }\n"),
-            Shape("read by nothing", byBeta("systemProperty(\"sources\", rootProject.file(\"src/main\").path)"), runs = false),
+            Shape("read by nothing", byBeta("systemProperty(\"sources\", rootProject.file(\"src/main\").path)"), runs = false, body = "new Alpha();"),
             Shape("in a directory of beta's with a src of its own", byBeta(handed.replace("at)", "file(\"tools\").path)")), changed = "beta/tools/src/main/java/dev/beta/Max.java"),
         ).mapNotNull { shape ->
             val dir = File(root, shape.name).apply { mkdirs() }
@@ -255,6 +255,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
                     import java.nio.file.*;
                     class TextTest {
                         @org.junit.jupiter.api.Test void isThree() throws Exception {
+                            ${shape.body}
                             try (var files = Files.walk(Path.of(${shape.read}))) {
                                 for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator)
                                     org.junit.jupiter.api.Assertions.assertFalse(Files.readString(file).contains("n = 4"));
@@ -284,8 +285,139 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     /**
-     * The run between the two edits is refused, as its tests start with another property, and so judges no source. In
-     * optimistic mode it records no map either, which would be another reason to run again.
+     * Nothing links these tests to the source, its path put together as they run: each runs for another reason. In `idle`
+     * no test starts, so its task stays up to date.
+     */
+    @Test
+    fun `a second edit of a source a test reads runs the test again, whatever the test ran for`(@TempDir root: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        fun reader(annotations: String = "", covers: Boolean = true, refused: String = "4") = """
+            package ${if (covers) "dev.sample" else "elsewhere"};
+            import java.nio.file.*;
+            class TextTest {
+                $annotations @org.junit.jupiter.api.Test void reads() throws Exception {
+                    ${if (covers) "new Alpha().twice(1);" else ""}
+                    String held = Files.readString(Path.of(String.join("/", "..", "beta", "src", "main", "java", "dev", "beta", "Max.java")));
+                    if (held.matches("(?s).*n = [$refused];.*")) throw new AssertionError(held);
+                }
+            }
+        """.trimIndent()
+        val test = "src/test/java/dev/sample/TextTest.java"
+        // A test alone, in a package of no module's classes: its row in the map covers no class.
+        val bare = "uncovered"
+        val modules = mapOf(
+            bare to reader(covers = false), "pinned" to reader(), "tagged" to reader("@org.junit.jupiter.api.Tag(\"yoriwake-always-run\")"),
+            "failed" to reader(refused = "45"), "added" to null, "selected" to reader(), "idle" to reader(),
+        )
+        val wrong = listOf(emptyList(), listOf("--build-cache")).flatMap { flags ->
+            val dir = File(root, "build${flags.size}").apply { mkdirs() }
+            build(
+                dir, source to text(5), "beta/build.gradle.kts" to "plugins { java }\n",
+                *modules.flatMap { (name, reads) ->
+                    listOfNotNull(
+                        "$name/build.gradle.kts" to minimalBuild + if (name == "pinned") "\nyoriwake { alwaysRun.add(\"*TextTest*\") }\n" else "",
+                        reads?.let { "$name/${if (name == bare) test.replace("dev/sample", "elsewhere") else test}" to it },
+                    ) + if (name == bare) emptyList() else listOf("$name/${oneClass.first}" to oneClass.second, "$name/${oneTest.first}" to oneTest.second)
+                }.toTypedArray(),
+            )
+            File(dir, "settings.gradle.kts").writeText(
+                "rootProject.name = \"sample\"\ninclude(\"beta\", ${modules.keys.joinToString { "\"$it\"" }})\n" +
+                    "buildCache { local { directory = rootDir.resolveSibling(rootDir.name + \"-cache\") } }\n",
+            )
+            committed(dir)
+            val tasks = modules.keys.map { ":$it:test" }.toTypedArray()
+            fun outcomes(vararg options: String) = runner(dir, *tasks, "--continue", *flags.toTypedArray(), *options).run()
+                .let { run -> modules.keys.associateWith { run.task(":$it:test")?.outcome } }
+            assertEquals(modules.keys.associateWith { if (it == "failed") TaskOutcome.FAILED else TaskOutcome.SUCCESS }, outcomes())
+            File(dir, "added/$test").writeText(reader())
+            File(dir, "selected/${oneClass.first}").writeText(oneClass.second.replace("n * 2", "n + n"))
+            listOf(
+                3 to modules.keys.associateWith { TaskOutcome.SUCCESS }, 3 to modules.keys.associateWith { TaskOutcome.UP_TO_DATE },
+                4 to modules.keys.associateWith { if (it == "idle") TaskOutcome.UP_TO_DATE else TaskOutcome.FAILED },
+            ).flatMapIndexed { at, (n, expected) ->
+                File(dir, source).writeText(text(n))
+                outcomes("-Pyoriwake.select", "-Pyoriwake.base=HEAD").filter { (name, outcome) -> outcome != expected[name] }
+                    .map { (name, outcome) -> "$flags, step ${at + 1}, $name: $outcome" }
+            }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    /** An action of the build's stops the run between the two edits, and Gradle keeps the result of the one before it. */
+    @Test
+    fun `a second edit of a source a test reads runs it again after a run that stopped before its tests`(@TempDir dir: File) {
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        build(
+            dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "beta/build.gradle.kts" to "plugins { java }\n",
+            "build.gradle.kts" to rootBuild("val stop = layout.buildDirectory.file(\"stop\")\n    doFirst { check(!stop.get().asFile.exists()) }"),
+            oneClass, oneTest, source to text(3), "notes.dat" to "1",
+            "src/test/java/dev/sample/TextTest.java" to """
+                package dev.sample;
+                import java.nio.file.*;
+                class TextTest {
+                    @org.junit.jupiter.api.Test void reads() throws Exception {
+                        new Alpha().twice(1);
+                        if (Files.readString(Path.of(String.join("/", "beta", "src", "main", "java", "dev", "beta", "Max.java"))).contains("n = 4")) throw new AssertionError();
+                    }
+                }
+            """.trimIndent(),
+        )
+        committed(dir)
+        runner(dir, ":test").build()
+        // Every test runs for the other file.
+        fun outcome(n: Int, notes: String): TaskOutcome? {
+            File(dir, source).writeText(text(n))
+            File(dir, "notes.dat").writeText(notes)
+            return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().task(":test")?.outcome
+        }
+        val stop = File(dir, "build/stop")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome(2, "2"))
+        stop.writeText("")
+        assertEquals(TaskOutcome.FAILED, outcome(2, "3"))
+        stop.delete()
+        assertEquals(TaskOutcome.FAILED, outcome(4, "2"))
+    }
+
+    /** A result from the build cache leaves no note: the last one is of a run that started nothing, and tells nothing of it. */
+    @Test
+    fun `a second edit of a source a test reads runs it again after a result from the build cache`(@TempDir root: File) {
+        val dir = File(root, "build").apply { mkdirs() }
+        val source = "beta/src/main/java/dev/beta/Max.java"
+        fun text(n: Int) = "package dev.beta;\nclass Max { int n = $n; }\n"
+        build(
+            dir, "build.gradle.kts" to minimalBuild, "beta/build.gradle.kts" to "plugins { java }\n", oneClass, oneTest, source to text(3),
+            "src/test/java/dev/sample/TextTest.java" to """
+                package dev.sample;
+                import java.nio.file.*;
+                class TextTest {
+                    @org.junit.jupiter.api.Test void reads() throws Exception {
+                        new Alpha().twice(1);
+                        if (Files.readString(Path.of(String.join("/", "beta", "src", "main", "java", "dev", "beta", "Max.java"))).contains("n = 4")) throw new AssertionError();
+                    }
+                }
+            """.trimIndent(),
+        )
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(\"beta\")\nbuildCache { local { directory = rootDir.resolveSibling(\"cache\") } }\n")
+        committed(dir)
+        runner(dir, ":test").build()
+        fun outcome(n: Int, vararg options: String): TaskOutcome? {
+            File(dir, source).writeText(text(n))
+            return runner(dir, ":test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "--build-cache", *options).run().task(":test")?.outcome
+        }
+        val pinned = "-Pyoriwake.alwaysRun=*TextTest*"
+
+        assertEquals(
+            listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.FAILED),
+            listOf(outcome(2, pinned), outcome(2), outcome(2, pinned), outcome(4, pinned)),
+        )
+    }
+
+    /**
+     * The first run starts no test. The one between the two edits is refused, as its tests start with another property,
+     * and so judges no source. In optimistic mode it records no map either, which would be another reason to run again.
      */
     @Test
     fun `a second edit of a sibling's class source counts after a run that was refused for another reason`(@TempDir dir: File) {
@@ -297,7 +429,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             "beta/build.gradle.kts" to "plugins { java }\nif (hasProperty(\"hand\")) rootProject.tasks.withType<Test>().configureEach { systemProperty(\"sources\", file(\"src/main\").path) }\n",
             oneClass, oneTest, source to text(3),
             path to test.replace("p.toString().endsWith(\".fixture\")", "Files.isRegularFile(p)")
-                .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(false, Files.readString(found).contains(\"n = 5\"))"),
+                .replace("assertEquals(\"3\", Files.readString(found).trim())", "assertEquals(false, Files.readString(found).contains(\"n = 4\"))").replace("try (Stream", "new Alpha(); try (Stream"),
         )
         committed(dir)
         runner(dir, ":test").build()
@@ -307,8 +439,8 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         }
 
         assertEquals(TaskOutcome.SUCCESS, outcome(4))
-        assertEquals(TaskOutcome.SUCCESS, outcome(4, "-Phand"))
-        assertEquals(TaskOutcome.FAILED, outcome(5, "-Phand"))
+        assertEquals(TaskOutcome.SUCCESS, outcome(5, "-Phand"))
+        assertEquals(TaskOutcome.FAILED, outcome(4, "-Phand"))
     }
 
     /** The first edit runs the test and passes; Gradle must not take the second for no change of the task's. */

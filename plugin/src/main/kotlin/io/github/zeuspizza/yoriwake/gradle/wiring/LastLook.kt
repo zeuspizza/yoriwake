@@ -11,7 +11,6 @@ import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
-import io.github.zeuspizza.yoriwake.gradle.change.KeptSources
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
@@ -70,7 +69,7 @@ internal class LastLook(
 
     override fun execute(task: Task) {
         val test = task as Test
-        if (declinedUnderDevelocity(test)) return KeptSources.keepAll(mapDir)
+        if (declinedUnderDevelocity(test)) return
         var late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         StartScope.complete(mapDir, if (late.isEmpty()) JacocoSwap.agentScope(test) else null)
         // What such a type sets as it runs the tests, no look before them sees.
@@ -122,8 +121,6 @@ internal class LastLook(
             whatMoved(compared, test.classpath.files) { again(test.classpath.files, it) }
                 ?: handedLate(compared, test.classpath.files) { handedAtStart(test, HandedPlaces(it.rootDir, it.leftOutUnder.keys)) }?.also { pathHanded = true }
         } ?: return
-        // Of a run that runs every test nobody asked what the tests read.
-        KeptSources.keepAll(mapDir)
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
         val (kind, reason) = unseen ?: when {

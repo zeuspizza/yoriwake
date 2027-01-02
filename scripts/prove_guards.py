@@ -233,6 +233,7 @@ REFUSED_STORE = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiri
 JVM_START = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JvmStart.kt"
 HAND_OVER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/HandOver.java"
 ATTESTATION = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/Attestation.java"
+COUNTS_SOURCES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/CountsSourcesOnStart.kt"
 KEPT_SOURCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/KeptSources.kt"
 LINKED_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/LinkedPaths.kt"
 REAL_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/RealPaths.kt"
@@ -875,7 +876,7 @@ def unit_suite():
          # Which class files an isolated recording lets share a JVM, and what Gradle sees of its two rounds.
          "--tests", "*TestHoldersTest*", "--tests", "*TwoRoundsTest*",
          # Which test classes the map has a row for each test of, and what may run a test, or code, all the same.
-         "--tests", "*RecordedTestsTest*", "--tests", "*RunsNoneTest*", "--tests", "*JUnitTypesTest*", "--tests", "*JvmStartTest*", "--tests", "*RefusedStoreTest*",
+         "--tests", "*RecordedTestsTest*", "--tests", "*RunsNoneTest*", "--tests", "*JUnitTypesTest*", "--tests", "*JvmStartTest*", "--tests", "*RefusedStoreTest*", "--tests", "*CountsSourcesOnStartTest*",
          # An answer about the tree is shared only by those who asked before it was begun.
          "--tests", "*AskedTogetherTest*",
          # The JaCoCo a class is judged by: the map's and this run's, how the map keeps the older
@@ -7612,23 +7613,26 @@ MUTATIONS = [
      maven_suite, "a sibling's files a tracked link gives the module keep their edits, a new one too"),
     # Another module's source the tests read as text is no input of the task, so its second edit is asked for.
     ("a second edit of a source the tests read as text leaves the task up to date", KEPT_SOURCES,
-     "        if (rows.all { (kind, path, held) -> kind != KEPT || contentOf(rootDir, path) == held }) return input", "        if (true) return input",
+     "        if (same) return input", "        if (true) return input",
      functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
     ("a second edit of a source no run counts runs the task", KEPT_SOURCES,
      "        val rows = read(mapDir) ?: return now", "        val rows = read(mapDir)?.takeIf { false } ?: return now",
      functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
-    ("a second edit counts no source only the last look keeps", LAST_LOOK,
-     "        // Of a run that runs every test nobody asked what the tests read.\n        KeptSources.keepAll(mapDir)\n", "",
-     functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
-    ("a run that runs every test notes a source as left out", SELECTING_STEP,
-     "        if (!outlook.fullRun && !inputs.observing) host.counted(", "        if (!inputs.observing) host.counted(",
-     functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
-    ("an observing run notes another module's source as left out", SELECTING_STEP,
-     "        if (!outlook.fullRun && !inputs.observing) host.counted(", "        if (!outlook.fullRun) host.counted(",
-     functional_suite, "an observing run runs every test again on a second edit of an unrelated module's class source"),
-    ("a run the step refused notes a source as left out", SELECTION_WIRING,
-     "        if (test.systemProperties[SELECT_PROPERTY]?.toString() == \"true\") noteCounted(counted)", "        noteCounted(counted)",
-     functional_suite, "a second edit of a sibling's class source the tests read as text runs them again"),
+    ("a run that starts a test counts no other source", COUNTS_SOURCES,
+     "        if (!counted) KeptSources.keepAll(mapDir)\n", "",
+     functional_suite, "a second edit of a source a test reads runs the test again, whatever the test ran for"),
+    ("a run that stops before its tests replaces the last one's note of kept sources", SELECTION_WIRING,
+     "sources.atStart { KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput) }", "KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput)",
+     functional_suite, "a second edit of a source a test reads runs it again after a run that stopped before its tests"),
+    ("a source left out may come or go unseen", KEPT_SOURCES,
+     "else File(rootDir, path).exists() == (held != ABSENT)", "else true",
+     unit_suite, "a source left out counts once it is gone or back"),
+    ("a cached result is taken beside a note of a source left out", KEPT_SOURCES,
+     "            read(mapDir).orEmpty().let { rows -> rows.none { it[0] == LEFT } || rows.first()[1] != of(changed) }", "            true",
+     functional_suite, "a second edit of a source a test reads runs it again after a result from the build cache"),
+    ("a class that starts counts no source", COUNTS_SOURCES,
+     "RefusedStore.workerOf(suite) == null) count()", "false) count()",
+     unit_suite, "a run counts each source once a class or a test of it starts, and none where nothing does"),
     ("a refused run leaves an earlier run's note of kept sources", SELECTION_WIRING,
      "        note(paths.toSet())\n", "",
      functional_suite, "a second edit of a sibling's class source counts after a run that was refused for another reason"),

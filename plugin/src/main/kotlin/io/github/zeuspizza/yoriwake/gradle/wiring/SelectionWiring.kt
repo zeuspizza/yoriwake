@@ -419,11 +419,13 @@ internal fun TestTaskWiring.configureSelection(
             host,
         )
     }
+    val sources = CountsSourcesOnStart(mapDir)
+    test.addTestListener(sources)
     test.doFirst(YORIWAKE_ACTION) {
         // Each source counts until the step below left it out: a run refused before it, or in it, runs every test.
         val otherSources = KeptSources.among(paths, classpathFacts.moduleDirs, classpathFacts.ownPath)
         val sourcesInput = KeptSources.input(mapDir, rootDir, paths, otherSources)
-        val note = { counted: Set<String> -> KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput) }
+        val note = { counted: Set<String> -> sources.atStart { KeptSources.write(mapDir, rootDir, paths, otherSources, counted, sourcesInput) } }
         note(paths.toSet())
         // Decided by a check below, which runs before this action and captures.
         if (refusedAtExecution(test)) {
@@ -1388,9 +1390,7 @@ private class GradleSelectingHost(
             )
         }.isSuccess
 
-    override fun counted(changed: Collection<String>, counted: Set<String>) {
-        if (test.systemProperties[SELECT_PROPERTY]?.toString() == "true") noteCounted(counted)
-    }
+    override fun counted(changed: Collection<String>, counted: Set<String>) = noteCounted(counted)
 
     override fun captureNothingButKeep(everyTest: Boolean): Boolean {
         val kind = test.systemProperties[REFUSED_KIND_PROPERTY]?.toString()

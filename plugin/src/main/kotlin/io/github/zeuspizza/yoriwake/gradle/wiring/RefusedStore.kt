@@ -32,7 +32,7 @@ internal class RefusedStore(private val directory: File, private val mapDir: Fil
     override fun beforeSuite(suite: TestDescriptor) {
         // The run itself is the one suite without a parent.
         if (suite.parent == null) return
-        val worker = WORKER.matchEntire(suite.name)?.groupValues?.get(1).takeIf { suite.className == null && suite.parent?.parent == null }
+        val worker = workerOf(suite)
         if (worker == null) started = true else workers += worker
     }
 
@@ -108,6 +108,10 @@ internal class RefusedStore(private val directory: File, private val mapDir: Fil
         fun refuse(task: Task) {
             checkNotNull(METHOD).invoke(task.outputs)
         }
+
+        /** The test JVM that [suite] stands for; null for one below it, of which code has run. */
+        fun workerOf(suite: TestDescriptor): String? =
+            WORKER.matchEntire(suite.name)?.groupValues?.get(1).takeIf { suite.className == null && suite.parent?.parent == null }
 
         private val WORKER = Regex("Gradle Test Executor (\\d+)")
         private const val MAY_RUN_FILE = "yoriwake-may-run"

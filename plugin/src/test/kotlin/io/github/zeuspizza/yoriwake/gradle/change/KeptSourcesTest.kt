@@ -60,8 +60,11 @@ class KeptSourcesTest {
     @Test
     fun `a result is another checkout's only where the input tells what every source holds`() {
         assertTrue(KeptSources.tellsAll(map, root, changed, sources), "no run noted anything")
-        note(sources[0])
+        note(*sources.toTypedArray())
         assertTrue(KeptSources.tellsAll(map, root, changed, sources))
+        note(sources[0])
+        assertFalse(KeptSources.tellsAll(map, root, changed, sources), "a source left out, whatever it holds")
+        assertTrue(KeptSources.tellsAll(map, root, changed + "more", sources), "a note over other changes says nothing of this run")
         write(sources[1], "two")
         assertFalse(KeptSources.tellsAll(map, root, changed, sources))
         write(sources[0], "two")
@@ -84,13 +87,26 @@ class KeptSourcesTest {
     }
 
     @Test
-    fun `what only the last look sees counts every source`() {
+    fun `a source left out is counted once all are kept`() {
         note()
         val first = input()
         KeptSources.keepAll(map)
         assertEquals(first, input())
         write(sources[1], "two")
         assertNotEquals(first, input())
+    }
+
+    @Test
+    fun `a source left out counts once it is gone or back`() {
+        note()
+        val first = input()
+        File(root, sources[0]).delete()
+        val gone = input()
+        assertNotEquals(first, gone)
+        note()
+        assertEquals(gone, input())
+        write(sources[0], "one")
+        assertNotEquals(gone, input())
     }
 
     @Test

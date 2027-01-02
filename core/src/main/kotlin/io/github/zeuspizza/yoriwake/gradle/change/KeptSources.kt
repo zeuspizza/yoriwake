@@ -12,8 +12,8 @@ import java.security.MessageDigest
  * and which ones a run counted, rather than leaving them out, is known only once it judged its change set.
  *
  * So a run notes them. While each one the last run counted holds the same, the input is that run's; without
- * a note over the same changes, it is the content of them all. A run that runs every test counts each, as
- * nobody asked what its tests read.
+ * a note over the same changes, it is the content of them all. A run in which a test starts counts each,
+ * as nobody asked what it reads.
  */
 internal object KeptSources {
 
@@ -23,6 +23,7 @@ internal object KeptSources {
     private const val NOTED = "noted"
     private const val KEPT = "kept"
     private const val LEFT = "left"
+    private const val ABSENT = "absent"
 
     /** Those of [changed] that are a class source, by their name, of a module other than [ownPath]. */
     fun among(changed: Collection<String>, moduleDirs: Map<String, String>, ownPath: String): List<String> = changed.filter { path ->
@@ -41,7 +42,7 @@ internal object KeptSources {
         )
     }
 
-    /** Counts every source noted in [mapDir], as when only the last look before the tests saw what reaches them. */
+    /** Counts every source noted in [mapDir]: whatever a test of the run started for, it may read one. */
     fun keepAll(mapDir: File) {
         read(mapDir)?.let { rows -> write(mapDir, rows.map { row -> if (row[0] == LEFT) listOf(KEPT) + row.drop(1) else row }) }
     }
@@ -52,14 +53,23 @@ internal object KeptSources {
         val rows = read(mapDir) ?: return now
         val (kind, changes, input) = rows.first()
         if (kind != NOTED || changes != of(changed)) return now
-        if (rows.all { (kind, path, held) -> kind != KEPT || contentOf(rootDir, path) == held }) return input
+        // One left out counts where it came or went: a test may have listed its directory.
+        val same = rows.drop(1).all { (kind, path, held) ->
+            if (kind == KEPT) contentOf(rootDir, path) == held else File(rootDir, path).exists() == (held != ABSENT)
+        }
+        if (same) return input
         // Never the last run's again: it may have had this content as its input, and read another.
         return digest("$now\u0000$input".toByteArray())
     }
 
-    /** Whether that is what they hold, and tells nothing of an earlier run: a result under it may be another checkout's. */
+    /**
+     * Whether that is what they hold, and tells nothing of an earlier run: a result under it may be another checkout's.
+     * False beside a note of one left out, which speaks for the run that wrote it alone: a result taken from elsewhere
+     * would leave it standing, and the next edit would find the task up to date.
+     */
     fun tellsAll(mapDir: File, rootDir: File, changed: Collection<String>, sources: Collection<String>): Boolean =
-        input(mapDir, rootDir, changed, sources) == now(rootDir, sources)
+        input(mapDir, rootDir, changed, sources) == now(rootDir, sources) &&
+            read(mapDir).orEmpty().let { rows -> rows.none { it[0] == LEFT } || rows.first()[1] != of(changed) }
 
     private fun now(rootDir: File, sources: Collection<String>) = of(sources.sorted().associateWith { contentOf(rootDir, it) })
 
@@ -88,7 +98,7 @@ internal object KeptSources {
     private fun contentOf(rootDir: File, path: String): String = runCatching {
         // git quotes a name it cannot print, which then names no file here.
         check(!path.startsWith('"'))
-        File(rootDir, path).let { if (it.exists()) digest(it.readBytes()) else "absent" }
+        File(rootDir, path).let { if (it.exists()) digest(it.readBytes()) else ABSENT }
     }.getOrElse { "unknown ${System.nanoTime()}" }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
