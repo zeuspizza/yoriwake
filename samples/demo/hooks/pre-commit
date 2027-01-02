@@ -1,7 +1,9 @@
 #!/bin/sh
 # Lists the tests this commit's change reaches, or runs them with YORIWAKE_HOOK=run.
 # Copy it to .git/hooks/pre-commit and make it executable. It changes no file and no git state.
-list='./gradlew -q --console=plain yoriwakeRelated'
+list='./gradlew -q --console=plain --no-watch-fs yoriwakeRelated'
+# Gradle's alone: while it watches the files it can miss an edit made just before, on a Mac.
+run_flag=--no-watch-fs
 
 text() { printf '%s\n' "$1"; }
 say() { text "[yoriwake] $(basename "$0"): $1"; }
@@ -50,7 +52,7 @@ if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]
 fi
 if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
     told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
-        build "$run" < /dev/null || exit 1
+        build "$run $run_flag" < /dev/null || exit 1
     done || exit 1
 elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
     say "the build gave no answer"

@@ -124,7 +124,7 @@ final class Lookup {
     }
 
     private String recordCommand() {
-        return build.host == BuildQuery.Host.GRADLE ? "./gradlew test" : "mvn verify";
+        return build.host == BuildQuery.Host.GRADLE ? "./gradlew test " + BuildQuery.NO_WATCHING : "mvn verify";
     }
 
     // ---------------------------------------------------------------- what is asked

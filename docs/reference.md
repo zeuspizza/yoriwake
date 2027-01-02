@@ -218,6 +218,9 @@ Maven has no continuous build. A file watcher that starts a new `mvn test -Dyori
 selects the same way. Have it leave out `target/` and `.yoriwake/`, which every run writes, and start
 another run for a file saved while one is going.
 
+On a Mac Gradle may hear of a save late, and its cycle starts late; see
+[When Gradle misses an edit](#when-gradle-misses-an-edit).
+
 ## What it prints
 
 Every line carries the `[yoriwake]` prefix.
@@ -236,6 +239,7 @@ yoriwake adds nothing to a result file.
 | `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out. From 50 such tests on, when they are a quarter of the suite or more; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test: <class> failed in a Java process (a test JVM) of its own, …` | a recording with `isolatedCapture` or `isolatedCaptureBudget` had failing tests in classes it ran alone, which may need tests that usually run before them, or be failing anyway; five by name, with the command that tells. See [When a test fails only in its own JVM](#when-a-test-fails-only-in-its-own-jvm) |
 | `… BYPASS (…): …`, `… Filtered run (…): …`, `… Complement run: …` | a run asked to select or to complement that does not verify the change by itself, and what it ran; see [What a run says of itself](#what-a-run-says-of-itself) |
+| `:test: no test of this task ran a change that nothing has compiled: <sources>. …` | on Gradle: the task's tests ran, or count as up to date, on the classes of an earlier version of these sources; see [When Gradle misses an edit](#when-gradle-misses-an-edit) |
 | `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `First recording done: this full test run (…) is what yoriwake learns from. …` | at the end of the build that recorded for the first time: a table of what each setting would change here. See [What each setting would change](#what-each-setting-would-change) |
@@ -314,6 +318,8 @@ Files in the map directory that are meant to be read:
 - `map-recorded-here`: this clone's note that it recorded the map, for that report; see
   [who can write the map](#who-can-write-the-map-you-restore).
 - `test-probes.gz`: what each recorded test covered, under [`carryCoverage`](#the-coverage-of-left-out-tests) alone.
+- `compiled-sources.tsv`, `uncompiled-sources.tsv`: this checkout's notes of which text the classes of the changed
+  sources were made from, and of those [nothing compiled](#when-gradle-misses-an-edit); no part of the map.
 - `map-digest`: the map's digest, which [`-Pyoriwake.trustedMaps`](#who-can-write-the-map-you-restore)
   lists.
 
@@ -2177,6 +2183,55 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   [a map](#who-can-write-the-map-you-restore), with trusted runs.
 - **Edits that do not change bytecode.** A comment or formatting change is already served by
   Gradle's build cache, which is better than this tool for anything it covers.
+
+### When Gradle misses an edit
+
+On a Mac Gradle can build without an edit made just before, with yoriwake or without. Its daemon watches the
+files between two builds; the system may report a change late, and Gradle then takes the file for unchanged. The
+compile task is `UP-TO-DATE`, the tests run on the old classes, and the build is green. Seen with Gradle 8.14 and
+9.8, in 9 of 40 edits that a build followed at once in the worst of the runs tried, and never with
+`--no-watch-fs`; on Linux two tries missed none, and Windows was not tried. Waiting a few seconds does not help.
+Gradle has [a pull request](https://github.com/gradle/gradle/pull/38999) for it, open in January 2027. (Measured
+2 January 2027: macOS 27, 10 cores, four daemons at work in turn, each on its own copy of a two-module project.)
+
+**To rule it out,** have Gradle look at the files itself: `--no-watch-fs` for one build, or
+`org.gradle.vfs.watch=false` in `gradle.properties`, the project's or the one in your Gradle user home, for all of
+them. Gradle then looks at every file in each build: on the same machine 0.89 s in place of 0.86 s (means of 8) where
+nothing was to do in 100 modules with 10,000 sources. A [continuous build](#continuous-builds) needs the watching. The
+[done check](#the-done-check), the MCP tool, the commands it hands an agent and the sample
+[git hooks](#git-hooks) have the flag already.
+
+**A selecting run says when it happened:** `no test of this task ran a change that
+nothing has compiled: <sources>`. The task may be up to date itself. It is a warning, as Gradle's own build is green
+too; but the run's [`taskPassed`](#what-a-run-says-of-itself) is false, `incomplete` has `source-not-compiled`. Once
+the source is compiled, that answer is removed where the task does not run again, as after an edit in a comment. The same is said, rightly, where you left
+the compilation out with `-x`, where the build switches it off, and for a file saved while the build ran, after it was
+compiled.
+
+yoriwake tells it from the text the classes were made from, which a selecting run notes for each
+changed source it finds compiled (`compiled-sources.tsv`, beside the map and no part of it), and for the first
+edit after a recording from the map. So it does not see:
+
+- a resource or another file that is no Java, Kotlin, Groovy or Scala source, or a new source: a missed one
+  leaves nothing to compare;
+- a second edit, where no selecting run of this test task came after the first was compiled: only such a run notes it;
+- of the first edits since the recording: a deletion; a file moved into place with a time older than its classes; and one whose
+  old classes are not the map's any more, as after an update of a dependency, or never were, as with a map recorded on another JDK
+  or a module whose jar a plugin rewrites in place;
+- a first edit in a selecting run that runs everything without comparing the change, as with a full-run branch,
+  `largeChangeThreshold` or a map of unknown age, and any edit in a recording run. A map recorded so holds the new text with the old
+  classes, and later runs cannot tell either;
+- classes newer than the edit they are without: a source saved while it was being compiled, or, after a missed edit, a `clean`
+  that has Gradle take the old classes from its build cache;
+- a module of an included build, an Android or a Kotlin Multiplatform module, one whose jar is written outside its build directory, and
+  classes compiled without the name of their source file (`options.debug = false`);
+- anything in a build that runs no selecting test task.
+
+It can speak without cause in one case: the classes are made from the text as it is, no selecting run of this test
+task has seen them yet, and the source was saved again since, or a switch of branches or a CI checkout over a restored
+build directory wrote it again. That takes an edit that leaves the classes as the map has them: in comments, blank
+lines, the layout, the imports or a local variable's name, or a file recorded before it was committed whose line ends were
+of both kinds and are of one kind now. A build with `--rerun-tasks` ends it.
 
 ## JUnit 4 and the vintage engine
 
@@ -4244,6 +4299,7 @@ beside the files in `alsoChangedUnlinked`, which it does not count. It is the fi
 | `task-failed` | The build tool reports a failure the listed ones do not explain: a test process that could not start or crashed, a failed build step of the task, an isolated part of a budgeted recording that never ran, no failure listed at all, or only ones a retry passed. Also when it cannot tell. The `detail` says which tool |
 | `runner-not-journaled` | Tests ran, or may have run, on a runner the test JVM could not listen to, such as JUnit 3's own; or on plain JUnit 4 or TestNG with the build's XML report off, which alone shows a class the build could not load. The `detail` names the runner |
 | `develocity` | Develocity ran or chose the tests |
+| `source-not-compiled` | On Gradle, a selecting run's tests ran on the classes of an earlier version of a changed source, the `detail`: nothing [compiled it](#when-gradle-misses-an-edit) |
 | `journal-unreadable` | What a test JVM wrote could not be read whole, or is an earlier run's or another build's |
 
 ### What a run says of itself
@@ -6077,7 +6133,9 @@ export default { '*': () => 'sh hooks/pre-commit' }
 #!/bin/sh
 # Lists the tests this commit's change reaches, or runs them with YORIWAKE_HOOK=run.
 # Copy it to .git/hooks/pre-commit and make it executable. It changes no file and no git state.
-list='./gradlew -q --console=plain yoriwakeRelated'
+list='./gradlew -q --console=plain --no-watch-fs yoriwakeRelated'
+# Gradle's alone: while it watches the files it can miss an edit made just before, on a Mac.
+run_flag=--no-watch-fs
 
 text() { printf '%s\n' "$1"; }
 say() { text "[yoriwake] $(basename "$0"): $1"; }
@@ -6126,7 +6184,7 @@ if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]
 fi
 if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
     told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
-        build "$run" < /dev/null || exit 1
+        build "$run $run_flag" < /dev/null || exit 1
     done || exit 1
 elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
     say "the build gave no answer"
@@ -6146,8 +6204,10 @@ fi
 #!/bin/sh
 # Lists the tests the commits about to be pushed reach, or runs them with YORIWAKE_HOOK=run.
 # Copy it to .git/hooks/pre-push and make it executable. It changes no file and no git state.
-list='./gradlew -q --console=plain yoriwakeRelated'
+list='./gradlew -q --console=plain --no-watch-fs yoriwakeRelated'
 base_flag=-Pyoriwake.base
+# Gradle's alone: while it watches the files it can miss an edit made just before, on a Mac.
+run_flag=--no-watch-fs
 
 text() { printf '%s\n' "$1"; }
 say() { text "[yoriwake] $(basename "$0"): $1"; }
@@ -6220,7 +6280,7 @@ if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]
 fi
 if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
     told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
-        build "$run" < /dev/null || exit 1
+        build "$run $run_flag" < /dev/null || exit 1
     done || exit 1
 elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
     say "the build gave no answer"
@@ -6296,7 +6356,7 @@ pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
    project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
    with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline,
    on Gradle with configure on demand off, under which yoriwake declines, and without watching the file system, so
-   that Gradle looks at the files itself (steps 1 and 2 alike), and
+   that [Gradle looks at the files itself](#when-gradle-misses-an-edit) (steps 1 and 2 alike), and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 

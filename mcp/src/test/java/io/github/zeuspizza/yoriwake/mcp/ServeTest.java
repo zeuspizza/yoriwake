@@ -113,7 +113,7 @@ class ServeTest {
         write("test.json", judged(":test", entry("a.A", "class-not-executed") + "," + entry("a.B", "class-not-executed")));
         write("it.json", judged(":it", entry("a.A", "class-not-executed") + "," + entry("a.B", "executed")));
         assertTrue(text(result(serve(call(1, "{}", true)).get(0))).contains("\nUNCOVERED: 1 changed class no recorded test executes (map at 0123456789ab): a.A."
-                + " Which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base='HEAD~1'\n"));
+                + " Which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base='HEAD~1' --no-watch-fs\n"));
         assertFalse(text(result(serve(call(1, "{\"testTask\":\"test\"}", true)).get(0))).contains("UNCOVERED"), "the tests of the other task are not asked");
 
         write("it.json", judged(":it", entry("a.A", "class-not-executed") + "," + entry("a.B", "class-not-executed") + "," + entry("a.C", "class-not-executed") + ","
@@ -121,8 +121,8 @@ class ServeTest {
         write("test.json", judged(":test", entry("a.A", "class-not-executed") + "," + entry("a.B", "class-not-executed") + "," + entry("a.C", "class-not-executed") + ","
                 + entry("a.D", "class-not-executed")).replace("HEAD~1", "main"));
         assertTrue(text(result(serve(call(1, "{}", true)).get(0))).contains("\nUNCOVERED: 4 changed classes no recorded test executes (maps at 0123456789ab, fedcba):"
-                + " a.A, a.B, a.C and 1 more, in changedCode. Which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base='HEAD~1';"
-                + " ./gradlew yoriwakeChangedCoverage -Pyoriwake.base=main\n"));
+                + " a.A, a.B, a.C and 1 more, in changedCode. Which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base='HEAD~1' --no-watch-fs;"
+                + " ./gradlew yoriwakeChangedCoverage -Pyoriwake.base=main --no-watch-fs\n"));
 
         project(":", List.of(":", ":plain"), ":test", "test.json", ":it", "it.json");
         assertFalse(text(result(serve(call(1, "{}", true)).get(0))).contains("UNCOVERED"), "a project without an answer may run it");
@@ -189,11 +189,12 @@ class ServeTest {
         Map<String, Object> structured = cast(called.get("structuredContent"));
         Map<String, Object> task = cast(((List<Object>) structured.get("tasks")).get(0));
         assertEquals(1, ((List<Object>) task.get("tests")).size());
-        assertEquals("./gradlew :test -Pyoriwake.select", structured.get("runCommand"));
+        assertEquals("./gradlew :test -Pyoriwake.select --no-watch-fs", structured.get("runCommand"));
         assertTrue(text(called).startsWith("Nothing has run yet. COMPLETE"), text(called));
         // The values travel in the request file, never on the command line.
         assertTrue(request().contains("files=src/main/java/dev/demo/Alpha.java"), request());
         assertTrue(buildArguments().contains("--offline"));
+        assertEquals(1, buildArguments().stream().filter("--no-watch-fs"::equals).count(), buildArguments().toString());
         assertTrue(buildArguments().stream().noneMatch(a -> a.contains("Alpha")), String.valueOf(buildArguments()));
     }
 
@@ -347,7 +348,9 @@ class ServeTest {
 
         Map<String, Object> structured = cast(result(serve(call(1, "{\"base\":\"HEAD\"}", true)).get(0)).get("structuredContent"));
 
-        assertEquals("./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD -Dorg.gradle.configureondemand=false", structured.get("runCommand"));
+        assertEquals("./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD -Dorg.gradle.configureondemand=false --no-watch-fs", structured.get("runCommand"));
+        assertEquals("./gradlew :test -Pyoriwake.select " + BuildQuery.WHOLE_BUILD + " --no-watch-fs",
+                cast(((List<?>) structured.get("tasks")).get(0)).get("runCommand"), "an agent takes the task's own as soon");
     }
 
     @Test
@@ -357,7 +360,7 @@ class ServeTest {
 
         Map<String, Object> structured = cast(result(serve(call(1, "{}", true)).get(0)).get("structuredContent"));
 
-        assertEquals("./gradlew ':my app:test' -Pyoriwake.select", structured.get("runCommand"));
+        assertEquals("./gradlew ':my app:test' -Pyoriwake.select --no-watch-fs", structured.get("runCommand"));
     }
 
     @Test
@@ -366,7 +369,7 @@ class ServeTest {
 
         Map<String, Object> structured = cast(result(serve(call(1, "{}", true)).get(0)).get("structuredContent"));
 
-        assertEquals("./gradlew :test -Pyoriwake.select", structured.get("runCommand"));
+        assertEquals("./gradlew :test -Pyoriwake.select --no-watch-fs", structured.get("runCommand"));
     }
 
     @Test
@@ -516,7 +519,7 @@ class ServeTest {
         assertTrue(answers.mkdirs());
         Files.writeString(new File(answers, "project-lib.json").toPath(),
                 "{\"version\":1,\"project\":\"dev:lib\",\"projects\":[\"dev:lib\"],\"answers\":{\"lib surefire\":\"lib.json\"}}");
-        Files.writeString(new File(answers, "lib.json").toPath(), narrowed("lib surefire", "1.2.3", 1, true));
+        Files.writeString(new File(answers, "lib.json").toPath(), narrowed("lib surefire", "1.2.3", 1, true).replaceFirst("\\{", "{\"runCommand\":\"mvn verify\","));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
         new ServeEntry(new ByteArrayInputStream((call(1, "{\"files\":[\"a&b.java\"],\"testTask\":\"default-test\"}", true) + "\n")
@@ -526,9 +529,10 @@ class ServeTest {
 
         Map<String, Object> structured = cast(result(cast(Json.parse(out.toString(StandardCharsets.UTF_8).trim()))).get("structuredContent"));
         assertEquals("mvn verify -Dyoriwake.select", structured.get("runCommand"));
+        assertEquals("mvn verify", cast(((List<?>) structured.get("tasks")).get(0)).get("runCommand"), "Gradle's flag is none of Maven's");
         List<String> arguments = Files.readAllLines(new File(maven, "args.txt").toPath());
         assertTrue(arguments.containsAll(List.of("-o", "package", "-Dmaven.test.skip.exec=true", "yoriwake:query")), arguments.toString());
-        assertTrue(arguments.stream().noneMatch(a -> a.contains("a&b")), arguments.toString());
+        assertTrue(arguments.stream().noneMatch(a -> a.contains("a&b") || a.equals("--no-watch-fs")), arguments.toString());
         String request = Files.readString(new File(maven, "request.txt").toPath());
         assertTrue(request.contains("a&b.java") && request.contains("execution=default-test"), request);
     }
@@ -592,7 +596,7 @@ class ServeTest {
     @Test
     @SuppressWarnings("unchecked")
     void aCutListSavesTheFullAnswer() throws IOException {
-        oneTask(narrowed(":test", "1.2.3", 600, true));
+        oneTask(narrowed(":test", "1.2.3", 600, true).replaceFirst("\\{", "{\"runCommand\":\"./gradlew :test -Pyoriwake.select\","));
 
         Map<String, Object> called = result(serve(call(1, "{\"limit\":500}", true)).get(0));
 
@@ -605,6 +609,7 @@ class ServeTest {
         assertEquals(new File(root, ".gradle/yoriwake-mcp/last-query.json").getCanonicalPath(), full.getCanonicalPath());
         Map<String, Object> saved = cast(Json.parse(Files.readString(full.toPath())));
         assertEquals(600, ((List<Object>) cast(((List<Object>) saved.get("tasks")).get(0)).get("tests")).size());
+        assertEquals("./gradlew :test -Pyoriwake.select --no-watch-fs", cast(((List<?>) saved.get("tasks")).get(0)).get("runCommand"));
         assertTrue(text(called).contains(full.getAbsolutePath()), text(called));
     }
 

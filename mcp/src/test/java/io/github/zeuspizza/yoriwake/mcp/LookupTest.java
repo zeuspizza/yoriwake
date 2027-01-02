@@ -257,7 +257,7 @@ class LookupTest {
         Lookup.Answer answer = ask(List.of("Foo"), List.of(), null, null);
 
         assertTrue(answer.failed);
-        assertTrue(answer.text.contains(new File(root, ".gradle/yoriwake").getPath()) && answer.text.contains("./gradlew test"), answer.text);
+        assertTrue(answer.text.contains(new File(root, ".gradle/yoriwake").getPath()) && answer.text.contains("./gradlew test --no-watch-fs"), answer.text);
     }
 
     @Test

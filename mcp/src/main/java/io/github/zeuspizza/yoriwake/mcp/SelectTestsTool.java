@@ -155,7 +155,7 @@ final class SelectTestsTool {
                     }
                 }
             }
-            Map<String, Object> listed = new LinkedHashMap<>(task);
+            Map<String, Object> listed = build.handedOn(task);
             if (listed.get("tests") instanceof List && ((List<Object>) listed.get("tests")).size() > limit) {
                 listed.put("tests", new ArrayList<>(((List<Object>) listed.get("tests")).subList(0, limit)));
                 listed.put("truncated", true);
@@ -189,7 +189,7 @@ final class SelectTestsTool {
         }
         if (truncated) {
             Map<String, Object> full = BuildQuery.map(
-                    "tasks", answers.tasks, "unanswered", answers.unanswered, "complete", complete, "runCommand", runCommand);
+                    "tasks", answers.tasks.stream().map(build::handedOn).collect(java.util.stream.Collectors.toList()), "unanswered", answers.unanswered, "complete", complete, "runCommand", runCommand);
             File last = build.lastAnswer();
             try {
                 last.getParentFile().mkdirs();

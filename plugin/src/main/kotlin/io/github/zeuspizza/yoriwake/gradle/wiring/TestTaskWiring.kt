@@ -537,6 +537,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, values, environment,
                 projectDir, declarations.filter { it.task == test.name }, setByTheBuild)
         } else {
+            if (!runPlan.observing) nameUncompiledSources(project, test, mapDir, buildMemo)
             declineSelection(test, mapDir, runPlan)
             null
         }
