@@ -69,6 +69,33 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         mvn(version, project, "yoriwake:mcp-setup").succeeded()
     }
 
+    /** The reactor with a module `slow` that only a profile adds, committed, and no map that knows its commit. */
+    private fun withProfileModule(project: File) {
+        File(project, "pom.xml").edit { it.replace("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>") }
+        write(project, "slow/pom.xml", module("slow", ""))
+        commit(project, "a module of a profile")
+    }
+
+    private fun commit(project: File, message: String) {
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", message)
+    }
+
+    private fun slowTest(project: File, body: String) =
+        write(project, "slow/src/test/java/acme/SlowTest.java", "package acme;\nclass SlowTest { @org.junit.jupiter.api.Test void one() { $body } }\n")
+
+    private fun maps(project: File) = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().filter { File(it, "map-digest").isFile }
+
+    private val untested = "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\""
+    private val unknown = "- nothing tells whether modules changed whose Maven profile is off, and their tests did not run: \"slow\""
+    private val named = "Not built, as their Maven profile is off: \"slow\"."
+
+    private fun assertCheck(project: File, exit: Int, says: String) {
+        val (code, output) = check(project)
+        assertEquals(exit, code, output)
+        assertContains(output, says)
+    }
+
     private fun check(project: File): Pair<Int, String> {
         val output = File(project.parentFile, "output.txt")
         val process = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").path, "-jar", ".yoriwake/yoriwake-mcp/yoriwake-mcp.jar", "done-check")
@@ -192,37 +219,117 @@ class DoneCheckFunctionalTest : SelectionFunctionalFixture() {
         assertContains(stillNo, "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\"")
     }
 
-    /** What the reference says a yes does not notice, last: the check has no commit to compare from. */
+    /** Each run may record the maps at the commit with the change, after which they no longer tell of it. */
     @Test
-    fun `a change committed in a module of a profile that is off is a no while one map tells its commit`(@TempDir dir: File) {
+    fun `a change committed in a module of a profile that is off is a no wherever the maps are`(@TempDir dir: File) {
         val project = recorded(dir)
-        fun pom(from: String, to: String) = File(project, "pom.xml").edit { it.replace(from, to) }
-        pom("</project>", "<profiles><profile><id>slow</id><modules><module>slow</module></modules></profile></profiles></project>")
-        write(project, "slow/pom.xml", module("slow", ""))
-        git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "a module of a profile")
+        withProfileModule(project)
         mvn(maven, project, "verify").succeeded()
-        write(project, "slow/src/test/java/acme/SlowTest.java", "package acme;\nclass SlowTest { @org.junit.jupiter.api.Test void one() { throw new Error(); } }\n")
+        slowTest(project, "throw new Error();")
+        commit(project, "a test of the module")
+        repeat(2) { assertCheck(project, 1, untested) }
+
         // Every test of the modules that are built runs too.
-        pom("<properties>", "<properties><some.other>1</some.other>")
-        git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "a test of the module, and the POM")
-        val reason = "- the change is in modules whose Maven profile is off, so their tests did not run: \"slow\""
-        fun maps() = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().filter { File(it, "map-digest").isFile }
+        File(project, "pom.xml").edit { it.replace("<properties>", "<properties><some.other>1</some.other>") }
+        commit(project, "and the POM")
+        repeat(2) { assertCheck(project, 1, untested) }
 
-        val (full, first) = check(project)
-        assertEquals(1, full, first)
-        assertContains(first, reason)
+        maps(project).first { "lib" in it.name }.deleteRecursively()
+        repeat(2) { assertCheck(project, 1, untested) }
 
-        maps().first { "lib" in it.name }.deleteRecursively()
-        val (missing, second) = check(project)
-        assertEquals(1, missing, second)
-        assertContains(second, reason)
+        mvn(maven, project, "verify").succeeded()
+        assertCheck(project, 1, untested)
 
-        maps().forEach(File::deleteRecursively)
-        val (unknown, third) = check(project)
-        assertEquals(0, unknown, third)
-        assertContains(third, "Not built, as their Maven profile is off: \"slow\".")
+        maps(project).forEach(File::deleteRecursively)
+        repeat(2) { assertCheck(project, 1, untested) }
+    }
+
+    /** The first check's own run records maps, and with them a commit that has the change already. */
+    @Test
+    fun `without a map a module of a profile that is off is a no until a check has built it`(@TempDir dir: File) {
+        val project = recorded(dir)
+        withProfileModule(project)
+        slowTest(project, "throw new Error();")
+        commit(project, "a test of the module")
+        maps(project).forEach(File::deleteRecursively)
+        repeat(2) { assertCheck(project, 1, unknown) }
+        assertTrue(maps(project).isNotEmpty(), "the checks recorded")
+
+        write(project, ".mvn/maven.config", "-Pslow\n")
+        assertCheck(project, 1, "- slow surefire:test (default-test): 1 failure")
+        slowTest(project, "")
+        commit(project, "a test that passes")
+        assertCheck(project, 0, "Done check passed")
+        File(project, ".mvn/maven.config").delete()
+        repeat(2) { assertCheck(project, 0, named) }
+
+        slowTest(project, "throw new Error();")
+        commit(project, "it fails again")
+        repeat(2) { assertCheck(project, 1, untested) }
+    }
+
+    /** Both have that directory as theirs. */
+    @Test
+    fun `a module is not built where another POM of its directory is`(@TempDir dir: File) {
+        val project = recorded(dir)
+        withProfileModule(project)
+        File(project, "pom.xml").edit { it.replace("<profiles>", "<profiles><profile><id>other</id><modules><module>slow/pom-other.xml</module></modules></profile>") }
+        write(project, "slow/pom-other.xml", module("other", ""))
+        commit(project, "and another by its POM")
+        mvn(maven, project, "verify").succeeded()
+        slowTest(project, "")
+        commit(project, "a test of the module")
+        assertCheck(project, 1, "$untested, \"slow/pom-other.xml\"")
+        write(project, ".mvn/maven.config", "-Pother\n")
+        assertCheck(project, 1, untested)
+        write(project, ".mvn/maven.config", "-Pslow,other\n")
+        assertCheck(project, 0, "Done check passed")
+        File(project, ".mvn/maven.config").delete()
+        assertCheck(project, 0, "Not built, as their Maven profile is off: \"slow\", \"slow/pom-other.xml\".")
+    }
+
+    /** Its tests never run again, so its map stays where it is, and its commit tells of every later change. */
+    @Test
+    fun `the old map of an execution the POM skips keeps no done check from passing once the module was built`(@TempDir dir: File) {
+        val project = recorded(dir)
+        withProfileModule(project)
+        mvn(maven, project, "verify").succeeded()
+        File(project, "app/pom.xml").edit { it.replace("<executions>", "<configuration><skipITs>true</skipITs></configuration><executions>") }
+        slowTest(project, "")
+        commit(project, "app's integration tests stop, the module gets a test")
+        mvn(maven, project, "verify").succeeded()
+        assertCheck(project, 1, untested)
+        write(project, ".mvn/maven.config", "-Pslow\n")
+        assertCheck(project, 0, "Done check passed")
+        File(project, ".mvn/maven.config").delete()
+        assertCheck(project, 0, named)
+    }
+
+    @Test
+    fun `a clone without a map compares a module of a profile that is off with the default branch`(@TempDir dir: File) {
+        val origin = recorded(File(dir, "origin").apply { mkdirs() })
+        withProfileModule(origin)
+        git(dir, "clone", "-q", origin.path, "clone")
+        val project = File(dir, "clone")
+        listOf("user.name" to "t", "user.email" to "t@example.org").forEach { (name, value) -> git(project, "config", name, value) }
+        mvn(maven, project, "yoriwake:mcp-setup").succeeded()
+        repeat(2) { assertCheck(project, 0, named) }
+
+        maps(project).forEach(File::deleteRecursively)
+        slowTest(project, "throw new Error();")
+        commit(project, "a test of the module")
+        repeat(2) { assertCheck(project, 1, untested) }
+
+        // Somebody else's, pulled: a no while a map is older.
+        git(project, "reset", "-q", "--hard", "origin/HEAD")
+        assertCheck(project, 0, named)
+        slowTest(origin, "")
+        commit(origin, "their test of the module")
+        git(project, "pull", "-q")
+        assertCheck(project, 1, untested)
+        maps(project).forEach(File::deleteRecursively)
+        mvn(maven, project, "verify").succeeded()
+        assertCheck(project, 0, named)
     }
 
     /** Its map stays at the commit it was recorded at, and what changed in the module since was tested with the others. */

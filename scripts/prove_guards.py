@@ -331,6 +331,7 @@ MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Un
 MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Selection.kt"
 MAVEN_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt"
 MAVEN_MODULE_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ModuleSettings.kt"
+MAVEN_SETTINGS_PARAMETERS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/SettingsParameters.kt"
 MAVEN_LIFECYCLE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/YoriwakeLifecycle.kt"
 MAVEN_PACKAGED = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/PackagedGoals.kt"
 MAVEN_REPLAY_MOJO = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ReplayMojo.kt"
@@ -470,6 +471,7 @@ QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
 MCP_DONE_CHECK = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/DoneCheck.java"
 MCP_TREE_STATE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/TreeState.java"
+MCP_UNBUILT = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/UnbuiltModules.java"
 MCP_STOP_HOOK = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/StopHook.java"
 MCP_STORED_TREE = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/StoredTree.java"
 STOP_HOOK_SCRIPT = "integrations/agent-plugin/scripts/hook.sh"
@@ -10560,9 +10562,10 @@ MUTATIONS = [
      "ChangeDetection.changedPaths(git, root, it, Recording.buildOutput(session, root)) {",
      "ChangeDetection.changedPaths(git, root, it) {",
      maven_suite, "below target a tracked file and one on the test classpath still count, an untracked one read by path under buildOutputStrict alone"),
-    ("Maven calls every setting of the plugin's configuration unknown", MAVEN_DOCTOR,
-     "class DoctorMojo : SettingsParameters() {",
-     "class DoctorMojo : org.apache.maven.plugin.AbstractMojo() {",
+    # One goal that declares a setting is enough for Maven, and two goals take them from this class.
+    ("Maven calls a setting of the plugin's configuration unknown", MAVEN_SETTINGS_PARAMETERS,
+     "    @Parameter\n    private var alwaysRun: PlexusConfiguration? = null",
+     "    private var alwaysRun: PlexusConfiguration? = null",
      maven_suite, "Maven warns of a misspelt setting alone, and a value yoriwake cannot read fails in its own words"),
     ("Develocity's untracked workspace id keeps a Maven complement from narrowing",
      "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/MavenStamp.kt",
@@ -12380,7 +12383,7 @@ MUTATIONS = [
      '                judged.reasons.add(name + " ran only some of its tests, by " + answer.get("by"));\n', "",
      mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
     ("the done check believes a declined task whose failures the build ignores on that run alone", MCP_DONE_CHECK,
-     ' || Boolean.TRUE.equals(answer.get("failuresIgnored"))', "",
+     "failuresIgnored ? Boolean.TRUE : said", "failuresIgnored",
      mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
     ("a declined Gradle task does not say that the build ignored its failures", TEST_TASK_WIRING,
      "why, by, test.ignoreFailures)", "why, by)",
@@ -12389,7 +12392,13 @@ MUTATIONS = [
      "kind, ForkFailures.ignores(ignored))", "kind)",
      maven_suite, "an execution yoriwake declines is a no under a filter of the run, and where nothing fails the build over it"),
     ("the done check asks about the build without the --continue it runs it with", MCP_BUILD_QUERY,
-     'List.of(host == Host.MAVEN ? NO_BUILD_CACHE : "--continue")', "List.of(NO_BUILD_CACHE)",
+     'List.of(NO_WATCHING, "--continue")', "List.of(NO_WATCHING)",
+     mcp_unit_suite, "everyTaskOfTheSafeSelectionPassedIsAYes"),
+    ("the done check's run relies on Gradle's file watching", MCP_BUILD_QUERY,
+     "            command.add(NO_WATCHING);\n", "",
+     mcp_unit_suite, "everyTaskOfTheSafeSelectionPassedIsAYes"),
+    ("the done check's query relies on Gradle's file watching", MCP_BUILD_QUERY,
+     'List.of(NO_WATCHING, "--continue")', 'List.of("--continue")',
      mcp_unit_suite, "everyTaskOfTheSafeSelectionPassedIsAYes"),
     ("the done check says a build holds no test whose tests are all in an included one", MCP_DONE_CHECK,
      "            besides.addAll(asked.includedBuilds);\n", "",
@@ -12415,6 +12424,49 @@ MUTATIONS = [
     ("a change committed since the map in a module whose Maven profile is off is not seen", MCP_TREE_STATE,
      '            changed.addAll(Arrays.asList(new String(names, StandardCharsets.UTF_8).split("\\0")));\n', "",
      mcp_unit_suite, "aChangeInAModuleWhoseProfileIsOffIsANo"),
+    ("the done check passes over an unbuilt module it has nothing to compare with", MCP_DONE_CHECK,
+     "        if (!asked.unknownUnbuilt.isEmpty()) {", "        if (false) {",
+     mcp_unit_suite, "withNothingToCompareWithAnUnbuiltModuleIsANoUntilItWasBuilt"),
+    ("maps recorded since hide a change in a module whose Maven profile is off", MCP_UNBUILT,
+     "            Entry entry = entries.get(module);\n            if (entry != null) {", "            Entry entry = null;\n            if (entry != null) {",
+     mcp_unit_suite, "mapsRecordedSinceDoNotHideAChangeInAnUnbuiltModule"),
+    ("an untested module is not written down before the run", MCP_UNBUILT,
+     "        try {\n            write();\n", "        try {\n            if (file == null) write();\n",
+     mcp_unit_suite, "mapsRecordedSinceDoNotHideAChangeInAnUnbuiltModule"),
+    ("an unbuilt module is not compared with the remote's default branch", MCP_UNBUILT,
+     "            commits.addAll(bases.commits);\n", "",
+     mcp_unit_suite, "anUnbuiltModuleIsComparedWithTheDefaultBranchToo"),
+    ("a push makes an untested change in an unbuilt module a tested one", MCP_UNBUILT,
+     "                if (!entry.untested.contains(content)) {\n", "                if (true) {\n",
+     mcp_unit_suite, "anUnbuiltModuleIsComparedWithTheDefaultBranchToo"),
+    ("the default branch of a fork hides the one it was forked from", MCP_TREE_STATE,
+     "                commits.addAll(lines(of));\n", "                commits = new TreeSet<>(lines(of));\n",
+     mcp_unit_suite, "anUnbuiltModuleIsComparedWithTheDefaultBranchToo"),
+    ("a change since an unbuilt module was last tested is not seen", MCP_UNBUILT,
+     "if (entry.tested.contains(content)) {", "if (!entry.tested.isEmpty()) {",
+     mcp_unit_suite, "withNothingToCompareWithAnUnbuiltModuleIsANoUntilItWasBuilt"),
+    ("a check that failed counts as a test of the modules it built", MCP_DONE_CHECK,
+     "            if (result.done) {\n", "            if (true) {\n",
+     mcp_unit_suite, "withNothingToCompareWithAnUnbuiltModuleIsANoUntilItWasBuilt"),
+    ("one remote that shares no commit hides where the others stand", MCP_TREE_STATE,
+     "                complete = false;\n", "                return new Bases(Set.of(), false);\n",
+     mcp_unit_suite, "anUnbuiltModuleIsComparedWithTheDefaultBranchToo"),
+    ("taking back a change others have passes for no change of an unbuilt module", MCP_UNBUILT,
+     " && compared.changedAgainst(at, compared.bases.commits).isEmpty()) {", ") {",
+     mcp_unit_suite, "takingBackAPublishedChangeIsAChangeOfItsOwn"),
+    ("an unbuilt module named by its POM is that file alone", MCP_UNBUILT,
+     "module.substring(0, slash) : module;", "module : module;",
+     mcp_unit_suite, "aModuleNamedByItsPomIsItsDirectory"),
+    ("the done check forgets untested modules it cannot read", MCP_UNBUILT,
+     "            if (kept == null || !(kept.get(\"modules\") instanceof Map)) {\n                throw unreadable(modules.file);\n",
+     "            if (kept == null || !(kept.get(\"modules\") instanceof Map)) {\n                return modules;\n",
+     mcp_unit_suite, "whatIsKeptOfAnUnbuiltModuleOutlivesABranchWithoutIt"),
+    ("a change in a module inside a submodule is not seen", MCP_TREE_STATE,
+     "path.startsWith(module) || module.startsWith(path)", "path.startsWith(module)",
+     mcp_unit_suite, "anEditInsideASubmoduleShows"),
+    ("the done check believes a declined task that does not say whether the build ignored its failures", MCP_DONE_CHECK,
+     "        } else if (failuresIgnored == null) {\n            judged.reasons.add(", "        } else if (failuresIgnored == null) {\n            List.of(",
+     mcp_unit_suite, "aTaskYoriwakeDeclinesIsNamedOrANo"),
     ("the done check does not name a module whose Maven profile is off", MCP_DONE_CHECK,
      '        say(text, "Not built, as their Maven profile is off", asked.profileModules);\n', "",
      mcp_unit_suite, "whatIsOutsideTheCheckIsNamedOrANo"),

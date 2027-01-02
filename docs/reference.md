@@ -5835,7 +5835,8 @@ pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
 2. runs the safe selection in all of them, and in full the JVM test tasks yoriwake does not watch (of a
    project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
    with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline,
-   on Gradle with configure on demand off, under which yoriwake declines (steps 1 and 2 alike), and
+   on Gradle with configure on demand off, under which yoriwake declines, and without watching the file system, so
+   that Gradle looks at the files itself (steps 1 and 2 alike), and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 
@@ -5857,15 +5858,12 @@ place to start from than the working directory.
 
 - a test task yoriwake declines or does not watch, which ran in full: the build's exit code alone speaks for it. Where the
   build ignores its failures (`ignoreFailures`, `testFailureIgnore`, `-fn`, or Failsafe without its
-  `verify` goal, read as the task ends), Develocity runs or picks its tests, a filter narrows this one
-  run, or nothing says that the task ran or that the build skipped it, that is a no;
+  `verify` goal, read as the task ends) or nothing says whether it does, Develocity runs or picks its
+  tests, a filter narrows this one run, or nothing says that the task ran or that the build skipped it, that is a no;
 - a test task the build itself skips, and a Maven execution `mvn verify` does not come to;
 - a module only a Maven profile that is off adds. The project leaves it out of its own `mvn verify`, and
-  two profiles may exclude each other, so its presence alone is no reason for a no. A change in it since
-  a map was recorded, or not yet committed, is one: name the profile in `.mvn/maven.config` or
-  `MAVEN_ARGS` to have it tested. A change already committed there is not noticed without a map, with
-  one recorded after the change, or where the only maps are of executions yoriwake declines or
-  `mvn verify` does not come to: the yes names the module, but not that it changed;
+  two profiles may exclude each other, so its presence alone is no reason for a no. [A change in it
+  is](#a-module-whose-maven-profile-is-off);
 - tests of included builds and of `buildSrc`, and Kotlin Multiplatform's test tasks for JavaScript, Native
   and Wasm, which did not run. Where nothing else ran either, that is a no;
 - selected tests that did not execute, tests an assumption ended, and tests a retry passed.
@@ -5889,6 +5887,32 @@ digest of the files as its run left them, `done`, and `moved` where files change
 [integrations](../integrations/README.md)' opt-in stop hook compares the files with it, so that an agent does
 not stop on an edit that no check has seen. The file is no proof of a pass: nothing reads `done` from it, and
 anybody can write it.
+
+#### A module whose Maven profile is off
+
+The check runs none of its tests, so a change in it is a no: one not yet committed, one since a map was
+recorded, and one since the branch left the default branch of a remote (`refs/remotes/<remote>/HEAD`, which
+`git clone` sets). With neither a map nor such a branch nothing tells whether it changed, and that is a no too.
+A map tells it by its commit, unless yoriwake declines the execution or `mvn verify` does not come to it; a
+commit git does not have counts as a change.
+
+To have its tests run, name the profile in `.mvn/maven.config` or `MAVEN_ARGS` and check again. Once that check
+says yes, the profile can be off again until the module has files no check has tested. It needs a no before it:
+where the first check has the profile on, the next one with it off is a no over a change all the same. A `mvn
+verify` with the profile does not do: the maps do not tell it from one without.
+
+Until then the no stays, whatever is recorded, committed or pushed meanwhile, unless the change is undone and
+that is committed. The check keeps a digest of each such module's files in `unbuilt-modules.json` beside the jar.
+Where it cannot read that file, or not write it before the tests run, it does not judge.
+
+What it does not notice, though the yes names the module as not built:
+
+- a change that reached the remote's default branch before a check saw the module with exactly those files, once
+  every map is newer than it or there is none: it may be anybody's, as after a pull;
+- where git knows no default branch of a remote: a change that got a map before a check saw it, by a `mvn verify`
+  after the commit or [fetched from another worktree](#several-worktrees-of-one-clone);
+- a module that only the POM of such a module names, outside its directory, and one outside the git repository;
+- sources beside a second POM in the directory of a module that is built: of that one the POM alone is compared.
 
 ## Properties and tasks
 

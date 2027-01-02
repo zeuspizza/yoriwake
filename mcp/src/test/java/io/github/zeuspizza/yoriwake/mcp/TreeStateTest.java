@@ -121,6 +121,44 @@ class TreeStateTest {
         git(top, "commit", "-q", "-m", "a submodule");
         assertEquals(Set.of("sub"), movedBy(() -> write("sub/x", "x2")));
         assertEquals(Set.of("sub"), movedBy(() -> write("sub/x", "x3")));
+        // git names the submodule alone, whatever changed below it.
+        String content = digest("sub/module");
+        String whole = digest("sub");
+        assertEquals(Set.of("sub/module"), TreeState.of(top, List.of()).changedIn(top, List.of("sub/module", "src"), List.of()));
+        write("sub/module/x", "x");
+        String edited = digest("sub/module");
+        assertNotEquals(content, edited);
+        String all = digest("sub");
+        assertNotEquals(whole, all);
+        String base = TreeState.of(top, List.of()).commit();
+        git(new File(top, "sub"), "add", ".");
+        git(new File(top, "sub"), "commit", "-q", "-m", "next");
+        git(top, "config", "--file", ".gitmodules", "submodule.sub.ignore", "all");
+        git(top, "add", "-f", "sub", ".gitmodules");
+        git(top, "commit", "-q", "-m", "the submodule's next");
+        assertEquals(List.of(edited, all), List.of(digest("sub/module"), digest("sub")));
+        assertEquals(Set.of("sub/module"), TreeState.of(top, List.of()).changedIn(top, List.of("sub/module", "src"), List.of(base)));
+    }
+
+    /** However it got there: an edit, a commit, a deletion git still names. */
+    @Test
+    void theContentOfADirectoryIsTheSameWhateverIsCommitted() throws IOException {
+        String base = digest("src");
+        write("other/x", "x");
+        write("src/out/x", "x");
+        assertEquals(base, digest("src", "src/out"));
+        assertTrue(new File(top, "src/out/x").delete());
+        write("src/C.java", "c");
+        assertTrue(new File(top, "src/A.java").delete());
+        String edited = digest("src");
+        assertNotEquals(base, edited);
+        git(top, "add", ".");
+        git(top, "commit", "-q", "-m", "next");
+        assertEquals(edited, digest("src"));
+    }
+
+    private String digest(String module, String... output) throws IOException {
+        return new ModuleFiles(top).digest(module, List.of(output));
     }
 
     private void repositoryAt(File directory) throws IOException {
