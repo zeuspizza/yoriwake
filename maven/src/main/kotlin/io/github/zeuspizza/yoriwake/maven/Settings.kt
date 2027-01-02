@@ -241,6 +241,11 @@ internal class Settings(
             project, session, SettingNames.CARRY_COVERAGE, moduleConfiguration(project, session)?.getChild("carryCoverage"),
         ) ?: false
 
+        /** `-Dyoriwake.reportDeselected` over the module's `<reportDeselected>`; off when neither is given. */
+        fun reportDeselectedOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
+            project, session, SettingNames.REPORT_DESELECTED, moduleConfiguration(project, session)?.getChild("reportDeselected"),
+        ) ?: false
+
         /** `-Dyoriwake.maxUncoveredChangedLines` over the module's `<maxUncoveredChangedLines>`; null when neither is given. */
         fun maxUncoveredChangedLinesOf(project: MavenProject, session: MavenSession): Int? {
             fun count(from: String, given: String) = given.trim().toIntOrNull()?.takeIf { it >= 0 }

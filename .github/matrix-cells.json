@@ -1,0 +1,18 @@
+{
+ "systems": {
+  "linux": {"runner": "ubuntu-24.04", "shards": 8, "table": "linux"},
+  "macos": {"runner": "macos-latest", "shards": 8, "table": "linux"},
+  "windows": {"runner": "windows-latest", "shards": 12, "table": "windows"}
+ },
+ "cells": [
+  {"os": "linux", "gradle": "8.14", "task": "functionalTest", "jdk": "21"},
+  {"os": "linux", "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "21"},
+  {"os": "linux", "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "25"},
+  {"os": "macos", "gradle": "8.14", "task": "functionalTest", "jdk": "21"},
+  {"os": "macos", "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "21"},
+  {"os": "macos", "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "25"},
+  {"os": "windows", "gradle": "8.14", "task": "functionalTest", "jdk": "21"},
+  {"os": "windows", "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "21"},
+  {"os": "windows", "gradle": "9.8.0", "task": "functionalTestGradle9", "jdk": "25"}
+ ]
+}

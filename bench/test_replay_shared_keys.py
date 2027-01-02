@@ -76,6 +76,17 @@ def case_a_caught_failure_on_a_shared_key_is_named():
     return failures
 
 
+def case_a_failure_not_reached_was_never_counted_as_caught():
+    failures = 0
+    with tempfile.TemporaryDirectory() as root:
+        path = _write(root, "p", [_row("T::body::x", [f"{CLS}::v = 1"], not_reached=[f"{CLS}::v = 1"])],
+                      {"T::body::x": MIXED})
+        named, _, _ = _replay(root, path)
+        if named:
+            failures += fail(f"a test a timed-out build did not reach was read as caught: {named}")
+    return failures
+
+
 def case_a_plain_method_file_names_nothing():
     failures = 0
     plain = [(f"{ENGINE}/[class:{CLS}]/[method:c()]", "included"),

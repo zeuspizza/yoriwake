@@ -107,8 +107,11 @@ internal fun Audit.audit(
             "$taskPath: the map at $mapDir was never finished.",
             detail = arrayOf(
                 "It holds records but no ${AgentContract.MAP_SCHEMA_VERSION_FILE}, which only a completed " +
-                    "capture writes, so a capture failed partway. Look for an earlier " +
-                    "'[yoriwake] could not update the map' warning for the cause.",
+                    "capture writes, so " +
+                    when (val why = TaskFacts.read(mapDir).decodeRefused) {
+                        null -> "the last recording did not finish."
+                        else -> if (why.startsWith(TaskFacts.GIVEN_UP)) "the map was $why." else "the last recording did not finish: $why."
+                    },
             ),
         )
     }
@@ -289,6 +292,8 @@ internal fun Audit.blockers(
     gitUnavailable: Boolean = false,
     /** Whether the task is a Maven execution, whose remedies name Maven's settings rather than Gradle's. */
     maven: Boolean = false,
+    /** Whether the task has a map still, which one the last recording could not finish has not. */
+    hasMap: Boolean = true,
 ): List<Blocker> = buildList {
     // Not about the map: without a change set every task runs in full.
     if (gitUnavailable) {
@@ -486,11 +491,17 @@ internal fun Audit.blockers(
         )
     }
     facts.decodeRefused?.let { reason ->
-        add(
+        if (reason.startsWith(TaskFacts.GIVEN_UP)) add(
+            Blocker(
+                Audit.BlockerKind.DECODE_REFUSED,
+                "the map was $reason, so no test can be left out",
+                "run the suite once to record a new map",
+            )
+        ) else add(
             Blocker(
                 Audit.BlockerKind.DECODE_REFUSED,
                 "the last capture ran and its records could not be merged into the map " +
-                    "($reason), so the map still answers from before that run",
+                    "($reason)" + if (hasMap) ", so the map still answers from before that run" else "",
                 "the records that could not be merged are in the map's `" +
                     AgentContract.RAW_DIR + "` directory. Delete that directory and " +
                     "run the suite once to rebuild the map; if it refuses again, the reason " +

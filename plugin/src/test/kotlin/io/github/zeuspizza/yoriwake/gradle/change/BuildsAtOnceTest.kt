@@ -99,8 +99,10 @@ class BuildsAtOnceTest {
     fun `a run passed once each of its test JVMs said so, and none failed`() {
         BuildsAtOnce.begin(dir)
         assertFalse(BuildsAtOnce.passed(dir))
+        assertTrue(BuildsAtOnce.noneEnded(dir))
         BuildsAtOnce.ended(dir, passed = true)
         assertTrue(BuildsAtOnce.passed(dir))
+        assertFalse(BuildsAtOnce.noneEnded(dir) || BuildsAtOnce.failed(dir))
         BuildsAtOnce.goesOn(dir)
         assertFalse(BuildsAtOnce.passed(dir))
         BuildsAtOnce.ended(dir, passed = false)

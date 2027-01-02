@@ -13,7 +13,7 @@ an in-memory copy and checked byte for byte afterwards.
     python3 scripts/prove_guards.py --guard LABEL         # one guard, by its label
     python3 scripts/prove_guards.py --changed origin/main # the guards a change can affect
     python3 scripts/prove_guards.py --against origin/main # name guards a change removes or re-aims
-    python3 scripts/prove_guards.py --shard 3/20          # the guards CI's shard 3 of 20 runs
+    python3 scripts/prove_guards.py --shard 3/24          # the guards CI's shard 3 of 24 runs
 
 Run from the repository root. Paths in MUTATIONS are relative to it. By default the guards run in
 worker worktrees under `sandbox/prove-guards/`, and this tree is never written.
@@ -438,6 +438,8 @@ RECORDED_CODE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report
 LINE_TABLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/LineTable.kt"
 LEFT_BY_EXCEPTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/LeftByException.kt"
 CARRIED_COVERAGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/CarriedCoverage.kt"
+DESELECTED_XML = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DeselectedXml.kt"
+DESELECTED_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReportDeselectedWiring.kt"
 CARRY_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/CarryWiring.kt"
 MAVEN_CHANGED_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChangedCoverageMojo.kt"
 ABSENCE_EVIDENCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/AbsenceEvidence.kt"
@@ -777,8 +779,9 @@ def portal_suite():
 
 
 def qualify_suite():
-    """The qualification harness's checks, including the one that keeps a verdict in one place."""
-    return _python_checks("bench/test_qualify.py")
+    """The qualification harness's checks, including the one that keeps a verdict in one place, and what
+    each reader of a build's JUnit XML takes for a test that ran."""
+    return [line for script in ("bench/test_qualify.py", "bench/test_junit_xml.py") for line in _python_checks(script)]
 
 
 def config_cost_suite():
@@ -903,7 +906,7 @@ def unit_suite():
          # Which map of another git worktree a new one may start from.
          "--tests", "*WorktreeMapsTest*", "--tests", "*NamedPlacesTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
-         "--tests", "*ChangeSetFileNameTest*", "--tests", "*BuildsAtOnceTest*", "--tests", "*LastRunBeforeReturnTest*", "--tests", "*RunningTasksTest*",
+         "--tests", "*ChangeSetFileNameTest*", "--tests", "*BuildsAtOnceTest*", "--tests", "*LastRunBeforeReturnTest*", "--tests", "*FailedRecordingTest*", "--tests", "*AtomicWriteTest*", "--tests", "*RunningTasksTest*",
          # One decision record out of every test JVM's, and what is told to the build of a run that ran none.
          "--tests", "*DecisionPartsTest*", "--tests", "*LeftOutEverythingTest*", "--tests", "*DeleteLeftExecutionFileTest*",
          # Where a changed path stands once its links are followed.
@@ -1079,7 +1082,9 @@ def line_only_suite():
                    "--tests", "*LeftByExceptionTest*", "--tests", "*ChangedLinesTest*",
                    "--tests", "*ChangedCoverageRenderTest*", "--tests", "*RecordedCodeTest*",
                    # What carryCoverage gives a report of the tests a run left out.
-                   "--tests", "*CarriedCoverageTest*", "--rerun"])
+                   "--tests", "*CarriedCoverageTest*",
+                   # What reportDeselected adds to a report.
+                   "--tests", "*DeselectedXmlTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -3608,7 +3613,7 @@ MUTATIONS = [
     # With no map the test JVM runs everything and names the missing map; a rule that reads the map
     # refusing first names a table instead, and the record no longer says what the user can act on.
     ("a run with no map names a table", SELECTING_STEP,
-     "        val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)",
+     "        val noMap = unfinished != null || io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)",
      "        val noMap = false",
      functional_suite, "a selecting run with no map names the missing map and the next one narrows"),
     # A changed annotation on a class the map holds selects the tests that loaded the class or read
@@ -5495,14 +5500,52 @@ MUTATIONS = [
     # that failed under a filter would be skipped on its older passing record.
     # Re-anchored: the decode also passes the classes Gradle's report saw fail.
     ("a discarded capture forgets the failures it saw", DECODE_RUN,
-     "            val failures = runCatching { CoverageDecoder.carryFailures(mapDir, reported) }.getOrElse { problem ->",
-     "            val failures = runCatching { 0 }.getOrElse { problem ->",
+     "            CoverageDecoder.carryFailures(mapDir, reported).also {",
+     "            0.also {",
      functional_suite, "a class whose teardown fails after its tests passed still runs on the next unrelated change"),
+    # A recording that fails or is killed before it writes keeps the older map, which then says that a
+    # test passes which that run saw fail, unless the failure is marked there first.
+    ("a recording leaves the older map without the failures it saw", DECODE_RUN,
+     "        val marked = if (!hadMap || !hasWorkerRecords && (selecting",
+     "        val marked = if (!hadMap || startedAt > 0 || !hasWorkerRecords && (selecting",
+     unit_suite, "a recording that fails before it writes leaves the older map, with the test it saw fail marked"),
+    ("a killed recording leaves the older map though nobody could say which classes failed", DECODE_RUN,
+     "        if (marked == null) unfinish(UNMARKED)\n",
+     "",
+     unit_suite, "while the records are read there is no older map where a red run left no report to tell its failures by"),
+    ("a recording keeps the older map though nobody could say which classes failed", DECODE_RUN,
+     "        if (asked && !JUnitXmlFailures.complete(junitXml, since)) return null",
+     "        if (asked && JUnitXmlFailures.complete(junitXml, since)) return null",
+     unit_suite, "without the host's report nobody knows which classes failed, so the older map is not kept"),
+    ("an earlier run's report vouches for the failures of this one", DECODE_RUN,
+     "        if (asked && !JUnitXmlFailures.complete(junitXml, since)) return null",
+     "        if (asked && !JUnitXmlFailures.complete(junitXml, since - since)) return null",
+     unit_suite, "an earlier run's report says nothing of the classes that failed in this one"),
+    ("a run that did not pass and shows no failure keeps the older map", DECODE_RUN,
+     "            if (asked && reported.isEmpty() && !CoverageDecoder.sawFailure(mapDir)) {",
+     "            if (asked && reported.isEmpty() && CoverageDecoder.carriesNothing(mapDir, reported)) {",
+     unit_suite, "a run that did not pass and shows no failure leaves no older map"),
+    ("a failed recording keeps a map it had begun to replace", DECODE_RUN,
+     "            val kept = if (hadMap && !wrote) marked else null",
+     "            val kept = if (hadMap) marked else null",
+     unit_suite, "a recording that fails once it writes leaves no map to select with"),
+    ("records of another version are read for their failures", COVERAGE_DECODER,
+     "        refuseForeignWorkers(workers)\n        workers.forEach { worker ->",
+     "        workers.forEach { worker ->",
+     unit_suite, "a run whose coverage is not kept gives the map up where its failures cannot be marked"),
+    ("an older error explains a recording that was killed", DECODE_RUN,
+     "        Audit.TaskFacts.recordDecodeRefusal(mapDir, Audit.TaskFacts.DECODE_STOPPED)\n",
+     "",
+     unit_suite, "while the records are read the older map holds the failures already, and the facts say that it stopped"),
+    ("the run after an unfinished recording names what follows from it", SELECTING_STEP,
+     "        val unfinished = unfinished(mapDir)\n",
+     "        val unfinished = unfinished(mapDir)?.takeIf(String::isEmpty)\n",
+     unit_suite, "the run after a recording that failed names its error and no reason that follows from it"),
     # The other half of what a discarded capture keeps: a failure only Gradle's report holds, from a
     # test JVM stopped before its records were written.
     ("a discarded capture forgets the failures only Gradle's report saw", DECODE_RUN,
-     "                JUnitXmlFailures.classes(junitXml) { report, problem ->",
-     "                JUnitXmlFailures.classes(null) { report, problem ->",
+     "            JUnitXmlFailures.classes(junitXml, since) { report, problem ->",
+     "            JUnitXmlFailures.classes(null, since) { report, problem ->",
      functional_suite, "a failure only Gradle's report kept still runs on the next unrelated change"),
     ("the decode is never told where Gradle's report is", DECODE_TASK,
      "                task.junitXml = test.reports.junitXml.outputLocation.asFile.orNull",
@@ -9897,9 +9940,14 @@ MUTATIONS = [
      "        if accepted.get(key) != stamps.get(key):", "        if False:", python_suite,
      "a list drawn under another grammar was accepted"),
     ("an ordered run is handed the edit's own failures first by Gradle", "bench/run.py",
-     "            put_back(kept_results, last_results)\n", "            pass\n", sharding_suite, "to run first"),
+     "            if os.path.isdir(results):\n                remove_tree(results)\n",
+     "            pass\n", sharding_suite, "to run first"),
+    ("a left-out test of a timed-out run is forgiven", "bench/run.py",
+     "        return index.plain.get(cls, {}).get(name) == 1 and (cls, name) in index.plain_included\n",
+     "        return index.plain.get(cls, {}).get(name) == 1\n", python_suite,
+     "a trusted record: (missed, not reached)"),
     ("an ordered run leaves its map to the row's other answers", "bench/run.py",
-     "        restore_map(found, map_dir)\n        if last_results:", "        if last_results:", sharding_suite,
+     "        restore_map(found, map_dir)\n    if code == STALLED:", "        pass\n    if code == STALLED:", sharding_suite,
      "the ordered run left the map"),
     ("an ordered run of an edit that broke nothing, or that narrowed nothing", "bench/ordered_run.py",
      "    return (not paired and bool(broken)\n", "    return (not paired\n", sharding_suite, "broke set()"),
@@ -11416,7 +11464,7 @@ MUTATIONS = [
      maven_suite, "an execution on JUnit 4 alone audits as off the Platform with a Maven remedy"),
     # The audit takes declines from Maven's own route, so a declined execution reads its remedy.
     ("the Maven audit leaves an execution's decline out", MAVEN_AUDIT,
-     "            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true)",
+     "            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true, hasMap = SettingsTable.hasMap(mapDir))",
      "            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = null, maven = true)",
      maven_suite, "a legacy provider named in the POM audits with its decline's remedy"),
     ("a declined run's line names Gradle's flag on Maven", SELECTING_STEP,
@@ -14009,6 +14057,46 @@ MUTATIONS = [
     ("on Maven coverage is carried beside an earlier build's", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
      "                    holdsEarlier = run.afterEarlierCoverage,\n", "",
      maven_suite, "the merged report of a narrowed run is a full run's"),
+    ("a test the report already has is added to it again", DESELECTED_XML,
+     "if (!seen.add(case.key)) {", "if (!seen.add(case.key) && false) {",
+     line_only_suite, "a test that ran, in another test JVM or under the same name, is not added"),
+    ("a test that ran in another test JVM is reported as left out", DESELECTED_XML,
+     "        left.keys -= ran\n", "",
+     line_only_suite, "a test that ran, in another test JVM or under the same name, is not added"),
+    ("a test only optimistic mode left out is reported as out of the change's reach", DESELECTED_XML,
+     "reason != Verdict.SKIPPED.reasonToken() -> loosened++", "false -> loosened++",
+     line_only_suite, "what cannot be named is counted"),
+    ("a report yoriwake wrote whole counts as an account of the run",
+     "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JUnitXmlFailures.kt",
+     " && !DeselectedXml.isOurs(file) }", " }",
+     line_only_suite, "a class that ran nothing gets a report of its own, which no reader of ours takes for a run"),
+    ("an earlier run's report passes for this one's", DESELECTED_XML,
+     "reportsIn(run.reports).partition { it.lastModified() >= run.since }", "reportsIn(run.reports).partition { true }",
+     line_only_suite, "an earlier run's report is replaced, and one that cannot be read is left alone"),
+    ("a test only a retry round ran is reported as left out", DESELECTED_XML,
+     "                line.startsWith(AgentContract.RAN_LINE_PREFIX) -> ran += Tsv.split(line.removePrefix(AgentContract.RAN_LINE_PREFIX))[0]\n", "",
+     line_only_suite, "a test that only a retry round ran is not added, though the round's rows are not kept"),
+    ("a left-out test goes into the report of another class of the same display name", DESELECTED_WIRING,
+     "suiteIsClass = false,", "suiteIsClass = true,",
+     line_only_suite, "two classes of one display name keep a report each"),
+    ("a complement run reports tests that ran elsewhere as not selected", "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TestTaskWiring.kt",
+     "values[SettingsCatalog.reportDeselected] && selecting", "values[SettingsCatalog.reportDeselected] && (selecting || runPlan.complementing)",
+     functional_suite, "a run that observes selection, and a complement run, add nothing"),
+    ("a second execution's left-out tests replace what the first one reported", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
+     "run.reports, session.request.startTime.time,", "run.reports, ranMarker(CoverageDecoder.recordsDir(run.mapDir)).lastModified(),",
+     maven_suite, "what another execution of the build reported in the same directory stays"),
+    ("a test is named where the build's own filters are not known", "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/LeftOutName.java",
+     "if (!RequestFilters.known()) {", "if (false) {",
+     agent_suite, "where the build's own filters are not known, no test is named"),
+    ("the filter names tests nobody asked it to", "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/SelectionFilter.java",
+     "if (namesLeftOut && selected.excluded()", "if (run != null && selected.excluded()",
+     agent_suite, "the filter names what it leaves out, only when asked, and nothing that runs"),
+    ("the harness counts a test yoriwake left out as one that ran", "bench/junit_xml.py",
+     "    return skipped is not None and", "    return False and",
+     qualify_suite, "run.py's ran"),
+    ("a report added on Maven outlives the setting", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt",
+     "                runCatching { DeselectedXml.clear(File(it, REPORTS_FILE)) }\n", "",
+     maven_suite, "a failing run, a suffix, and a later build without the setting"),
     ("the deployment id takes the mark of a started upload with it", ".github/workflows/release.yml",
      "          name: central-deployment-started\n", "          name: central-deployment\n",
      ci_suite, "keeps the deployment id over its mark"),
@@ -14080,7 +14168,7 @@ SUITE_TESTS = {
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),
     "unit": ("plugin/src/test/",),
-    "qualify": ("bench/test_qualify.py",),
+    "qualify": ("bench/test_qualify.py", "bench/test_junit_xml.py"),
     "config cost": ("bench/test_config_cost.py",),
     "sbom": ("plugin/build.gradle.kts", "agent/build.gradle.kts"),
     "mcp": ("mcp/",),

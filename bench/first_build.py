@@ -7,6 +7,8 @@ before it. When it fails, the same clean build runs without yoriwake, which says
 * `ok`: it passed.
 * `fails-only-with-yoriwake`: the build without yoriwake passed or got further. The sweep goes on,
   after a build that reached the tests, and ends red.
+* `known-failures-with-yoriwake`: as that, and every test that failed in every build with yoriwake is of a
+  class the project's file lists. The merge gives it, from `failed_tests`; the sweep does not end red.
 * `fails-without-yoriwake`: the project is broken by itself. A finding about the project; the sweep
   does not end red for it.
 * `passed-again`: the build failed once its test task had started, and a third build, with yoriwake,
@@ -15,7 +17,8 @@ before it. When it fails, the same clean build runs without yoriwake, which says
   the build lacks, a build without yoriwake that was killed as stalled or ran no measured test.
 
 How far a build got is one of four: before the tests, in the test task other than through failing
-tests, failing tests, passed. Which tests failed in each build is not compared.
+tests, failing tests, passed. Which tests failed in each build is not compared; those of a build with yoriwake
+are named in `failed_tests`, null for a build whose failures could not all be read.
 """
 
 import json
@@ -30,6 +33,7 @@ from process import STALLED  # noqa: E402
 
 OK, OWN, PROJECT = "ok", "fails-only-with-yoriwake", "fails-without-yoriwake"
 PASSED_AGAIN, UNDECIDED = "passed-again", "undecided"
+KNOWN = "known-failures-with-yoriwake"
 BEFORE_TESTS, TESTS = "before-tests", "tests"
 # The exit status of a run whose project reaches its tests neither with yoriwake nor without, and of
 # nothing else; the others are listed at `run.EMPTY_PICK`.
@@ -37,6 +41,8 @@ PROJECT_BROKEN = 5
 
 # The tools' own state, which a clean build does not need gone: the maps of other tasks lie in it.
 STATE_DIRECTORIES = {".git", ".gradle", ".kotlin", ".yoriwake"}
+WENT_WRONG = re.compile(r"^\* What went wrong:$", re.M)
+FAILED_COUNT = re.compile(r"^\d+ tests? completed, (\d+) failed\b", re.M)
 CAUSE = re.compile(r"^\* What went wrong:\n(.*?)(?=^\* |\n\n|\Z)", re.M | re.S)
 
 
@@ -77,6 +83,44 @@ def cause(log_path):
     text = (found.group(1) if found
             else next((line for line in log.splitlines() if line.startswith("[ERROR]")), ""))
     return " ".join(text.split())[:300] or None
+
+
+def failed_tests(log_path, failed):
+    """The names of the tests that failed in a build that ended through failing tests and nothing else,
+    sorted, or None when they may not say all that failed: another task can fail after the test task, as
+    yoriwake's own decode does, and a report that cannot be read is left out of `failed` unsaid, so its
+    size must be the count Gradle prints."""
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            log = handle.read()
+    except OSError:
+        return None
+    counts = FAILED_COUNT.findall(log)
+    if len(WENT_WRONG.findall(log)) != 1 or not failed or len(counts) != 1 or int(counts[0]) != len(failed) or not all(cls for cls, _ in failed):
+        return None
+    return sorted(f"{cls}::{name}" for cls, name in failed)
+
+
+def _listed(test, known):
+    """The class of `known` a failed test belongs to, a nested class to the one around it, or None."""
+    cls = test.partition("::")[0]
+    return next((name for name in known if cls == name or cls.startswith(name + "$")), None)
+
+
+def only_known_failures(record, known):
+    """Whether yoriwake alone fails this build and only through tests of the classes in `known`: every
+    build made with it ended through failing tests, all of them read."""
+    if record.get("status") != OWN or record.get("phase") != TESTS:
+        return False
+    named = record.get("failed_tests") or {}
+    builds = [named.get(label) for label in record.get("seconds") or {} if label != "without"]
+    return bool(builds) and all(tests and all(_listed(test, known) for test in tests) for tests in builds)
+
+
+def reasons(record, known):
+    """`{class: reason}` of the listed classes that failed."""
+    found = {_listed(test, known) for tests in record["failed_tests"].values() for test in tests}
+    return {name: known[name] for name in sorted(found)}
 
 
 def project_broken(record):

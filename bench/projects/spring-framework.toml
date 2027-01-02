@@ -87,3 +87,9 @@ sources = [
 # tests on the default daemon heap and left a map with no scope file, which then forced every later
 # run while still paying to instrument.
 daemon_jvmargs = "-Xmx4g"
+
+# Test classes that fail in a clean build with yoriwake and pass without it, and why. Where nothing else
+# fails, the sweep warns; any other class turns it red.
+[first_build_known_failures]
+"org.springframework.beans.factory.support.ConstructorResolverAotTests" = "the JaCoCo agent yoriwake attaches changes the order getDeclaredConstructors() answers in, and the test takes the first"
+"org.springframework.beans.PropertyDescriptorUtilsPropertyResolutionTests" = "the JaCoCo agent yoriwake attaches changes the order the JVM lists same-named methods in, and the test expects one"

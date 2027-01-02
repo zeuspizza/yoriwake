@@ -127,8 +127,8 @@ against one with `isolatedCapture`.
 - **ShenYu's counts** include 24 tests of a module it depends on.
 - **mockito's 9 seconds are no saving.** `AnswersWithDelayTest.should_delay` allows a wait of 500 ms to
   be 15 ms off, and failed in all four of the short runs. Alone it also fails without yoriwake, in 2 of 3 runs.
-- **rxjava's recording with `isolatedCapture`** ran out of memory in Gradle's daemon as it wrote the map. With
-  a suite of this size, give the daemon more, such as `org.gradle.jvmargs=-Xmx2g`.
+- **rxjava's recording with `isolatedCapture`** ran out of memory in Gradle's daemon as it wrote the map, with
+  the 512 MB Gradle gives it by default. Since 0.15.0 it fits: recorded twice there, and a selecting run narrows.
 - **moshi's suite** takes under two seconds. There is nothing to win.
 - **The recording comes first** and is not in these seconds. With the default settings it took 138 s on
   micrometer; with `isolatedCapture` 396 s there and 176 s on ShenYu.

@@ -344,6 +344,8 @@ def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dep
         "container_failed": sum(len(r.get("container_failed") or []) for r in checked),
         # THE FOURTH SUBTRACTOR: failures whose key may stand for another test.
         "shared_key": sum(len(r.get("shared_key") or []) for r in checked),
+        # THE FIFTH: selected, in a build that ended at the project's own time limit before they ran.
+        "not_reached": sum(len(r.get("not_reached") or []) for r in checked),
         **result_key_fields(rows),
         "ran_but_passed": sum(len(r.get("ran_but_passed") or []) for r in checked),
         "induced": sum(r.get("full_failures") or 0 for r in checked),

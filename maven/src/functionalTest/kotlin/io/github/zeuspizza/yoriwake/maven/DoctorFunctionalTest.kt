@@ -170,7 +170,7 @@ class DoctorFunctionalTest {
         assertEquals(1, Regex("""\[yoriwake] Build$""", RegexOption.MULTILINE).findAll(output).count(), output)
         assertContains(output, "Maven ")
         assertContains(output, ".github/workflows/ci.yml runs the build and no step caches .yoriwake")
-        assertFalse("zeuspizza/yoriwake-action" in output, output)
+        assertContains(output, "uses: zeuspizza/yoriwake-action")
         assertContains(output, "[yoriwake] lib surefire:test (default-test)")
         assertContains(output, "[yoriwake] app surefire:test (default-test)")
     }

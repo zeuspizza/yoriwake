@@ -340,7 +340,7 @@ internal object DoctorGaps {
             listOfNotNull(
                 "write the list from the map digests a default-branch run records, and pass " +
                     "${facts.host.flag}${SettingsCatalog.trustedMaps.property}=<file> on pull-request runs only",
-                "on GitHub Actions, zeuspizza/yoriwake-action does this itself".takeIf { facts.host.action && ci.any { it.github } },
+                "on GitHub Actions, zeuspizza/yoriwake-action does this itself".takeIf { ci.any { it.github } },
                 "see ${Doctor.REFERENCE}#who-can-write-the-map-you-restore",
             ),
         )

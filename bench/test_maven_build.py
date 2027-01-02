@@ -12,12 +12,17 @@ Cases are named case_* and RETURN a count of failed checks, as in test_run.py; t
 entry point below asserts.
 """
 
+import contextlib
+import hashlib
+import io
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import urllib.error
 import zipfile
 from types import SimpleNamespace
 
@@ -784,7 +789,117 @@ def case_a_wrapper_that_drops_the_repository_paths_downloads_maven_from_central(
     return failures
 
 
+def _served(*answers):
+    """`urlopen` over `answers`, each an error to raise or the bytes to serve, and the addresses asked."""
+    asked, left = [], list(answers)
+
+    def urlopen(url, timeout=None):
+        asked.append(url)
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
+    return urlopen, asked
+
+
+@contextlib.contextmanager
+def _network(*answers):
+    urlopen, asked = _served(*answers)
+    kept = maven_build.urllib.request.urlopen, maven_build.time.sleep
+    maven_build.urllib.request.urlopen, maven_build.time.sleep = urlopen, lambda seconds: None
+    try:
+        yield asked
+    finally:
+        maven_build.urllib.request.urlopen, maven_build.time.sleep = kept
+
+
+def case_a_guest_s_wrapper_jar_is_fetched_with_one_repeat_and_only_where_its_script_needs_one():
+    failures = 0
+    whole = io.BytesIO()
+    with zipfile.ZipFile(whole, "w") as jar:
+        jar.writestr("org/apache/maven/wrapper/MavenWrapperMain.class", "x" * 500)
+    whole = whole.getvalue()
+    refused = urllib.error.HTTPError("u", 503, "no", {}, None)
+    path = "org/apache/maven/wrapper/maven-wrapper/3.2.0/maven-wrapper-3.2.0.jar"
+    named = f"distributionUrl=x\nwrapperUrl=https\\://own.example/{path}\n"
+    summed = f"{named}wrapperSha256Sum={hashlib.sha256(whole).hexdigest()}\n"
+    own, mirror = f"https://own.example/{path}", f"https://mirror.example/maven2/{path}"
+    script = f'wrapperUrl="https://repo.maven.apache.org/maven2/{path}"\n'
+    for what, files, answers, asked, there in (
+            ("served at once", {"mvnw": "", PROPERTIES: named}, [whole], [own], True),
+            ("refused once", {"mvnw": "", PROPERTIES: named}, [refused, whole], [own, own], True),
+            ("refused twice", {"mvnw": "", PROPERTIES: named}, [refused, refused], [own, own], False),
+            ("cut short once", {"mvnw": "", PROPERTIES: named}, [whole[:300], whole], [own, own], True),
+            ("cut short twice", {"mvnw": "", PROPERTIES: named}, [whole[:300], whole[:300]], [own, own], False),
+            ("the sum it names", {"mvnw": "", PROPERTIES: summed}, [whole], [own], True),
+            ("another sum", {"mvnw": "", PROPERTIES: summed.replace("Sum=", "Sum=0")}, [whole, whole], [own, own], False),
+            ("no address in the properties", {"mvnw": script, PROPERTIES: "distributionUrl=x\n"}, [whole], [mirror], True),
+            ("a committed jar", {"mvnw": "", PROPERTIES: named, JAR: "here"}, [], [], True),
+            ("a script that needs no jar", {"mvnw": "", PROPERTIES: "distributionType=only-script\ndistributionUrl=x\n"},
+             [], [], False),
+            ("the same, naming one", {"mvnw": script, PROPERTIES: "distributionType=only-script\n"}, [], [], False),
+            ("no script", {PROPERTIES: named}, [], [], False)):
+        with tempfile.TemporaryDirectory() as tmp, _network(*answers) as seen, \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            kept = os.environ.get("MVNW_REPOURL")
+            os.environ["MVNW_REPOURL"] = "https://mirror.example/maven2"
+            try:
+                for name, text in files.items():
+                    _write(os.path.join(tmp, *name.split("/")), text)
+                maven_build.fetch_wrapper_jar(tmp)
+            finally:
+                os.environ.pop("MVNW_REPOURL")
+                if kept is not None:
+                    os.environ["MVNW_REPOURL"] = kept
+            left = sorted(os.listdir(os.path.join(tmp, ".mvn", "wrapper")))
+        if seen != asked or left != sorted(["maven-wrapper.properties"] + ["maven-wrapper.jar"] * there):
+            failures += fail(f"{what}: asked {seen}, left {left}")
+        if ("was not fetched" in said.getvalue()) != (bool(asked) and not there):
+            failures += fail(f"{what}: said {said.getvalue()!r}")
+    # Before a wrapper's first call, wherever that is: every caller asks `executable` for it.
+    with tempfile.TemporaryDirectory() as tmp, _network(whole) as seen:
+        _write(os.path.join(tmp, "mvnw"), "")
+        _write(os.path.join(tmp, *PROPERTIES.split("/")), named)
+        if os.name != "nt":
+            maven_build.executable(tmp)
+            maven_build.executable(tmp)
+            if seen != [own]:
+                failures += fail(f"two calls of the wrapper fetched its jar {len(seen)} times")
+    return failures
+
+
+PROPERTIES, JAR = ".mvn/wrapper/maven-wrapper.properties", ".mvn/wrapper/maven-wrapper.jar"
+
+
+def case_the_pinned_maven_is_fetched_with_one_repeat_and_never_kept_under_another_sum():
+    failures = 0
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+        entry = tarfile.TarInfo("apache-maven-1/bin/mvn")
+        entry.size = 1
+        archive.addfile(entry, io.BytesIO(b"x"))
+    packed = packed.getvalue()
+    kept = maven_build.distributions_dir
+    for answers, there in (([OSError("reset"), packed], True), ([packed[:20], packed], True),
+                           ([b"other", b"other"], False), ([OSError("reset"), OSError("reset")], False)):
+        with tempfile.TemporaryDirectory() as tmp, _network(*answers), \
+                contextlib.redirect_stdout(io.StringIO()):
+            maven_build.distributions_dir = lambda root=tmp: root
+            try:
+                home = maven_build.distribution("1", hashlib.sha512(packed).hexdigest())
+                found = os.path.isfile(os.path.join(home, "bin", "mvn"))
+            except SystemExit as refusal:
+                found = "refusing" not in str(refusal)
+            finally:
+                maven_build.distributions_dir = kept
+            if found != there or os.listdir(tmp) != ["apache-maven-1"] * there:
+                failures += fail(f"{[type(a).__name__ for a in answers]}: {os.listdir(tmp)}")
+    return failures
+
+
 CASES = [
+    case_a_guest_s_wrapper_jar_is_fetched_with_one_repeat_and_only_where_its_script_needs_one,
+    case_the_pinned_maven_is_fetched_with_one_repeat_and_never_kept_under_another_sum,
     case_a_wrapper_that_drops_the_repository_paths_downloads_maven_from_central,
     case_a_project_file_can_take_the_pinned_maven_over_the_guests_wrapper,
     case_staging_writes_the_projects_own_declarations_into_the_plugins_configuration,

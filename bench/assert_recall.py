@@ -293,7 +293,8 @@ def established_nothing(finding):
 
     Any `undetermined`, `nondeterministic` or `shared_key` test makes a row a "neither", as the
     first two always have. So does a row whose every induced failure was set aside -- a container
-    that never started, or a test that fails with the change reverted -- because `full_failures`
+    that never started, a test that fails with the change reverted, or one a timed-out build did not
+    reach -- because `full_failures`
     counts those too, and a row whose only failures were set aside broke nothing selection could
     have skipped. Module-level for the same reason as `narrowed_at_all`: `corpus_state.py` asks the
     same question.
@@ -307,7 +308,7 @@ def answered_failures(finding):
     """How many of a row's induced failures were neither set aside nor undecidable."""
     set_aside = set()
     for key in ("undetermined", "nondeterministic", "container_failed", "fails_unmutated",
-                "shared_key"):
+                "shared_key", "not_reached"):
         set_aside.update(finding.get(key) or [])
     return max(0, (finding.get("full_failures") or 0) - len(set_aside))
 
@@ -524,13 +525,17 @@ def main(path, summary_path=None):
     # may stand for a test other than the one that failed. Not folded into `undetermined`, whose
     # printed cause is the identity hash.
     shared_key = [(f["target"], f["shared_key"]) for f in checked if f.get("shared_key")]
+    # A FIFTH, and its cause is the build's end, not the test's name: the record says it was selected,
+    # and the selecting build stopped at the project's own time limit before it.
+    not_reached = [(f["target"], f["not_reached"]) for f in checked if f.get("not_reached")]
     failures = sum(f.get("full_failures", 0) for f in counted_checked)
 
     print(f"{results.get('project')}: {len(checked)} mutations asked a recall question, "
           f"{failures} genuine failures, {len(missed)} missed, "
           f"{sum(len(t) for _, t in undetermined)} undetermined, "
           f"{sum(len(t) for _, t in nondeterministic)} nondeterministic, "
-          f"{sum(len(t) for _, t in shared_key)} on a shared key")
+          f"{sum(len(t) for _, t in shared_key)} on a shared key, "
+          f"{sum(len(t) for _, t in not_reached)} not reached")
     print(ground_truth_line(ground_truth_mix(findings)))
 
     if refused:
@@ -565,6 +570,15 @@ def main(path, summary_path=None):
               "class's methods, read where per-method outcomes were missing -- so nothing says "
               "the failing test ran. Not counted as missed and NOT counted as clean.")
 
+    for target, tests in not_reached:
+        print(f"  NOT REACHED, neither missed nor clean: {target}")
+        for test in tests:
+            print(f"      {test}")
+    if not_reached:
+        print("  ^ selected, by the run's own record, in a build that ended at the project's own time "
+              "limit before they ran. A test the record left out stays missed. Not counted as missed "
+              "and NOT counted as clean.")
+
     for target, tests in container_failed:
         print(f"  CONTAINER FAILED, neither missed nor clean: {target}")
         for test in tests:
@@ -595,8 +609,8 @@ def main(path, summary_path=None):
     # sweep whose whole finding was that its tests cannot repeat themselves.
     if counted_checked and all(established_nothing(f) for f in counted_checked):
         print(f"FAIL: all {len(counted_checked)} answered mutations were UNDETERMINED, "
-              f"NONDETERMINISTIC, or failed only in tests set aside as containers or as failing "
-              f"unmutated. No usable comparison between the two runs was available, so this "
+              f"NONDETERMINISTIC, or failed only in tests set aside as containers, as failing "
+              f"unmutated or as not reached. No usable comparison between the two runs was available, so this "
               f"sweep establishes nothing about recall.")
         return 1
 

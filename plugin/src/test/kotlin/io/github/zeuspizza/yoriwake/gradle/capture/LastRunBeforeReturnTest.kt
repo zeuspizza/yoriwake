@@ -43,7 +43,7 @@ class LastRunBeforeReturnTest {
                 override fun warn(message: String) { said += message }
                 override fun info(message: String) { said += message }
             },
-            mergesDecisions = true, host = Doctor.Host.GRADLE, firstToAdvise = { false },
+            mergesDecisions = true, host = Doctor.Host.GRADLE, heapSetting = "", firstToAdvise = { false },
         ).run()
     }
 

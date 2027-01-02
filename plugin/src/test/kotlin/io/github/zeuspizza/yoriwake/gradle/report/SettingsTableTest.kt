@@ -513,6 +513,21 @@ class SettingsTableTest {
     }
 
     @Test
+    fun `the doctor says how yoriwake-action records nightly where the table offers isolatedCapture`() {
+        val ci = listOf(Doctor.CiFile(".github/workflows/ci.yml", github = true, runsBuild = false, cachesMap = true, viaAction = true))
+        val offered = table(oneJvm())
+        fun said(table: SettingsTable.Table, where: SettingsTable.Where = SettingsTable.Where.HERE) =
+            "isolated-capture: nightly" in SettingsTable.lines(table, recording = false, where, ci).joinToString("\n")
+
+        assertTrue(said(offered))
+        val tried = setOf(Advice.TRY_BUDGET, Advice.MEASURE, Advice.CANNOT_TELL)
+        for (advice in Advice.entries) assertEquals(advice in tried, said(offered.copy(advice = advice)), "$advice")
+        assertFalse(said(offered.copy(rows = offered.rows.filter { it.name != "isolatedCapture" })))
+        assertFalse(said(offered, SettingsTable.Where.INCLUDED_BUILD))
+        assertEquals(SettingsTable.lines(offered, recording = false), SettingsTable.lines(offered, recording = false, ci = emptyList()))
+    }
+
+    @Test
     fun `a trial's lines and an included build's give no command that would not work there`() {
         val recorded = listOf(SettingsTable.Recorded(task(":test", oneJvm()), true))
         fun lines(where: SettingsTable.Where) = SettingsTable.afterRecording(recorded, emptyList(), Doctor.Host.GRADLE, 1, where)

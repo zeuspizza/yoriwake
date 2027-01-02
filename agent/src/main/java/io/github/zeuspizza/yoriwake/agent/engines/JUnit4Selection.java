@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.agent.engines;
 
 import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
+import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.order.FailFastOrder;
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.ClassVerdicts;
@@ -63,6 +64,9 @@ public final class JUnit4Selection {
     private static volatile JUnit4Selection active;
 
     private final SelectionRun run;
+    /** Whether the record names the tests left out as a report would. Read before any test runs. */
+    private final boolean namesLeftOut =
+            Boolean.parseBoolean(HostBuild.current().property(AgentContract.REPORT_DESELECTED_PROPERTY));
     /** Whether the host's executor took the rewrite; null until an executor was seen. */
     private volatile String executor;
     private volatile boolean failed;
@@ -202,6 +206,17 @@ public final class JUnit4Selection {
             return false;
         }
         leftOut++;
+        if (namesLeftOut) {
+            for (Object leaf : leaves) {
+                String id = JUnit4Events.idOf(leaf);
+                if (classes.containsKey(id)) {
+                    String method = (String) invoke(leaf, "getMethodName");
+                    String simple = className.substring(Math.max(className.lastIndexOf('.'), className.lastIndexOf('$')) + 1);
+                    run.decisions().nameLeftOut(
+                            id, new String[] {AgentContract.LEFT_OUT_NAMED, className, simple, className, method, method});
+                }
+            }
+        }
         // The host's filters are done by now: what the runner still holds is what the build would run.
         run.noteLeftOutOfTheBuild();
         return true;
