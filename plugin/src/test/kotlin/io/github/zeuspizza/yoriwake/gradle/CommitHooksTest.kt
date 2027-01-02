@@ -85,7 +85,8 @@ class CommitHooksTest {
                 adds) echo more > New.java ;;
                 stages) echo more >> f; git add f ;;
                 commits) echo more >> f; git commit -qam later --no-verify ;;
-                two-red) case "$*" in *:b:*) exit 1 ;; esac ;;
+                two-first-red) case "$*" in *:a:*) exit 1 ;; esac ;;
+                two-last-red) case "$*" in *:b:*) exit 1 ;; esac ;;
                 esac ;;
             esac
         """.trimIndent() + "\n").setExecutable(true)
@@ -210,7 +211,11 @@ class CommitHooksTest {
     fun `every command the build names is run, and one that fails refuses the commit`() {
         repository()
         write("f", "changed\n"); done("add", "f")
-        assertEquals(1, git("commit", "-qm", "c", env = running + ("MODE" to "two-red")).exit)
+        // The first too, which a loop that ends as its last command did would forget.
+        for (mode in listOf("two-first-red", "two-last-red")) {
+            val ended = git("commit", "-qm", "c", env = running + ("MODE" to mode))
+            assertEquals(1, ended.exit, "$mode: ${ended.output}")
+        }
         seen.delete()
         assertEquals(0, git("commit", "-qm", "c", env = running + ("MODE" to "two")).exit)
         assertEquals(listOf(":a:test", ":b:test"), builds().drop(1))
@@ -382,8 +387,11 @@ class CommitHooksTest {
         val remote = done("rev-parse", "HEAD")
         write("f", "1\n"); done("commit", "-qam", "covered"); write("readme", "2\n"); done("add", "."); done("commit", "-qm", "docs")
 
-        assertEquals(1, git("push", "-q", "origin", "main", env = running + ("MODE" to "red")).exit)
-        assertEquals(remote, done("rev-parse", "origin/main"))
+        for (mode in listOf("red", "two-first-red", "two-last-red")) {
+            val ended = git("push", "-q", "origin", "main", env = running + ("MODE" to mode))
+            assertEquals(1, ended.exit, "$mode: ${ended.output}")
+            assertEquals(remote, done("rev-parse", "origin/main"), mode)
+        }
         assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$remote", builds().first())
         assertEquals(0, git("push", "-q", "origin", "main", env = running).exit)
     }
