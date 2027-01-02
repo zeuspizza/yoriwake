@@ -437,13 +437,15 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         build(
             dir, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n", "build.gradle.kts" to minimalBuild,
             "beta/build.gradle.kts" to "plugins { java }\n", oneClass, oneTest, source to "package dev.beta;\nclass Max { int n = 3; }\n",
+            // Keeps the package there, whose going would run the task by itself.
+            "beta/src/main/java/dev/beta/Spare.java" to "package dev.beta;\nclass Spare {}\n",
             "src/test/java/dev/sample/ListTest.java" to """
                 package dev.sample;
                 import java.io.File;
                 class ListTest {
                     @org.junit.jupiter.api.Test void finds() {
                         new Alpha().twice(1);
-                        org.junit.jupiter.api.Assertions.assertEquals(1, new File(String.join("/", "beta", "src", "main", "java", "dev", "beta")).list().length);
+                        org.junit.jupiter.api.Assertions.assertEquals(2, new File(String.join("/", "beta", "src", "main", "java", "dev", "beta")).list().length);
                     }
                 }
             """.trimIndent(),
