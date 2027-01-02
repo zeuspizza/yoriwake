@@ -19,6 +19,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.StoredStart
+import io.github.zeuspizza.yoriwake.gradle.wiring.UnstorableValues
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
@@ -59,6 +60,10 @@ internal abstract class FetchMapTask : DefaultTask() {
     /** Set when the plugin declined the test task, which has no map. */
     @get:Internal("the decline's sentence, printed as is")
     var declined: String? = null
+
+    /** Why this task could not read how the tests start, in the words it prints ([UnstorableValues]); absent where it could. */
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val unread: Property<String>
 
     /** Whether the test task runs in this build, read once the task graph is known. */
     @get:Internal("a fact of this build's graph; the task is untracked")
@@ -104,6 +109,10 @@ internal abstract class FetchMapTask : DefaultTask() {
             logger.lifecycle("[yoriwake] $name: declined, $it, so it has no map to copy")
             return
         }
+        unread.orNull?.let {
+            logger.lifecycle("[yoriwake] $name: nothing copied: $it")
+            return
+        }
         requireUsableKey()
         val outcome = WorktreeMaps.fetch(GradleHost())
         logger.lifecycle("[yoriwake] $name: ${outcome.result.token}: ${outcome.reason}")
@@ -133,8 +142,8 @@ internal abstract class FetchMapTask : DefaultTask() {
 
         override fun leavesOutNested(source: File, path: String, copy: File): Boolean {
             val declaration = declaration?.rootedAt(source) ?: return false
-            val inputs = earlyFiles(testInputs ?: return false) ?: return false
-            val owned = earlyFiles(testOwned ?: return false) ?: return false
+            val inputs = earlyFiles(testInputs ?: return false, now = true) ?: return false
+            val owned = earlyFiles(testOwned ?: return false, now = true) ?: return false
             return WorktreeMaps.leavesOutNested(
                 path, copy, rootDir, declaration, facts!!.handedPaths(), extraTaskInputs(rootDir, inputs.files, owned.files),
                 DoctorGaps.namedInClasses(classpath, facts!!.buildDirs.values, facts!!.testOutputs.files, rootDir),
@@ -195,12 +204,14 @@ internal abstract class FetchMapTask : DefaultTask() {
                     (project as org.gradle.api.internal.project.ProjectInternal).services
                         .get(org.gradle.process.internal.JavaForkOptionsFactory::class.java)
                 }
-                task.start.set(project.provider { StoredStart.of(project, test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) })
+                val ofTest = UnstorableValues.of(project, test, task)
+                task.unread.set(ofTest.refusal)
+                task.start.set(ofTest.reading { StoredStart.of(project, test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) })
                 task.workingDir.set(project.provider { test.workingDir.absolutePath })
                 task.environment = environment
                 task.strict = StrictStart.of(values)
                 task.testWrittenPathsUnread = values[SettingsCatalog.testWrittenPathsUnread]
-                val facts = classpathFacts(project, test, changedPaths = null)
+                val facts = classpathFacts(project, test, changedPaths = null, reading = ofTest)
                 task.facts = facts
                 TaskLookups.of(project).before(test, reporter = task)
                 task.testInputs = test.inputs.files

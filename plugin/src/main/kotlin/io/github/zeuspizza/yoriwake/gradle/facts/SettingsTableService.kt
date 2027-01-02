@@ -10,7 +10,6 @@ import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.wiring.mapsHome
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.configuration.BuildFeatures
 import org.gradle.api.logging.Logging
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
@@ -93,9 +92,6 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
         /** Whether this is a build of a replay's, which reads the maps where it told the build to keep them. */
         fun isReplayed(project: Project): Boolean = project.providers.systemProperty(REPLAYED).isPresent
 
-        /** What Gradle injects only into an object it creates. */
-        internal abstract class Features @Inject constructor(val features: BuildFeatures)
-
         /** One per build and copy of the plugin, as [io.github.zeuspizza.yoriwake.gradle.wiring.AdvisedOnce.of]. */
         fun of(project: Project): Provider<SettingsTableService> = project.gradle.sharedServices.registerIfAbsent(
             "yoriwakeSettingsTable-" + Integer.toHexString(System.identityHashCode(SettingsTableService::class.java)),
@@ -103,7 +99,7 @@ internal abstract class SettingsTableService : BuildService<SettingsTableService
         ) { spec ->
             val start = project.gradle.startParameter
             // The configuration cache runs the tasks of one project side by side too.
-            val cached = project.objects.newInstance(Features::class.java).features.configurationCache.requested.getOrElse(false)
+            val cached = !keepsNoEntry(project)
             spec.parameters.mapRoot.set(File(project.mapsHome(), AgentContract.MAP_ROOT_DIR))
             spec.parameters.rootDir.set(project.rootDir)
             spec.parameters.included.set(project.gradle.parent != null)

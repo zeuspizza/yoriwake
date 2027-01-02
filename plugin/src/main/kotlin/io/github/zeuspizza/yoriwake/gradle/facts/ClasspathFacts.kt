@@ -8,10 +8,12 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
 import io.github.zeuspizza.yoriwake.gradle.wiring.HandedPaths
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestVariables
+import io.github.zeuspizza.yoriwake.gradle.wiring.UnstorableValues
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.execution.TaskExecutionGraph
+import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.testing.Test
 import java.io.File
@@ -64,6 +66,8 @@ internal data class ClasspathFacts(
     private val handedNow: (() -> Set<File>?)? = null,
     /** See [ClasspathView.closureModules]; absent, or null here, when it cannot be told. */
     val closure: org.gradle.api.provider.Provider<Set<String>>? = null,
+    /** What [closure] could not read before the tests' task ran; null beside no closure. */
+    val closureLate: LateClosure? = null,
     /** The build's digests of transformed jars; null for a task that declares no use of the service. */
     val transformDigests: org.gradle.api.provider.Provider<TransformDigests>? = null,
     /** Module directory to its source sets ([ProjectFacts.sourceSets]); absent when it cannot be told. */
@@ -74,7 +78,7 @@ internal data class ClasspathFacts(
     override fun classpathFiles(): Set<File> = classpath.files
 
     /** The classpath for a task that does not depend on it, and so may run before the tasks that make it. */
-    fun listedEarly(): Set<File> = checkNotNull(earlyFiles(classpath)) { "the test classpath could not be listed before it is built" }.files
+    fun listedEarly(): Set<File> = checkNotNull(earlyFiles(classpath, now = true)) { "the test classpath could not be listed before it is built" }.files
 
     override fun sourceSets(): Map<String, List<SourceSetLayout>> = sourceSetLayouts.readOrNull() ?: emptyMap()
 
@@ -84,7 +88,7 @@ internal data class ClasspathFacts(
 
     /** Another suite's compile classpath is among them, whose tasks may not have run when this is asked. */
     override fun compileTimeFiles(): Set<File> {
-        val early = checkNotNull(earlyFiles(compileTime)) { "the compile classpaths could not be listed" }
+        val early = checkNotNull(earlyFiles(compileTime, now = true)) { "the compile classpaths could not be listed" }
         return early.files + directoriesOf(early.projects.pathsIn(buildPath))
     }
 
@@ -122,7 +126,29 @@ internal data class ClasspathFacts(
         return copy(handedNow = { paths })
     }
 
-    override fun closureModules(): Set<String>? = closure.readOrNull()
+    override fun closureModules(): Set<String>? {
+        val told = closure.readOrNull() ?: return null
+        val late = closureLate ?: return told
+        return late.modules(rootDir, moduleDirs, buildPath)?.let { told + it }
+    }
+}
+
+/**
+ * The files tasks before the tests read whose place only a value source tells, which may not be computed
+ * before the configuration cache stored its entry ([foreignValueIn]).
+ */
+internal class LateClosure {
+    /** Set once the task graph is ready, before the entry is stored. */
+    var files: List<FileCollection> = emptyList()
+
+    /** The modules that hold one of the [files], asked in a task's action; null when one cannot be read, and the closure is then unknown. */
+    fun modules(rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<String>? {
+        if (files.isEmpty()) return emptySet()
+        val directories = ModuleDirectories.of(rootDir, moduleDirs.keys)
+        val read = files.map { earlyFiles(it, directories, now = true) ?: return null }
+        return modulesHolding(read.flatMapTo(mutableSetOf()) { it.files }, rootDir, moduleDirs) +
+            moduleDirs.values.intersect(read.flatMapTo(mutableSetOf()) { it.projects.pathsIn(buildPath) })
+    }
 }
 
 /** A provider's value, or null when it is absent, unset or throws. */
@@ -162,12 +188,14 @@ internal fun String.normalizeSeparators(): String = replace('\\', '/')
  * @param storesHanded false leaves out what the task hands its test JVM, for an action of the task
  *   that reads it by [ClasspathFacts.readingAtExecution]: read here, the configuration cache would
  *   store the value of every environment variable of the build, secrets included.
+ * @param reading how a task other than [test] may read of it what it hands its test JVM.
  */
 internal fun classpathFacts(
     project: Project,
     test: Test,
     changedPaths: Collection<String>?,
     storesHanded: Boolean = true,
+    reading: UnstorableValues? = null,
 ): ClasspathFacts {
     val memo = BuildMemo.of(project)
     // Counted, not timed: the walk inside `projectFacts` is timed, and nested timers would
@@ -179,6 +207,7 @@ internal fun classpathFacts(
     val reaches = changedPaths == null || changedPaths.isNotEmpty() && reachesOutsideModule(
         project.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/'), ownPath, changedPaths, facts.moduleDirs,
     )
+    val closureLate = LateClosure()
     return ClasspathFacts(
     rootDir = project.rootDir,
     moduleDirs = facts.moduleDirs,
@@ -228,10 +257,14 @@ internal fun classpathFacts(
     // Absent, never thrown, when an input cannot be resolved: the configuration cache stores it.
     handed = when {
         !reaches -> project.provider { HandedPaths(emptySet()) }
-        storesHanded -> project.provider { runCatching { storedHandedPaths(project, test, facts.moduleDirs) }.getOrNull() }
+        storesHanded -> {
+            val read = { runCatching { storedHandedPaths(project, test, facts.moduleDirs) }.getOrNull() }
+            reading?.reading(read) ?: project.provider(read)
+        }
         else -> null
     },
-    closure = if (reaches) dependencyClosure(project, test, facts, memo) else project.provider { emptySet<String>() },
+    closure = if (reaches) dependencyClosure(project, test, facts, memo, closureLate) else project.provider { emptySet<String>() },
+    closureLate = closureLate,
     buildPath = project.rootProject.buildTreePath,
     // Read when the change set reaches outside this module, as `declared` is: resolving every
     // source set's output may configure the tasks that compile it.
@@ -268,9 +301,10 @@ internal fun storedHandedPaths(project: Project, test: Test, moduleDirs: Map<Str
 }
 
 private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String, places: HandedPlaces): Set<File> {
-    val inputs = checkNotNull(earlyFiles(test.inputs.files)) { "the test task's inputs could not be listed" }
+    // Asked in an action, or of a test task none of whose values must wait for one ([UnstorableValues]).
+    val inputs = checkNotNull(earlyFiles(test.inputs.files, now = true)) { "the test task's inputs could not be listed" }
     // The classpath's own are told by its resolution; another input's by the project's directory.
-    val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath)) { "the test classpath could not be listed" }.projects)
+    val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath, now = true)) { "the test classpath could not be listed" }.projects)
         .pathsIn(buildPath)
     return handedArguments(test, places) + inputs.files +
         moduleDirs.filterValues { it in others }.keys.map(rootDir::resolve)
@@ -283,13 +317,15 @@ private fun handedPathsButVariables(test: Test, rootDir: File, moduleDirs: Map<S
  * [test] or of such a task, as the task graph has them once it is ready: before
  * the configuration cache stores its entry, and never from a task action. A task not in the graph,
  * as the test task is when only `yoriwakeExplain` runs, was asked for its own dependencies before ([TaskLookups]).
- * Unset, so unknown, when the graph never becomes ready for it or a walk fails.
+ * Unset, so unknown, when the graph never becomes ready for it or a walk fails. What may not be read yet
+ * goes into [late].
  */
 internal fun dependencyClosure(
     project: Project,
     test: Test,
     facts: ProjectFacts,
     memo: BuildMemo?,
+    late: LateClosure,
 ): org.gradle.api.provider.Provider<Set<String>> {
     val closure = project.objects.setProperty(String::class.java)
     closure.set(null as Iterable<String>?)
@@ -300,20 +336,26 @@ internal fun dependencyClosure(
     val listener = facts.closures.add(project.gradle.taskGraph, { closure.set(it) }) { graph ->
         runCatching {
             val read = mutableSetOf<File>()
+            val unread = mutableListOf<LateFiles>()
             // Here, not as the test task runs: loaded from the configuration cache's entry, a provider of a
             // transform's output no longer names the project it comes of.
             val transformed = transformedInputs(test).toMutableSet()
             val behind = producersOf(transformed.pathsIn(build.buildTreePath), build, graph)
             modulesDependedOn(test, build) { task ->
                 if (task != test) {
-                    val inputs = checkNotNull(earlyFiles(task.inputs.files, facts.moduleDirectories)) { "the inputs of ${task.path} could not be listed" }
+                    val inputs = checkNotNull(earlyFiles(task.inputs.files, facts.moduleDirectories, unread, facts.readsNow)) { "the inputs of ${task.path} could not be listed" }
                     read += inputs.files
                     transformed += inputs.projects
                 }
                 lookups.dependencies(task, graph) +
                     if (task == test) behind + writersFor(test, facts.closures.orderedBefore(test, graph), graph, facts)
                     else facts.closures.orderedBefore(task, graph)
-            } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
+            }.also {
+                // Gradle stores a function that holds its own task for that task alone, and a file of a transform loses its project's name.
+                check(unread.all { late -> foreignValueIn(late.collection).let { it.source != null && !it.tied } }) { "a value source's files could not be kept for the tests' task" }
+                late.files = unread.map(LateFiles::collection)
+            } +
+                modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
         }.getOrNull()
     }
     project.gradle.taskGraph.whenReady { graph ->
@@ -335,7 +377,7 @@ private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph
     val before = withDependencies(ordered, graph) - withDependencies(setOf(test), graph, graph::hasTask)
     // A tree is told by a path in it, so that it counts before anything is there. Told with nothing left to
     // compare too: the last look at the trees knows only those that were.
-    val inputs = earlyFiles(test.inputs.files, facts.moduleDirectories)?.files.orEmpty()
+    val inputs = earlyFiles(test.inputs.files, facts.moduleDirectories, now = facts.readsNow)?.files.orEmpty()
         .map { if (it.name == ANY) it.parentFile else it }.mapNotNull { pathOf(it)?.let(::anyCase) }
     if (inputs.isEmpty()) return ordered
     fun touches(a: Path, b: Path) = a.startsWith(b) || b.startsWith(a)
@@ -344,7 +386,7 @@ private fun writersFor(test: Test, ordered: Set<Task>, graph: TaskExecutionGraph
         inputs.any { input -> built.any(input::startsWith) && !facts.closures.isMade(input, graph) }
     }
     return before.filterTo(mutableSetOf()) { task ->
-        val outputs = outputPaths(task) ?: return@filterTo true
+        val outputs = outputPaths(task, facts.readsNow) ?: return@filterTo true
         if (outputs.isEmpty()) task.actions.isNotEmpty() && madeByNobody else outputs.any { made -> inputs.any { touches(made, it) } }
     }
 }
@@ -363,7 +405,9 @@ private fun withDependencies(tasks: Set<Task>, graph: TaskExecutionGraph, asked:
     return all
 }
 
-private fun outputPaths(task: Task): List<Path>? = earlyFiles(task.outputs.files)?.files?.mapNotNull { pathOf(it)?.let(::anyCase) }
+/** Null where they cannot be told, or are not to be asked for while the configuration cache stores ([now] is false). */
+private fun outputPaths(task: Task, now: Boolean): List<Path>? =
+    if (!now && foreignOutputOf(task) != null) null else earlyFiles(task.outputs.files)?.files?.mapNotNull { pathOf(it)?.let(::anyCase) }
 
 /**
  * The closures of a build's test tasks, each told as its own listener of the task graph runs. The last of
@@ -372,7 +416,7 @@ private fun outputPaths(task: Task): List<Path>? = earlyFiles(task.outputs.files
  * gains it too, as the task that reads the tree will. None is set before that look, so one it never came to
  * stays unknown.
  */
-internal class DependencyClosures(private val modules: ModuleDirectories, private val lookups: TaskLookups) {
+internal class DependencyClosures(private val modules: ModuleDirectories, private val lookups: TaskLookups, private val readsNow: Boolean) {
     private class One(val set: (Set<String>?) -> Unit, val tell: (TaskExecutionGraph) -> Set<String>?, val told: Set<String>?)
 
     private val asked = mutableListOf<One>()
@@ -385,7 +429,7 @@ internal class DependencyClosures(private val modules: ModuleDirectories, privat
     fun isMade(path: Path, graph: TaskExecutionGraph): Boolean {
         fun upwards(from: Path) = generateSequence(from) { it.parent }
         val (outputs, above) = synchronized(this) {
-            made ?: graph.allTasks.flatMapTo(HashSet()) { outputPaths(it).orEmpty() }.let { it to it.flatMapTo(HashSet(), ::upwards) }.also { made = it }
+            made ?: graph.allTasks.flatMapTo(HashSet()) { outputPaths(it, readsNow).orEmpty() }.let { it to it.flatMapTo(HashSet(), ::upwards) }.also { made = it }
         }
         return path in above || upwards(path).any(outputs::contains)
     }

@@ -1902,6 +1902,11 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   build directory comes or goes in one of those. Further edits of the same files keep the entry. What configuring
   the build does comes back with it: the tasks of an included build that holds build logic, and a notice
   of deprecated Gradle features.
+- **Gradle, with the configuration cache on and a value source that holds a build service or files of a
+  configuration** (Gradle's `ValueSource`, as in the IntelliJ Platform plugin), where an argument or an input of the test task comes
+  of it: `yoriwakeDoctor`, `yoriwakeExplain<Task>`, `yoriwakeQuery` and `yoriwakeFetchMaps` store no entry,
+  so each of these commands configures the build. Before Gradle 9.0 they print why they could not answer
+  and ask for `--no-configuration-cache`. Recording and selecting store and reuse their entry as in any build.
 
 ### Other limits
 

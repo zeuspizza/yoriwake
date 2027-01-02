@@ -45,15 +45,17 @@ internal class ProjectFacts(
     private val includedBuildDirs: () -> List<String> = { emptyList() },
     private val rootDir: File,
     private val lookups: TaskLookups,
+    /** Whether any value may be computed while the build is configured ([keepsNoEntry]). */
+    val readsNow: Boolean = false,
     private val readingTree: () -> Unit = {},
 ) {
     /** Without the root's own, which every file lies in. */
     val moduleDirectories: ModuleDirectories by lazy {
-        ModuleDirectories(moduleDirs.keys.filter(String::isNotEmpty).mapTo(mutableSetOf()) { rootDir.resolve(it).normalize() }, readingTree)
+        ModuleDirectories.of(rootDir, moduleDirs.keys, readingTree)
     }
 
     /** The [dependencyClosure] of every test task, told together. */
-    val closures: DependencyClosures by lazy { DependencyClosures(moduleDirectories, lookups) }
+    val closures: DependencyClosures by lazy { DependencyClosures(moduleDirectories, lookups, readsNow) }
 
     /** [allSourceDirs], and [buildDirs] with [buildOutput], by their paths from the root: told once per build, as every test task asks for them. */
     val sourceDirPaths: List<String> by lazy { ForcingPaths.sourceDirs(rootDir, allSourceDirs) }
@@ -162,6 +164,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
         }
         ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported,
             { (buildLogicDirs(project) + includedBuildDirs(project).orEmpty()).distinct() }, project.rootDir, TaskLookups.of(project),
+            keepsNoEntry(project),
         ) {
             memo?.count(YoriwakePlugin.INPUT_TREES_COUNTER)
         }
