@@ -329,9 +329,93 @@ class CommitHooksTest {
         assertEquals(first.filterKeys { it != "the refs" }, state().filterKeys { it != "the refs" })
     }
 
+    private fun pushing(): File {
+        repository("pre-push")
+        val remote = File(dir, "remote.git")
+        done("init", "-q", "--bare", remote.path, where = dir)
+        done("remote", "add", "origin", remote.path)
+        done("push", "-q", "--no-verify", "origin", "main")
+        return remote
+    }
+
+    @Test
+    fun `a push is compared with what the remote has, and a red run refuses it`() {
+        pushing()
+        val remote = done("rev-parse", "HEAD")
+        write("f", "1\n"); done("commit", "-qam", "covered"); write("readme", "2\n"); done("add", "."); done("commit", "-qm", "docs")
+
+        assertEquals(1, git("push", "-q", "origin", "main", env = running + ("MODE" to "red")).exit)
+        assertEquals(remote, done("rev-parse", "origin/main"))
+        assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$remote", builds().first())
+        assertEquals(0, git("push", "-q", "origin", "main", env = running).exit)
+    }
+
+    @Test
+    fun `beside staged, edited or untracked files the run form of a push stops, and changes none of them`() {
+        pushing()
+        write("f", "1\n"); done("commit", "-qam", "covered"); dirty()
+        val before = state()
+        val index = indexFile()
+        val stopped = git("push", "-q", "origin", "main", env = running)
+        assertEquals(1, stopped.exit, stopped.output)
+        for (name in listOf("f", "gone", "untracked", "sub")) assertContains(stopped.output, "\n    $name\n")
+        assertEquals(before, state())
+        assertEquals(emptyList(), builds())
+        assertEquals(0, git("push", "-q", "origin", "main").exit, "the list form lists and lets it pass")
+        assertEquals(before - "the refs", state() - "the refs")
+        assertEquals(index, indexFile())
+    }
+
+    @Test
+    fun `a commit made while the tests of a push run refuses it`() {
+        pushing()
+        write("f", "1\n"); done("commit", "-qam", "covered")
+        for (mode in listOf("commits", "edits")) {
+            val ended = git("push", "-q", "origin", "main", env = running + ("MODE" to mode))
+            assertEquals(1, ended.exit, "$mode: ${ended.output}")
+            assertContains(ended.output, "changed while the tests ran")
+        }
+    }
+
+    @Test
+    fun `a push to several branches is compared with what all of them have`() {
+        pushing()
+        val oldest = done("rev-parse", "HEAD")
+        write("f", "1\n"); done("commit", "-qam", "one"); done("push", "-q", "--no-verify", "origin", "main:ahead")
+        write("f", "2\n"); done("commit", "-qam", "two")
+        assertEquals(0, git("push", "-q", "origin", "main:ahead", "main:main", env = running).exit)
+        assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$oldest", builds().first())
+    }
+
+    @Test
+    fun `a ref that is not checked out, or is deleted, is named as not tested`() {
+        pushing()
+        done("branch", "other"); write("f", "1\n"); done("commit", "-qam", "covered")
+        val other = git("push", "-q", "origin", "other:other", env = running)
+        assertEquals(0, other.exit, other.output)
+        assertContains(other.output, "refs/heads/other not tested: it is not checked out")
+        assertContains(git("push", "-q", "origin", ":other", env = running).output, "refs/heads/other not tested: it is deleted")
+        assertContains(run(repo, "sh", ".git/hooks/pre-push", "origin", "somewhere", env = running).output, "nothing tested: no ref to push was named")
+        assertEquals(emptyList(), builds())
+    }
+
+    @Test
+    fun `a new branch is compared with the remote's default branch, and without one with the map's commit`() {
+        pushing()
+        val remote = done("rev-parse", "HEAD")
+        done("checkout", "-qb", "feature"); write("f", "1\n"); done("commit", "-qam", "covered")
+        val unknown = git("push", "-q", "origin", "feature", env = running)
+        assertContains(unknown.output, "what the remote has is not known here")
+        assertEquals("-q --console=plain yoriwakeRelated", builds().first())
+
+        done("remote", "set-head", "origin", "main"); seen.delete()
+        assertEquals(0, git("push", "-q", "origin", "feature:another", env = running).exit)
+        assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$remote", builds().first())
+    }
+
     @Test
     fun `the Maven hooks differ from Gradle's in the commands alone`() {
-        for (name in listOf("pre-commit")) {
+        for (name in listOf("pre-commit", "pre-push")) {
             val gradle = File(sources, "demo/hooks/$name").readLines()
             val maven = File(sources, "demo-maven/hooks/$name").readLines()
             val own = { line: String -> line.startsWith("list='") || line.startsWith("base_flag=") }

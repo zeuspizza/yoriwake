@@ -77,4 +77,37 @@ class CommitHooksFunctionalTest : ReplayFunctionalTestSupport() {
         assertContains(red.output, "GammaTest > doubles() FAILED")
         assertEquals(head, done(repo, "rev-parse", "HEAD"))
     }
+
+    @Test
+    fun `a push lists the tests of every commit it adds, runs them when asked to, and is refused for one that fails`(@TempDir dir: File) {
+        val repo = recorded(dir, "pre-push")
+        val remote = File(dir, "remote.git")
+        done(repo, "init", "-q", "--bare", remote.path)
+        done(repo, "remote", "add", "origin", remote.path)
+        done(repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
+        fun pushed() = done(repo, "ls-remote", "origin", "refs/heads/main").substringBefore("\t")
+        fun commit(message: String) = done(repo, "commit", "-qm", message)
+
+        val base = pushed()
+        gamma(repo, "n + n"); commit("covered")
+        File(repo, "README.md").writeText("docs\n"); done(repo, "add", "."); commit("docs")
+        val listed = hooked(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+        assertEquals(0, listed.exit, listed.output)
+        assertContains(listed.output, "[yoriwake]     dev.demo.GammaTest: 6 (")
+        assertContains(listed.output, "[yoriwake] run: ./gradlew :test -Pyoriwake.select -Pyoriwake.base=$base\n")
+        assertEquals(emptySet(), ranTests(repo))
+
+        gamma(repo, "2 * n"); commit("green")
+        val green = hooked(repo, "push", "-q", "origin", "HEAD:refs/heads/main", env = running)
+        assertEquals(0, green.exit, green.output)
+        assertContains(ranTests(repo), "dev.demo.GammaTest")
+        assertEquals(done(repo, "rev-parse", "HEAD"), pushed())
+
+        val before = pushed()
+        gamma(repo, "3 * n"); commit("red")
+        val red = hooked(repo, "push", "-q", "origin", "HEAD:refs/heads/main", env = running)
+        assertEquals(1, red.exit, red.output)
+        assertContains(red.output, "GammaTest > doubles() FAILED")
+        assertEquals(before, pushed())
+    }
 }

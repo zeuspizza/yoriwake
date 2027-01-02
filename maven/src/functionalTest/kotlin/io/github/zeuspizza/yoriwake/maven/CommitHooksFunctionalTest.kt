@@ -9,7 +9,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** The sample's git hooks and `yoriwake:related`, through real commits. */
+/** The sample's git hooks and `yoriwake:related`, through real commits and a push. */
 @DisabledOnOs(OS.WINDOWS, disabledReason = "the wrapper this writes is a shell script")
 class CommitHooksFunctionalTest {
 
@@ -38,8 +38,10 @@ class CommitHooksFunctionalTest {
         FunctionalMaven.wrapper(FunctionalMaven.MATRIX[1], project)
         done(project, "init", "-q", "-b", "main")
         done(project, "add", "."); done(project, "commit", "-q", "-m", "demo")
+        done(dir, "init", "-q", "--bare", "remote.git")
+        done(project, "remote", "add", "origin", File(dir, "remote.git").path); done(project, "push", "-q", "origin", "main")
         FunctionalMaven.run(FunctionalMaven.MATRIX[1], project, "verify").succeeded()
-        for (name in listOf("pre-commit")) File(project, "hooks/$name").copyTo(File(project, ".git/hooks/$name")).setExecutable(true)
+        for (name in listOf("pre-commit", "pre-push")) File(project, "hooks/$name").copyTo(File(project, ".git/hooks/$name")).setExecutable(true)
 
         edit(project, greeter, "{", "{\n    static int added() { return 1; }\n")
         done(project, "add", ".")
@@ -48,6 +50,14 @@ class CommitHooksFunctionalTest {
         assertContains(listed.output, "dev.demo.lib.GreeterTest")
         assertFalse("CounterTest" in listed.output, listed.output)
         assertEquals(1, Regex("""\[yoriwake] run: \./mvnw verify -Dyoriwake\.select -Dyoriwake\.base=HEAD\n""").findAll(listed.output).count(), listed.output)
+
+        edit(project, "README.md", "\n", "\nmore\n")
+        done(project, "add", "."); done(project, "commit", "-q", "--no-verify", "-m", "docs")
+        val remote = done(project, "rev-parse", "origin/main")
+        val pushed = git(project, "push", "-q", "origin", "main", env = running)
+        assertEquals(0, pushed.exit, pushed.output)
+        assertContains(pushed.output, "-Dyoriwake.base=$remote")
+        assertContains(pushed.output, "dev.demo.lib.GreeterTest")
 
         edit(project, "lib/src/test/java/dev/demo/lib/GreeterTest.java", "assertEquals(", "org.junit.jupiter.api.Assertions.fail(\"red\"); assertEquals(")
         done(project, "add", ".")

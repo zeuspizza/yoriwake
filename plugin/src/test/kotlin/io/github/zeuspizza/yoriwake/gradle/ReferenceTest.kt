@@ -236,6 +236,7 @@ class ReferenceTest {
         "java-library" to "Gradle's own plugin, which applies java",
         "native-maven-plugin" to "GraalVM's Maven plugin, whose test goal builds an image from the tests that ran",
         "pre-commit" to "git's hook, and the tool of that name",
+        "pre-push" to "git's hook",
         "assume-unchanged" to "git's mark on a file it is not to look at",
         "skip-worktree" to "git's mark on a file a sparse checkout leaves out",
         "gradle-git-properties" to "a third-party plugin that writes git.properties onto the classpath",
@@ -394,7 +395,7 @@ class ReferenceTest {
 
     @Test
     fun `the reference shows the hooks as they are, and its recipes gate them on no file`() {
-        for (name in listOf("pre-commit")) assertTrue("```sh\n${File(root, "samples/demo/hooks/$name").readText()}```\n" in referenceOnly, "reference.md shows another $name hook than samples/demo/hooks/$name")
+        for (name in listOf("pre-commit", "pre-push")) assertTrue("```sh\n${File(root, "samples/demo/hooks/$name").readText()}```\n" in referenceOnly, "reference.md shows another $name hook than samples/demo/hooks/$name")
         assertTrue("pass_filenames: false\n        always_run: true\n" in referenceOnly && "{ '*': () =>" in referenceOnly, "a recipe no longer runs for every commit")
     }
 }
