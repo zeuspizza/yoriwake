@@ -18,6 +18,11 @@ internal object QueryReport {
 
     const val FILE = "query.json"
 
+    /** Each of these reasons stands for a list of classes in [AlsoRuns]. */
+    const val NOT_IN_MAP = "test output classes the map has never seen run as not in the map"
+    const val CHANGED_TESTS = "changed test classes may hold tests the map has never seen"
+    const val PARTLY_RECORDED = "known test classes declare tests the map does not hold, which run if the task runs them"
+
     /** What the caller asked about beyond the pending change; each only adds to it. */
     class Inputs(
         val files: List<String> = emptyList(),
@@ -199,6 +204,8 @@ internal object QueryReport {
         val mainOutputs: List<String> = emptyList(),
         /** What breaks that promise: [SettingsCatalog.narrowings] in force. */
         val narrowings: List<String> = emptyList(),
+        /** What the map says of each changed production class; null when that was not judged. */
+        val changedCode: List<ChangedCode.Entry>? = null,
     ) {
         /** [tests] as far as [limit] lets them be listed. */
         val listedTests: List<QueryAnswer.Test> get() = if (limit == null) tests else tests.take(limit)
@@ -210,9 +217,9 @@ internal object QueryReport {
             get() = buildList {
                 if (inputs.unresolved.isNotEmpty()) add("classes no project's sources hold: ${inputs.unresolved.joinToString()}")
                 if (fullRun) return@buildList
-                if (alsoRuns.notInMapClasses.isNotEmpty()) add("test output classes the map has never seen run as not in the map")
-                if (alsoRuns.changedTestClasses.isNotEmpty()) add("changed test classes may hold tests the map has never seen")
-                if (alsoRuns.partlyRecordedClasses.isNotEmpty()) add("known test classes declare tests the map does not hold, which run if the task runs them")
+                if (alsoRuns.notInMapClasses.isNotEmpty()) add(NOT_IN_MAP)
+                if (alsoRuns.changedTestClasses.isNotEmpty()) add(CHANGED_TESTS)
+                if (alsoRuns.partlyRecordedClasses.isNotEmpty()) add(PARTLY_RECORDED)
                 if (alsoRuns.alwaysRunPatterns.isNotEmpty()) add("always-run patterns are matched when the tests run")
                 alsoRuns.tags.forEach { add("tests tagged $it are judged when the tests run") }
                 alsoRuns.scopedDependsOn.forEach { add("tests the dependsOn entry $it names are judged when the tests run") }
@@ -268,6 +275,12 @@ internal object QueryReport {
                 field("mainOutputs", Json.strings(mainOutputs))
             }
             field("narrowings", Json.strings(narrowings))
+            // Absent when nothing was judged: none found is another answer.
+            changedCode?.let { judged ->
+                append("  \"changedCode\": [")
+                append(judged.joinToString(",") { "\n    " + it.toJson() })
+                append(if (judged.isEmpty()) "],\n" else "\n  ],\n")
+            }
             field("runCommand", Json.string(runCommand))
             append("  \"alsoRuns\": { \"notInMapClasses\": ${Json.strings(alsoRuns.notInMapClasses)}, ")
             append("\"changedTestClasses\": ${Json.strings(alsoRuns.changedTestClasses)}, ")
@@ -334,7 +347,7 @@ internal object QueryReport {
             base = common.base, mapCommit = common.mapCommit, mode = common.mode,
             fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
             inputs = common.inputs, changedClasses = changed.size, unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
-            known = answer.known, variants = common.variants, narrowings = common.narrowings,
+            known = answer.known, variants = common.variants, narrowings = common.narrowings, changedCode = common.changedCode,
         )
         if (answer.fullRun) return head
         val tags = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.tags(classpath + testOutputs, isAgent)
@@ -360,6 +373,7 @@ internal object QueryReport {
             mutableClasses = mainOutputs?.let { ownChangedClasses(it, changed) },
             mainOutputs = mainOutputs.orEmpty().map { it.absolutePath },
             narrowings = common.narrowings,
+            changedCode = common.changedCode,
         )
     }
 

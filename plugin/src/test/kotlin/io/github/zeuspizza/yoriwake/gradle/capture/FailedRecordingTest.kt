@@ -85,7 +85,7 @@ class FailedRecordingTest {
                 override fun warn(message: String) { said += message }
                 override fun info(message: String) = Unit
             },
-            host = host, heapSetting = "the heap's setting", noTestStarted = { noTestStarted }, firstToAdvise = { false },
+            savingsCommand = "the report", host = host, heapSetting = "the heap's setting", noTestStarted = { noTestStarted }, firstToAdvise = { false },
         ).run()
     }
 

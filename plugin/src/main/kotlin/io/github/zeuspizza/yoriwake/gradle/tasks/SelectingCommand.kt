@@ -16,8 +16,15 @@ internal object SelectingCommand {
     /** Has Gradle configure the whole build, as yoriwake declines one configured on demand. The server passes it to each build it starts. */
     const val WHOLE_BUILD = "-D$ON_DEMAND_PROPERTY=false"
 
-    fun of(task: String, onDemand: Boolean, base: String? = null): String =
-        "./gradlew ${LeftOutTests.quoted(task)} -P${Settings.SELECT}" + (base?.let { " -P${Settings.BASE}=$it" } ?: "") + (if (onDemand) " $WHOLE_BUILD" else "")
+    fun of(task: String, onDemand: Boolean, base: String? = null): String = of(listOf(task), onDemand, base)
+
+    fun of(tasks: Collection<String>, onDemand: Boolean, base: String?): String =
+        "./gradlew ${tasks.joinToString(" ") { task -> LeftOutTests.quoted(task) }} -P${Settings.SELECT}" + (base?.let { " -P${Settings.BASE}=${LeftOutTests.quoted(it)}" } ?: "") + (if (onDemand) " $WHOLE_BUILD" else "")
+
+    /** The command that reports the changed lines no recorded test executes, for the build at [buildPath] of the build tree. */
+    fun coverage(buildPath: String, onDemand: Boolean, base: String): String =
+        "./gradlew ${LeftOutTests.quoted(if (buildPath.isEmpty()) ChangedCoverageTask.NAME else "$buildPath:${ChangedCoverageTask.NAME}")} " +
+            "-P${Settings.BASE}=${LeftOutTests.quoted(base)}" + (if (!onDemand) "" else " $WHOLE_BUILD")
 
     /**
      * Whether a build that says nothing of it is configured on demand here. This one is not, or yoriwake had

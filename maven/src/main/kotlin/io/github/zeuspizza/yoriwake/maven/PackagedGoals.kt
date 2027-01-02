@@ -14,7 +14,7 @@ private val FROM_INTEGRATION = FROM_PACKAGE - "package"
 /** The lifecycle phases that run Surefire or Failsafe, or come after them. */
 private val FROM_TEST = FROM_PACKAGE + setOf("test", "prepare-package")
 
-private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query|fetch-map)(?:@.*)?""")
+private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query|related|fetch-map)(?:@.*)?""")
 
 /** A goal by the prefix, with or without a version, or by coordinates without one; `@` and an execution's id may follow. */
 private val LOOKED_UP_GOAL = Regex("""(?:yoriwake(?::[^:]+)?|io\.github\.zeuspizza:yoriwake-maven-plugin):[^:]+""")

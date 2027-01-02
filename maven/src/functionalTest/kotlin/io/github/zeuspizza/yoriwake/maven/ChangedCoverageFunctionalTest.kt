@@ -73,4 +73,57 @@ class ChangedCoverageFunctionalTest {
         assertEquals(1, refused.exitCode, refused.output)
         assertContains(refused.output, "-Dyoriwake.maxUncoveredChangedLines is 'ten'")
     }
+
+    @Test
+    fun `the list of a change names a class no module's test executes, once the whole reactor has answered`(@TempDir dir: File) {
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        File(project, ".gitignore").writeText("target/\n.yoriwake/\n")
+        File(project, "pom.xml").run { writeText(readText().replace("<module>kotlin</module>", "").replace("<module>modp</module>", "<module>none</module>")) }
+        // Without a test, and with a setting that could name where another language keeps some.
+        File(project, "none").mkdirs()
+        File(project, "none/pom.xml").writeText(
+            File(project, "lib/pom.xml").readText().replace("<artifactId>lib</artifactId>", """<artifactId>none</artifactId>
+              <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>
+                <configuration><sourceDirs><sourceDir>src/test/kotlin</sourceDir></sourceDirs></configuration></plugin></plugins></build>"""),
+        )
+        fun write(name: String, body: Int) = File(project, "lib/src/main/java/dev/demo/lib/$name.java")
+            .writeText("package dev.demo.lib;\npublic class $name {\n    public int value() {\n        return $body;\n    }\n}\n")
+        write("Unused", 1)
+        write("Lent", 1)
+        File(project, "app/src/test/java/dev/demo/app/LentTest.java").writeText(
+            "package dev.demo.app;\nclass LentTest { @org.junit.jupiter.api.Test void runs() { new dev.demo.lib.Lent().value(); } }\n",
+        )
+        git(project, "init", "-q", "-b", "main")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "demo")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        val related = arrayOf("package", "-DskipTests", "yoriwake:related")
+        fun named(output: String) = output.lines().filter { "changed classes no recorded" in it || " in lib/src/main/" in it || "which lines: " in it }.map { it.substringAfter("[yoriwake] ").trim() }
+
+        write("Lent", 2)
+        assertEquals(emptyList(), named(FunctionalMaven.run(maven, project, *related).succeeded().output), "a test of the app runs it")
+        write("Unused", 2)
+        for (threads in listOf(emptyArray(), arrayOf("-T", "2"))) {
+            val lines = named(FunctionalMaven.run(maven, project, *related, *threads).succeeded().output)
+            assertEquals(3, lines.size, "$lines")
+            assertEquals("dev.demo.lib.Unused in lib/src/main/java/dev/demo/lib/Unused.java", lines[1])
+            assertContains(lines[2], "mvn package -DskipTests yoriwake:changed-coverage -Dyoriwake.base=")
+        }
+        assertEquals(emptyList(), named(FunctionalMaven.run(maven, project, *related, "-pl", "lib").succeeded().output), "the app's tests were not asked")
+
+        // A POM edit that runs every test does not hide it.
+        val pom = File(project, "app/pom.xml")
+        val before = pom.readText()
+        pom.writeText(before.replace("</project>", "<properties><touched>1</touched></properties>\n</project>").also { check(it != before) })
+        assertEquals(3, named(FunctionalMaven.run(maven, project, *related).succeeded().output).size)
+        pom.writeText(before)
+
+        val answers = File(dir, "answers")
+        FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:query", "-Dyoriwake.query.outputDir=${answers.path}").succeeded()
+        fun state(module: String, name: String) = answers.listFiles()!!.single { it.name.startsWith("dev.demo-$module-") }.readLines()
+            .single { "\"class\": \"dev.demo.lib.$name\"" in it }.substringAfter("\"state\": \"").substringBefore('"')
+        assertEquals("class-not-executed", state("lib", "Lent"))
+        assertEquals("executed", state("app", "Lent"))
+        assertEquals("class-not-executed", state("app", "Unused"))
+    }
 }

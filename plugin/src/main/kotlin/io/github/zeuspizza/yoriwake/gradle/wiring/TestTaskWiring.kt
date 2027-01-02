@@ -85,6 +85,8 @@ import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.memo
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
+import io.github.zeuspizza.yoriwake.gradle.facts.foreignOutputOf
+import io.github.zeuspizza.yoriwake.gradle.facts.keepsNoEntry
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
@@ -95,6 +97,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
+import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ChangedCoverageTask
@@ -219,6 +222,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        val relatedBase = settings.base ?: RelatedRender.BASE
+        val related = QueryTask.register(project, names, relatedBase) { wiredTasks[it] == true }
         ChangedCoverageTask.register(project)
         UnwatchedTests.tell(project, names)
         FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
@@ -253,7 +258,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // A nested build (an included build, buildSrc) is not judged by the trial, so its tests are not wired.
             if (settings.trial && project.gradle.parent == null) TrialWiring.wire(project, name, settings)
             if (wired) {
-                ExplainTask.register(project, name, settings, values, environment, declarations, query) { t ->
+                ExplainTask.register(project, name, settings, values, environment, declarations, query, related, relatedBase) { t ->
                     configured.getValue(t.name).let { Triple(it.mapDir, it.outcome, it.fromBuildScript) }
                 }
                 FetchMapTask.register(project, name, values, environment) { t ->
@@ -2103,12 +2108,13 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
     val outputs = project.objects.setProperty(File::class.java)
     outputs.set(null as Iterable<File>?)
     val lookups = TaskLookups.of(project)
+    val now = keepsNoEntry(project)
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
             // A classpath that cannot be listed before a task it depends on ran: the tasks of this
             // project writing it stand for it. Another project's output may reach it only through a
             // transform, which is not started here ([earlyFiles]), so that output is still compared.
-            val owned = earlyFiles(test.classpath + test.testClassesDirs)?.files?.let(::PathTree)
+            val owned = earlyFiles(test.classpath + test.testClassesDirs, now = now)?.files?.let(::PathTree)
             val producers = if (owned != null) emptySet() else
                 // One named by its path in another project cannot be told here on Gradle 9: the outputs are then
                 // unknown, which only widens.
@@ -2116,8 +2122,13 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
                     .filter { it.project == test.project }.toSet()
             val dependencies = { task: org.gradle.api.Task -> lookups.dependencies(task, graph) }
             val outputsOf = mutableMapOf<org.gradle.api.Task, List<File>>()
+            val unnamed = mutableSetOf<org.gradle.api.Task>()
             val filesOf = { task: org.gradle.api.Task ->
                 outputsOf.getOrPut(task) {
+                    if (!now && foreignOutputOf(task) != null) {
+                        unnamed += task
+                        return@getOrPut emptyList()
+                    }
                     checkNotNull(earlyFiles(task.outputs.files)) { "the outputs of ${task.path} could not be listed" }
                         .files.map { it.absoluteFile.normalize() }
                 }
@@ -2141,6 +2152,8 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
             tasks.filter { it.actions.isNotEmpty() }.flatMap { task ->
                 val files = filesOf(task)
                 when {
+                    // What it writes is not known here, so no build edit is judged by it.
+                    task in unnamed -> listOf(File(NO_OUTPUTS, task.path))
                     task in producers -> emptyList()
                     owned != null && files.any(owned::meets) -> emptyList()
                     // Many a build cleans, checks or publishes there: nothing says such a task writes at all.
@@ -2190,7 +2203,7 @@ private const val NO_OUTPUTS = "\u0000no-outputs"
  * files; null when there is none. Nothing tells what it does, so no build edit is judged by its effect.
  */
 internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
-    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { "${it.name}, which declares no outputs" }
+    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { "${it.name}, which declares no outputs, or none that is known before the tests start" }
 
 /**
  * What [test] runs its tests with apart from its classpath and test classes, as it is about to start

@@ -286,6 +286,8 @@ LOOSE_SOURCE_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle
 PROJECT_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ProjectFacts.kt"
 DIRECTORY_SPELLING = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/DirectorySpelling.kt"
 MODULES_ON_CLASSPATH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ModulesOnClasspath.kt"
+FOREIGN_VALUES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ForeignValues.kt"
+UNSTORABLE_VALUES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/UnstorableValues.kt"
 EARLY_FILES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/EarlyFiles.kt"
 MODULE_IDENTITIES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ModuleIdentities.kt"
 CHANGED_NAMES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangedNamesSource.kt"
@@ -478,6 +480,10 @@ MCP_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/McpJa
 REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReplaceWhole.kt"
 AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
 QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
+RELATED_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/RelatedRender.kt"
+CHANGED_CODE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/ChangedCode.kt"
+MCP_UNCOVERED = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/Uncovered.java"
+QUERY_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/QueryTask.kt"
 QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
 QUERY_HTML = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryHtml.kt"
 UNWATCHED_TESTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/UnwatchedTests.kt"
@@ -811,7 +817,7 @@ def unit_suite():
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
-         "--tests", "*QueryReportTest*", "--tests", "*PartlyRecordedTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
+         "--tests", "*QueryReportTest*", "--tests", "*RelatedRenderTest*", "--tests", "*.ChangedCodeTest*", "--tests", "*PartlyRecordedTest*", "--tests", "*QueryHtmlTest*", "--tests", "*McpMapFormatTest*",
          # What the reports of the map may not claim.
          "--tests", "*.SurveyTest*", "--tests", "*report.RankTest*", "--tests", "*.MapReportFilesTest*",
          # What the savings report may not claim, and the runs it is made from.
@@ -1106,6 +1112,15 @@ def line_only_suite():
     return named
 
 
+def hooks_suite():
+    """The samples' git hooks, in real repositories with a build that only notes what it saw."""
+    done = gradle([":plugin:test", "--tests", "*.CommitHooksTest*", "--rerun"])
+    if done.returncode == 0:
+        return []
+    named = [l.strip() for l in (done.stdout + done.stderr).splitlines() if "Test > " in l and "FAILED" in l]
+    return named or ["the hooks suite failed without naming a test"]
+
+
 def reference_suite():
     """The checks that the reference and the contract name what the code has: flags, the extension,
     published tokens, quoted names, files, tasks and printed lines."""
@@ -1236,6 +1251,8 @@ SUITES = [
     ("dependency", dependency_suite, 8),
     # Three classes, javac in-process for one; guard_costs.json carries its measured cost.
     ("line only", line_only_suite, 8),
+    # One class of some two dozen `git init`s; an estimate until a guard run measures it.
+    ("hooks", hooks_suite, 25),
     # 5.7s for one run with a Settings.kt mutation applied, its Kotlin recompile included; a doc
     # mutation recompiles nothing.
     ("reference", reference_suite, 6),
@@ -2693,6 +2710,15 @@ MUTATIONS = [
     ("the savings report counts a test's time beside its iterations'", LEFT_OUT_TIME,
      "if (above.any(durations::containsKey)) continue", "",
      unit_suite, "a left-out test's time is its own"),
+    ("a run in a mode that leaves out more says how long the tests it left out take", SAVINGS,
+     "if (run.status.kind != RunStatus.Kind.SAFE_SELECTION || run.run.beside", "if (run.run.beside",
+     unit_suite, "a selecting run says how long the tests it left out take"),
+    ("a run that stopped early says how long the tests it is known to have left out take, as if they were all", SAVINGS,
+     "run.run.beside || !run.whole) return null", "run.run.beside) return null",
+     unit_suite, "a selecting run says how long the tests it left out take"),
+    ("a run that left out whole JUnit 4 classes says how long the other tests it left out take", SAVINGS,
+     "if (AgentContract.PLAIN_LEFT_OUT_NOTE in run.decided.notes) return null", "",
+     unit_suite, "a selecting run says how long the tests it left out take"),
     ("the savings report takes a changed tree for a clean one", CLEAN_START,
      "return ignored.split('\\u0000').toHashSet().containsAll(paths)", "return true",
      unit_suite, "a tree is clean when git ignores every file"),
@@ -4804,7 +4830,7 @@ MUTATIONS = [
      "    val names = ChangedNamesSource.Names.of(ChangeDetection.split(paths, project.rootDir))",
      functional_suite, "a selecting run that reuses its entry decides"),
     ("another module's sources are an input of a selecting run's entry again", CLASSPATH_FACTS,
-     "earlyFiles(task.inputs.files, facts.moduleDirectories)", "earlyFiles(task.inputs.files)",
+     "earlyFiles(task.inputs.files, facts.moduleDirectories, unread, facts.readsNow)", "earlyFiles(task.inputs.files, null, unread, facts.readsNow)",
      functional_suite, "a selecting run keeps its entry over edits of another module"),
     ("a file a task reads counts for its module only once it is there", EARLY_FILES,
      "linkedSetOf(File(root, ANY))", "linkedSetOf<File>()",
@@ -4831,7 +4857,7 @@ MUTATIONS = [
      "if (pathOf(details.file)?.let(real::of) == null) there +=", "there +=",
      unit_suite, "a copy of a link in the root counts for the modules below it"),
     ("a copy whose names the build changes later is not told again", EARLY_FILES,
-     "earlyFiles(collection, this)?.files != files", "false",
+     "earlyFiles(collection, this, late = mutableListOf())?.files != files", "false",
      unit_suite, "a copy whose names the build changes after it was told is told again"),
     ("a task that runs before a copy by their order alone brings no module", CLASSPATH_FACTS,
      "else facts.closures.orderedBefore(task, graph)", "else emptySet()",
@@ -7758,11 +7784,11 @@ MUTATIONS = [
      "(task)}, $HANDED${answer.handed}\")", "(task)}, $HANDED\")",
      functional_suite, "a run of no test shows it, with a system property left out of the comparison as well"),
     ("a class JUnit names tests with is no code that runs", RUNS_NONE,
-     "                tags.unstarted != null ->",
-     "                false ->",
+     "            tags.unstarted != null ->",
+     "            false ->",
      functional_suite, "code JUnit runs though no test starts keeps the change in the task's inputs"),
     ("what the class path registers to run beside the tests goes unseen", RUNS_NONE,
-     "                else -> holders.runsUnstarted(tags.junits)\n                    ?: ",
+     "            else -> holders.runsUnstarted(tags.junits)\n                ?: ",
      "                else -> ",
      functional_suite, "code JUnit runs though no test starts keeps the change in the task's inputs"),
     ("an archive not named as one goes unseen", TEST_HOLDERS,
@@ -7822,20 +7848,20 @@ MUTATIONS = [
      "            if (pinned(alwaysRun, test) || FilterRule.engineRunsEverything(test)", "            if (FilterRule.engineRunsEverything(test)",
      functional_suite, "a test that runs whatever changed runs for another module's source it reads"),
     ("a run that has tests the map lacks is taken for one that runs none", RUNS_NONE,
-     "RecordedTests.unrecorded(outputs, holders, ids)?.let {",
-     "RecordedTests.unrecorded(outputs, holders, ids)?.takeIf { false }?.let {",
+     "                    ?.let { \"$it may hold a test",
+     "                    ?.takeIf { false }?.let { \"$it may hold a test",
      functional_suite, "a test that runs whatever changed runs for another module's source it reads"),
     ("a class's always-run tag is no test that runs", RUNS_NONE,
-     "                tags.alwaysRun ->",
-     "                false ->",
+     "            tags.alwaysRun ->",
+     "            false ->",
      functional_suite, "a test that runs whatever changed runs for another module's source it reads"),
     ("an alwaysRun annotation is no test that runs", RUNS_NONE,
      "            if (alwaysRun.hasAnnotations()) return",
      "            if (false) return",
      functional_suite, "a test that runs whatever changed runs for another module's source it reads"),
     ("a depends-on tag is no test that runs", RUNS_NONE,
-     "                tags.globs.isNotEmpty() ->",
-     "                false ->",
+     "            tags.globs.isNotEmpty() ->",
+     "            false ->",
      functional_suite, "a test that finds another module's file by itself runs beside what makes every test count"),
     ("a dependsOn entry scoped to a test is no test that runs", RUNS_NONE,
      "        if (scoped.isNotEmpty()) return",
@@ -7845,6 +7871,9 @@ MUTATIONS = [
      "untrustedAction(test, jacocoOn) ?: unnamedOfTheBuild(test) ?: OwnTestType.action(test)",
      "OwnTestType.action(test)",
      functional_suite, "a test handed another module's sources by an action of the build's runs for each change of them"),
+    ("a listener of the build's does nothing as a run of no test ends", RUNS_NONE,
+     "OwnTestType.action(test) ?: TestListeners.of(test)\n", "OwnTestType.action(test)\n",
+     unit_suite, "a listener of the build's may run a test"),
     ("a task type of the build's hands the tests nothing", RUNS_NONE,
      "unnamedOfTheBuild(test) ?: OwnTestType.action(test)",
      "unnamedOfTheBuild(test)",
@@ -9006,8 +9035,8 @@ MUTATIONS = [
      "        return true || runCatching {",
      unit_suite, "a reviewed agent counts where the test classpath holds another copy of the class it starts"),
     ("explain lists the test classpath for a reviewed agent before the build made it", EXPLAIN_TASK,
-     "task.start.set(project.provider { StoredStart.of(",
-     "task.start.set(project.provider { test.classpath.files; StoredStart.of(",
+     "task.start.set(ofTest.reading { StoredStart.of(",
+     "task.start.set(ofTest.reading { test.classpath.files; StoredStart.of(",
      functional_suite, "nothing asks for a module's jar before the build made it, whatever the run"),
     ("a map does not say which reviewed agents it was recorded with", STRICT_START,
      "mapOf(EnvironmentFingerprint.REVIEWED_AGENTS to found(reviewed))",
@@ -12014,7 +12043,7 @@ MUTATIONS = [
      "    return listOf(declared).all { jar == it.protectionDomain?.codeSource?.location }",
      unit_suite, "a subclass named as Gradle's generated one but from another jar is not trusted"),
     ("a dependency task without outputs is trusted", TEST_TASK_WIRING,
-     "    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { \"${it.name}, which declares no outputs\" }",
+     "    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { \"${it.name}, which declares no outputs, or none that is known before the tests start\" }",
      "    null",
      functional_suite, "a sibling's task without outputs that the test task depends on runs every test when its script changes, and the test it breaks fails"),
     ("what a task the test task depends on writes is not compared", TEST_TASK_WIRING,
@@ -12565,6 +12594,134 @@ MUTATIONS = [
     # ------------------------------------------------ the query and its MCP server
     #
     # Each makes an answer narrower than the selecting run, which an agent acting on it cannot see.
+    ('a commit is tested with files it does not hold', "samples/demo/hooks/pre-commit",
+     'if [ "$YORIWAKE_HOOK" = run ]; then\n        say "no test',
+     'if false; then\n        say "no test',
+     hooks_suite, 'beside other edits the run form stops before it builds, and every file and the index stay'),
+    ('a push is tested with files it does not hold', "samples/demo/hooks/pre-push",
+     'if [ "$YORIWAKE_HOOK" = run ]; then\n        say "no test',
+     'if false; then\n        say "no test',
+     hooks_suite, 'beside staged, edited or untracked files the run form of a push stops, and changes none of them'),
+    ('a hook does not see an untracked file the build compiles', "samples/demo/hooks/pre-commit",
+     '--untracked-files=normal',
+     '--untracked-files=no',
+     hooks_suite, 'beside other edits the run form stops before it builds, and every file and the index stay'),
+    ('a hook passes over a file git is told not to look at', "samples/demo/hooks/pre-commit",
+     '    text "$hidden" | LC_ALL=C sed -n \'s/^[a-zS] //p\'\n',
+     '',
+     hooks_suite, 'a file git is told not to look at, or a submodule that is not there, is not passed over'),
+    ('a hook writes the index', "samples/demo/hooks/pre-commit",
+     'GIT_OPTIONAL_LOCKS=0 ',
+     '',
+     hooks_suite, 'the hook writes not one byte of the index, in either form'),
+    ('what is staged while the tests run is committed untested', "samples/demo/hooks/pre-commit",
+     ' || [ "$(committed)" != "$commit" ]',
+     '',
+     hooks_suite, 'a file edited, added or staged while the tests run refuses the commit'),
+    ('a commit made while the tests run is taken for the pushed one', "samples/demo/hooks/pre-push",
+     ' || [ "$(committed)" != "$commit" ]',
+     '',
+     hooks_suite, 'a commit made while the tests of a push run refuses it'),
+    ('a hook takes an answer without a command for nothing to run', "samples/demo/hooks/pre-commit",
+     'elif [ -z "$(told \'/\\[yoriwake\\] .*no test to run$/p\')" ]; then',
+     'elif false; then',
+     hooks_suite, 'where nothing would say that a test failed, the run form refuses'),
+    ('a hook runs tests whose failures the build ignores', "samples/demo/hooks/pre-commit",
+     'if [ -n "$(told \'/\\[yoriwake\\] .*a failing test does not fail this build$/p\')" ]; then',
+     'if false; then',
+     hooks_suite, 'where nothing would say that a test failed, the run form refuses'),
+    ("a push is compared with its last commit's parent", "samples/demo/hooks/pre-push",
+     'base=$(git merge-base --octopus HEAD $bases 2> /dev/null)',
+     'base=$(git rev-parse HEAD~1)',
+     hooks_suite, 'a push to several branches is compared with what all of them have'),
+    ('a push of a branch that is not checked out is reported as tested', "samples/demo/hooks/pre-push",
+     '!= "$commit" ]; then\n        say "$ref',
+     '= none ]; then\n        say "$ref',
+     hooks_suite, 'a ref that is not checked out, or is deleted, is named as not tested'),
+    ('a hook runs the listed tests and lets a failing one pass', "samples/demo/hooks/pre-commit",
+     '< /dev/null || exit 1\n',
+     '< /dev/null\n',
+     hooks_suite, 'every command the build names is run, and one that fails refuses the commit'),
+    ('a push hook runs the listed tests and lets a failing one pass', "samples/demo/hooks/pre-push",
+     '< /dev/null || exit 1\n',
+     '< /dev/null\n',
+     hooks_suite, 'a push is compared with what the remote has, and a red run refuses it'),
+    ("the Maven list does not say that the build ignores a failing test", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RelatedMojo.kt",
+     "else if (task in passedOver && ", "else if (false && ",
+     maven_suite, "the hooks list and run the tests a change reaches, and a failing one refuses it"),
+    ('a class a test only loaded is called uncovered', CHANGED_CODE,
+     '            unknown != null -> State.UNJUDGED to unknown\n',
+     '',
+     unit_suite, 'a class is executed when a test ran it or one nested in it, and uncovered only when nothing speaks against that'),
+    ('a class with a Kotlin inline function is called uncovered', CHANGED_CODE,
+     '            ChangedCoverage.inlineOf(classes).isNotEmpty() -> State.UNJUDGED to Reason.INLINED\n',
+     '',
+     unit_suite, 'a class is executed when a test ran it or one nested in it, and uncovered only when nothing speaks against that'),
+    ('a class whose every test changed is called executed', CHANGED_CODE,
+     'return if (moved) ',
+     'return if (false) ',
+     unit_suite, 'an execution counts while one of its tests is as it was recorded'),
+    ("the list names a class another task's test executes", CHANGED_CODE,
+     'others.all { it.second.reason == Reason.NEW_SINCE_RECORDING }',
+     'true',
+     unit_suite, 'a class is named only when no answer speaks against it'),
+    ('the list takes a map of another commit for one that knows the same change', CHANGED_CODE,
+     ' || commits == listOf(answer.mapCommit)',
+     ' || true',
+     unit_suite, 'a class is named only when no answer speaks against it'),
+    ('the list names a class beside a task that judged nothing', CHANGED_CODE,
+     '        if (answers.any { it.changedCode == null }) return null\n',
+     '',
+     unit_suite, 'a class is named only when no answer speaks against it'),
+    ("the server names a class another task's test executes", MCP_UNCOVERED,
+     '        negative.keySet().removeAll(spokenFor);\n',
+     '',
+     mcp_unit_suite, 'aClassIsNamedOnlyWhenNoAnswerSpeaksAgainstIt'),
+    ('the server takes a map of another commit for one that knows the same change', MCP_UNCOVERED,
+     '!Objects.equals(said.get("mapCommit"), answer.get("mapCommit"))',
+     'false',
+     mcp_unit_suite, 'aClassIsNamedOnlyWhenNoAnswerSpeaksAgainstIt'),
+    ('the server names a class where not every test task was asked', MCP_UNCOVERED,
+     'boolean open = request.testTask != null || ',
+     'boolean open = ',
+     mcp_unit_suite, 'theTextNamesTheChangedClassesNoTestOfTheBuildExecutes'),
+    ('the query does not see that a test changed since the recording', CHANGED_CODE,
+     'testsChangedSince = { changedTests?.isNotEmpty() ?: true }',
+     'testsChangedSince = { false }',
+     functional_suite, 'a changed class no recorded test executes is named, until a test may run it'),
+    ('the list names a class where not every test task was asked', QUERY_TASK,
+     'incomplete = !everyTask || ',
+     'incomplete = ',
+     functional_suite, 'a changed class no recorded test executes is named, until a test may run it'),
+    ('the Maven list names a class before every module has answered', "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RelatedMojo.kt",
+     'news && all.answers.size == session.allProjects.size',
+     'news',
+     maven_suite, "the list of a change names a class no module's test executes, once the whole reactor has answered"),
+    ('a class whose constant changed is called uncovered', CHANGED_CODE,
+     '            classes.any { (name, bytes) -> Recordability.constantDigest(bytes) != constants[name] } -> State.UNJUDGED to Reason.INLINED\n',
+     '',
+     unit_suite, 'a class whose constant changed is not called uncovered, as a test may use the value without the class'),
+    ("a file's name in the list can hold the command a hook runs", RELATED_RENDER,
+     '.replace("[yoriwake]", "(yoriwake)")',
+     '',
+     unit_suite, "a file's name ends no line and holds no command a hook would run"),
+    ('a test the map has recorded counts as changed while its branch adds it', CHANGED_CODE,
+     'readCaptureStamp(mapDir)?.let(changedSince)?.filter(places::isTest)',
+     'change.prefixesByPath.keys.filter(places::isTest)',
+     functional_suite, 'a changed class no recorded test executes is named, until a test may run it'),
+    ('a run the build refuses says nothing of the changed classes', "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/ExplainTask.kt",
+     'changedCode = if (query == null) null else changedCode(),',
+     'changedCode = null,',
+     functional_suite, 'a changed class no recorded test executes is named, until a test may run it'),
+    ("the list names no class the map has never seen", RELATED_RENDER,
+     "QueryReport.NOT_IN_MAP -> also.notInMapClasses", 'QueryReport.NOT_IN_MAP -> return ""',
+     unit_suite, "what only the run can add is named, and keeps its task in the command"),
+    ("the command leaves out a task whose list is open", RELATED_RENDER,
+     " || answer.incompleteReasons.isNotEmpty()", "",
+     unit_suite, "what only the run can add is named, and keeps its task in the command"),
+    ("the command leaves out the tests of a project without the plugin", QUERY_TASK,
+     "if (everyTask) beside.unwatched.map { it.first } else emptyList()", "emptyList<String>()",
+     functional_suite, "one command runs the tasks of every project, those without the plugin too, and leaves out the one no test of which is reached"),
     ("the query names no test class the map has never seen", QUERY_REPORT,
      "                notInMapClasses = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(testOutputs) - answer.knownClasses,\n",
      "                notInMapClasses = emptyList(),\n",
@@ -13207,13 +13364,44 @@ MUTATIONS = [
      "modules?.ruledOut(collection, it.files) }\n}.getOrElse { EarlyFiles(collection.files, emptySet()) }",
      unit_suite, "a collection that is not Gradle's own as this release knows it is unknown, and never listed"),
     ("a copy task's input lists its jars before they are made", EARLY_FILES,
-     "        is FileCollectionBackedFileTree -> goesOnWithout(fileCollection.collection)\n",
+     "        is FileCollectionBackedFileTree -> goesOnWithout(fileCollection.collection, fileCollection)\n",
      "",
      functional_suite, "nothing asks for a module's jar before the build made it, whatever the run"),
     ("a provider of a configuration's jars is asked for them before they are made", EARLY_FILES,
-     "        is ProviderBackedFileCollection -> !transforms(fileCollection.provider)\n",
-     "",
+     "!transforms(fileCollection.provider) && !isLate(fileCollection, fileCollection.provider)",
+     "!isLate(fileCollection, fileCollection.provider)",
      functional_suite, "nothing asks for a module's jar before the build made it, whatever the run"),
+    # Computed before the configuration cache stored its entry, a value source with a service fails the build.
+    ("the early listing computes a value source of the build's own", EARLY_FILES,
+     "(if (now || place == null) null else foreignValueIn(place).source) ?: return false", "(null as String?) ?: return false",
+     unit_suite, "what a value source must be computed for is left for later as a whole, and nothing is computed"),
+    ("a value source that Gradle can store is left for later", FOREIGN_VALUES,
+     "!it.hasBeenObtained() && mayHoldService(it)", "!it.hasBeenObtained()",
+     unit_suite, "a Gradle property, a variable and what a task makes are told early, and no source is seen in them"),
+    ("a file only a value source leads to counts for no module", CLASSPATH_FACTS,
+     "late.files = unread.map(LateFiles::collection)", "late.files = emptyList()",
+     functional_suite, "a change in a module only a value source leads to runs the tests behind it, with the cache on and off"),
+    ("a file that cannot be read as the tests start leaves the closure known", CLASSPATH_FACTS,
+     "files.map { earlyFiles(it, directories, now = true) ?: return null }", "files.mapNotNull { earlyFiles(it, directories, now = true) }",
+     unit_suite, "a closure with a file nobody can read as the tests start is unknown, and one that can be read counts its module"),
+    ("a file of another task's own function is kept for the tests' task", CLASSPATH_FACTS,
+     "check(unread.all { late -> foreignValueIn(late.collection).let { it.source != null && !it.tied } })", "check(true)",
+     functional_suite, "recording and selecting store an entry wherever a build has a value source that holds a service, and reuse it"),
+    ("a task's output is asked for though only a value source names it", TEST_TASK_WIRING,
+     "if (!now && foreignOutputOf(task) != null) {", "if (false) {",
+     functional_suite, "recording and selecting store an entry wherever a build has a value source that holds a service, and reuse it"),
+    ("a project behind a transform is not told beside a value source", EARLY_FILES,
+     "EarlyWalk(lists = false, asks = false, now = true)", "EarlyWalk(lists = false, asks = false)",
+     unit_suite, "a provider whose producer nobody knows is asked for the projects behind it, whatever its function holds"),
+    ("a function that names its task is taken for one that any task can store", FOREIGN_VALUES,
+     "tied = tied || ofTheBuilds\n", "\n",
+     unit_suite, "a function that refers to its task, a script's files or a configuration ties the files to their own task"),
+    ("a tree at a place a value source tells is read by its root alone", EARLY_FILES,
+     "            noteLate(look, tree)\n", "            late += look.late\n",
+     functional_suite, "a change in a module only a value source leads to runs the tests behind it, with the cache on and off"),
+    ("a task beside the tests reads their arguments where the cache cannot hold them", UNSTORABLE_VALUES,
+     "if (reads) read() else null", "read()",
+     functional_suite, "explain, query, doctor and fetch-map read the value without an entry, or say why they cannot"),
     ("a module behind a transform is not told as reached", EARLY_FILES,
      "            source.targetVariant.let { projects += TransformedProject(it.componentId as ProjectComponentIdentifier, it) }\n",
      "",
@@ -14042,7 +14230,7 @@ MUTATIONS = [
      "tasks.stream().map(BuildQuery::quoted)", "tasks.stream()",
      mcp_unit_suite, "theCommandIsOneAShellReadsWhereAProjectsNameHoldsASpace"),
     ("a query's command splits a project's name", SELECTING_COMMAND,
-     "${LeftOutTests.quoted(task)}", "$task",
+     "LeftOutTests.quoted(task)", "task",
      unit_suite, "the command turns configure on demand off only where the build has it on"),
     # The changed-coverage report calls a line unexecuted only when nothing speaks against it: a gate
     # that fails a build for a line some test runs is worse than none.
@@ -14315,6 +14503,7 @@ SUITE_TESTS = {
     "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
+    "hooks": ("plugin/src/test/", "samples/demo/hooks/", "samples/demo-maven/hooks/"),
     "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "docs/getting-started.md", "llms.txt"),
     # The agent `test` task puts the boot fixture on the boot class path, so it proves agent guards.
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
@@ -14342,7 +14531,7 @@ SUITE_TESTS = {
 # them in SUITE_TESTS would select every guard of the suite.
 TEST_DOCUMENTS = {"everyAgentGetsTheRulesWhole": (AGENT_SKILL, AGENT_RULES, "llms.txt")}
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
-GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
+GRADLE_SUITES = {"decoder", "maven unit", "line only", "hooks", "agent", "jdk identity", "unit", "configuration guards", "functional",
                  "replay", "break", "sbom", "mcp", "mcp unit", "pitest unit", "pitest", "dependency", "portal", "reference", "maven",
                  "maven break"}
 # Run with NOTHING beside them. The functional suite has failed unmutated in a worker while only
@@ -14354,7 +14543,7 @@ EXCLUSIVE_SUITES = {"functional", "configuration guards", "break", "pitest"}
 # Gradle suites that start no TestKit build and compare no file timestamps, so they run in parallel
 # across the workers, each in its own worktree. Named rather than the locked ones listed, so a
 # suite added later runs under the lock until shown safe.
-UNLOCKED_SUITES = {"agent", "unit", "decoder", "maven unit", "line only", "reference"}
+UNLOCKED_SUITES = {"agent", "unit", "decoder", "maven unit", "line only", "hooks", "reference"}
 
 
 # Functional guards run two at a time in the alone phase, each class in one tree only, so each of
@@ -14584,7 +14773,7 @@ def prepare_workers(count):
 # these first, one tree at a time, and the parallel phase only recompiles what a mutation touched.
 WARM_UP = {
     "unit": ":plugin:testClasses", "decoder": ":plugin:testClasses", "reference": ":plugin:testClasses",
-    "line only": ":plugin:testClasses", "dependency": ":plugin:testClasses",
+    "line only": ":plugin:testClasses", "hooks": ":plugin:testClasses", "dependency": ":plugin:testClasses",
     "agent": ":agent:testClasses", "jdk identity": ":agent:testClasses",
     "functional": ":plugin:functionalTestClasses",
     "configuration guards": ":plugin:functionalTestClasses",

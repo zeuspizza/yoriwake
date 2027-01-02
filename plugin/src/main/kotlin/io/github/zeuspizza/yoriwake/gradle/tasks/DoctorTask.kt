@@ -25,6 +25,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
+import io.github.zeuspizza.yoriwake.gradle.wiring.UnstorableValues
 import io.github.zeuspizza.yoriwake.gradle.wiring.jvmOptionsOf
 import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreProbe
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
@@ -170,6 +171,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val start: Property<StoredStart>
 
+    /** Why this task could not read how the tests start, in the words it prints ([UnstorableValues]); absent where it could. */
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val unread: Property<String>
+
     /** Whether the build wrapped the test task's actions by the time the task graph was ready. */
     @get:Internal
     abstract val wrappedActions: Property<Boolean>
@@ -224,6 +229,13 @@ internal abstract class DoctorTask : DefaultTask() {
     fun doctor() {
         val service = service.get()
         service.printOnce(logger, pathIgnore, settingValues.getOrElse(SettingSnapshot.DEFAULTS))
+        // A declined task says why it was declined, for which it reads nothing of the test task's.
+        if (scopeRefusal == null) unread.orNull?.let {
+            // An earlier report is not this one's.
+            File(mapDir, Doctor.DOCTOR_FILE).delete()
+            logger.lifecycle("[yoriwake] ${taskPath.get()}: no report: $it")
+            return
+        }
         val declined = scopeRefusal != null
         val classpath = runCatching { testClasspath.files.toList() }
         // Compiled by now only where they are on the classpath this task depends on.
@@ -433,7 +445,9 @@ internal abstract class DoctorTask : DefaultTask() {
                 task.parallelProperties.set(project.provider {
                     test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
                 })
-                task.parallelJvmArgs.set(project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap.jvmArgsWithoutAgent(test) })
+                val values = UnstorableValues.of(project, test, task)
+                task.unread.set(values.refusal)
+                task.parallelJvmArgs.set(values.reading { io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap.jvmArgsWithoutAgent(test) })
                 task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
                 task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
                 // Only what the doctor reads, so it reads no setting a build without it would not.
@@ -450,18 +464,18 @@ internal abstract class DoctorTask : DefaultTask() {
                         )
                     }.onSuccess { task.pathIgnore = it }.onFailure { task.pathIgnoreUnread = it.message ?: it.toString() }
                     task.looseSources = runCatching { looseSources(project, settings[SettingsCatalog.notReadByTests], memo) }.getOrNull()
-                    task.handed.set(project.provider { runCatching { storedHandedPaths(project, test, projectFacts.moduleDirs) }.getOrNull() })
+                    task.handed.set(values.reading { runCatching { storedHandedPaths(project, test, projectFacts.moduleDirs) }.getOrNull() })
                     val root = project.rootDir
-                    task.taskInputs.set(project.provider {
-                        earlyFiles(test.inputs.files)?.let { inputs ->
-                            earlyFiles(test.classpath + test.testClassesDirs)?.let { owned -> extraTaskInputs(root, inputs.files, owned.files) }
+                    task.taskInputs.set(values.reading {
+                        earlyFiles(test.inputs.files, now = true)?.let { inputs ->
+                            earlyFiles(test.classpath + test.testClassesDirs, now = true)?.let { owned -> extraTaskInputs(root, inputs.files, owned.files) }
                         }
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
-                    task.jvmOptions.set(project.provider { runCatching { jvmOptionsOf(test) }.getOrNull() })
+                    task.jvmOptions.set(values.reading { runCatching { jvmOptionsOf(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
                     task.normalization = declaredNormalization(project)
-                    task.start.set(project.provider {
+                    task.start.set(values.reading {
                         runCatching {
                             StoredStart.of(
                                 project, test,
@@ -483,7 +497,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.homes = dependencyHomes(project)
                     task.moduleDirs = projectFacts.moduleDirs
                     task.moduleBuildDirs = projectFacts.buildDirs
-                    task.facts = classpathFacts(project, test, changedPaths = null)
+                    task.facts = classpathFacts(project, test, changedPaths = null, reading = values)
                     task.testSourceDirs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
                         ?.filter { it.name != org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME }
                         ?.flatMap { it.allSource.srcDirs }

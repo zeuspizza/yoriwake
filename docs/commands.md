@@ -70,7 +70,8 @@ does not say how often a test failed. [Slowest and failed tests](reference.md#sl
 
 It reads what yoriwake kept of each run, runs no test, and writes Markdown and JSON under
 `build/reports/yoriwake/savings/` (`target/` on Maven), failures first. The time is an estimate, not
-how much sooner a build ended. [What selection left out](reference.md#what-selection-left-out).
+how much sooner a build ended. A selecting run prints the time of the tests it left out itself and names
+this command. [What selection left out](reference.md#what-selection-left-out).
 
 ## Changed coverage
 
@@ -82,6 +83,16 @@ It reads the maps, runs no test, and writes `changed-coverage.md` and `.json` un
 `build/reports/yoriwake/` of the root project (`target/` on Maven). It can
 [fail a build](reference.md#failing-a-build) when asked.
 [Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes).
+
+## Before a commit or a push
+
+- **Answers:** which tests the change since `HEAD` reaches, the command that runs them, and which changed
+  classes no recorded test executes.
+- **Use it:** by hand, or from the git hooks it comes with.
+- **Gradle:** `./gradlew -q yoriwakeRelated`. **Maven:** `mvn package -DskipTests yoriwake:related`.
+
+It runs no test, and writes a file only when asked for one.
+[Before a commit or a push](reference.md#before-a-commit-or-a-push).
 
 ## Start a new git worktree from another one's map
 
@@ -428,7 +439,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)), with `--html` also
-as [a page](reference.md#the-answer-as-a-page); on the root project,
+as [a page](reference.md#the-answer-as-a-page), and `yoriwakeRelated`, which lists that answer for
+[a commit or a push](reference.md#before-a-commit-or-a-push); on the root project,
 `yoriwakeMcpSetup` and `yoriwakeChangedCoverage` (see
 [Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes)); through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery

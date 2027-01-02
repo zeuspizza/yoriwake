@@ -232,6 +232,7 @@ yoriwake adds nothing to a result file.
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
+| `:test: the N … left out would take … of test time …` | the sum of the durations the map holds for the tests this run left out: an estimate of test time, [not how much sooner the build ended](#what-selection-left-out), and with yoriwake's own work not taken off. Not printed by a run that left nothing out, left out whole JUnit 4 classes, ran tests named for it, is in [optimistic mode](#optimistic-mode) or ran beside another build, nor where not all it left out is known (it stopped at a failure, or a test JVM died) or the map holds no duration for any of them |
 | `:test: N of the M tests that ran were not seen to use the code you changed. …` | most tests ran, or on an observing run would run, only because they share a test JVM with the change, and which setting can leave more of them out. From 50 such tests on, when they are a quarter of the suite or more; at most once a build (once for each build of a composite), and not once the map is recorded that way. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) |
 | `:test: <class> failed in a Java process (a test JVM) of its own, …` | a recording with `isolatedCapture` or `isolatedCaptureBudget` had failing tests in classes it ran alone, which may need tests that usually run before them, or be failing anyway; five by name, with the command that tells. See [When a test fails only in its own JVM](#when-a-test-fails-only-in-its-own-jvm) |
 | `… BYPASS (…): …`, `… Filtered run (…): …`, `… Complement run: …` | a run asked to select or to complement that does not verify the change by itself, and what it ran; see [What a run says of itself](#what-a-run-says-of-itself) |
@@ -1902,6 +1903,11 @@ What a default setup can meet comes first. Earlier releases have these too, unle
   build directory comes or goes in one of those. Further edits of the same files keep the entry. What configuring
   the build does comes back with it: the tasks of an included build that holds build logic, and a notice
   of deprecated Gradle features.
+- **Gradle, with the configuration cache on and a value source that holds a build service or files of a
+  configuration** (Gradle's `ValueSource`, as in the IntelliJ Platform plugin), where an argument or an input of the test task comes
+  of it: `yoriwakeDoctor`, `yoriwakeExplain<Task>`, `yoriwakeQuery` and `yoriwakeFetchMaps` store no entry,
+  so each of these commands configures the build. Before Gradle 9.0 they print why they could not answer
+  and ask for `--no-configuration-cache`. Recording and selecting store and reuse their entry as in any build.
 
 ### Other limits
 
@@ -4110,8 +4116,8 @@ What it does not show:
 - This holds on Gradle 8.14, 9.4.1, 9.8.0 and 9.9.4, with JUnit 5.11.4, 5.12.2, 5.13.4, 5.14.5, 6.0.3 or
   6.1.3. Elsewhere, and where yoriwake cannot tell beforehand that no test runs, the change stays an input of
   the task, and another change executes it. It can tell for a task whose tests are all JUnit Jupiter's own,
-  each with a passing row in the map, whose class path the change does not touch, and which has nothing of
-  the build's that acts beside its tests: no action (`doFirst`, `doLast`) or task type, no Java agent but
+  each with a passing row in the map (a skipped test has none, so one `@Disabled` is enough), whose class path the change does not touch, and which has nothing of
+  the build's that acts beside its tests: no action (`doFirst`, `doLast`), listener (`afterSuite`) or task type, no Java agent but
   JaCoCo's, no JUnit extension or listener registered as a service, no name generator or orderer, no
   `yoriwake-depends-on:` or always-run tag, no `dependsOn` entry for single tests. Of the settings, only these
   may be off their defaults: `base`, `alwaysRun` by name, `trustedMaps`, `fullRunBranches`, `fullRunEveryDays`,
@@ -4367,7 +4373,7 @@ nothing to list.
 ## Changed code no recorded test executes
 
 Which lines a change adds that no test runs, and which tests run the classes it touches, as the maps
-recorded it. It runs no test, no run selects by it, and it is worth having where every test always
+recorded it. While you still write the change, [`yoriwakeRelated`](#changed-code-in-the-list) names the classes. It runs no test, no run selects by it, and it is worth having where every test always
 runs:
 
 ```bash
@@ -4569,6 +4575,8 @@ It writes `build/reports/yoriwake/savings/test.md`, named for the test task, and
 Maven `target/reports/yoriwake/savings/<execution id>.md` in each module, the id preceded by `surefire-`
 or `failsafe-` where both plugins have an execution of that name. `-Dyoriwake.execution=<id>` picks one
 execution. It looks 30 days back, or as many as `--days=<n>` (`-Dyoriwake.days`) says.
+A selecting run under the safe rule prints the time of the tests it left out itself, estimated in the same way, where [all of
+them are known](#what-it-prints), and names this report.
 
 | Section | Holds | What it cannot say |
 |---|---|---|
@@ -5727,7 +5735,8 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   is `yoriwakeExplain`, `mvn package -DskipTests yoriwake:doctor` is
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
   and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
-  ([For coding agents](../llms.txt)), `mvn yoriwake:changed-coverage` is `yoriwakeChangedCoverage`
+  ([For coding agents](../llms.txt)), `mvn package -DskipTests yoriwake:related` is
+  [`yoriwakeRelated`](#before-a-commit-or-a-push), `mvn yoriwake:changed-coverage` is `yoriwakeChangedCoverage`
   ([Changed code no recorded test executes](#changed-code-no-recorded-test-executes)), and `mvn yoriwake:replay` is `yoriwakeReplay`
   ([Replaying on Maven](#replaying-on-maven)). `mvn yoriwake:survey` and `mvn yoriwake:rank` are the
   [reports of the map](#test-suite-survey). They resolve, to the version the build declares, also in
@@ -5968,6 +5977,280 @@ every test. Isolated recording was not measured on these commits.
 Two more commits were walked because each broke tests it left unchanged; they are in no row above.
 commons-io `6c9f737d` narrowed and missed 0 of 179 failures at risk. resilience4j `a8a33164` ran
 every test, on the isolated map too, so its one failure could not be missed.
+
+## Before a commit or a push
+
+`yoriwakeRelated` lists the tests that the change since `HEAD` reaches, and names the command that runs
+them and [the changed classes no recorded test executes](#changed-code-in-the-list). It runs no test, and writes a file only when asked for one (`--output-dir`, `--html`):
+
+```bash
+./gradlew -q yoriwakeRelated
+mvn package -DskipTests yoriwake:related
+```
+
+```
+[yoriwake] :test: 2 of 9 known tests related
+[yoriwake]     com.acme.OrderTest: 2 (reaches-change)
+[yoriwake]     may run more: changed test classes may hold tests the map has never seen: com.acme.OrderTest
+[yoriwake] run: ./gradlew :test -Pyoriwake.select -Pyoriwake.base=HEAD
+```
+
+The answer is [`yoriwakeQuery`](../llms.txt)'s, for the same change: `--file`, `--class`, `--patch` and
+`--test-task` (`-Dyoriwake.query.files`, `classes`, `patch` and `-Dyoriwake.execution`) work alike. Only what
+it is compared with differs: `HEAD`, unless `yoriwake.base` says otherwise. Every commit since the map was
+recorded still counts as changed, as in any selecting run. Always use the command it names, never `--tests`
+with the listed classes, which would leave out what only the run can find. It names the test tasks of projects
+without the plugin too, which run in full. Where no test can be reached, the list ends in `no test to run`. It also
+says which tasks the command leaves out (those that start no JVM tests, and on Maven an execution `mvn verify`
+does not come to), and of which a failing test would not fail the build (`ignoreFailures`, `testFailureIgnore`).
+
+### Changed code in the list
+
+The list also names each changed class that no recorded test executes, before the command that runs the tests:
+
+```
+[yoriwake] changed classes no recorded test executes (map at 3f2a91c07be4): 1
+[yoriwake]     com.acme.Discount in src/main/java/com/acme/Discount.java
+[yoriwake]     not known of 1 more: class-loaded (1)
+[yoriwake]     which lines: ./gradlew yoriwakeChangedCoverage -Pyoriwake.base=HEAD
+```
+
+No test ran any code of `Discount` when the map was recorded. This is about whole classes, and an edit to a
+comment counts as a change. A class that is not named may have run without the lines you changed. The command in the
+last line writes [the report](#changed-code-no-recorded-test-executes) that tells them apart; on Maven it is
+`mvn package -DskipTests yoriwake:changed-coverage`. `not known of` counts the changed classes the maps cannot
+judge, by the report's `reason`.
+
+A class is named when one test task's map says that no test ran it, and no other task's map says otherwise. The
+list names none at all when:
+
+- a test task that has tests has no usable map, as one that only ever runs in CI, or yoriwake does not watch it;
+- not every test task was asked: `--test-task`, `-Dyoriwake.execution`, `-pl`, or a build started in one module;
+- you added or edited a test since the recording, in any module: it may run the class now (`tests-changed`);
+- a task's `pathIgnore` or `notReadByTests` leaves out a changed class source.
+
+It also leaves out a class when another task's map was recorded at another commit and that task's answer does not
+mention the class (`maps of other commits`). Each task's own answer is `changedCode` in
+[`query.json`](../llms.txt), which says more where the list says nothing.
+
+### Git hooks
+
+The sample builds hold two hooks: [`pre-commit`](../samples/demo/hooks/pre-commit) and
+[`pre-push`](../samples/demo/hooks/pre-push). Maven has its own
+[`pre-commit`](../samples/demo-maven/hooks/pre-commit) and [`pre-push`](../samples/demo-maven/hooks/pre-push). Copy one into
+`.git/hooks` and make it executable, or commit them to a `hooks` directory and run
+`git config core.hooksPath hooks` in each clone. They expect the build at the top of the repository. Committed
+hooks need the line `hooks/* text eol=lf` in `.gitattributes`: with the line endings git gives text on Windows, a shell
+cannot read them.
+
+| Hook | The change | Compared with |
+|---|---|---|
+| `pre-commit` | What the commit holds | `HEAD` |
+| `pre-push` | Every commit the push adds | What the remote branch has; for a new branch, where it left the remote's default branch; for several, the commit all of them have. Where git does not know it, the commit the map was recorded at |
+
+Each lists the tests and lets git go on. With `YORIWAKE_HOOK=run` in the environment it also runs them, and a
+failing test refuses the commit or push. Either way a build that fails, as one that does not compile, refuses it.
+
+**They change no file and no git state,** so one that is interrupted or killed leaves your edits as they
+were. A build tests the files it finds, though, not the commit. So the run form stops before it builds, and names
+the files, where an edited or untracked one is not in the commit or push, one is marked `assume-unchanged` or
+`skip-worktree` (a sparse checkout), or a submodule is not checked out. `git stash -u` or a `.gitignore` entry
+clears the way for the first two. The list form says that it counts them.
+
+The run form refuses, too, when files or the commit changed while the tests ran, and when the build ignores
+test failures. It does not see what git ignores, a file edited and put back while the tests ran, nor, on a file
+system that ignores case, a file renamed by its case alone.
+
+`pre-push` tests only what is checked out. It names any other branch of the push, and a deleted one, as not tested.
+No hook filters by file type: a build script or a resource can make every test run. `git commit --no-verify` and
+`git push --no-verify` pass them by, and git runs no `pre-commit` hook for a merge without conflicts, so leave the
+last word to CI.
+
+With [pre-commit](https://pre-commit.com) (tried with 4.7.0). It puts unstaged edits aside itself while its hooks run, and back
+afterwards; that is its doing, not that of the hook here, which then sees the commit alone:
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: yoriwake
+        name: yoriwake
+        entry: hooks/pre-commit
+        language: script
+        pass_filenames: false
+        always_run: true
+        verbose: true
+```
+
+For a push, install the hook itself: pre-commit does not hand its own push hooks the refs git names, and without
+them this one tests nothing, and says so. With lint-staged (tried with 17.7.1), a function, so that the build runs once for all files:
+
+```js
+export default { '*': () => 'sh hooks/pre-commit' }
+```
+
+#### The `pre-commit` hook
+
+```sh
+#!/bin/sh
+# Lists the tests this commit's change reaches, or runs them with YORIWAKE_HOOK=run.
+# Copy it to .git/hooks/pre-commit and make it executable. It changes no file and no git state.
+list='./gradlew -q --console=plain yoriwakeRelated'
+
+text() { printf '%s\n' "$1"; }
+say() { text "[yoriwake] $(basename "$0"): $1"; }
+# What the build would find otherwise than in the commit: edited, untracked, or hidden from git's own checks.
+beside() {
+    state=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=normal --ignore-submodules=none) &&
+        hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
+    text "$state" | LC_ALL=C sed -n 's/^.[^ ] //p'
+    text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
+    # Only where the index holds a submodule, as this command alone starts a dozen processes.
+    case $(git ls-files -s) in
+    *'160000 '*) git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p' ;;
+    esac
+}
+# The build asks git about this directory, not about the index of `git commit <file>`.
+build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
+# The index, which git reads again once the hook has ended.
+committed() { git ls-files -s | git hash-object --stdin; }
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+commit=$(committed) || exit 1
+
+case $YORIWAKE_HOOK in
+run | '') ;;
+*) say "YORIWAKE_HOOK is run or not set"; exit 1 ;;
+esac
+other=$(beside)
+if [ -n "$other" ]; then
+    say "these files are not as the commit has them, or git is told not to look at them:"
+    text "$other" | LC_ALL=C sed -e 's/^/    /' -e 10q
+    if [ "$YORIWAKE_HOOK" = run ]; then
+        say "no test was run. Add, ignore or stash them (git stash -u), or pass --no-verify"
+        exit 1
+    fi
+    say "the list below counts them too"
+fi
+
+answer=$(build "$list" 2>&1) || { text "$answer"; say "the build failed"; exit 1; }
+# By bytes, as the output may hold some that are no text in this locale.
+told() { text "$answer" | LC_ALL=C tr -d '\r' | LC_ALL=C sed -n "$1"; }
+told 's/^.*\[yoriwake\] /[yoriwake] /p'
+[ "$YORIWAKE_HOOK" = run ] || exit 0
+if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]; then
+    say "no test was run, as the build would not say that one failed"
+    exit 1
+fi
+if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
+    told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
+        build "$run" < /dev/null || exit 1
+    done || exit 1
+elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
+    say "the build gave no answer"
+    exit 1
+fi
+# What came meanwhile is in the commit or in the build, but not in both.
+other=$(beside)
+if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
+    say "files or the commit changed while the tests ran: $other"
+    exit 1
+fi
+```
+
+#### The `pre-push` hook
+
+```sh
+#!/bin/sh
+# Lists the tests the commits about to be pushed reach, or runs them with YORIWAKE_HOOK=run.
+# Copy it to .git/hooks/pre-push and make it executable. It changes no file and no git state.
+list='./gradlew -q --console=plain yoriwakeRelated'
+base_flag=-Pyoriwake.base
+
+text() { printf '%s\n' "$1"; }
+say() { text "[yoriwake] $(basename "$0"): $1"; }
+# What the build would find otherwise than in the commit: edited, untracked, or hidden from git's own checks.
+beside() {
+    state=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=normal --ignore-submodules=none) &&
+        hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
+    text "$state" | LC_ALL=C sed -n 's/^.. //p'
+    text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
+    # Only where the index holds a submodule, as this command alone starts a dozen processes.
+    case $(git ls-files -s) in
+    *'160000 '*) git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p' ;;
+    esac
+}
+build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
+committed() { git rev-parse HEAD; }
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+commit=$(committed) || exit 1
+none=$(git hash-object --stdin < /dev/null | tr '0-9a-f' 0)
+bases=
+last=
+while read -r ref sha to remote_sha; do
+    # The build tests the files that are checked out, so it can speak for one commit only.
+    if [ "$sha" = "$none" ]; then
+        say "$to not tested: it is deleted"
+    elif [ "$(git rev-parse -q --verify "$sha^{commit}")" != "$commit" ]; then
+        say "$ref not tested: it is not checked out"
+    # What the remote has already; a new branch is compared with the remote's default branch.
+    elif [ "$remote_sha" != "$none" ] && git cat-file -e "$remote_sha^{commit}" 2> /dev/null; then
+        bases="$bases $remote_sha"
+    else
+        bases="$bases refs/remotes/$1/HEAD"
+    fi
+    last=$to
+done
+[ -n "$last" ] || say "nothing tested: no ref to push was named"
+[ -n "$bases" ] || exit 0
+# The commit every one of them has.
+base=$(git merge-base --octopus HEAD $bases 2> /dev/null)
+if [ -n "$base" ]; then
+    list="$list $base_flag=$base"
+else
+    say "what the remote has is not known here, so this compares with the commit the map was recorded at"
+fi
+
+case $YORIWAKE_HOOK in
+run | '') ;;
+*) say "YORIWAKE_HOOK is run or not set"; exit 1 ;;
+esac
+other=$(beside)
+if [ -n "$other" ]; then
+    say "these files are not as the pushed commit has them, or git is told not to look at them:"
+    text "$other" | LC_ALL=C sed -e 's/^/    /' -e 10q
+    if [ "$YORIWAKE_HOOK" = run ]; then
+        say "no test was run. Commit, ignore or stash them (git stash -u), or pass --no-verify"
+        exit 1
+    fi
+    say "the list below counts them too"
+fi
+
+answer=$(build "$list" 2>&1) || { text "$answer"; say "the build failed"; exit 1; }
+# By bytes, as the output may hold some that are no text in this locale.
+told() { text "$answer" | LC_ALL=C tr -d '\r' | LC_ALL=C sed -n "$1"; }
+told 's/^.*\[yoriwake\] /[yoriwake] /p'
+[ "$YORIWAKE_HOOK" = run ] || exit 0
+if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]; then
+    say "no test was run, as the build would not say that one failed"
+    exit 1
+fi
+if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
+    told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
+        build "$run" < /dev/null || exit 1
+    done || exit 1
+elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
+    say "the build gave no answer"
+    exit 1
+fi
+# What came meanwhile is in the pushed commit or in the build, but not in both.
+other=$(beside)
+if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
+    say "files or the pushed commit changed while the tests ran: $other"
+    exit 1
+fi
+```
 
 ## For coding agents
 

@@ -31,8 +31,10 @@ import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
+import io.github.zeuspizza.yoriwake.gradle.report.ChangedCode
 import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
 import org.apache.maven.execution.MavenSession
@@ -76,7 +78,12 @@ class ExplainMojo : AbstractMojo() {
  * The selecting run's steps for each Surefire and Failsafe execution of [project], on a copy of its
  * map, written as an explanation or, given a query, as that query's answer.
  */
-internal class Explaining(private val session: MavenSession, private val project: MavenProject) {
+internal class Explaining(
+    private val session: MavenSession,
+    private val project: MavenProject,
+    /** What the change is compared with unless `-Dyoriwake.base` says, for answers that are listed on the console; null where they are not. */
+    private val listedAgainst: String? = null,
+) {
 
     /** What a query adds and where it answers; null for an explanation. */
     class Query(
@@ -93,6 +100,17 @@ internal class Explaining(private val session: MavenSession, private val project
     /** Each answer as its part of a page, in the executions' order; empty unless the query asks for one. */
     val sections = mutableListOf<QueryHtml.Section>()
 
+    /** An answer that is to be listed. */
+    class Listed(
+        val answer: QueryReport.Answer,
+        /** What narrows its run beside the POM, or null. */
+        val filter: String?,
+        /** Whether `mvn verify` comes to its execution. */
+        val reached: Boolean,
+    )
+
+    val listed = mutableListOf<Listed>()
+
     private var query: Query? = null
 
     /** What narrows the current execution's run beside the POM; see [RunFilter]. */
@@ -100,6 +118,9 @@ internal class Explaining(private val session: MavenSession, private val project
 
     /** Whether `mvn verify` comes to the current execution, and so keeps its map up to date. */
     private var reached = true
+
+    /** Whether the current execution has no test, so that it executes nothing. */
+    private var withoutTests = false
 
     /** The current execution's variant decisions, when its query asked for any. */
     private var variants: Map<String, QueryReport.VariantAnswer>? = null
@@ -114,7 +135,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val home = File(root, Recording.MAPS_HOME)
         Recording.ensureHome(home)
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
-        val selection = Selection(session, root, consoleLog).also { it.requireUsableKey() }
+        val selection = Selection(session, root, consoleLog, otherwiseAgainst = listedAgainst?.let { ChangeDetection.Base(it, "the default of yoriwake:related") }).also { it.requireUsableKey() }
         val module = ModuleSettings.of(project, session)
         // Read first, so a malformed entry fails before the deprecation below is warned about.
         module[SettingsCatalog.pathIgnore]
@@ -142,6 +163,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val name = each.name
         variants = null
         reached = each.inVerify
+        withoutTests = query != null && (noTestsWritten(project, session, each.configuration) || noTestSources(project, session, each.configuration))
         val resolving = Recording.ForkEnvironment(session, root)
         val lastFailed = "${if (each.failsafe) "failsafe" else "surefire"}.runLastFailed"
         filter = RunFilter.of(
@@ -256,14 +278,29 @@ internal class Explaining(private val session: MavenSession, private val project
             }
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
             val done = worked
+            // What a query says of each changed class: of a run that runs everything too, as that is when it is asked why.
+            // It decides only where nothing has: a decision reads the whole map.
+            fun changedCode(decided: Pair<Selector.Decision, QueryAnswer>? = null, runsEverything: Boolean = false): List<ChangedCode.Entry>? {
+                if (query == null || done == null) return null
+                val (decision, answer) = decided ?: runCatching {
+                    val map = MapReader.read(copy, unionFilter).takeIf { it.isUsable } ?: return null
+                    val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
+                    val decision = FilterRule.decisionFrom(inputs, copy)
+                    decision to QueryAnswer.of(inputs, decision, map.entries().map { it.testId() })
+                }.getOrNull() ?: return null
+                return ChangedCode.judge(
+                    name, mapDir, view, done.first, decision, answer, modulesOf(session, root),
+                    { ChangeDetection.changedPaths(ChangeDetection.directRunner(root), root, it, Recording.buildOutput(session, root)) }, runsEverything,
+                )
+            }
             if (done?.first?.scoped?.change?.unmappablePaths.orEmpty().any { it.substringAfterLast('/') == "pom.xml" }) {
                 consoleLog.info("[yoriwake] $name: a POM edit is judged here by its path alone; the selecting run may accept it by what it changes, and narrow")
             }
             if (refused != null || done == null) {
                 val reason = refused ?: "selection decided nothing for it"
-                consoleLog.info("[yoriwake] $name would run everything: $reason")
+                consoleLog.info("[yoriwake] $name would run everything: ${RelatedRender.plain(reason)}")
                 val kind = properties.getProperty(AgentContract.REFUSED_KIND_PROPERTY)
-                unanswered(mapDir, name, done?.second, reason, kind)
+                unanswered(mapDir, name, done?.second, reason, kind, changedCode = changedCode())
                 return
             }
             // From the last recording, so only where there is one.
@@ -281,12 +318,12 @@ internal class Explaining(private val session: MavenSession, private val project
             val strictness = Strictness.of(properties.getProperty(AgentContract.MODE_PROPERTY))
             query?.let { asked ->
                 if (runsEverything != null) {
-                    answer(mapDir, everything(mapDir, name, base, null, runsEverything, null))
+                    answer(mapDir, everything(mapDir, name, base, null, runsEverything, null, changedCode = changedCode(runsEverything = true)))
                     return
                 }
                 val ids = MapReader.read(copy, unionFilter).entries().map { it.testId() }
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision, ids)
-                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }, ids)) {
+                answer(mapDir, decided(mapDir, name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }, ids, changedCode(decision to answer))) {
                     QueryHtml.changed(step.scoped, step.established, step.widening, decision, answer)
                 }
                 return
@@ -391,8 +428,9 @@ internal class Explaining(private val session: MavenSession, private val project
         refusalKind: String?,
         selectable: Boolean = true,
         kind: Selector.Decision.FullRunKind = Selector.Decision.FullRunKind.DAEMON_REFUSED,
+        changedCode: List<ChangedCode.Entry>? = null,
     ) {
-        if (query != null) answer(mapDir, everything(mapDir, name, base, kind, reason, refusalKind, selectable))
+        if (query != null) answer(mapDir, everything(mapDir, name, base, kind, reason, refusalKind, selectable, changedCode))
         else writeUnanswered(mapDir, name, base.orEmpty(), kind, reason, refusalKind = refusalKind)
     }
 
@@ -404,6 +442,7 @@ internal class Explaining(private val session: MavenSession, private val project
         reason: String,
         refusalKind: String?,
         selectable: Boolean = true,
+        changedCode: List<ChangedCode.Entry>? = null,
     ) = QueryReport.Answer(
         task = name, pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(), base = base?.ifEmpty { null },
         // Whatever settled it: the done check judges from there what a module of a profile that is off missed.
@@ -414,6 +453,7 @@ internal class Explaining(private val session: MavenSession, private val project
         variants = variants ?: query?.variants?.associate {
             it.name to QueryReport.VariantAnswer.everything(kind?.token(), reason)
         },
+        changedCode = changedCode ?: if (withoutTests) emptyList() else null,
     )
 
     private fun decided(
@@ -432,12 +472,14 @@ internal class Explaining(private val session: MavenSession, private val project
         scopedDependsOn: List<String>,
         /** Every id of the map. */
         ids: List<String>,
+        changedCode: List<ChangedCode.Entry>?,
     ): QueryReport.Answer {
         val everything = everything(mapDir, name, base, null, "", null)
         val common = QueryReport.Answer(
             task = name, pluginVersion = everything.pluginVersion, runCommand = everything.runCommand, base = base, mapCommit = everything.mapCommit,
             mode = strictness.token(), fullRun = false, inputs = asked.asked.inputs.withUnedited(unedited),
             variants = variants, narrowings = SettingsCatalog.narrowings(strictness.token(), ModuleSettings.of(project, session)[SettingsCatalog.narrowLineOnlyChanges]),
+            changedCode = changedCode,
         )
         return QueryReport.decided(
             common, answer, scoped, listOfNotNull(project.build?.testOutputDirectory?.let(::File)), classpath,
@@ -454,6 +496,10 @@ internal class Explaining(private val session: MavenSession, private val project
         dependsOn.filter { it.tests != null }.map { it.resolved to "${it.glob}{${it.tests!!.joinToString(",")}}" }
 
     private fun answer(mapDir: File, answer: QueryReport.Answer, classes: (() -> List<QueryHtml.ChangedClass>)? = null) {
+        if (listedAgainst != null) {
+            listed += Listed(answer, filter, reached)
+            return
+        }
         val file = QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
         QueryReport.write(file, answer, filter)
         if (query?.html == true) {

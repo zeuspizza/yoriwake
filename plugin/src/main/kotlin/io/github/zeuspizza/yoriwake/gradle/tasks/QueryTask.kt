@@ -7,9 +7,11 @@ import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.QueryHtml
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.QuerySections
+import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
 import io.github.zeuspizza.yoriwake.gradle.wiring.UnwatchedTests
 import java.io.File
 import java.time.Instant
@@ -35,6 +37,9 @@ import org.gradle.api.tasks.testing.Test
  * test task of the project, without running a test. One task per project rather than per test
  * task, so `./gradlew yoriwakeQuery --file x` reaches every project's test tasks without its caller
  * knowing their names. Each test task's `yoriwakeQuery<Task>` does the work and writes `query.json`.
+ *
+ * `yoriwakeRelated` is the same task for a person or a git hook: it compares with `HEAD` unless told
+ * otherwise, and prints the tests and the command that runs them.
  */
 @UntrackedTask(because = "its answer depends on git and on the map, which Gradle cannot fingerprint")
 internal abstract class QueryTask : DefaultTask() {
@@ -118,6 +123,10 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Internal("names the project in the project file")
     lateinit var projectPath: String
 
+    /** What a task's path begins with for the build that was started: an included build's own paths leave it out. */
+    @get:Internal("names the tasks in the command")
+    var buildPath: String = ""
+
     @get:Internal("every project of the build with a test task, so one without the plugin is named unanswered")
     var projects: List<String> = emptyList()
 
@@ -138,6 +147,10 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Internal("what the project files say of the build beside the answers, read at configuration")
     lateinit var beside: QueryReport.Beside
 
+    /** What the change is compared with, where the answers are listed on the console; unset where they are not. */
+    @get:Internal("the base its test tasks' queries were given")
+    abstract val listedAgainst: Property<String>
+
     @TaskAction
     fun query() {
         val dir = askedOutputDir.orNull?.let(::File)
@@ -150,14 +163,16 @@ internal abstract class QueryTask : DefaultTask() {
                 runCommand = SelectingCommand.of(path, onDemand.getOrElse(false)), selectable = false, fullRun = true,
                 reason = "yoriwake neither captures nor selects for $path, so every test of it runs",
             )
-            if (dir == null) logger.lifecycle("[yoriwake] $path: every test runs: ${answer.reason}")
-            else QueryReport.write(File(dir, "${MapLocation.sanitize(path)}.json"), answer)
+            if (listedAgainst.isPresent) sections.get().leave(answer, null)
+            if (dir == null && !listedAgainst.isPresent) logger.lifecycle("[yoriwake] $path: every test runs: ${answer.reason}")
+            if (dir != null) QueryReport.write(File(dir, "${MapLocation.sanitize(path)}.json"), answer)
             if (page) sections.get().leave(QueryHtml.section(answer))
         }
         if (dir != null) QueryReport.writeProject(
             dir, MapLocation.sanitize(projectPath), projectPath, projects,
             asked.map { (_, path, _) -> path to "${MapLocation.sanitize(path)}.json" }, beside,
         )
+        listedAgainst.orNull?.let { base -> list(asked.map { it.second }, base, everyTask = only == null) }
         // Last, so that a page that cannot be written costs no answer.
         if (page && asked.isNotEmpty()) {
             val file = QueryHtml.fileFor(buildDir.get().asFile, dir, MapLocation.sanitize(projectPath))
@@ -176,8 +191,32 @@ internal abstract class QueryTask : DefaultTask() {
         }
     }
 
+    private fun list(tasks: List<String>, base: String, everyTask: Boolean) {
+        val answers = tasks.associateWith { sections.get().answerOf(it) }
+        val toRun = answers.mapNotNull { (task, answered) ->
+            // Left out of this build, as with `-x`: nothing says that one of its tests can be left out.
+            val lines = answered?.let { (answer, filter) -> RelatedRender.lines(answer, filter) } ?: listOf("[yoriwake] $task: every test runs: this build made no answer for it")
+            lines.forEach(logger::quiet)
+            task.takeIf { answered == null || RelatedRender.runsTests(answered.first) }
+        }
+        // Each project knows those of the whole build.
+        val unwatched = if (everyTask) beside.unwatched.map { it.first } else emptyList()
+        val others = if (everyTask) beside.otherTestTasks else emptyList()
+        sections.get().leave(QuerySections.Listing(
+            toRun = (toRun + unwatched).map { buildPath + it },
+            notes = unwatched.map { "[yoriwake] $it: every test runs: yoriwake does not watch it" } +
+                others.map { "[yoriwake] $it: starts no JVM tests, so the list and the command leave it out" } +
+                (toRun + unwatched).filter { it in beside.failuresIgnored }.map { "[yoriwake] $it: ${RelatedRender.FAILURES_IGNORED}" },
+            command = { SelectingCommand.of(it, onDemand.getOrElse(false), base) },
+            coverage = { SelectingCommand.coverage(buildPath, onDemand.getOrElse(false), it) },
+            project = projectPath, projects = projects,
+            incomplete = !everyTask || unwatched.isNotEmpty() || answers.values.any { it == null },
+        ))
+    }
+
     internal companion object {
         const val NAME = "yoriwakeQuery"
+        const val RELATED = "yoriwakeRelated"
 
         private fun besideOf(project: Project, testNames: List<String>): QueryReport.Beside {
             val all = project.rootProject.allprojects
@@ -200,14 +239,18 @@ internal abstract class QueryTask : DefaultTask() {
         }
 
         /**
-         * Registers the project's query; [wired] says which of [testNames] have a `yoriwakeQuery<Task>`.
-         * Configured only when something asks for it.
+         * Registers the project's query, or the list named [RELATED] of a change against [listedAgainst];
+         * [wired] says which of [testNames] have a `yoriwakeQuery<Task>`. Configured only when something asks for it.
          */
-        fun register(project: Project, testNames: List<String>, wired: (String) -> Boolean): TaskProvider<QueryTask> =
-            project.tasks.register(NAME, QueryTask::class.java) { task ->
+        fun register(project: Project, testNames: List<String>, listedAgainst: String? = null, wired: (String) -> Boolean): TaskProvider<QueryTask> {
+            val asker = if (listedAgainst == null) NAME else RELATED
+            return project.tasks.register(asker, QueryTask::class.java) { task ->
                 task.group = "verification"
-                task.description = "Answers which tests a selecting run of the pending change would run, into query.json"
+                task.description = if (listedAgainst == null) "Answers which tests a selecting run of the pending change would run, into query.json"
+                else "Lists the tests a selecting run of the change since HEAD would run, and the command that runs them"
+                task.listedAgainst.set(listedAgainst)
                 task.projectPath = project.path
+                task.buildPath = TaskFailures.treePath(project, NAME).removeSuffix(project.absoluteProjectPath(NAME))
                 task.onDemand.set(SelectingCommand.onDemandByDefault(project))
                 // Only projects with tests: a root project that holds none must not leave every answer open.
                 task.projects = project.rootProject.allprojects
@@ -217,14 +260,15 @@ internal abstract class QueryTask : DefaultTask() {
                 task.buildDir.set(project.layout.buildDirectory)
                 task.otherTestTasks = (project.tasks.withType(AbstractTestTask::class.java).names - project.tasks.withType(Test::class.java).names)
                     .map(project::absoluteProjectPath).sorted()
-                val sections = QuerySections.of(project)
+                val sections = QuerySections.of(project, asker)
                 task.usesService(sections)
                 task.sections.set(sections)
                 task.testTasks = testNames.map { name -> Triple(name, project.tasks.named(name).get().path, wired(name)) }
                 task.dependsOn(project.provider {
                     val only = task.askedTestTask.orNull
-                    testNames.filter { (only == null || it == only) && wired(it) }.map { ExplainTask.queryNameFor(it) }
+                    testNames.filter { (only == null || it == only) && wired(it) }.map { ExplainTask.askedNameFor(asker, it) }
                 })
             }
+        }
     }
 }

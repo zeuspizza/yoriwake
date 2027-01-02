@@ -27,11 +27,14 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.LastRun
 import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTime
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.RunAnswers
 import io.github.zeuspizza.yoriwake.gradle.report.RunHistory
+import io.github.zeuspizza.yoriwake.gradle.report.Savings
+import io.github.zeuspizza.yoriwake.gradle.report.SavingsRender
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.SharedJvmAdvice
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
@@ -149,6 +152,8 @@ internal class DecodeRun(
      * tests named by hand; null when `namedTestsHint` is off.
      */
     private val selectCommand: String? = null,
+    /** What a person runs for the [Savings] report of this task's kept runs. */
+    private val savingsCommand: String,
     /** The source directories the build declares, relative to [rootDir], where [facts] do not hold them. */
     private val sourceRoots: List<String> = emptyList(),
     /** What the build does with a failure. */
@@ -411,6 +416,7 @@ internal class DecodeRun(
         // A run that recorded says nothing: whoever filters it knows. One asked for less than the suite may read as a pass.
         lastRun?.status?.takeIf { (asksSelection || complementing) && !it.kind.verifies }
             ?.let { logger.lifecycle("[yoriwake] $taskPath: ${it.statement}") }
+        lastRun?.let(::reportTimeLeftOut)
         if (lastRun != null && LeftOutTests.mayTell(lastRun, beside = other != null)) reportLeftOut(lastRun)
         // Not a run that captured nothing on purpose: it kept the build's test JVMs. A complement run with nothing to leave out records.
         val capturedNothing = parallelRefused.isFile || develocityDeclined.isFile ||
@@ -941,6 +947,15 @@ internal class DecodeRun(
             val at = ranMarker(CoverageDecoder.recordsDir(mapDir)).lastModified()
             RunHistory.write(RunHistory.dirFor(mapDir), RunHistory.of(last, RunHistory.ownerOf(mapDir, rootDir), at, asksSelection, startedClean, platform, record, completed))
         }.onFailure { logger.info("[yoriwake] $taskPath could not keep what this run did for the savings report ($it)") }
+    }
+
+    /** How long the tests a selecting run left out take, as far as the map says; see [SavingsRender.line]. */
+    private fun reportTimeLeftOut(run: LastRun.Written) {
+        runCatching {
+            val tests = Savings.leftOutBy(run) ?: return
+            val time = LeftOutTime.read(mapDir)?.of(tests) ?: return
+            SavingsRender.line(taskPath, tests.size, time, buildFilter = unionFilter != null, savingsCommand)?.let(logger::lifecycle)
+        }.onFailure { logger.info("[yoriwake] $taskPath: could not tell how long the tests left out take ($it)") }
     }
 
     /** After a run of tests somebody named: that others ran the changed classes too. Only a report, like the last run's. */

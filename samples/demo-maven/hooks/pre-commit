@@ -1,0 +1,64 @@
+#!/bin/sh
+# Lists the tests this commit's change reaches, or runs them with YORIWAKE_HOOK=run.
+# Copy it to .git/hooks/pre-commit and make it executable. It changes no file and no git state.
+list='$([ -x mvnw ] && echo ./mvnw || echo mvn) -B package -Dmaven.test.skip.exec=true yoriwake:related'
+
+text() { printf '%s\n' "$1"; }
+say() { text "[yoriwake] $(basename "$0"): $1"; }
+# What the build would find otherwise than in the commit: edited, untracked, or hidden from git's own checks.
+beside() {
+    state=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=normal --ignore-submodules=none) &&
+        hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
+    text "$state" | LC_ALL=C sed -n 's/^.[^ ] //p'
+    text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
+    # Only where the index holds a submodule, as this command alone starts a dozen processes.
+    case $(git ls-files -s) in
+    *'160000 '*) git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p' ;;
+    esac
+}
+# The build asks git about this directory, not about the index of `git commit <file>`.
+build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
+# The index, which git reads again once the hook has ended.
+committed() { git ls-files -s | git hash-object --stdin; }
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+commit=$(committed) || exit 1
+
+case $YORIWAKE_HOOK in
+run | '') ;;
+*) say "YORIWAKE_HOOK is run or not set"; exit 1 ;;
+esac
+other=$(beside)
+if [ -n "$other" ]; then
+    say "these files are not as the commit has them, or git is told not to look at them:"
+    text "$other" | LC_ALL=C sed -e 's/^/    /' -e 10q
+    if [ "$YORIWAKE_HOOK" = run ]; then
+        say "no test was run. Add, ignore or stash them (git stash -u), or pass --no-verify"
+        exit 1
+    fi
+    say "the list below counts them too"
+fi
+
+answer=$(build "$list" 2>&1) || { text "$answer"; say "the build failed"; exit 1; }
+# By bytes, as the output may hold some that are no text in this locale.
+told() { text "$answer" | LC_ALL=C tr -d '\r' | LC_ALL=C sed -n "$1"; }
+told 's/^.*\[yoriwake\] /[yoriwake] /p'
+[ "$YORIWAKE_HOOK" = run ] || exit 0
+if [ -n "$(told '/\[yoriwake\] .*a failing test does not fail this build$/p')" ]; then
+    say "no test was run, as the build would not say that one failed"
+    exit 1
+fi
+if [ -n "$(told 's/^.*\[yoriwake\] run: //p')" ]; then
+    told 's/^.*\[yoriwake\] run: //p' | while read -r run || [ -n "$run" ]; do
+        build "$run" < /dev/null || exit 1
+    done || exit 1
+elif [ -z "$(told '/\[yoriwake\] .*no test to run$/p')" ]; then
+    say "the build gave no answer"
+    exit 1
+fi
+# What came meanwhile is in the commit or in the build, but not in both.
+other=$(beside)
+if [ -n "$other" ] || [ "$(committed)" != "$commit" ]; then
+    say "files or the commit changed while the tests ran: $other"
+    exit 1
+fi

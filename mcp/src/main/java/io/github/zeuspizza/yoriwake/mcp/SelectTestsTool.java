@@ -183,6 +183,10 @@ final class SelectTestsTool {
         }
         StringBuilder text = new StringBuilder("Nothing has run yet. ").append(first).append('\n')
                 .append(runCommand == null ? "Run: nothing; no test of an answered task reaches the change" : "Run: " + runCommand).append('\n');
+        String uncovered = Uncovered.line(build, request, answers);
+        if (uncovered != null) {
+            text.append(uncovered).append('\n');
+        }
         if (truncated) {
             Map<String, Object> full = BuildQuery.map(
                     "tasks", answers.tasks, "unanswered", answers.unanswered, "complete", complete, "runCommand", runCommand);

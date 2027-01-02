@@ -10,6 +10,7 @@
    "io.github.zeuspizza.yoriwake.maven.CaptureFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.CarryCoverageFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.maven.ChangedCoverageFunctionalTest": 5,
+   "io.github.zeuspizza.yoriwake.maven.CommitHooksFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.DeclineFunctionalTest": 5,
    "io.github.zeuspizza.yoriwake.maven.DefaultBaseFunctionalTest": 6,
    "io.github.zeuspizza.yoriwake.maven.DependencyBumpFunctionalTest": 6,
@@ -77,6 +78,7 @@
    "io.github.zeuspizza.yoriwake.gradle.ChangedDependenciesFunctionalTest": 7,
    "io.github.zeuspizza.yoriwake.gradle.ClassFileCeilingCharacterizationTest": 6,
    "io.github.zeuspizza.yoriwake.gradle.ClassFileCeilingFunctionalTest": 1,
+   "io.github.zeuspizza.yoriwake.gradle.CommitHooksFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.ComplementFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheAfterEditFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheFunctionalTest": 5,
@@ -143,6 +145,7 @@
    "io.github.zeuspizza.yoriwake.gradle.QueryHtmlFunctionalTest": 5,
    "io.github.zeuspizza.yoriwake.gradle.RefusalFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.RefusedStoreFunctionalTest": 7,
+   "io.github.zeuspizza.yoriwake.gradle.RelatedFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.ReplayFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.ReplaySettingsFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.ReportDeselectedFunctionalTest": 1,
@@ -173,7 +176,8 @@
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 8,
-   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 5
+   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 5,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  },
  "plugin/linux/functionalTestGradle9": {
@@ -195,6 +199,7 @@
    "io.github.zeuspizza.yoriwake.gradle.ChangedDependenciesFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.ClassFileCeilingCharacterizationTest": 7,
    "io.github.zeuspizza.yoriwake.gradle.ClassFileCeilingFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.gradle.CommitHooksFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ComplementFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheAfterEditFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.ConfigurationCacheFunctionalTest": 5,
@@ -261,6 +266,7 @@
    "io.github.zeuspizza.yoriwake.gradle.QueryHtmlFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.RefusalFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.gradle.RefusedStoreFunctionalTest": 8,
+   "io.github.zeuspizza.yoriwake.gradle.RelatedFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.ReplayFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.ReplaySettingsFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.ReportDeselectedFunctionalTest": 4,
@@ -291,7 +297,8 @@
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 4,
-   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 3
+   "io.github.zeuspizza.yoriwake.gradle.UnreachedFromCacheFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  },
  "plugin/windows/functionalTest": {
@@ -405,7 +412,8 @@
    "io.github.zeuspizza.yoriwake.gradle.TrialFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 8,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 7,
-   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 9
+   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 9,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  },
  "plugin/windows/functionalTestGradle9": {
@@ -519,7 +527,8 @@
    "io.github.zeuspizza.yoriwake.gradle.TrialFunctionalTest": 11,
    "io.github.zeuspizza.yoriwake.gradle.UnignoredBuildOutputFunctionalTest": 7,
    "io.github.zeuspizza.yoriwake.gradle.UninstrumentedTestClassFunctionalTest": 8,
-   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 10
+   "io.github.zeuspizza.yoriwake.gradle.UnloadableChangeFunctionalTest": 10,
+   "io.github.zeuspizza.yoriwake.gradle.ValueSourceFunctionalTest": 4
   }
  }
 }

@@ -31,7 +31,7 @@ class LastRunBeforeReturnTest {
 
     private val said = mutableListOf<String>()
 
-    private fun decode(mapDir: File, selecting: Boolean = false, complementing: Boolean = false, isolated: Boolean = false, observing: Boolean = false) {
+    private fun decode(mapDir: File, selecting: Boolean = false, complementing: Boolean = false, isolated: Boolean = false, observing: Boolean = false, unionFilter: String? = null) {
         said.clear()
         DecodeRun(
             taskPath = ":test", patterns = emptyList(), selecting = selecting, observing = observing, asksSelection = selecting,
@@ -43,7 +43,7 @@ class LastRunBeforeReturnTest {
                 override fun warn(message: String) { said += message }
                 override fun info(message: String) { said += message }
             },
-            mergesDecisions = true, host = Doctor.Host.GRADLE, heapSetting = "", firstToAdvise = { false },
+            mergesDecisions = true, savingsCommand = "the report", unionFilter = unionFilter, host = Doctor.Host.GRADLE, heapSetting = "", firstToAdvise = { false },
         ).run()
     }
 
@@ -92,6 +92,43 @@ class LastRunBeforeReturnTest {
         decode(blocked)
         assertContains(said.joinToString("\n"), "could not keep what this run did")
         assertTrue(LastRun.fileIn(blocked).isFile)
+    }
+
+    private fun idOf(test: String) = "[engine:junit-jupiter]/[class:dev.$test]/[method:a()]"
+
+    /** Selected `dev.ATest`, and left out what [leftOut] gives a verdict, each of which takes a second and a half. */
+    private fun narrowed(name: String, vararg leftOut: Pair<String, String>, notes: List<String> = emptyList()): File = executed(name).also { mapDir ->
+        worker(mapDir)
+        journal(mapDir, "ATest", "SUCCESSFUL")
+        val rows = leftOut.map { (test, verdict) -> "${idOf(test)}\texcluded\t$verdict" } + "${idOf("ATest")}\tincluded\tREACHES_CHANGE"
+        val lines = listOf("${AgentContract.ROWS_NOTE}\t${rows.size}", "${AgentContract.OUTCOME_NOTE}\tnarrowed") + notes
+        File(mapDir, "${AgentContract.DECISIONS_FILE}.ATest-1${AgentContract.DECISIONS_PART_SUFFIX}")
+            .writeText((lines.map { AgentContract.NOTE_PREFIX + it } + rows).joinToString("") { "$it\n" })
+        File(mapDir, AgentContract.COVERAGE_FILE).writeText((leftOut.map { it.first } + "ATest").joinToString("") { "SUCCESSFUL\t1500000000\tdev.A\t${idOf(it)}\n" })
+    }
+
+    @Test
+    fun `a selecting run says how long the tests it left out take, where all of them are known to be the safe rule's`() {
+        fun told(mapDir: File) = decode(mapDir, selecting = true).let { said.filter { "of test time" in it } }
+
+        val line = told(narrowed("narrowed-timed", "BTest" to "SKIPPED", "CTest" to "SKIPPED")).single()
+        assertContains(line, "[yoriwake] :test: the 2 tests left out would take about 3 s of test time: an estimate")
+        assertContains(line, "The last 30 days: the report")
+
+        val plain = listOf("${AgentContract.PLAIN_LEFT_OUT_NOTE}\t2")
+        assertEquals(emptyList(), told(narrowed("narrowed-plain", "BTest" to "SKIPPED", notes = plain)))
+        assertEquals(emptyList(), told(narrowed("narrowed-mode", "BTest" to "SKIPPED", "CTest" to "LOOSENED", notes = listOf("${AgentContract.MODE_NOTE}\toptimistic"))))
+        assertEquals(emptyList(), told(narrowed("nothing-left-out")))
+        val cutShort = narrowed("narrowed-cut-short", "BTest" to "SKIPPED").also { mapDir ->
+            val journal = File(CoverageDecoder.recordsDir(mapDir), "${AgentContract.OUTCOMES_DIR}/ATest${AgentContract.JOURNAL_SUFFIX}")
+            journal.writeText(journal.readText().lines().filterNot { it == "plan-end" }.joinToString("\n"))
+        }
+        assertEquals(emptyList(), told(cutShort))
+        decode(narrowed("narrowed-filtered", "BTest" to "SKIPPED"), selecting = true, unionFilter = "digest")
+        assertContains(said.single { "of test time" in it }, "The build's own filter may have dropped")
+        assertEquals(emptyList(), told(narrowed("no-durations", "BTest" to "SKIPPED").also { File(it, AgentContract.COVERAGE_FILE).delete() }))
+        val beside = narrowed("narrowed-beside", "BTest" to "SKIPPED").also { ChangeSetFile.overlapped(it).writeText("another-1") }
+        assertEquals(emptyList(), told(beside))
     }
 
     @Test

@@ -84,6 +84,7 @@ class PackagedGoalsTest {
         val query = listOf("package", "yoriwake:query")
         assertTrue(asked(query, "skipTests" to "true"))
         assertTrue(asked(query, "maven.test.skip.exec" to ""))
+        assertTrue(asked(listOf("package", "yoriwake:related"), "maven.test.skip.exec" to "true"))
         assertFalse(asked(query, "skipTests" to "false"))
         assertFalse(asked(query, "skipITs" to "true"))
         assertFalse(asked(listOf("verify", "yoriwake:doctor")))

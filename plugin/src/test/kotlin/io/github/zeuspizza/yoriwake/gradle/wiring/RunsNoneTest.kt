@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import java.io.File
+import java.lang.reflect.Proxy
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,6 +15,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.gradle.api.tasks.testing.Test as TestTask
+import org.gradle.api.tasks.testing.TestListener
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -26,9 +28,14 @@ class RunsNoneTest {
 
     private val project by lazy { ProjectBuilder.builder().withProjectDir(dir).build() }
 
+    private val junit = listOf(
+        "org.junit.jupiter.api.Test", "org.junit.jupiter.engine.JupiterTestEngine", "org.junit.platform.commons.annotation.Testable",
+        "org.junit.platform.engine.TestEngine", "org.junit.platform.launcher.TestExecutionListener",
+    ).map { File(Class.forName(it).protectionDomain.codeSource.location.toURI()) }
+
     private fun task(type: Class<out TestTask> = TestTask::class.java): TestTask = project.tasks.register("lookedAt", type).get().apply {
         useJUnitPlatform()
-        classpath = project.files(AgentJar.locationUnder(dir))
+        classpath = project.files(AgentJar.locationUnder(dir), junit)
         testClassesDirs = project.files()
         binaryResultsDirectory.set(File(dir, "results/binary"))
         systemProperty(AgentContract.MAP_DIR_PROPERTY, "map")
@@ -62,6 +69,16 @@ class RunsNoneTest {
     fun `what cannot be told may run a test`() {
         assertContains(mayRun(), "the step")
         assertContains(mayRun(project.tasks.named("lookedAt", TestTask::class.java).get(), refusals = listOf({ null }, { error("the look") })), "the look")
+    }
+
+    /** It may check or write anything as the run ends, a run of no test included. */
+    @Test
+    fun `a listener of the build's may run a test`() {
+        val test = task()
+        assertContains(mayRun(test), "the step")
+        // As a script's own, whose class is none of yoriwake's.
+        val listener = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TestListener::class.java)) { _, method, _ -> if (method.returnType == Int::class.java) 0 else null }
+        assertContains(mayRun(test) { addTestListener(listener as TestListener) }, "addTestListener {}")
     }
 
     /** What it sets as it runs the tests comes after every look. */
@@ -114,7 +131,7 @@ class RunsNoneTest {
         fun of(path: String, ownPath: String = ":own", after: TestTask.() -> Unit = {}) = mayRun(test, paths = listOf(path), ownPath = ownPath, after = after)
         assertContains(of("other/src/main/java/A.java"), "the step")
         assertContains(of("other/src/main/resources/a.txt"), "the step")
-        val reached: TestTask.() -> Unit = { classpath = project.files(AgentJar.locationUnder(dir), File(dir, "other/build/libs/other.jar")) }
+        val reached: TestTask.() -> Unit = { classpath = project.files(AgentJar.locationUnder(dir), junit, File(dir, "other/build/libs/other.jar")) }
         assertContains(of("other/src/main/java/A.java", after = reached), "may reach its class path")
         // Gradle takes no such file for an input where the build's normalization ignores it.
         assertContains(of("other/src/main/resources/a.txt", after = reached), "may reach its class path")
@@ -122,6 +139,18 @@ class RunsNoneTest {
         assertContains(of("odd/src/main/java/A.java"), "may reach its class path", message = "a module whose build directory is not known")
         assertContains(of("notes.txt"), "the step")
         assertContains(of("notes.txt", ownPath = ":"), "may reach its class path", message = "the root's own")
+    }
+
+    /** The run asks git and takes its step again, so a task that can never gain is told from one that may before either. */
+    @Test
+    fun `a JUnit that is not known ends the look before the run's step is taken`() {
+        val test = task()
+        fun of(vararg jars: File) = mayRun(test) { classpath = project.files(AgentJar.locationUnder(dir), jars) }
+        assertContains(of(*junit.toTypedArray()), "the step")
+        assertContains(of(*junit.filterNot { "launcher" in it.name }.toTypedArray()), "no junit-platform-launcher")
+        val engine = File(dir, "META-INF/services/org.junit.platform.engine.TestEngine").apply { parentFile.mkdirs(); writeText("dev.OwnEngine\n") }
+        assertContains(of(*junit.toTypedArray(), dir), "dev.OwnEngine finds tests by its own rules")
+        engine.delete()
     }
 
     @Test
@@ -177,6 +206,9 @@ class RunsNoneTest {
         assertFalse(RunsNone.stands(test))
         RunsNone.note(test)
         test.environment("SOURCES", "beta/src")
+        assertFalse(RunsNone.stands(test))
+        RunsNone.note(test)
+        test.classpath = project.files(File(dir, "beta/src"))
         assertFalse(RunsNone.stands(test))
     }
 
