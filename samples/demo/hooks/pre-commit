@@ -11,7 +11,10 @@ beside() {
         hidden=$(git ls-files -v) || { text "(git could not say)"; return; }
     text "$state" | LC_ALL=C sed -n 's/^.[^ ] //p'
     text "$hidden" | LC_ALL=C sed -n 's/^[a-zS] //p'
-    git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p'
+    # Only where the index holds a submodule, as this command alone starts a dozen processes.
+    case $(git ls-files -s) in
+    *'160000 '*) git submodule status 2> /dev/null | LC_ALL=C sed -n 's/^-[0-9a-f]* //p' ;;
+    esac
 }
 # The build asks git about this directory, not about the index of `git commit <file>`.
 build() (unset $(git rev-parse --local-env-vars); sh -c "$1")
