@@ -26,7 +26,7 @@ class SavingsFunctionalTest : FunctionalTestSupport() {
     """.trimIndent()
 
     /** Recorded, then a change to Alpha committed and selected for, which leaves AardvarkTest out; [autocrlf] as Git for Windows sets it. */
-    private fun selected(dir: File, autocrlf: Boolean = false) {
+    private fun selected(dir: File, autocrlf: Boolean = false): String {
         build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, secondClass, slowTest)
         ignoreBuildOutputs(dir)
         git(dir, "init")
@@ -35,7 +35,7 @@ class SavingsFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test").build()
         edit(dir)
         commit(dir, "alpha")
-        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD~1").build()
+        return runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD~1").build().output
     }
 
     private fun edit(dir: File) = File(dir, "src/main/java/dev/sample/Alpha.java").run { writeText(readText().replace("n * 2", "n + n")) }
@@ -52,7 +52,8 @@ class SavingsFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a failure only the complement run sees is listed first, and the report runs no test and changes no file`(@TempDir dir: File) {
-        selected(dir)
+        val output = selected(dir)
+        assertTrue(Regex("""\[yoriwake] :test: the test left out would take about \d[\d.]* m?s of test time: an estimate .* The last 30 days: \./gradlew :yoriwakeSavingsTest""").containsMatchIn(output), output)
         val before = report(dir)
         assertContains(section(before, "Failures in tests selection had left out"), "Not known. Of 1 selecting run that left tests out, 0 ")
         assertTrue(Regex("""those tests take about \*\*(3|4|5|6|7|8|9)\d0 ms\*\*""").containsMatchIn(before), before)

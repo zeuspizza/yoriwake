@@ -344,6 +344,7 @@ internal abstract class DecodeTask : DefaultTask() {
             narrowsPlainRunners = SettingsCatalog.narrowPlainRunners.property in settingsOn.settings,
             // By its path in the build tree, which reaches an included build's task too.
             selectCommand = if (namedTestsHint.getOrElse(true)) SelectingCommand.of(treePath.getOrElse(taskPath), onDemand.getOrElse(false)) else null,
+            savingsCommand = SavingsTask.commandFor(treePath.getOrElse(taskPath)),
             sourceRoots = sourceRoots.getOrElse(emptyList()),
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
+import io.github.zeuspizza.yoriwake.gradle.report.LeftOutTests
 import io.github.zeuspizza.yoriwake.gradle.report.SavingsRender
 import io.github.zeuspizza.yoriwake.gradle.report.SavingsRequest
 import org.gradle.api.DefaultTask
@@ -61,6 +62,10 @@ internal abstract class SavingsTask : DefaultTask() {
 
     companion object {
         fun nameFor(testName: String) = "yoriwakeSavings${testName.replaceFirstChar(Char::uppercase)}"
+
+        /** What a person runs for the report of the test task [testTask], a path in the build tree. */
+        fun commandFor(testTask: String) =
+            "./gradlew " + LeftOutTests.quoted("${testTask.substringBeforeLast(':')}:${nameFor(testTask.substringAfterLast(':'))}")
 
         /** Registers the report beside [testName], whose map directory [mapDir] answers. On a declined task too, whose earlier runs are kept. */
         fun register(project: Project, testName: String, mapDir: (Test) -> File) {
