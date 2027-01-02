@@ -121,7 +121,6 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a failing run reports the left-out tests too, and the next one starts anew`(@TempDir dir: File) {
-        // Outside the build directory: inside it, Gradle empties a report's directory before each run itself.
         recorded(dir, base + on + "\ntasks.test { reports.junitXml.outputLocation = layout.projectDirectory.dir(\".gradle/out\") }")
         val added = File(dir, ".gradle/out/TEST-dev.sample.ShownTest.xml")
         change(dir, 2)
@@ -132,7 +131,7 @@ class ReportDeselectedFunctionalTest : FunctionalTestSupport() {
         assertEquals("failure", cases(dir, "../.gradle/out").entries.single { it.key.name == "value()" }.value)
         assertTrue(added.isFile)
 
-        // Gradle knows nothing of a report added after the task failed, and yoriwake may be off by the next run.
+        // Added after the task failed, and yoriwake may be off by the next run: Gradle removes them all the same.
         change(dir, 1)
         runner(dir, "test", "-Pyoriwake.disabled", "--tests", "*GammaTest").build()
         assertFalse(added.exists())

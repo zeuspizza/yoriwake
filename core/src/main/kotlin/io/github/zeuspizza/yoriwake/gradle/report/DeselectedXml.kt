@@ -78,8 +78,8 @@ internal object DeselectedXml {
         val since: Long,
         /** The name the build's report gives a test, or null when that is not known. */
         val naming: (Names) -> Case?,
-        /** Where the files of classes that ran nothing are listed, for [clear]. */
-        val created: File,
+        /** Where the files of classes that ran nothing are listed, for [clear]; null where the build tool removes them itself. */
+        val created: File? = null,
         /** Whether an older file goes where newer ones say what became of all its classes, as nothing else removes it. */
         val removesOutdated: Boolean = false,
     )
@@ -212,7 +212,7 @@ internal object DeselectedXml {
             created += file
             replace(File(run.reports, file)) { target -> target.writeText(whole(of, host, text)) }
         }
-        if (created.isNotEmpty()) {
+        if (run.created != null && created.isNotEmpty()) {
             run.created.parentFile.mkdirs()
             run.created.writeText(created.joinToString("") { File(run.reports, it).path + "\n" })
         }
