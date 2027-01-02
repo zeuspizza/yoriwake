@@ -156,6 +156,8 @@ internal object SelectingStep {
         val shownMapDir: File? = null,
         /** Whether `buildOutputStrict` is on: a file the map's tests read by path under a build directory counts by content. */
         val buildOutputStrict: Boolean = false,
+        /** Where the change set and the capture's markers are written: beside the map, but for a look that leaves no trace there. */
+        val writesTo: File = mapDir,
     ) {
         /** The union filter the map is read under: under `loadedClassesStrict`, one no recording writes. */
         val unionFilter: String? = if (loadedClassesStrict) UNVETTED_UNION else unionFilter
@@ -179,10 +181,10 @@ internal object SelectingStep {
         val rootDir = inputs.rootDir
         val classpathFacts = inputs.classpathFacts
         val against = inputs.against
-        val changeSetFile = ChangeSetFile.of(mapDir)
+        val changeSetFile = ChangeSetFile.of(inputs.writesTo)
         // Before the map is read, so one replaced meanwhile is not taken for the one it was judged by.
         val map = FilterRule.mapIdentity(mapDir)
-        ChangeSetFile.sweep(mapDir)
+        ChangeSetFile.sweep(inputs.writesTo)
         // With no map the test JVM runs every test and names that itself; a rule that reads the map
         // would otherwise refuse on the first table it lacks and hide why.
         val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)
@@ -501,7 +503,7 @@ internal object SelectingStep {
             ageKnown = classpathFiles == ClasspathFilesVerdict.Unchanged && movedReads.isEmpty(),
             flag = host::flag,
         )
-        applyCapture(host, mapDir, inputs.observing, capture)
+        applyCapture(host, inputs.writesTo, inputs.observing, capture)
         return Worked(scoped, established.copy(testClasses = ownTestClasses), widening, forcing, capture)
     }
 

@@ -20,11 +20,15 @@ import io.github.zeuspizza.yoriwake.gradle.facts.normalizeSeparators
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import java.io.File
 import org.gradle.api.Project
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
 
 // What the selecting half of the Test-task wiring adds to the task's inputs beside the change set's names.
 
-private const val JUDGED_BY_CLASSPATH = "yoriwakeContentJudgedByClasspath"
+internal const val JUDGED_BY_CLASSPATH = "yoriwakeContentJudgedByClasspath"
+
+/** The one whose value lists the task's classpath. */
+internal const val TAGGED_CONTENT = "yoriwake.changedTagged"
 
 /**
  * Whether [test] has an input here whose value lists its classpath. `inputs.properties` asks each input for
@@ -50,6 +54,9 @@ internal fun hasContentJudgedByClasspath(test: Test): Boolean = test.extensions.
  * - `yoriwake.changedSources`, another module's class sources: those the last run over the same changes
  *   counted, for whatever reason, which only a run tells ([KeptSources]).
  *
+ * Each goes to [input]. Returned is whether `yoriwake.changedSources` tells what every source holds, null
+ * where there is none ([KeptSources.tellsAll]).
+ *
  * What [ignore] leaves out is in the change set's own input by content ([ignoredContentDigest]).
  */
 internal fun changedContentInputs(
@@ -67,10 +74,11 @@ internal fun changedContentInputs(
     bases: List<String>,
     facts: ClasspathFacts,
     buildMemo: BuildMemo?,
-) {
+    input: (name: String, value: Provider<String>) -> Unit,
+): (() -> Boolean)? {
     // Kept whatever an entry says, and not found by that input: a path outside the root, and one git quotes.
     val read = paths.filterNot { ignore != null && ignore.matches(it) && !ignore.liesOutside(it) && !it.startsWith('"') }
-    if (read.isEmpty()) return
+    if (read.isEmpty()) return null
     val rootDir = project.rootDir
     val git = ChangeDetection.cachedRunner(project.providers, rootDir, buildMemo)
     val unseen = unmappable.toSet()
@@ -96,7 +104,7 @@ internal fun changedContentInputs(
     if (counted.isNotEmpty()) {
         // One provider per task: Gradle keeps a provider's value for the build, and a task between two
         // test tasks can rewrite a file both count.
-        test.inputs.property(
+        input(
             "yoriwake.changedContent",
             project.providers.of(ChangedContentSource::class.java) {
                 it.parameters.rootDir.set(rootDir.path)
@@ -106,7 +114,7 @@ internal fun changedContentInputs(
         )
     }
     if (written.isNotEmpty()) {
-        test.inputs.property(
+        input(
             "yoriwake.changedWritten",
             project.providers.of(WrittenContentSource::class.java) {
                 it.parameters.rootDir.set(rootDir.path)
@@ -125,7 +133,7 @@ internal fun changedContentInputs(
     val tagged = asked + written
     val sources = KeptSources.among(paths, facts.moduleDirs, facts.ownPath)
     if (sources.any(asked::contains)) {
-        test.inputs.property(
+        input(
             "yoriwake.changedSources",
             project.providers.of(KeptSourcesSource::class.java) {
                 it.parameters.rootDir.set(rootDir.path)
@@ -134,14 +142,10 @@ internal fun changedContentInputs(
                 it.parameters.sources.set(sources)
             },
         )
-        test.outputs.doNotCacheIf("another module's changed source holds something else than when this task last ran, and it left that out") {
-            !KeptSources.tellsAll(mapDir, rootDir, paths, sources)
-        }
     }
     if (tagged.isNotEmpty()) {
-        test.extensions.extraProperties.set(JUDGED_BY_CLASSPATH, true)
-        test.inputs.property(
-            "yoriwake.changedTagged",
+        input(
+            TAGGED_CONTENT,
             project.providers.of(TaggedContentSource::class.java) {
                 it.parameters.rootDir.set(rootDir.path)
                 it.parameters.repositoryDir.set(repositoryDir)
@@ -152,4 +156,5 @@ internal fun changedContentInputs(
             },
         )
     }
+    return if (sources.none(asked::contains)) null else { -> KeptSources.tellsAll(mapDir, rootDir, paths, sources) }
 }

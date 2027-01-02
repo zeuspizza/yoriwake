@@ -4023,6 +4023,28 @@ What it does not show:
 - An observing or a selecting run executes the test task where Gradle alone finds it up to date, or
   takes its result from the build cache, once what the run is judged against has changed: the change set
   and the map are inputs of the task. Each observing run refreshes the map.
+- With the build cache on, a selecting run that runs no test of a task takes the result of an earlier one
+  that ran none either, though that one's change was another: on a clean checkout a module the change does not
+  reach comes from the cache, as without yoriwake. It needs a job that writes the cache and a later one that
+  reads it, both selecting, over the same map, with the same `maxParallelForks`, `forkEvery` and JVM options. A
+  recording's result never serves a selecting run, so the first one after a new recording executes these tasks.
+  A change that adds or removes a class, or a file that `pathIgnore` leaves out, takes only the result of one
+  that did the same.
+- This holds on Gradle 8.14, 9.4.1, 9.8.0 and 9.9.4, with JUnit 5.11.4, 5.12.2, 5.13.4, 5.14.5, 6.0.3 or
+  6.1.3. Elsewhere, and where yoriwake cannot tell beforehand that no test runs, the change stays an input of
+  the task, and another change executes it. It can tell for a task whose tests are all JUnit Jupiter's own,
+  each with a passing row in the map, whose class path the change does not touch, and which has nothing of
+  the build's that acts beside its tests: no action (`doFirst`, `doLast`) or task type, no Java agent but
+  JaCoCo's, no JUnit extension or listener registered as a service, no name generator or orderer, no
+  `yoriwake-depends-on:` or always-run tag, no `dependsOn` entry for single tests. Of the settings, only these
+  may be off their defaults: `base`, `alwaysRun` by name, `trustedMaps`, `fullRunBranches`, `fullRunEveryDays`,
+  `largeChangeThreshold`, `pathIgnore`, `notReadByTests`, `dependsOn`, `environmentInclude`,
+  `systemPropertyIgnore` and `secretNames`. `--info` says for each task what kept it; for a version or a
+  setting it does so as the build is configured, not from a stored configuration cache entry.
+- After such a run each test JVM says whether a test or a class started. Where one did, or a test JVM says
+  nothing, yoriwake tells Gradle not to store the result, and the next build executes the task again.
+- A task that comes from the cache leaves no `selection.tsv`, as it always did: a later
+  `-Pyoriwake.complement` run of it then runs every test and records the map again.
 - A task off the JUnit Platform never asks the filter, except plain JUnit 4 with
   `narrowPlainRunners`: its outcome is `not-decided`, and its tests are counted in
   `testsWithoutVerdict`.

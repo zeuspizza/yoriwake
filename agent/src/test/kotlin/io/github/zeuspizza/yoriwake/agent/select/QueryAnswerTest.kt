@@ -1,9 +1,12 @@
 package io.github.zeuspizza.yoriwake.agent.select
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.time.Duration
 import java.util.function.UnaryOperator
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,13 +36,37 @@ class QueryAnswerTest {
         val values = mapOf(*properties)
         @Suppress("UNCHECKED_CAST")
         val lookup = UnaryOperator<String?> { values[it!!] } as UnaryOperator<String>
-        return QueryAnswer.of(lookup, FilterRule.decisionFrom(lookup, dir, null), ids)
+        val decision = FilterRule.decisionFrom(lookup, dir, null)
+        return QueryAnswer.of(lookup, decision, ids).also { all ->
+            // Asked in one pass, whether any test runs has the answer that judging each one gives.
+            val none = QueryAnswer.runsOne(lookup, decision, MapReader.read(dir, null).entries().map { it.testId() }) == null
+            val judged = QueryAnswer.of(lookup, decision, MapReader.read(dir, null).entries().map { it.testId() })
+            assertEquals(!judged.fullRun && judged.known > 0 && judged.tests.isEmpty(), none, "${judged.tests.map { it.id }}")
+        }
     }
 
     private val records = listOf(
         "SUCCESSFUL\t1000000\tcom.acme.Alpha\t$alpha",
         "SUCCESSFUL\t1000000\tcom.acme.Beta\t$beta",
     )
+
+    /** A build asks this of every test task before it runs; judged one against all, some hundred thousand tests took an hour. */
+    @Test
+    fun `whether a change runs any test of a large map is told at once`() {
+        val ids = (1..200_000).map { jupiter("com.acme.Test${it / 100}", "case$it") }
+        File(dir, "coverage.tsv").writeText(ids.joinToString("") { "SUCCESSFUL\t0\tcom.acme.Alpha\t$it\n" })
+        writeSoloOrder(dir)
+        File(dir, "schema-version").writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
+        fun runsOne(vararg properties: Pair<String, String>): String? {
+            val values = mapOf(*properties, AgentContract.ACCOUNTED_PROPERTY to "true")
+            @Suppress("UNCHECKED_CAST")
+            val lookup = UnaryOperator<String?> { values[it!!] } as UnaryOperator<String>
+            val decision = FilterRule.decisionFrom(lookup, dir, null)
+            return assertTimeoutPreemptively(Duration.ofSeconds(20), ThrowingSupplier { QueryAnswer.runsOne(lookup, decision, ids) })
+        }
+        assertNull(runsOne(AgentContract.CHANGED_CLASSES_PROPERTY to ""))
+        assertEquals("the change selects 200000 test(s) of the map", runsOne(AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha"))
+    }
 
     @Test
     fun `a narrowed run lists the tests reaching the change with their rules`() {

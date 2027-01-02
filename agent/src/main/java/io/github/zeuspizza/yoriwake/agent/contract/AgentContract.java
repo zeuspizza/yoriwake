@@ -345,6 +345,13 @@ public final class AgentContract {
     public static final String RUN_TOKEN_PROPERTY = "yoriwake.run.token";
 
     /**
+     * Set only on a run the build expects to run no test: where each test JVM says whether it did, a file
+     * named after its worker. The build keeps such a run's result for another change only when each one says
+     * that nothing started.
+     */
+    public static final String ATTESTATION_DIR_PROPERTY = "yoriwake.internal.attestationDir";
+
+    /**
      * The selection record a complement run reads, {@link #COMPLEMENT_RECORD_FILE} beside the map. Set
      * only once the plugin found the record's stamp equal to this run's; the test JVM then leaves out
      * each test it lists as ran, unless its own identity differs from the record's.

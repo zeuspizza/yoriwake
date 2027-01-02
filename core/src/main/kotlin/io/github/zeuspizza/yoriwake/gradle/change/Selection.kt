@@ -428,10 +428,22 @@ internal fun changedDirectories(mapDir: File, facts: ClasspathView, scoped: Scop
     else ListedDirectories.changed(
         ListedDirectories.Changes(
             scoped.change, scoped.offClasspath, widening.digest?.takeIf { it.silence == null },
-            CoverageDecoder.readClassDigests(mapDir)?.keys.orEmpty(), WorkingTree.atCapture(facts.rootDir, mapDir, stamp, scoped.change.prefixesByPath.keys + scoped.offClasspath),
+            CoverageDecoder.readClassDigests(mapDir)?.keys.orEmpty(), WorkingTree.atCapture(facts.rootDir, mapDir, stamp, scoped.change.prefixesByPath.keys + scoped.offClasspath) { treeOf(facts.rootDir, stamp, it) },
         ),
         facts, TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles()), MapReader.listingsOf(mapDir),
     )
+
+/** git's answer to [arguments], which list the tree of [commit]; kept where that is a commit's own name, whose tree never moves. */
+private fun treeOf(rootDir: File, commit: String, arguments: List<String>): String? {
+    if (!COMMIT_NAME.matches(commit)) return ChangeDetection.rawGit(rootDir, arguments)
+    if (treesOfCommits.size > MOST_TREES) treesOfCommits.clear()
+    val key = listOf(rootDir.path) + arguments
+    return treesOfCommits[key] ?: ChangeDetection.rawGit(rootDir, arguments)?.also { treesOfCommits[key] = it }
+}
+
+private val treesOfCommits = java.util.concurrent.ConcurrentHashMap<List<String>, String>()
+private val COMMIT_NAME = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
+private const val MOST_TREES = 100
 
 /** What the bytes comparison compares against on this call. */
 internal class DigestRule(

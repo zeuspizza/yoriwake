@@ -300,6 +300,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         projectDir: String,
         declarations: List<Declarations.Declaration>,
     ) {
+        val setByTheBuild = RunsNone.ownProperties(test).keys
         val schedule = Schedule.Limits(values[SettingsCatalog.fullRunEveryBuilds], values[SettingsCatalog.fullRunEveryDays])
         val mapDir = MapLocation.forTask(project.mapsHome(), test.path)
         val scopeOutcome = applyJacocoIncludes(project, test, scope)
@@ -517,16 +518,17 @@ internal class TestTaskWiring(internal val settings: Settings) {
         ).takeIf { runPlan.kind == RunPlan.Kind.RECORD || runPlan.observing }
         leavesNoMap?.let { recordWhereNoMapIs(test, mapDir, it) }
         recordTaskFacts(test, mapDir, leavesNoMap)
-        if (runPlan.declines.isEmpty()) {
+        val look = if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
             if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, buildMemo, lineEndingsStrict, buildOutputStrict, stampIdentity())
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
             configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, values, environment,
-                projectDir, declarations.filter { it.task == test.name })
+                projectDir, declarations.filter { it.task == test.name }, setByTheBuild)
         } else {
             declineSelection(test, mapDir, runPlan)
+            null
         }
         if (runPlan.notes.isNotEmpty()) {
             val notes = runPlan.notes
@@ -609,6 +611,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.finalizedBy(DecodeTask.nameFor(test.name))
         // The decode sums every test JVM's: Gradle may drop what a test JVM prints as it exits.
         test.systemProperty(TALLY_BY_DECODE_PROPERTY, "true")
+        // After the last of yoriwake's properties: one the build sets later is told from these.
+        look?.wiredAs(test)
 
         // Once per build, not per project: one git failure makes every project force.
         buildMemo?.failureToReport()?.let { failure ->
@@ -1963,7 +1967,7 @@ private const val GRAALVM_CLEANUP_ACTION = "org.graalvm.buildtools.gradle.Native
  * read through Gradle's internal action wrapper and test-retry's own conditional one; false, so the
  * action is untrusted, when either cannot be read.
  */
-private fun isTrustedPluginAction(action: Any): Boolean = runCatching {
+internal fun isTrustedPluginAction(action: Any): Boolean = runCatching {
     val inner = pluginAction(action)
     inner.javaClass.name in TEST_RETRY_ACTIONS || isDevelocityAction(inner.javaClass) ||
         inner.javaClass.name == GRAALVM_CLEANUP_ACTION
@@ -2325,7 +2329,7 @@ private val ENVIRONMENT_SETTINGS = listOf(
 )
 
 /** An input of a selecting run alone; the test JVM reads nothing from it. See [environmentState] and [readsState]. */
-private const val COMPARED_STATE_PROPERTY = "yoriwake.internal.comparedState"
+internal const val COMPARED_STATE_PROPERTY = "yoriwake.internal.comparedState"
 
 /**
  * What stands for the environment in a selecting run's inputs. Where it is the one the map was recorded
@@ -2451,7 +2455,7 @@ private fun recordsNothing(develocity: Provider<String>, fromBuildScript: TestPa
 }
 
 /** The setting that runs [test]'s tests in parallel inside one JVM, or null. */
-private fun inJvmParallelism(test: Test): String? {
+internal fun inJvmParallelism(test: Test): String? {
     val testng = test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions
     return ParallelismDetector.detect(
         systemProperties = test.systemProperties.mapValues { it.value?.toString() },

@@ -28,6 +28,7 @@ import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.SELECT_P
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
+import io.github.zeuspizza.yoriwake.agent.platform.Attestation;
 import io.github.zeuspizza.yoriwake.agent.platform.Concurrency;
 import io.github.zeuspizza.yoriwake.agent.platform.DecisionRecord;
 import io.github.zeuspizza.yoriwake.agent.platform.EarlierFailures;
@@ -407,6 +408,7 @@ public final class SelectionRun {
                 return false;
             }
             declaredJudged = true;
+            Attestation.askedForAPath();
             return entries.selects(changedPaths(), names);
         } catch (Throwable unreadable) {
             return true;

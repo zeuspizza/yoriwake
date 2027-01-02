@@ -44,7 +44,11 @@ internal abstract class TaggedContentSource : ValueSource<String, TaggedContentS
     companion object {
         /** Those of [paths] a tag in [classes] names for a test of [projectDir]; all of them when the tags cannot be told. */
         fun named(paths: List<String>, classes: Collection<File>, projectDir: String, budget: Long = QueryScan.TAG_BUDGET_BYTES): List<String> {
-            val globs = QueryScan.dependsOnGlobs(classes, budget) ?: return paths
+            return named(paths, QueryScan.dependsOnGlobs(classes, budget) ?: return paths, projectDir)
+        }
+
+        /** Those of [paths] one of [globs] names, as tags write them, for a test of [projectDir]; all of them when one is no glob. */
+        fun named(paths: List<String>, globs: Set<String>, projectDir: String): List<String> {
             if (globs.any { PathGlob.problem(it) != null || it.any(Char::isISOControl) }) return paths
             val resolved = globs.map { PathGlob.resolve(it, projectDir) }
             return paths.filter { path -> resolved.any { PathGlob.matches(it, path) } }

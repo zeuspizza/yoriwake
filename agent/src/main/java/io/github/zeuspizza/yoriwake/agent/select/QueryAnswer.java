@@ -124,6 +124,41 @@ public final class QueryAnswer {
         return new QueryAnswer(false, null, null, null, Collections.unmodifiableList(tests), listed.size(), classes);
     }
 
+    /**
+     * Why a selecting run of {@code inputs} and {@code decision} runs a test of {@code mapIds}, every row of the map;
+     * null when it runs none of them. What {@link #of} answers with no test, in a time that grows with their number and
+     * not with its square: nothing but the selection itself is a reason to run a test the map knows, beside what runs
+     * whatever changed.
+     */
+    public static String runsOne(UnaryOperator<String> inputs, Selector.Decision decision, Collection<String> mapIds) {
+        String refusal = FilterRule.refusalFrom(inputs);
+        if (refusal != null) {
+            return refusal;
+        }
+        if (decision.isFullRun()) {
+            return "every test runs: " + decision.fullRunReason();
+        }
+        if (decision.selectedCount() > 0) {
+            return "the change selects " + decision.selectedCount() + " test(s) of the map";
+        }
+        if (decision.safe() != null) {
+            return "optimistic mode decides twice";
+        }
+        AlwaysRun alwaysRun = AlwaysRun.from(inputs.apply(AgentContract.ALWAYS_RUN_PROPERTY));
+        boolean any = false;
+        for (String id : mapIds) {
+            if (!id.startsWith("[engine:")) {
+                continue;
+            }
+            any = true;
+            String test = discoveryLevel(id);
+            if (pinned(alwaysRun, test) || FilterRule.engineRunsEverything(test) || decision.reportsAtRunTime(test)) {
+                return test + " runs whatever changed";
+            }
+        }
+        return any ? null : "the map knows no test";
+    }
+
     private static String kindOf(Selector.Decision decision) {
         Selector.Decision.FullRunKind kind = decision.fullRunKind();
         return kind == null ? null : kind.token();

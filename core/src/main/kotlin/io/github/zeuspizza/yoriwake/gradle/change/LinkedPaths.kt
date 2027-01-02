@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.select.LetterCase
+import io.github.zeuspizza.yoriwake.gradle.facts.AskedTogether
 import io.github.zeuspizza.yoriwake.gradle.facts.RealPaths
 import java.io.File
 import java.nio.file.Files
@@ -28,6 +29,8 @@ internal object LinkedPaths {
 
     private val known = mutableMapOf<File, Listed>()
 
+    private val TOGETHER = AskedTogether<Triple<Path, List<String>, LetterCase>, Map<String, List<String>>>()
+
     /**
      * Each further path of one of [changed], root-relative as those are, to the one it stands for. A
      * chain of links is followed, each link once for a changed path, so that a loop ends.
@@ -39,7 +42,9 @@ internal object LinkedPaths {
         if (changed.isEmpty()) return emptyMap()
         val links = links(rootDir, git)
         if (links.isEmpty()) return emptyMap()
-        val leading = leading(rootDir.absoluteFile.toPath().normalize(), links, letterCase)
+        val root = rootDir.absoluteFile.toPath().normalize()
+        // A task between two test tasks can put a link on another's way, so none keeps what an earlier one was told.
+        val leading = TOGETHER.ask(Triple(root, links, letterCase)) { leading(root, links, letterCase) }
         if (leading.isEmpty()) return emptyMap()
         val through = mutableMapOf<String, MutableSet<String>>()
         leading.forEach { (target, to) -> UntrackedUnread.upwards(target).drop(1).forEach { through.getOrPut(it, ::linkedSetOf) += to } }

@@ -89,6 +89,19 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// The releases of JUnit whose types JUnitTypesTest walks: those a result of no test is kept under.
+val junitReleases = mapOf(
+    "5.11.4" to "1.11.4", "5.12.2" to "1.12.2", "5.13.4" to "1.13.4", "5.14.5" to "1.14.5", "6.0.3" to "6.0.3", "6.1.3" to "6.1.3",
+).map { (jupiter, platform) ->
+    configurations.create("junit$jupiter") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }.also { release ->
+        listOf("api", "engine", "params").forEach { dependencies.add(release.name, "org.junit.jupiter:junit-jupiter-$it:$jupiter@jar") }
+        listOf("commons", "engine", "launcher").forEach { dependencies.add(release.name, "org.junit.platform:junit-platform-$it:$platform@jar") }
+    }
+}
+
 // The agent jar ships inside the plugin jar, so a host build never declares it and the agent and
 // plugin always agree on the record format they share.
 val agentJar: Configuration by configurations.creating {
@@ -520,6 +533,9 @@ tasks.test {
     maxHeapSize = "1g"
     // What the nested entry jar must report, read by McpJarTest.
     systemProperty("yoriwake.pluginVersion", version.toString())
+    val releases = files(junitReleases)
+    inputs.files(releases).withPropertyName("junitReleases").withNormalizer(ClasspathNormalizer::class)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dyoriwake.test.junitReleases=${releases.asPath}") })
     // RealProjectProbeTest runs against real checkouts only when told where they are; with no
     // property it skips rather than guessing a location this checkout may not have.
     providers.gradleProperty("yoriwake.probe.checkouts").orNull?.let {

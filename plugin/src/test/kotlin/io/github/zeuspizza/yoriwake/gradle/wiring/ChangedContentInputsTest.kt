@@ -22,11 +22,12 @@ class ChangedContentInputsTest {
             rootDir = project.rootDir, moduleDirs = mapOf("libs" to ":libs", spelled to ":libs:beta", *others), buildDirs = emptyMap(),
             declared = project.provider { emptySet() }, compileTime = project.files(), ownPath = ":libs:beta", testOutputs = project.files(), classpath = project.files(),
         )
+        val inputs = mutableSetOf<String>()
         changedContentInputs(
             project, test, listOf(path), emptyList(), null, emptyList(), emptyList(), everyPath = false, projectDir = spelled,
             ideStateStrict = false, mapDir = File(dir, "map"), bases = emptyList(), facts = facts, buildMemo = null,
-        )
-        return "yoriwake.changedContent" in test.inputs.properties
+        ) { name, _ -> inputs += name }
+        return "yoriwake.changedContent" in inputs
     }
 
     @Test
