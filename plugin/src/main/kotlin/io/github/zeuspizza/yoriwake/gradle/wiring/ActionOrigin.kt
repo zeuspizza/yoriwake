@@ -39,7 +39,8 @@ internal object ActionOrigin {
     /** The name of the class that holds [action]'s code; null when it cannot be read. */
     fun codeOf(action: Any): String? = code(action)?.javaClass?.name
 
-    private fun isJacocoAction(action: Any): Boolean = codeOf(action)?.startsWith(JACOCO_PLUGIN) == true
+    /** Whether [action] is the one JaCoCo's plugin adds. */
+    fun isJacocoAction(action: Any): Boolean = codeOf(action)?.startsWith(JACOCO_PLUGIN) == true
 
     /** `build file '...'`, `plugin '...'` or `class ...`; null when nothing can be read. */
     private fun origin(action: Any, rootDir: File): String? =

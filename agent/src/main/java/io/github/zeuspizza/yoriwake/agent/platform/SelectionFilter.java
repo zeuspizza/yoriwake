@@ -129,6 +129,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (run != null) {
             run.decisions().writeWith(nativeTestIds);
             if (ATTACHED) {
+                Attestation.servedBy(run);
                 FailFastOrder.serves(run);
             }
         }
@@ -290,6 +291,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             if (glob == null) {
                 continue;
             }
+            Attestation.askedForAPath();
             try {
                 String projectDir = run.inputs().apply(AgentContract.PROJECT_DIR_PROPERTY);
                 String changed = run.inputs().apply(AgentContract.CHANGED_PATHS_PROPERTY);

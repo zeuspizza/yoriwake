@@ -286,6 +286,7 @@ class TestTaskWiringCharacterizationTest {
             configured
               prop yoriwake.internal.capture.outputDir=<project>/.gradle/yoriwake/test-7f007aca/raw
               prop yoriwake.internal.capture.root=<project>
+              prop yoriwake.internal.changeState=<sha256>:changedContent-<sha256>
               prop yoriwake.internal.comparedState=<sha256>
               prop yoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
               prop yoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded
@@ -400,6 +401,7 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.internal.build=<process>
             prop yoriwake.internal.capture.outputDir=
             prop yoriwake.internal.capture.root=<project>
+            prop yoriwake.internal.changeState=<sha256>:changedContent-<sha256>
             prop yoriwake.internal.comparedState=<sha256>
             prop yoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
             prop yoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded
@@ -415,6 +417,7 @@ class TestTaskWiringCharacterizationTest {
             arg -Dyoriwake.internal.build=<process>
             arg -Dyoriwake.internal.capture.outputDir
             arg -Dyoriwake.internal.capture.root=<project>
+            arg -Dyoriwake.internal.changeState=<sha256>:changedContent-<sha256>
             arg -Dyoriwake.internal.comparedState=<sha256>
             arg -Dyoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
             arg -Dyoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded

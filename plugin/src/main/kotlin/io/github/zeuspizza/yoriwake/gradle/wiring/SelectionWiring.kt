@@ -88,6 +88,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.trackedPaths
 import io.github.zeuspizza.yoriwake.gradle.change.widenForInlining
 import io.github.zeuspizza.yoriwake.gradle.change.withClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.wouldRunEverything
+import io.github.zeuspizza.yoriwake.gradle.facts.AskedTogether
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
@@ -100,8 +101,13 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import org.gradle.api.InvalidUserDataException
 import org.gradle.api.Project
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
@@ -155,6 +161,8 @@ internal fun allowAnEmptyRun(test: Test, mapDir: File? = null) {
  *
  * An observing run (`-Pyoriwake.observe`) computes the same change set and hands it over the same
  * way, so the test JVM decides exactly as a selecting run would; it captures as a recording run does.
+ *
+ * Returns what looks whether a run would run no test, to be told once the task is wired; null where nothing does.
  */
 internal fun TestTaskWiring.configureSelection(
     project: Project,
@@ -167,7 +175,9 @@ internal fun TestTaskWiring.configureSelection(
     environment: EnvironmentFingerprint.Rules,
     projectDir: String,
     declarations: List<Declarations.Declaration>,
-) {
+    /** yoriwake's own properties the task had before yoriwake set any. */
+    setByTheBuild: Set<String>,
+): RunsNone? {
     val notReadByTests = values[SettingsCatalog.notReadByTests]
     val pathIgnore = values[SettingsCatalog.pathIgnore]
     val pathIgnoreDefaults = values[SettingsCatalog.pathIgnoreDefaults]
@@ -182,7 +192,7 @@ internal fun TestTaskWiring.configureSelection(
     val lineEndingsStrict = values[SettingsCatalog.lineEndingsStrict]
     val buildOutputStrict = values[SettingsCatalog.buildOutputStrict]
     if (!runPlan.selecting && !runPlan.observing) {
-        return
+        return null
     }
     val observing = runPlan.observing
     // Every question about untracked files asks git with these, or the configuration cache keeps an
@@ -218,7 +228,7 @@ internal fun TestTaskWiring.configureSelection(
             refuseAndRecord(
                 test, mapDir, observing, fromBuildScript, settled.kind, settled.reason, settled.cause, settled.clears,
             )
-            return
+            return null
         }
         is SelectionSetup.Outcome.NoChangeSet -> {
             refuse(test, RefusalKind.NO_CHANGE_SET, settled.reason)
@@ -228,7 +238,7 @@ internal fun TestTaskWiring.configureSelection(
                 if (refusedAtExecution(test)) return@doFirst
                 SelectingStep.withoutChangeSet(GradleSelectingHost(test, refusalJacoco, mapDir), mapDir, observing, against)
             }
-            return
+            return null
         }
         is SelectionSetup.Outcome.Select -> settled
     }
@@ -286,12 +296,15 @@ internal fun TestTaskWiring.configureSelection(
         // Only what the setting judges: any other file git comes to track must not run the task again.
         .filter { ignore.untrackedUnread || it == "unread" || ignore.looseSources?.mayMatch(rootDir, it) == true }
         .let { ":tracked-" + changedNames(project, it.distinct(), buildMemo).digest }
+    val unlooked = if (observing) "it observes selection" else unlooked(project, settings, values, setByTheBuild)
+    // Where a look tells at execution whether any test runs, what the change holds waits for it: see [keyOnWhatRuns].
+    val now = unlooked != null
     val settingsKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
         ":other-modules-strict".takeIf { otherModulesStrict },
         ":loaded-classes-strict".takeIf { loadedClassesStrict },
-        trackedKey,
-        if (ideStateStrict) ":ide-state-strict:" + ideStateDigest(project, paths, listOfNotNull(against, stamp), buildMemo) else null,
+        trackedKey.takeIf { now },
+        if (now && ideStateStrict) ":ide-state-strict:" + ideStateDigest(project, paths, listOfNotNull(against, stamp), buildMemo) else null,
         ":narrow-dependencies".takeIf { narrowDependencies },
         ":narrow-line-only-changes".takeIf { narrowLineOnlyChanges },
         listKey("stamped-files", stampedFiles),
@@ -304,14 +317,23 @@ internal fun TestTaskWiring.configureSelection(
     val names = changedNames(project, paths, buildMemo)
     test.inputs.property(
         "yoriwake.changeSet",
-        names.digest + settingsKey +
-            (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
+        if (now) names.digest + settingsKey +
+            (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: "")
+        else settingsKey,
     )
-    changedContentInputs(
+    val contents = sortedMapOf<String, Provider<String>>()
+    val kept = changedContentInputs(
         project, test, paths, names.unmappable, ignore, declarations, notReadByTests,
         everyPath = otherModulesStrict || !pathIgnoreDefaults, projectDir, ideStateStrict, mapDir,
         bases = listOfNotNull(against, stamp), classpathFacts, buildMemo,
-    )
+    ) { name, value ->
+        if (now) {
+            test.inputs.property(name, value)
+            if (name == TAGGED_CONTENT) test.extensions.extraProperties.set(JUDGED_BY_CLASSPATH, true)
+        } else {
+            contents[name] = value
+        }
+    }
     test.systemProperty(SELECT_PROPERTY, "true")
     // A test's declared-dependency tag is relative to its project; the agent resolves it against this.
     test.systemProperty(PROJECT_DIR_PROPERTY, projectDir)
@@ -373,6 +395,30 @@ internal fun TestTaskWiring.configureSelection(
             },
         )
     }
+    val step = { task: Test, host: SelectingStep.Host, writesTo: File, filters: ClasspathFiles.Normalization? ->
+        SelectingStep.run(
+            SelectingStep.Inputs(
+                mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts.readingAtExecution(task, paths),
+                notReadByTests, ignore, declared, observing, protections = { protections },
+                text = TrackedText(rootDir, byBytes = lineEndingsStrict), dependencies = dependencies,
+                narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
+                editedTestClassStrict = editedTestClassStrict,
+                otherModulesStrict = otherModulesStrict,
+                loadedClassesStrict = loadedClassesStrict,
+                ideStateStrict = ideStateStrict,
+                buildOutputStrict = buildOutputStrict,
+                unionFilter = unionFilterOf(task),
+                stampedFiles = stampedFiles,
+                normalization = filters,
+                stampedConstants = stampedConstants,
+                // The task's own inputs, read only when a default entry left a path out.
+                taskInputs = { extraTaskInputs(rootDir, task.inputs.files.files, task.classpath.files + task.testClassesDirs.files) },
+                testJvmArgs = { environmentView(task).jvmArgs },
+                writesTo = writesTo,
+            ),
+            host,
+        )
+    }
     test.doFirst(YORIWAKE_ACTION) {
         // Each source counts until the step below left it out: a run refused before it, or in it, runs every test.
         val otherSources = KeptSources.among(paths, classpathFacts.moduleDirs, classpathFacts.ownPath)
@@ -394,37 +440,131 @@ internal fun TestTaskWiring.configureSelection(
                     "Gradle's internals differ from what yoriwake reads; a change it ignores still moves"
             )
         }
-        SelectingStep.run(
-            SelectingStep.Inputs(
-                mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts.readingAtExecution(test, paths),
-                notReadByTests, ignore, declared, observing, protections = { protections },
-                text = TrackedText(rootDir, byBytes = lineEndingsStrict), dependencies = dependencies,
-                narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
-                editedTestClassStrict = editedTestClassStrict,
-                otherModulesStrict = otherModulesStrict,
-                loadedClassesStrict = loadedClassesStrict,
-                ideStateStrict = ideStateStrict,
-                buildOutputStrict = buildOutputStrict,
-                unionFilter = unionFilterOf(test),
-                stampedFiles = stampedFiles,
-                normalization = filters,
-                stampedConstants = stampedConstants,
-                // The task's own inputs, read only when a default entry left a path out.
-                taskInputs = { extraTaskInputs(rootDir, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files) },
-                testJvmArgs = { environmentView(test).jvmArgs },
-            ),
+        step(
+            test,
             GradleSelectingHost(
                 test, jacoco, mapDir, rootDir, classpathFacts.buildDirs.values, classpathFacts.dependencyHomes,
                 stampedFiles, normalization.takeIf { filters != null }, lineEndingsStrict,
                 noteCounted = note,
             ),
+            mapDir, filters,
         )
     }
 
-    refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing, StrictStart.of(values))
-    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests, ideStateStrict)
+    val strictStart = StrictStart.of(values)
+    refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing, strictStart)
+    val changeSet = refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests, ideStateStrict)
     trusted?.let { listed ->
         refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, observing)
+    }
+    if (now) {
+        kept?.let { tellsAll -> test.outputs.doNotCacheIf(KEPT_SOURCE_MOVED) { !tellsAll() } }
+        if (!observing) test.logger.info("[yoriwake] ${test.path}: its result is this change's alone, as $unlooked")
+        return null
+    }
+    val look = run {
+        val develocity = DevelocityDetection.provider(project, test)
+        // As the run's own actions ask them, the last registered first.
+        val refusals = listOf<(Test) -> String?>(
+            { DevelocityDetection.decode(develocity.orNull)?.second },
+            { "its key cannot be used".takeIf { runCatching { requireUsableKey() }.isFailure } },
+            { task -> readFilterVerdict(task, fromBuildScript).namedTestsDecline()?.second },
+            { task -> inJvmParallelism(task)?.let { "in-JVM parallel execution is enabled via $it" } },
+            { trusted?.let { MapProvenance.verify(mapDir, it.digest).refusal }?.second },
+            { task -> environmentRefusal(checkEnvironment(mapDir, environmentView(task, strict = strictStart), environment).verdict)?.second },
+        )
+        RunsNone(
+            mapDir, classpathFacts, paths, declarations.filter { it.tests != null }.map { it.resolved }, jacoco != null, refusals,
+            tree = { changeSet.asked().let { told -> { told.get()?.reason } } },
+            step = { task, host, writesTo -> step(task, host, writesTo, normalization?.filters()) },
+            leftOutOfTheEnvironment = { task -> checkEnvironment(mapDir, environmentView(task, strict = strictStart), environment).ignored.toList() },
+        )
+    }
+    val changeKey = listOfNotNull(names.digest, trackedKey, ignore?.let { ignoredContentDigest(project, it, paths) }).joinToString(":")
+    keyOnWhatRuns(test, changeKey, contents, kept, look, mapDir)
+    return look
+}
+
+/**
+ * Why no look is taken at whether a selecting run runs a test, told as the build is configured; null where one
+ * is. The task's key then holds the change as it is, whatever runs.
+ */
+private fun unlooked(project: Project, settings: Settings, values: SettingValues, setByTheBuild: Set<String>): String? = when {
+    // A result is this checkout's last then, which the change's own names and contents tell more cheaply.
+    !project.gradle.startParameter.isBuildCacheEnabled -> "the build cache is off"
+    setByTheBuild.isNotEmpty() -> "the build sets ${setByTheBuild.first()} itself"
+    settings.mode != Strictness.SAFE || settings.classGranularity || !settings.loaded -> "it selects in another mode than the default"
+    else -> RefusedStore.unavailable() ?: RunsNone.setting(values)?.let { "the setting $it is not at its default" }
+}
+
+private const val KEPT_SOURCE_MOVED = "another module's changed source holds something else than when this task last ran, and it left that out"
+
+/** An input of a selecting run alone, as [keyOnWhatRuns] sets it; the test JVM reads nothing from it. */
+internal const val CHANGE_STATE_PROPERTY = "yoriwake.internal.changeState"
+
+/** Stands for the change set of a run that runs no test. It equals no change set's key, nor that of an empty one, which runs every test. */
+private const val RUNS_NONE = "runs none "
+
+/** Before the digest of what its test JVMs are handed. Beside it stands what of how they are started is no input of Gradle's. */
+private const val HANDED = "handed "
+
+/**
+ * Makes the change an input of a selecting run: [changeKey], and what [contents] tell of the changed files.
+ * Where [look] shows that the run would run no test, one value stands for all of it: the result of any other
+ * such run is this one's, so the task of a module no change reaches comes from the build cache, as without
+ * yoriwake.
+ *
+ * This is asked in a condition of the task because Gradle asks those on every run, after the tasks this one
+ * depends on and before it reads this one's inputs.
+ */
+private fun keyOnWhatRuns(
+    test: Test, changeKey: String, contents: Map<String, Provider<String>>, kept: (() -> Boolean)?, look: RunsNone, mapDir: File,
+) {
+    test.onlyIf("yoriwake noted what the change runs") { each ->
+        val task = each as Test
+        val answer = look.look(task)
+        val why = answer.whyItMayRun
+        if (why == null) {
+            task.logger.info("[yoriwake] ${task.path}: no test runs for this change, so another change's result of none stands for it")
+            task.systemProperty(CHANGE_STATE_PROPERTY, RUNS_NONE + "started ${JvmStart.digestOf(task)}, $HANDED${answer.handed}")
+            RunsNone.note(task)
+        } else {
+            task.logger.info("[yoriwake] ${task.path}: its result is this change's alone, as a test may run: $why")
+            val told = contents.map { (name, value) ->
+                ":${name.substringAfter('.')}-" + runCatching { value.get() }.getOrElse { "unknown ${UUID.randomUUID()}" }
+            }
+            task.systemProperty(CHANGE_STATE_PROPERTY, changeKey + told.joinToString(""))
+        }
+        true
+    }
+    val state = { task: Test -> task.systemProperties[CHANGE_STATE_PROPERTY]?.toString() }
+    keepOnlyWhatWasShown(test, mapDir) { state(it)?.takeIf { told -> told.startsWith(RUNS_NONE) }?.substringAfterLast(HANDED) }
+    // For a build that replaced the task's conditions since, or whose own set more after: what no one looked at is no result to take.
+    val looked = { task: Test -> state(task).let { it != null && (!it.startsWith(RUNS_NONE) || RunsNone.stands(task)) } }
+    test.outputs.upToDateWhen { looked(it as Test) }
+    test.outputs.doNotCacheIf("the task is not as it was when yoriwake noted what the change runs") { !looked(it as Test) }
+    if (kept != null) test.outputs.doNotCacheIf(KEPT_SOURCE_MOVED) { state(it as Test)?.startsWith(RUNS_NONE) != true && !kept() }
+}
+
+/**
+ * After a run told to run no test, whose test JVMs were to be handed [expected], keeps its result only when
+ * each of them shows it ([RefusedStore]).
+ */
+private fun keepOnlyWhatWasShown(test: Test, mapDir: File, expected: (Test) -> String?) {
+    val store = RefusedStore(File(test.temporaryDir, "yoriwake-attestation"), mapDir)
+    test.addTestListener(store)
+    test.doFirst(YORIWAKE_ACTION) { each ->
+        val task = each as Test
+        if (expected(task) != null) store.expect(task)
+    }
+    test.doLast(YORIWAKE_ACTION) { each ->
+        val task = each as Test
+        val handed = expected(task)
+        val why = handed?.let(store::whyNot)
+        if (why != null) {
+            task.logger.info("[yoriwake] ${task.path}: this result stands for no other change, as $why")
+            store.refuse(task)
+        }
     }
 }
 
@@ -849,7 +989,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     observing: Boolean,
     notReadByTests: List<String>,
     ideStateStrict: Boolean,
-) {
+): ChangeSetCheck {
     // Plain values: a task action may not touch Project or its providers under the configuration
     // cache, so git is asked directly.
     val rootDir = project.rootDir
@@ -861,15 +1001,62 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     val configuredTracked = listOfNotNull(against, stamp)
         .map { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) }
         .takeUnless { null in it }?.flatMap { it.orEmpty() }
+    val check = ChangeSetCheck(rootDir, mapDir, against, stamp, paths, configuredTracked, excluded, buildOutput, notReadByTests, ideStateStrict)
     test.doFirst(YORIWAKE_ACTION) {
         // A provenance refusal already runs everything over a cleared map, which has no drift to compare.
         if (refusedAtExecution(test)) {
             return@doFirst
         }
-        val git = ChangeDetection.directRunner(rootDir)
         // Before anything here or in a later action reads the map: each test JVM compares it with the
         // map it reads. Set by an action, so it is no input of the task.
         test.systemProperty(AgentContract.CHANGE_SET_MAP_PROPERTY, FilterRule.mapIdentity(mapDir))
+        val stale = check.stale() ?: return@doFirst
+        val (reason, now) = stale
+        test.logger.lifecycle("[yoriwake] ${test.path}: $reason, so the whole suite runs.")
+        refuse(test, RefusalKind.CHANGE_SET_STALE, reason)
+        // Never read under a refusal; deleted so a previous run's file is not mistaken for this one's.
+        runCatching { ChangeSetFile.of(mapDir).delete() }
+        if (now != null) {
+            ForcingPaths.lines(test.path, ForcingPaths.classify(rootDir, mapDir, now - stale.configured, sourceDirs, against))
+                .forEach { test.logger.lifecycle("[yoriwake] ${test.path}: $it") }
+        }
+        applyCaptureDecision(
+            test, mapDir, jacoco, observing,
+            decideCapture(
+                mapDir,
+                mapUsable = runCatching {
+                    io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir).isUsable
+                }.getOrDefault(false),
+                fullRun = true,
+                learnable = ChangeDetection.split(now ?: stale.configured, rootDir).classPrefixes,
+                // The change set says nothing of what moved since another map's capture.
+                ageKnown = !stale.otherMap,
+            ),
+        )
+    }
+    return check
+}
+
+/** Whether the tree and the map are the ones a build's change set was computed from, asked as a task runs. */
+internal class ChangeSetCheck(
+    private val rootDir: File,
+    private val mapDir: File,
+    private val against: String,
+    private val stamp: String?,
+    private val paths: List<String>,
+    /** What git tracked of the change as the build was configured; null when it could not say. */
+    private val configuredTracked: List<String>?,
+    private val excluded: List<String>,
+    /** What git lists as untracked is no change under these. */
+    private val buildOutput: List<String>,
+    private val notReadByTests: List<String>,
+    private val ideStateStrict: Boolean,
+) {
+    /** Why they are not, with the change set [now], null when it cannot be told, beside the one [configured]. */
+    data class Stale(val reason: String, val now: Set<String>?, val configured: Set<String>, val otherMap: Boolean)
+
+    /** Null when they are. */
+    fun stale(): Stale? {
         // The change set holds the diff from the capture commit of the map this build was configured
         // from. Another commit's map lacks its own; the same commit's is judged by the drift below.
         val found = readCaptureStamp(mapDir)
@@ -879,11 +1066,11 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
         // The same union as at configuration: the diffs from the widened base and the capture
         // commit, and the drift.
         val listed = runCatching {
-            val tracked = listOfNotNull(against, stamp)
-                .map { ChangeDetection.trackedPaths(git, rootDir, it) ?: return@runCatching null }
-                .flatten()
-            val untracked = ChangeDetection.untrackedPaths(git, buildOutput) ?: return@runCatching null
-            val drift = WorkingTree.drift(rootDir, mapDir, excluded) as? WorkingTree.Drift.Moved
+            val (tracked, untracked, listing) = TREES.ask(listOfNotNull(rootDir.path, against, stamp, "\u0000") + excluded + "\u0000" + buildOutput) {
+                askGit()
+            }
+            if (tracked == null || untracked == null) return@runCatching null
+            val drift = WorkingTree.driftOver(rootDir, mapDir, listing) as? WorkingTree.Drift.Moved
                 ?: return@runCatching null
             val trackedThen = configuredTracked ?: return@runCatching null
             // Tracked at either time: a revert after configuration leaves it only in the first.
@@ -903,9 +1090,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
         val configured = paths.filterNot(isNoise).toSet()
         // Another map's own diff is not in either set, so equal sets would say nothing.
         val now = listed?.second?.takeUnless { otherMap }?.filterNot(isNoise)?.toSet()
-        if (now == configured) {
-            return@doFirst
-        }
+        if (now == configured) return null
         val reason = when {
             otherMap -> "the map changed after this build was configured (captured at " +
                 "${stamp?.take(12) ?: "no commit"} then, ${found?.take(12) ?: "no commit"} now)"
@@ -913,27 +1098,35 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
             else -> "the working tree changed after this build was configured " +
                 "(${(now - configured).size + (configured - now).size} paths)"
         }
-        test.logger.lifecycle("[yoriwake] ${test.path}: $reason, so the whole suite runs.")
-        refuse(test, RefusalKind.CHANGE_SET_STALE, reason)
-        // Never read under a refusal; deleted so a previous run's file is not mistaken for this one's.
-        runCatching { ChangeSetFile.of(mapDir).delete() }
-        if (now != null) {
-            ForcingPaths.lines(test.path, ForcingPaths.classify(rootDir, mapDir, now - configured, sourceDirs, against))
-                .forEach { test.logger.lifecycle("[yoriwake] ${test.path}: $it") }
-        }
-        applyCaptureDecision(
-            test, mapDir, jacoco, observing,
-            decideCapture(
-                mapDir,
-                mapUsable = runCatching {
-                    io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir).isUsable
-                }.getOrDefault(false),
-                fullRun = true,
-                learnable = ChangeDetection.split(now ?: configured, rootDir).classPrefixes,
-                // The change set says nothing of what moved since another map's capture.
-                ageKnown = !otherMap,
-            ),
-        )
+        return Stale(reason, now, configured, otherMap)
+    }
+
+    /** [stale], under way while the caller does something else. */
+    fun asked(): Future<Stale?> = beside(::stale)
+
+    /** Its questions side by side: every test task waits for the answers, and starting git takes longer than any of them. */
+    private fun askGit(): Triple<List<String>?, List<String>?, List<String>?> {
+        val direct = ChangeDetection.directRunner(rootDir)
+        val top = beside { direct.run(TOP) }
+        val git = ChangeDetection.Runner { if (it == TOP) top.get() else direct.run(it) }
+        val tracked = listOfNotNull(against, stamp).distinct().map { base -> beside { ChangeDetection.trackedPaths(git, rootDir, base) } }
+        val untracked = beside { ChangeDetection.untrackedPaths(git, buildOutput) }
+        val answers = ConcurrentHashMap<List<String>, FutureTask<String?>>()
+        val asking = { arguments: List<String> -> answers.computeIfAbsent(arguments) { beside { ChangeDetection.rawGit(rootDir, it) } } }
+        // Told what it asks first, each question is under way when the listing waits for one.
+        WorkingTree.askGit(excluded) { asking(it); "" }
+        val listing = WorkingTree.listing(rootDir, excluded) { asking(it).get() }
+        return Triple(tracked.map { it.get() }.takeUnless { null in it }?.flatMap { it.orEmpty() }, untracked.get(), listing)
+    }
+
+    private fun <T> beside(question: () -> T) =
+        FutureTask(question).also { task -> Thread(task, "yoriwake asks git").apply { isDaemon = true }.start() }
+
+    private companion object {
+        val TOP = listOf("rev-parse", "--show-toplevel")
+
+        /** What git finds changed: from the bases, untracked, and beside HEAD. */
+        val TREES = AskedTogether<List<String>, Triple<List<String>?, List<String>?, List<String>?>>()
     }
 }
 

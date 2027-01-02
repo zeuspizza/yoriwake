@@ -2495,6 +2495,14 @@
             <sha256 value="43b1104fb3fd4ef4b72a9751d41e09c29f001c8be00ff3972238dc169a734b49" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.junit" name="junit-bom" version="5.13.4">
+         <artifact name="junit-bom-5.13.4.module">
+            <sha256 value="e959288fde1b1b050d9bc082fc786789128da5d2853091468fca504104bdf400" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.13.4.pom">
+            <sha256 value="d7a08a99b2502f0bb68cd4e1f984f0bf69324aaa208bd0f73366c03fc3548a42" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.junit" name="junit-bom" version="5.14.2">
          <artifact name="junit-bom-5.14.2.module">
             <sha256 value="5d26f4440392326dd2483cf490143eea1495d5095459a0b9651a7b1b38e24ebf" origin="Maven Central and its mirror"/>
@@ -2519,6 +2527,14 @@
             <sha256 value="5706e8f29a0a07f56efbbea4a0670793414194bb8d24d8143ba1e787a2f32856" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.junit" name="junit-bom" version="5.14.5">
+         <artifact name="junit-bom-5.14.5.module">
+            <sha256 value="eb3760bac429c6741b77da5b902d76080541c28e9b991cce8b202e10c755c53b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.14.5.pom">
+            <sha256 value="9b23bf6b08a974ee294ffa6b47f9acc66c8676d1265e6c46039958894c2038c1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.junit" name="junit-bom" version="5.7.1">
          <artifact name="junit-bom-5.7.1.module">
             <sha256 value="9854e3894d64b2485207e0046bca07b3d42d169e782f4fa8c9ce229a78faee04" origin="Maven Central and its mirror"/>
@@ -2533,6 +2549,14 @@
          </artifact>
          <artifact name="junit-bom-5.8.0-M1.pom">
             <sha256 value="77144432ffc68bd98a790ab1069619d91032cfc0e4e13c08163aa03da36fd6e2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="6.0.3">
+         <artifact name="junit-bom-6.0.3.module">
+            <sha256 value="280e3c34855f2a13de24121937e4cf97e4b9eb9206e60f891e4f0a1cf0e7aba1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-6.0.3.pom">
+            <sha256 value="a655b6a5dc00d1bebc91fb2b15c0c7e8aeac9d6bdcf879595505370e27530287" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
       <component group="org.junit" name="junit-bom" version="6.1.3">
@@ -2559,12 +2583,92 @@
             <sha256 value="a6ea2fefb3aa5868fd7a780ae1da1162e76dda3760b48015c2a419d2372ff3cb" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="5.12.2">
+         <artifact name="junit-jupiter-api-5.12.2.jar">
+            <sha256 value="0b9ca728e4bcd9adc57f29deb9556ff9ed5e08b4e8843b875aba4e4e3e04f092" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-5.12.2.module">
+            <sha256 value="5457f244ede18d11736f07eb9c5f30925aeb096e42c359b6a04a9a0e03b229eb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="5.13.4">
+         <artifact name="junit-jupiter-api-5.13.4.jar">
+            <sha256 value="d1bb81abfd9e03418306b4e6a3390c8db52c58372e749c2980ac29f0c08278f1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-5.13.4.module">
+            <sha256 value="fe464d37f5c810a805ff319198165cac33c2558e2261021d8f312a825a48671f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="5.14.5">
+         <artifact name="junit-jupiter-api-5.14.5.jar">
+            <sha256 value="508e560d6f5e624bcc0077982f77cfb849188bfe4ffd866c6737fd97700ba9e3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-5.14.5.module">
+            <sha256 value="8b89898a1982e7aa609e6b05d2a8050faa8fda1e515313e2f3e0be180e7312ac" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="6.0.3">
+         <artifact name="junit-jupiter-api-6.0.3.jar">
+            <sha256 value="d655d7e6f0c7ae07f10a2f3bbaaebb6d30e9b26204a068ad9e9b3950aa28792c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-6.0.3.module">
+            <sha256 value="ea4d7f7af9ac16bb2e177e268907896fa3c6f9ae5072604d4682d7aeffe29ca8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="6.1.3">
+         <artifact name="junit-jupiter-api-6.1.3.jar">
+            <sha256 value="555d6cf20fa1710884dd01b86cc5785397ba73e21ada2d4b784f5f1a14dcafc4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-6.1.3.module">
+            <sha256 value="ad9909c1fa88a579b2821a091a196c45a84bcd0f4fc7357990fdc73d3801c8a5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.junit.jupiter" name="junit-jupiter-engine" version="5.11.4">
          <artifact name="junit-jupiter-engine-5.11.4.jar">
             <sha256 value="cdf8ac59f3fad774ca738ad03890950eeb91833ef0e8908753177edd26f1581c" origin="Maven Central and its mirror"/>
          </artifact>
          <artifact name="junit-jupiter-engine-5.11.4.module">
             <sha256 value="db91163a8af005a32798565dd67537725189590deab6da03b31dbdda45686a18" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="5.12.2">
+         <artifact name="junit-jupiter-engine-5.12.2.jar">
+            <sha256 value="f576c06b8accde9985063b8bc80526cb980eec24dee0b7221fc8ddd7ace65800" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-5.12.2.module">
+            <sha256 value="d16d308e6aa25a30b3ef924d9dfe4f889a9bff26eabd72ef30eea81fceb84815" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="5.13.4">
+         <artifact name="junit-jupiter-engine-5.13.4.jar">
+            <sha256 value="027404a92fe618b72465792a257951495c503a7d5751e2791e0f51c87f67f5bc" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-5.13.4.module">
+            <sha256 value="ceeee6d0034a738135bd9f3820cfe089c6569163c623ba8e3e9b44f7208fd21a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="5.14.5">
+         <artifact name="junit-jupiter-engine-5.14.5.jar">
+            <sha256 value="5af62c2d7f2667dc5c913dde20b3827941450cad8b37a4308327bc3e238e5195" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-5.14.5.module">
+            <sha256 value="d61419959691663fb055c9a00dc5130c0d2a00f0805e0c3eff8a00def77299d5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="6.0.3">
+         <artifact name="junit-jupiter-engine-6.0.3.jar">
+            <sha256 value="1e2fab61ad27ea08fc7c70dd9677cf8c6d1ae5434d42dcfdd633b12c7e7c04d0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-6.0.3.module">
+            <sha256 value="d374e586f1c0a5dca1fb4d19349e0a804a9173b961f841e28cfc5881e2e6515d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="6.1.3">
+         <artifact name="junit-jupiter-engine-6.1.3.jar">
+            <sha256 value="414559e78bbfa3bdb2eab009ac3ab1e22369ac31117c270a0bd666da115c5c6c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-6.1.3.module">
+            <sha256 value="626a29f286c36d0f6f36409644371e12a3fe2bfcbb881e13f8265ac9de96bb77" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
       <component group="org.junit.jupiter" name="junit-jupiter-params" version="5.11.4">
@@ -2575,12 +2679,92 @@
             <sha256 value="58865b8b4b998b9ab19c13f8e413b7e1d4819374dd5df69760c4c0b0bc4e9895" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="5.12.2">
+         <artifact name="junit-jupiter-params-5.12.2.jar">
+            <sha256 value="b219ffa949b90a71aa3b6c2b606456b82bca0b2089b7459c8ff461156ff59b0f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-5.12.2.module">
+            <sha256 value="c7728ff33d122600732ead3d0d6f8add745de3e9441519871395ae899ca61474" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="5.13.4">
+         <artifact name="junit-jupiter-params-5.13.4.jar">
+            <sha256 value="3a8c6365716dbb698c0d49a05456c1e1ad05c406613c550f9dd50037872efc41" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-5.13.4.module">
+            <sha256 value="fc366fbe607999afc8cf02b9dca95d1e02a06b0ce872a45605a9d968c246f4b4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="5.14.5">
+         <artifact name="junit-jupiter-params-5.14.5.jar">
+            <sha256 value="ae3336641d3dcd118485ef592baf3714131658fcad9411d7028e6334c3b7e79b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-5.14.5.module">
+            <sha256 value="77944a4bf02ced38f7df44ee384c849b80c4f0304697abfabdbfff8e76a494ff" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="6.0.3">
+         <artifact name="junit-jupiter-params-6.0.3.jar">
+            <sha256 value="cf2947e2302b9f8c8a059259a277881c1cadae8fbc2514c16a925cfeb7beb2e5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-6.0.3.module">
+            <sha256 value="d4b064b0ff140f555dd06744b1cc6bfffc10f5249b2dd5aa469ae5f4d4efec28" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="6.1.3">
+         <artifact name="junit-jupiter-params-6.1.3.jar">
+            <sha256 value="05c51cedba2c06a9770707391e006cee825876937dea580b94a265ce145d4939" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-6.1.3.module">
+            <sha256 value="9ec7795f4aeb92578fb4d43b6a73c324fff216ca971f3910335073882c78a167" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.junit.platform" name="junit-platform-commons" version="1.11.4">
          <artifact name="junit-platform-commons-1.11.4.jar">
             <sha256 value="9edd969b0d0670c54105bc91ae79bd1c6f503e12115faba82073b84c86bbc334" origin="Maven Central and its mirror"/>
          </artifact>
          <artifact name="junit-platform-commons-1.11.4.module">
             <sha256 value="0b9e2625c8f468b3cd4132cc0a805f89fe41f852d1adfff75f3eb1465ca1cb6b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="1.12.2">
+         <artifact name="junit-platform-commons-1.12.2.jar">
+            <sha256 value="e683a01e85dfabea520c056ac6015a6162756e602ec653c0da85e233f0afbc18" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-commons-1.12.2.module">
+            <sha256 value="64c790c27a73b45cfc6f84ccb68b48f7649034867e168d622754d496692bc227" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="1.13.4">
+         <artifact name="junit-platform-commons-1.13.4.jar">
+            <sha256 value="1c25ca641ebaae44ff3ad21ca1b2ef68d0dd84bfeb07c4805ba7840899b77408" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-commons-1.13.4.module">
+            <sha256 value="1a7a2de7c798995fb97b244d6ef9e99c3a5799b57a0fbacd68496ba7ee8159d7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="1.14.5">
+         <artifact name="junit-platform-commons-1.14.5.jar">
+            <sha256 value="30944be7344eb5637789afa7d6a8f19c657c67ce49c305b64d89fb0d4026a274" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-commons-1.14.5.module">
+            <sha256 value="3763e5fc5ac2c5724aaa20b93cefad4a942d48d7c41fedabd21531ca5f6355dd" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="6.0.3">
+         <artifact name="junit-platform-commons-6.0.3.jar">
+            <sha256 value="39f262d09c3d52719fe0b77f080e90a3695e285d779a41b232e17963ae5da200" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-commons-6.0.3.module">
+            <sha256 value="9df2e66b6d950400a518a9add3433d0a3071ce1c33a6f80f9cf22562d52945b7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="6.1.3">
+         <artifact name="junit-platform-commons-6.1.3.jar">
+            <sha256 value="a4774ae923c109544034aeae7c762cf017fbcdd1342403ba90e0921984b608c3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-commons-6.1.3.module">
+            <sha256 value="a6f1218616341b599f6aa029a3768c6f956ab1d3216ed7250e4be5d79adfce7d" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
       <component group="org.junit.platform" name="junit-platform-engine" version="1.11.4">
@@ -2591,12 +2775,92 @@
             <sha256 value="bf6ce1fb5951dc6c7de36adeef6aeaf78ef82d63831c5ccebce388da9fc5fe25" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="1.12.2">
+         <artifact name="junit-platform-engine-1.12.2.jar">
+            <sha256 value="cef0efcb5bd2e05e2b808d38bab5c655089c0c3001527376e74cb606a7911ec8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-engine-1.12.2.module">
+            <sha256 value="f97b31936c119c082d4d038cdeb7ac0e656f451d9e5d7e8983d22a24e36fa103" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="1.13.4">
+         <artifact name="junit-platform-engine-1.13.4.jar">
+            <sha256 value="390c5f77b84283a64b644f88251b397e0b0debb80bdcc50f899881aecff43a5a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-engine-1.13.4.module">
+            <sha256 value="35e4fd68ebf314e62660148936436b39ae105d355beaac1aa54eb91c2066ca77" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="1.14.5">
+         <artifact name="junit-platform-engine-1.14.5.jar">
+            <sha256 value="a5cafbf2ea2ddd52bcd5b0b532db67b939d1fc3338555b6e073c32b46d7645f5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-engine-1.14.5.module">
+            <sha256 value="4aa943f6a86613f0199eb69f613ed340f6247fc1e4abb10329347da41c6fd948" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="6.0.3">
+         <artifact name="junit-platform-engine-6.0.3.jar">
+            <sha256 value="491e9e4f745f161b8a8e4186a1a7c6a450ea12c70930c9aedae427215301d947" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-engine-6.0.3.module">
+            <sha256 value="535a8678fdabc41dbf0c41cc5b7561ef120d75650c3dc39302a7d60937661393" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="6.1.3">
+         <artifact name="junit-platform-engine-6.1.3.jar">
+            <sha256 value="21ad7ad3a35beda16387979317be1833a72a71d812f9a66ee4b9a7bafb56334c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-engine-6.1.3.module">
+            <sha256 value="70f5020adb4c91575025499a804b266e8fc2d027aa6e78febfa372be3a88cef5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.junit.platform" name="junit-platform-launcher" version="1.11.4">
          <artifact name="junit-platform-launcher-1.11.4.jar">
             <sha256 value="d7430bd029e7fcced53ee445e4d2d1a8a1e043ea4c4df43b6335a857f79761ae" origin="Maven Central and its mirror"/>
          </artifact>
          <artifact name="junit-platform-launcher-1.11.4.module">
             <sha256 value="60c4533209ba587b1cda7d72c087f351a3231f9b91c94f3f76394b0e22341cc4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="1.12.2">
+         <artifact name="junit-platform-launcher-1.12.2.jar">
+            <sha256 value="dccf2c1fa0a977c53ad094ad859bfdddd524d97594b76307ad787de71985757f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-1.12.2.module">
+            <sha256 value="50a06a04374e300e7b861588c5dc0d021421e19f13a0bdb29b0617ff2fde85d1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="1.13.4">
+         <artifact name="junit-platform-launcher-1.13.4.jar">
+            <sha256 value="0b0beaeb6880a31149641d2d848b863712885469670c12099586d7f798522564" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-1.13.4.module">
+            <sha256 value="115f77455740e0c3c5398bcdd841c8aa699c2d8002b1100f2ae7a643d9405928" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="1.14.5">
+         <artifact name="junit-platform-launcher-1.14.5.jar">
+            <sha256 value="fe3900474a50d89e5241f3c74faaf913ffd4baffa30beba5666b65f4cef51fb9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-1.14.5.module">
+            <sha256 value="b137f24afd511e9df304268c68dd38c4775935fe0f132ed3b8f105c644d62ffe" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="6.0.3">
+         <artifact name="junit-platform-launcher-6.0.3.jar">
+            <sha256 value="315608372e4dc44bca0ccb3ae8a07ecc206b3367033fa05748a03ccd563f1301" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-6.0.3.module">
+            <sha256 value="825667ad6a84b0c5ba753752be9a99e3014bfe529143bc66b4674d91b03fa5b8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="6.1.3">
+         <artifact name="junit-platform-launcher-6.1.3.jar">
+            <sha256 value="1dec64b1fc0b7c47a11302aa5b4d37d8160c041b396e27067709ce775601a7b6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-6.1.3.module">
+            <sha256 value="62d2198a3a779c54316bbe839e51623b3a6bd111e672d586dd9a3bbb222569e6" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
       <component group="org.junit.vintage" name="junit-vintage-engine" version="5.11.4">

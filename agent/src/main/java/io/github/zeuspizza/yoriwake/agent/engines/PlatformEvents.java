@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.AttachedLoader;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.order.FailFastOrder;
+import io.github.zeuspizza.yoriwake.agent.platform.Attestation;
 import io.github.zeuspizza.yoriwake.agent.platform.Concurrency;
 import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import io.github.zeuspizza.yoriwake.agent.platform.RanTests;
@@ -215,8 +216,16 @@ public class PlatformEvents implements TestExecutionListener {
         }
     }
 
+    /** Notes a test or container below an engine. An engine has no parent, and runs nothing of the build's own by itself. */
+    private static void attest(TestIdentifier identifier) {
+        if (identifier == null || identifier.getParentId().isPresent()) {
+            Attestation.sawBelowAnEngine();
+        }
+    }
+
     @Override
     public void executionStarted(TestIdentifier identifier) {
+        attest(identifier);
         if (outermost) {
             OutcomeJournal.started(identifier.getUniqueId(), identifier.isTest());
         }
@@ -290,7 +299,13 @@ public class PlatformEvents implements TestExecutionListener {
     }
 
     @Override
+    public void dynamicTestRegistered(TestIdentifier identifier) {
+        attest(identifier);
+    }
+
+    @Override
     public void executionSkipped(TestIdentifier identifier, String reason) {
+        attest(identifier);
         CaptureSession capture = session;
         if (capture != null && identifier.isTest()) {
             capture.skipped(identifier.getUniqueId());
@@ -305,6 +320,7 @@ public class PlatformEvents implements TestExecutionListener {
         EXECUTING.decrementAndGet();
         if (outermost) {
             OutcomeJournal.planFinished();
+            Attestation.planFinished();
         }
         outermost = false;
         CaptureSession capture = session;
