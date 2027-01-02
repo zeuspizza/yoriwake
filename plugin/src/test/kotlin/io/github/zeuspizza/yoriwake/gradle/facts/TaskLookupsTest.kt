@@ -46,7 +46,7 @@ class TaskLookupsTest {
         finalized.finalizedBy(early(test))
         val graph = graphOf(must, should, finalized, test)
 
-        assertEquals(setOf(must, should, finalized), DependencyClosures(ModuleDirectories(emptySet()), lookups).orderedBefore(test, graph))
+        assertEquals(setOf(must, should, finalized), DependencyClosures(ModuleDirectories(emptySet()), lookups, readsNow = true).orderedBefore(test, graph))
         assertSame(lookups, TaskLookups.of(project))
     }
 

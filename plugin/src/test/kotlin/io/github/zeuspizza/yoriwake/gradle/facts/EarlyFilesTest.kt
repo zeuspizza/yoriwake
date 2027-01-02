@@ -1,6 +1,17 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
+import org.gradle.api.Project
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileTreeElement
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+import org.gradle.api.specs.Spec
+import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.util.PatternSet
 import org.gradle.testfixtures.ProjectBuilder
@@ -11,6 +22,8 @@ import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -20,6 +33,163 @@ import kotlin.test.assertTrue
 class EarlyFilesTest {
 
     private fun file(dir: File, name: String) = File(dir, name).apply { parentFile.mkdirs(); writeText(name) }
+
+    abstract class Named : ValueSource<String, Named.Of> {
+        interface Of : ValueSourceParameters {
+            val name: Property<String>
+            val fails: Property<Boolean>
+            val service: Property<Service>
+            val files: ConfigurableFileCollection
+        }
+
+        override fun obtain(): String {
+            computed.incrementAndGet()
+            check(!parameters.fails.getOrElse(false)) { "told to fail" }
+            return parameters.name.get()
+        }
+    }
+
+    abstract class Service : BuildService<BuildServiceParameters.None>
+
+    /** A value source that gives [name], and holds a build service with [service]. */
+    private fun Project.named(name: String, fails: Boolean = false, service: Boolean = true, files: FileCollection? = null) = providers.of(Named::class.java) {
+        it.parameters.name.set(name)
+        it.parameters.fails.set(fails)
+        if (service) it.parameters.service.set(gradle.sharedServices.registerIfAbsent("service", Service::class.java) {})
+        files?.let { given -> it.parameters.files.from(given) }
+    }
+
+    @Test
+    fun `a closure with a file nobody can read as the tests start is unknown, and one that can be read counts its module`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        file(dir, "a/one.txt")
+        val modules = mapOf("" to ":", "a" to ":a", "b" to ":b")
+        fun late(vararg files: FileCollection) = LateClosure().also { it.files = files.toList() }.modules(project.projectDir, modules, ":")
+
+        assertEquals(emptySet(), late())
+        assertEquals(setOf(":a"), late(project.files(project.named("a/one.txt"))))
+        // With a file that can be read beside it, and as a tree above every module.
+        assertNull(late(project.files(project.named("a/one.txt")), project.files(project.named("b/two.txt", fails = true))))
+        assertEquals(setOf(":a"), late(project.files(project.named(".")).asFileTree.matching { it.include("**/*.txt") }))
+    }
+
+    @Test
+    fun `what a value source must be computed for is left for later as a whole, and nothing is computed`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val plain = project.files(file(dir, "plain.txt"))
+        val named = project.named("late.txt")
+        val held = project.objects.fileProperty().fileProvider(named.map(project::file))
+        val before = computed.get()
+
+        for ((at, files) in listOf<FileCollection>(
+            project.files(named), project.files(named.map { "$it.md" }), project.files(held), project.files(listOf(named)),
+            project.files(project.provider { held }.flatMap { it }),
+            // No service of its own, but files that a transform with one may make.
+            project.files(project.named("late.txt", service = false, files = project.configurations.create("made"))),
+            project.files(project.named("late.txt", service = false, files = project.files(named))),
+            project.files(named).filter { it.name == "late.txt" }, project.files(named) - plain, plain - project.files(named),
+            project.zipTree(named), project.fileTree(named), project.zipTree(named).matching { it.include("*.txt") },
+            project.files(named).asFileTree, project.files(named).asFileTree.matching { it.include("*.txt") },
+        ).withIndex()) {
+            // Named by its place: an archive's tree computes its path to print it.
+            val late = mutableListOf<LateFiles>()
+            assertNull(earlyFiles(plain + files), "number $at")
+            val early = assertNotNull(earlyFiles(plain + files, late = late), "number $at")
+            assertTrue(early.files.containsAll(plain.files), "number $at")
+            assertEquals(listOf(Named::class.java.name), late.map { it.source }, "number $at")
+            assertEquals(before, computed.get(), "number $at was computed")
+        }
+        val late = mutableListOf<LateFiles>()
+        earlyFiles(project.files(named).filter { it.name == "other" }, late = late)
+        assertEquals(emptySet(), assertNotNull(earlyFiles(late.single().collection, now = true)).files)
+        assertEquals(project.files("late.txt").files, assertNotNull(earlyFiles(project.files(named), now = true)).files)
+        // Computed once, it is a value as any other.
+        assertEquals(project.files("late.txt").files, assertNotNull(earlyFiles(project.files(named))).files)
+    }
+
+    @Test
+    fun `a Gradle property, a variable and what a task makes are told early, and no source is seen in them`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val copy = project.tasks.register("copy", Copy::class.java) { it.into("copied") }
+        val values = listOf<Any>(
+            project.providers.gradleProperty("none").orElse("one"), project.providers.environmentVariable("NONE_SUCH").orElse("one"),
+            project.providers.systemProperty("java.version"), copy, project.provider { "one" }, project.objects.fileProperty().fileValue(File(dir, "one")),
+        )
+
+        for (value in values) assertNotNull(earlyFiles(project.files(value)), "$value")
+        assertNull(foreignValueIn(listOf(values, mapOf("a" to values), project, copy, arrayOf<Any>(1, "two", dir))).source)
+        // One that Gradle can store is computed early, as it always was.
+        val plain = project.named("one", service = false, files = project.files("two", project.provider { "three" }))
+        assertNull(foreignValueIn(plain).source)
+        assertEquals(project.files("one").files, assertNotNull(earlyFiles(project.files(plain))).files)
+    }
+
+    @Test
+    fun `a provider whose producer nobody knows is asked for the projects behind it, whatever its function holds`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val named = project.named("late.txt")
+        var asked = false
+
+        // Gradle asks it too, to learn what it depends on.
+        assertEquals(emptySet(), transformedProjects(project.files(project.provider { asked = true; if (dir.isFile) named.get() else "one" })))
+        assertTrue(asked)
+    }
+
+    private class Holder(val value: Any)
+
+    private class Asks(val value: Provider<String>) : Callable<String> { override fun call(): String = value.get() }
+
+    @Test
+    fun `a source is seen behind an object, a list, a map, a function and a collection that holds it`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val named = project.named("late.txt")
+        // Found as Gradle's own, whose parameter it is.
+        val content = project.providers.fileContents(project.layout.file(named.map(project::file))).asText
+        val before = computed.get()
+
+        for (value in listOf(named, Holder(named), listOf(Holder(named)), mapOf("a" to named), Asks(named), project.provider(Asks(named)), project.files(named), java.util.Optional.of(named))) {
+            assertEquals(Named::class.java.name, foreignValueIn(value).source, "$value")
+        }
+        assertEquals(before, computed.get())
+        assertNotNull(foreignValueIn(content).source)
+        assertNull(foreignValueIn(Holder(project.configurations.create("held").apply { dependencies.add(project.dependencies.create(project.files(named))) })).source)
+    }
+
+    @Test
+    fun `providers made of each other are looked through once, and no task or value behind a function is asked for`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        class Ring { lateinit var around: Any }
+        val ring = Ring()
+        val asked = AtomicInteger()
+        val base = project.objects.property(String::class.java).convention(project.provider { asked.incrementAndGet(); ring.toString() })
+        ring.around = (1..40).fold(listOf<Any>(base)) { all, _ -> all + base.flatMap { ring.hashCode(); base } + base.map { ring.toString() } }
+
+        assertNull(foreignValueIn(Holder(listOf(Holder(ring)))).source)
+        assertEquals(0, asked.get())
+    }
+
+    @Test
+    fun `a function that refers to its task, a script's files or a configuration ties the files to their own task`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val named = project.named("late.txt")
+        val task = project.tasks.register("copy", Copy::class.java).get()
+        val files = project.files("one")
+        fun tied(collection: FileCollection) = foreignValueIn(collection).also { assertNotNull(it.source) }.tied
+
+        assertTrue(tied(project.files(named.map { File(task.temporaryDir, it) })))
+        assertTrue(tied(project.files(named).filter { it != task.temporaryDir }))
+        assertTrue(tied(project.files(named).asFileTree.matching { it.exclude { each -> each.file == task.temporaryDir } }))
+        assertTrue(tied(project.files(named.map { files })))
+        // By way of a provider that a function holds.
+        val elements = files.elements
+        assertTrue(tied(project.files(named.map { elements.get() })))
+        val several = listOf(listOf(task))
+        assertTrue(tied(project.files(named).filter { several.size == it.name.length }))
+        assertTrue(tied(project.files(named).asFileTree.matching { it.exclude(Specs.union(Spec<FileTreeElement> { each -> each.file == task.temporaryDir })) }))
+        assertFalse(tied(project.files(named.map { "$it.md" }).filter { it.name != dir.name } + files))
+        // The property of a task is stored by its value.
+        assertFalse(tied(project.files(project.objects.fileProperty().fileProvider(named.map { File(it) }))))
+    }
 
     @Test
     fun `a collection with no artifact lists as Gradle lists it, filtered and subtracted ones too`(@TempDir dir: File) {
@@ -255,5 +425,9 @@ class EarlyFilesTest {
         } as FileCollection
 
         assertNull(earlyFiles(foreign))
+    }
+
+    private companion object {
+        val computed = AtomicInteger()
     }
 }
