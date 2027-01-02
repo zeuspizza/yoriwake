@@ -984,11 +984,9 @@ public final class MapReader {
                 return Result.unusable(
                         Result.Reason.CAPTURE_INCOMPLETE,
                         "the map at " + mapDir + " was never finished: it holds records but no "
-                                + MAP_SCHEMA_VERSION_FILE + ", which only a completed capture writes. A"
-                                + " capture failed partway -- look for an earlier '[yoriwake] could not"
-                                + " update the map' warning for the cause. Nothing will narrow"
-                                + " until a capture completes; delete the directory and capture"
-                                + " again.");
+                                + MAP_SCHEMA_VERSION_FILE + ", which only a completed capture writes, or a"
+                                + " later run took it away because it could not mark what failed."
+                                + " Nothing will narrow until a capture completes.");
             }
             return Result.unusable(
                     Result.Reason.SCHEMA_TOO_OLD,

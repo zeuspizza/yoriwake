@@ -60,6 +60,13 @@ internal object JUnitXmlFailures {
         return ended.filterValues { rounds -> rounds.all { it == SKIPPED } }.keys
     }
 
+    /** Whether a test class's report under [dir] was written [since], and each such can be read. */
+    fun complete(dir: File?, since: Long): Boolean {
+        // Failsafe writes its summary beside them, whether or not it writes them.
+        val reports = reports(dir, since).filter { it.name.startsWith("TEST-") }.ifEmpty { return false }
+        return runCatching { reports.forEach(::testsIn) }.isSuccess
+    }
+
     private fun reports(dir: File?, since: Long): List<File> =
         dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") && file.lastModified() >= since }.orEmpty().sortedBy(File::getName)
 

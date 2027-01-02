@@ -89,6 +89,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import org.jacoco.core.data.ExecutionData
 import org.jacoco.core.data.ExecutionDataReader
 import org.jacoco.core.data.ExecutionDataStore
@@ -374,7 +375,12 @@ internal object CoverageDecoder {
         leavesClassesOut: Boolean = false,
         /** How the build forks its test JVMs, to keep each record's probes with; see [ProbeStore]. Null keeps none, and its file is removed. */
         keepsProbesUnder: String? = null,
+        /** Told when the map's files are about to change: a decode that fails before leaves the older map as it was. */
+        beforeWriting: () -> Unit = {},
+        /** Whether the map lost its version only as this run could not mark its failures there: what it holds is merged all the same. */
+        olderMapGivenUp: Boolean = false,
     ): Outcome? {
+        val readable = olderMapGivenUp || SettingsTable.currentSchema(mapDir)
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
             ?.sortedBy(File::getName)
@@ -414,7 +420,7 @@ internal object CoverageDecoder {
             val id = testIdOf(line)
             (selecting && id == UNATTRIBUTED_RECORD_ID) || id in unread
         }
-        val retained = existingLines(mapDir).filterNot(superseded).filter { !datesTheMap || keptByDatingRun(it) }
+        val retained = existingLines(mapDir, readable).filterNot(superseded).filter { !datesTheMap || keptByDatingRun(it) }
         val merged = (retained + captured).distinct()
         // Before the version marker goes, as it takes the longest.
         val lineTable = union?.let {
@@ -429,34 +435,36 @@ internal object CoverageDecoder {
                 },
             )
         }
-        val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
+        val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap, readable)
         val (positions, firstTouches, namedTouches, modes, resourceTouches) = ordered
         val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = ordered.drop(5)
         val (discoveryTouches, unobservedCauses, listingTouches, internalsReached) = ordered.drop(10)
 
         // Read before any write: its stamp names the records this capture merges with.
         val recordedJacoco = readJacocoVersion(mapDir)
+        val loaded = readUnion(mapDir, selecting, datesTheMap, wholeTask, jvmCount(workers), loadedScope, notWholeTask)
         requireAlone()
+        beforeWriting()
         mapDir.mkdirs()
         // Version marker off first, back on last: each write is atomic but the set is not, and
         // MapReader refuses an unversioned map, so an interrupted decode forces a full run. The digest
         // goes with it: until the new one is written, these files must not pass for the old map.
         File(mapDir, AgentContract.MAP_DIGEST_FILE).delete()
         File(mapDir, MAP_SCHEMA_VERSION_FILE).delete()
-        writeAtomically(File(mapDir, COVERAGE_FILE), merged.joinToString("\n", postfix = "\n"))
-        writeAtomically(File(mapDir, POSITIONS_FILE), positions.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, FIRST_TOUCH_FILE), firstTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, NAMED_TOUCH_FILE), namedTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, METADATA_FIRST_TOUCH_FILE), metadataFirstTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, METADATA_NAMED_TOUCH_FILE), metadataNamedTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, JVM_MODE_FILE), modes.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, DISCOVERY_TOUCH_FILE), discoveryTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, UNOBSERVED_CAUSE_FILE), unobservedCauses.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, JDK_INTERNALS_FILE), internalsReached.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, JAR_TOUCH_FILE), jarTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
-        writeAtomically(File(mapDir, LISTING_TOUCH_FILE), listingTouches.joinToString("") { "$it\n" })
+        writeRows(File(mapDir, COVERAGE_FILE), merged)
+        writeRows(File(mapDir, POSITIONS_FILE), positions)
+        writeRows(File(mapDir, FIRST_TOUCH_FILE), firstTouches)
+        writeRows(File(mapDir, NAMED_TOUCH_FILE), namedTouches)
+        writeRows(File(mapDir, METADATA_FIRST_TOUCH_FILE), metadataFirstTouches)
+        writeRows(File(mapDir, METADATA_NAMED_TOUCH_FILE), metadataNamedTouches)
+        writeRows(File(mapDir, JVM_MODE_FILE), modes)
+        writeRows(File(mapDir, DISCOVERY_TOUCH_FILE), discoveryTouches)
+        writeRows(File(mapDir, UNOBSERVED_CAUSE_FILE), unobservedCauses)
+        writeRows(File(mapDir, JDK_INTERNALS_FILE), internalsReached)
+        writeRows(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches)
+        writeRows(File(mapDir, JAR_TOUCH_FILE), jarTouches)
+        writeRows(File(mapDir, MISS_TOUCH_FILE), missTouches)
+        writeRows(File(mapDir, LISTING_TOUCH_FILE), listingTouches)
         val decodedJvms = jvms.map { it.first }
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
         val variableReads = variableReads(workers)
@@ -480,9 +488,7 @@ internal object CoverageDecoder {
             carriesOlderRecords = retained.isNotEmpty(),
             fullCapture = datesTheMap,
         )
-        val unionDropped = writeLoaded(
-            mapDir, selecting, datesTheMap, wholeTask, jvmCount(workers), loadedScope, notWholeTask, unionFilter,
-        )
+        val unionDropped = writeLoaded(mapDir, loaded, loadedScope, unionFilter)
         writeCaptureCommit(mapDir, captureCommit, datesTheMap)
         // Only a capture that keeps no older record speaks for the whole map, dating or not.
         writeJacocoVersion(mapDir, jacocoVersion, recordedJacoco, replaces = retained.isEmpty(), positions)
@@ -588,7 +594,7 @@ internal object CoverageDecoder {
     fun carryFailures(mapDir: File, failedClasses: Set<String> = emptySet()): Int {
         val failed = notPassed(mapDir)
         if (failed.isEmpty() && failedClasses.isEmpty()) return 0
-        val existing = existingLines(mapDir)
+        val existing = existingLines(mapDir, SettingsTable.currentSchema(mapDir))
         // No map of this version: every test runs anyway.
         if (existing.isEmpty()) return 0
         // The map holds ids escaped, the records' index as Tsv.split returned them.
@@ -614,9 +620,20 @@ internal object CoverageDecoder {
         if (failed.isEmpty() && reportedOnly == 0) return 0
         // A name of this build's: two that ran at once may both come here.
         writeAtomically(File(mapDir, COVERAGE_FILE), File(mapDir, ChangeSetFile.overlapped(mapDir).name + ".tmp")) {
-            it.write(marked.joinToString("\n", postfix = "\n"))
+            for (line in marked) {
+                it.write(line)
+                it.write("\n")
+            }
         }
         return failed.size + reportedOnly
+    }
+
+    /** One line for each of [rows], never all of them as one text, which a large suite's tables are too long for. */
+    private fun writeRows(target: File, rows: Collection<String>) = writeAtomically(target) { out ->
+        for (row in rows) {
+            out.write(row)
+            out.write("\n")
+        }
     }
 
     /** The outcome a test is marked with when only the host's report saw its class fail. */
@@ -625,11 +642,16 @@ internal object CoverageDecoder {
     /** Whether [carryFailures] has nothing to mark. */
     fun carriesNothing(mapDir: File, failedClasses: Set<String>): Boolean = failedClasses.isEmpty() && notPassed(mapDir).isEmpty()
 
+    /** Whether this run's records hold a test that failed, and was not only skipped. */
+    fun sawFailure(mapDir: File): Boolean = OUTCOME_FAILED in notPassed(mapDir).values
+
     /** The tests this run's records say did not pass, each with how it ended. */
     private fun notPassed(mapDir: File): Map<String, String> {
         val failed = LinkedHashMap<String, String>()
-        recordsDir(mapDir).listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
-            .orEmpty().sortedBy(File::getName).forEach { worker ->
+        val workers = recordsDir(mapDir).listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }.orEmpty().sortedBy(File::getName)
+        // Of another version's columns nothing says which is the outcome.
+        refuseForeignWorkers(workers)
+        workers.forEach { worker ->
                 File(worker, INDEX_FILE).takeIf(File::isFile)?.readLines().orEmpty().forEach { line ->
                     // sequence, durationNanos, byteCount, outcome, testId
                     val parts = Tsv.split(line)
@@ -983,14 +1005,20 @@ internal object CoverageDecoder {
         }
     }
 
+    /** The loaded-class union of a run: its [names], or why there is [none]. With neither, the map keeps its own. */
+    private class Union(val names: Set<String>?, val none: String?)
+
     /**
-     * Replaces the loaded-class union from a full run. A narrowed selecting run contributes
+     * The loaded-class union from a full run. A narrowed selecting run contributes
      * nothing and keeps the union: a narrowed set looks exactly like a complete one and would make
      * the selector skip more. A selecting run that ran everything and dates the map replaces it,
      * or discards it: the union must describe the commit the map is stamped with, or a class
      * added since would be absent from it for no reason a test could answer for.
+     *
+     * Read before the map is touched: it is the longest read of a recording in isolation, and one
+     * that fails then costs no map.
      */
-    private fun writeLoaded(
+    private fun readUnion(
         mapDir: File,
         selecting: Boolean,
         datesTheMap: Boolean,
@@ -998,28 +1026,8 @@ internal object CoverageDecoder {
         workers: Int,
         loadedScope: List<String>,
         notWholeTask: String,
-        unionFilter: String?,
-    ): String? {
+    ): Union {
         val directory = loadedDir(mapDir)
-        try {
-            return takeUnion(mapDir, directory, selecting, datesTheMap, wholeTask, workers, loadedScope, notWholeTask, unionFilter)
-        } finally {
-            // Run scratch, one unfiltered list per test JVM; the union is what the map keeps.
-            directory.deleteRecursively()
-        }
-    }
-
-    private fun takeUnion(
-        mapDir: File,
-        directory: File,
-        selecting: Boolean,
-        datesTheMap: Boolean,
-        wholeTask: Boolean,
-        workers: Int,
-        loadedScope: List<String>,
-        notWholeTask: String,
-        unionFilter: String?,
-    ): String? {
         val perWorker = directory
             .listFiles { f: File -> f.isFile && f.name.startsWith(LOADED_WORKER_PREFIX) && f.name.endsWith(LOADED_WORKER_SUFFIX) }
             .orEmpty()
@@ -1037,26 +1045,40 @@ internal object CoverageDecoder {
         if (!trustworthy) {
             if (selecting && !datesTheMap) {
                 // The union still describes the full run it came from.
-                return null
+                return Union(names = null, none = null)
             }
-            discardUnion(mapDir)
-            return when {
-                !wholeTask -> notWholeTask
-                loadedScope.isEmpty() -> "no package of the build's own sources was found to scope it to"
-                perWorker.size != workers -> "${perWorker.size} of its $workers test JVMs listed the classes they loaded"
-                else -> "${completed.size} of its $workers test JVMs finished"
-            }
+            return Union(
+                names = null,
+                none = when {
+                    !wholeTask -> notWholeTask
+                    loadedScope.isEmpty() -> "no package of the build's own sources was found to scope it to"
+                    perWorker.size != workers -> "${perWorker.size} of its $workers test JVMs listed the classes they loaded"
+                    else -> "${completed.size} of its $workers test JVMs finished"
+                },
+            )
         }
 
-        // Filtered here, not at capture, so the complete set speaks for the stored scope.
-        val names = perWorker
-            .flatMap { it.readLines() }
-            .map(String::trim)
-            .filter { name -> name.isNotEmpty() && loadedScope.any { inPackage(name, it) } }
-            .toSortedSet()
-        if (names.isEmpty()) {
-            discardUnion(mapDir)
-            return "its test JVMs loaded no class of the build's own packages"
+        // Filtered here, not at capture, so the complete set speaks for the stored scope. One list at a
+        // time: each holds every class its JVM loaded, and a recording in isolation has one per test class.
+        val names = sortedSetOf<String>()
+        for (list in perWorker) {
+            list.forEachLine { line ->
+                val name = line.trim()
+                if (name.isNotEmpty() && loadedScope.any { inPackage(name, it) }) names += name
+            }
+        }
+        if (names.isEmpty()) return Union(names = null, none = "its test JVMs loaded no class of the build's own packages")
+        return Union(names, none = null)
+    }
+
+    /** Replaces the map's union with [union]. Returns why the map has none now, or null where it has one. */
+    private fun writeLoaded(mapDir: File, union: Union, loadedScope: List<String>, unionFilter: String?): String? {
+        // Run scratch, one unfiltered list per test JVM; the union is what the map keeps.
+        loadedDir(mapDir).deleteRecursively()
+        val names = union.names
+        if (names == null) {
+            if (union.none != null) discardUnion(mapDir)
+            return union.none
         }
 
         // Provenance last, and removed first: a reader that finds no provenance refuses the union,
@@ -1078,10 +1100,9 @@ internal object CoverageDecoder {
         File(mapDir, LOADED_SCOPE_FILE).delete()
     }
 
-    /** The map as it stands, or nothing when another schema version wrote it. */
-    private fun existingLines(mapDir: File): List<String> {
-        val version = File(mapDir, MAP_SCHEMA_VERSION_FILE).takeIf(File::isFile)?.readText()?.trim()
-        if (version != "$MAP_SCHEMA_VERSION") return emptyList()
+    /** The map as it stands, or nothing when it is not [readable], as one of another schema version is not. */
+    private fun existingLines(mapDir: File, readable: Boolean): List<String> {
+        if (!readable) return emptyList()
         return File(mapDir, COVERAGE_FILE).takeIf(File::isFile)
             ?.readLines()
             ?.filter(String::isNotBlank)
@@ -1875,11 +1896,10 @@ internal object CoverageDecoder {
         recaptured: Set<String>,
         decoded: List<WorkerRecords>,
         datesTheMap: Boolean,
+        readable: Boolean,
     ): List<List<String>> {
-        val current = File(mapDir, MAP_SCHEMA_VERSION_FILE).takeIf(File::isFile)?.readText()?.trim() ==
-            "$MAP_SCHEMA_VERSION"
         val existing = { name: String ->
-            if (!current) emptyList() else File(mapDir, name).takeIf(File::isFile)?.readLines()
+            if (!readable) emptyList() else File(mapDir, name).takeIf(File::isFile)?.readLines()
                 ?.filter(String::isNotBlank).orEmpty()
         }
         val retainedPositions = if (datesTheMap) {
@@ -1888,7 +1908,10 @@ internal object CoverageDecoder {
             existing(POSITIONS_FILE).filter { Tsv.split(it).last() !in recaptured }
         }
         val retainedJvms = retainedPositions.mapTo(HashSet()) { Tsv.split(it).first() }
-        val retained = { name: String -> existing(name).filter { Tsv.split(it).first() in retainedJvms } }
+        // Nothing of an older map's tables is kept without its JVMs, so they are not read.
+        val retained = { name: String ->
+            if (retainedJvms.isEmpty()) emptyList() else existing(name).filter { Tsv.split(it).first() in retainedJvms }
+        }
         return listOf(
             (retainedPositions + decoded.flatMap(WorkerRecords::positions)).distinct().sorted(),
             (retained(FIRST_TOUCH_FILE) + decoded.flatMap(WorkerRecords::firstTouches)).distinct().sorted(),
