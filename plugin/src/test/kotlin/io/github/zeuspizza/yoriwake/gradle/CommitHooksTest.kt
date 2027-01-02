@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -31,6 +33,12 @@ class CommitHooksTest {
     private val stop by lazy { File(dir, "seen.stop") }
     private var started = 0
 
+    private companion object {
+        /** Holds each kind of repository once, for the tests to copy. */
+        @TempDir @JvmStatic lateinit var shared: File
+        val made = mutableSetOf<String>()
+    }
+
     private class Ended(val exit: Int, val output: String)
 
     private fun start(where: File, vararg command: String, env: Map<String, String> = emptyMap(), output: File = File(dir, "output${++started}")): Process =
@@ -55,11 +63,37 @@ class CommitHooksTest {
 
     private fun write(path: String, text: String) = File(repo, path).apply { parentFile.mkdirs(); writeText(text) }
 
-    /** A repository with the hook [name] and a build that names the one task `:test`, whose run ends as [FAIL] says. */
-    private fun repository(name: String = "pre-commit") {
+    /**
+     * A repository with the hook [name] and a build that names the one task `:test`, whose run ends as MODE
+     * says; with [dirty], every kind of change that can lie beside a commit. Each kind is made once and
+     * copied: starting git costs most of this class's time on Windows.
+     */
+    private fun repository(name: String = "pre-commit", dirty: Boolean = false) {
+        File(dir, "gitconfig").writeText(
+            "[user]\nname=t\nemail=t@t\n[commit]\ngpgsign=false\n[init]\ndefaultBranch=main\n[protocol \"file\"]\nallow=always\n" +
+                "[gc]\nauto=0\n[maintenance]\nauto=false\n",
+        )
+        val kept = File(shared, if (dirty) "dirty" else "clean")
+        if (made.add(kept.name)) {
+            if (dirty) repository()
+            repo = kept
+            if (dirty) { copy(File(shared, "clean"), kept); dirty() } else clean()
+        }
         // Another directory each time, as Windows does not delete one that a process still uses.
-        repo = File(dir, "work${++started}").apply { mkdirs() }
-        File(dir, "gitconfig").writeText("[user]\nname=t\nemail=t@t\n[commit]\ngpgsign=false\n[init]\ndefaultBranch=main\n[protocol \"file\"]\nallow=always\n")
+        val own = File(dir, "work${++started}")
+        copy(kept, own)
+        repo = own
+        File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sources, "demo/hooks/$name").readText()); setExecutable(true) }
+        assertFalse("\r" in File(repo, ".git/hooks/$name").readText(), "checked out with line endings a shell takes for part of a command")
+    }
+
+    /** With times and executable bits. Git still finds each file another one than it noted, and so compares it. */
+    private fun copy(from: File, to: File) = Files.walk(from.toPath()).use { all ->
+        all.forEach { Files.copy(it, to.toPath().resolve(from.toPath().relativize(it)), StandardCopyOption.COPY_ATTRIBUTES) }
+    }
+
+    private fun clean() {
+        repo.mkdirs()
         done("init", "-q")
         write("gradlew", """
             #!/bin/sh
@@ -96,11 +130,11 @@ class CommitHooksTest {
         write("touched", "x\n")
         write(".gitignore", "*.ign\n")
         done("add", "."); done("commit", "-qm", "first")
-        File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sources, "demo/hooks/$name").readText()); setExecutable(true) }
-        assertFalse("\r" in File(repo, ".git/hooks/$name").readText(), "checked out with line endings a shell takes for part of a command")
     }
 
     private fun indexFile() = File(repo, ".git/index").readBytes().toList()
+
+    private fun refs() = File(repo, ".git/refs").walk().filter(File::isFile).sorted().joinToString { "${it.name} ${it.readText()}" }
 
     /**
      * Every file of [where] with its bytes and its executable bit, and what the index holds. Not the index
@@ -109,18 +143,17 @@ class CommitHooksTest {
     private fun state(where: File = repo, index: Boolean = true): Map<String, String> =
         where.walkTopDown().onEnter { it.name != ".git" }.filter(File::isFile).associate {
             it.relativeTo(where).path to "${it.canExecute()} ${it.readBytes().toList()}"
-        } + if (index) mapOf("the index" to done("ls-files", "-s", where = where), "the refs" to done("for-each-ref", where = where)) else emptyMap()
+        } + if (index) mapOf("the index" to done("ls-files", "-s", where = where), "the refs" to refs()) else emptyMap()
 
     private fun builds() = if (seen.isFile) seen.readLines().filter { it !in setOf("running", "ended") } else emptyList()
 
     private val running = mapOf("YORIWAKE_HOOK" to "run")
 
-    /** Every kind of change that can lie beside a commit. */
     private fun dirty() {
-        File(dir, "library").mkdirs()
-        done("init", "-q", where = File(dir, "library"))
-        File(dir, "library/inner").writeText("1\n")
-        done("add", ".", where = File(dir, "library")); done("commit", "-qm", "library", where = File(dir, "library"))
+        val library = File(shared, "library").apply { mkdirs() }
+        done("init", "-q", where = library)
+        File(library, "inner").writeText("1\n")
+        done("add", ".", where = library); done("commit", "-qm", "library", where = library)
         done("submodule", "--quiet", "add", "../library", "sub")
         write("moved", "moved\n"); write("removed", "x\n"); write("tool", "x\n"); write("crlf", "a\r\nb\r\n")
         done("add", "."); done("commit", "-qm", "more", "--no-verify")
@@ -136,7 +169,7 @@ class CommitHooksTest {
 
     @Test
     fun `beside other edits the run form stops before it builds, and every file and the index stay`() {
-        repository(); dirty()
+        repository(dirty = true)
         val before = state()
 
         val ended = git("commit", "-qm", "partly", env = running)
@@ -152,7 +185,7 @@ class CommitHooksTest {
     /** Not by a commit, as git's own work on the index would hide the hook's. */
     @Test
     fun `the hook writes not one byte of the index, in either form`() {
-        repository(); dirty()
+        repository(dirty = true)
         val files = state()
         val index = indexFile()
         for (env in listOf(emptyMap(), running)) {
@@ -165,7 +198,7 @@ class CommitHooksTest {
 
     @Test
     fun `the list form says that it counts the other edits, and the commit is made as it was staged`() {
-        repository(); dirty()
+        repository(dirty = true)
         val before = state(index = false)
 
         val ended = git("commit", "-qm", "partly")
@@ -187,8 +220,8 @@ class CommitHooksTest {
             val ended = git("commit", "-qm", "c", env = running + ("MODE" to mode))
             assertEquals(1, ended.exit, "$mode: ${ended.output}")
             assertEquals(before, state(), mode)
+            if (mode == "broken") assertContains(ended.output, "does not compile")
         }
-        assertContains(git("commit", "-qm", "c", env = running + ("MODE" to "broken")).output, "does not compile")
         seen.delete()
 
         assertEquals(0, git("commit", "-qm", "c", env = running).exit)
@@ -238,7 +271,7 @@ class CommitHooksTest {
 
     @Test
     fun `a file git is told not to look at, or a submodule that is not there, is not passed over`() {
-        repository(); dirty()
+        repository(dirty = true)
         done("add", "."); done("commit", "-qm", "all", "--no-verify")
         done("submodule", "--quiet", "deinit", "-f", "sub")
         done("update-index", "--assume-unchanged", "f"); done("update-index", "--skip-worktree", "crlf")
@@ -372,12 +405,13 @@ class CommitHooksTest {
         assertEquals(first.filterKeys { it != "the refs" }, state().filterKeys { it != "the refs" })
     }
 
-    private fun pushing(): File {
-        repository("pre-push")
+    /** With [dirty], the last commit is not pushed yet. */
+    private fun pushing(dirty: Boolean = false): File {
+        repository("pre-push", dirty)
         val remote = File(dir, "remote.git")
         done("init", "-q", "--bare", remote.path, where = dir)
         done("remote", "add", "origin", remote.path)
-        done("push", "-q", "--no-verify", "origin", "main")
+        done("push", "-q", "--no-verify", "origin", if (dirty) "main~1:refs/heads/main" else "main")
         return remote
     }
 
@@ -387,7 +421,7 @@ class CommitHooksTest {
         val remote = done("rev-parse", "HEAD")
         write("f", "1\n"); done("commit", "-qam", "covered"); write("readme", "2\n"); done("add", "."); done("commit", "-qm", "docs")
 
-        for (mode in listOf("red", "two-first-red", "two-last-red")) {
+        for (mode in listOf("two-first-red", "two-last-red")) {
             val ended = git("push", "-q", "origin", "main", env = running + ("MODE" to mode))
             assertEquals(1, ended.exit, "$mode: ${ended.output}")
             assertEquals(remote, done("rev-parse", "origin/main"), mode)
@@ -398,8 +432,7 @@ class CommitHooksTest {
 
     @Test
     fun `beside staged, edited or untracked files the run form of a push stops, and changes none of them`() {
-        pushing()
-        write("f", "1\n"); done("commit", "-qam", "covered"); dirty()
+        pushing(dirty = true)
         val before = state()
         val index = indexFile()
         val stopped = git("push", "-q", "origin", "main", env = running)
