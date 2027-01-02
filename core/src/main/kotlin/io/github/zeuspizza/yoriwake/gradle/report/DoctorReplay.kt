@@ -100,6 +100,8 @@ internal object DoctorReplay {
         }
     }
 
+    private val ISOLATED_LINES = Doctor.Host.entries.mapNotNull { line(SettingsCatalog.isolatedCapture.name, it) }
+
     private fun optIn(name: String, host: Doctor.Host): Finding? {
         val entry = entry(name) ?: return null
         return Finding(
@@ -378,9 +380,10 @@ internal object DoctorReplay {
 
     /**
      * The replay section's lines; [wizard], the command that answers its questions and offers the
-     * closing settings, follows the questions, or stands alone when only [closes] are offered.
+     * closing settings, follows the questions, or stands alone when only [closes] are offered. [ci] is
+     * the build's CI configuration.
      */
-    fun lines(section: Section, wizard: String?, closes: Boolean = false): List<String> = buildList {
+    fun lines(section: Section, wizard: String?, closes: Boolean = false, ci: List<Doctor.CiFile>? = null): List<String> = buildList {
         add(HEADING)
         section.findings.forEach { f ->
             add("  ${f.sentence}")
@@ -401,6 +404,7 @@ internal object DoctorReplay {
                 add("    ${q.question}")
                 add("      yes: ${q.yes.joinToString("; ").ifEmpty { "nothing to add" }}")
                 add("      no: ${q.no.joinToString("; ").ifEmpty { "nothing to add" }}")
+                if (q.yes.any { it in ISOLATED_LINES }) Doctor.nightlyIsolation(ci).forEach { add("      $it") }
             }
             wizard?.let { add("  To answer them one at a time: $it") }
         } else if (closes) {

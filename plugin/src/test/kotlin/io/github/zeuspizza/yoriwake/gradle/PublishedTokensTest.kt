@@ -73,6 +73,12 @@ class PublishedTokensTest {
         )
         add("carry-refusal", CarriedCoverage.Refusal.entries.map { it.token })
         add("carry-left-out", CarriedCoverage.LeftOut.entries.map { it.token } + CarriedCoverage.CLASS_NOT_MATCHED + CarriedCoverage.NOT_INSTRUMENTED + CarriedCoverage.NOT_RECORDED)
+        add(
+            "left-out-name",
+            listOf(
+                AgentContract.LEFT_OUT_NAMED, AgentContract.LEFT_OUT_TEMPLATE, AgentContract.LEFT_OUT_UNNAMED, AgentContract.LEFT_OUT_NOT_REPORTED,
+            ),
+        )
         add("refusal-kind", RefusalKind.entries.map { it.token })
         add("decline-kind", ScopeOutcome.NotApplied.Kind.entries.map { it.token })
         add("audit-blocker", Audit.BlockerKind.entries.map { it.token })

@@ -103,8 +103,8 @@ def verdict_of(root, name, rows, *, blockers="none", stamp=None, targets_availab
     return cs.examine(name, directory, qualified, project or {}, repo, shape_set), repo, head
 
 
-def case_the_two_subtracted_counts_reach_the_verdict():
-    """Both numbers that come OUT of the headline need a reader here, or they stop being written.
+def case_the_subtracted_counts_reach_the_verdict():
+    """Every number that comes OUT of the headline needs a reader here, or it stops being written.
 
     `container_failed` is subtracted from `missed`; `mutations_rejected` is the share of the sample
     the compile gate threw away before any row existed. A project can read `clean` with a fifth of
@@ -115,10 +115,13 @@ def case_the_two_subtracted_counts_reach_the_verdict():
         entry, _repo, _head = verdict_of(
             root, "p",
             [narrowed_row(container_failed=["k.DeleteTopicsRequestTest::initializationError"]),
-             narrowed_row()],
+             narrowed_row(full_failures=3, not_reached=["k.ATest::a", "k.ATest::b"])],
             mutations_rejected=3)
         if entry["container_failed"] != 1:
             print(f"  FAIL: container_failed read as {entry['container_failed']!r}, expected 1")
+            failed += 1
+        if entry["not_reached"] != 2:
+            print(f"  FAIL: not_reached read as {entry['not_reached']!r}, expected 2")
             failed += 1
         if entry["mutations_rejected"] != 3:
             print(f"  FAIL: mutations_rejected read as {entry['mutations_rejected']!r}, expected 3")
@@ -803,7 +806,7 @@ CASES = (case_a_setup_forced_project_is_failed_and_its_rows_count_nowhere,
          case_a_pool_file_is_refused_per_family_as_assert_recall_reads_it,
          case_a_file_holding_control_rows_is_refused,
          case_a_file_assert_recall_refuses_is_never_clean,
-         case_the_two_subtracted_counts_reach_the_verdict,
+         case_the_subtracted_counts_reach_the_verdict,
          case_a_file_with_no_selector_digest_is_stale_not_current,
          case_rows_with_no_miss_possible_are_no_question_asked,
          case_a_project_whose_rows_carry_no_decision_cannot_answer,

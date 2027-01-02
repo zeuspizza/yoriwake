@@ -241,6 +241,9 @@ yoriwake adds nothing to a result file.
 | `First recording done. The table of what each setting would change could not be worked out here…` | the same, where a map could not be read or the table took over five seconds; the recording stands. The doctor has no such limit |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
+| `:test could not update the map (<error>), so …` | the recording's tests ran, and then its map could not be written. Then `the older map stays as it was`, or stays `with the N test(s) this run saw fail or skip marked to run`, or `the next selecting run runs every test`: there was no older map, this run had begun to replace it, or not every test that failed could be marked in it. Where memory ran out, the line names the setting to raise |
+| `the last recording did not finish (<error>), …` | on a selecting run: there is no map to select with, so every test runs. The next run that records makes one with the settings it has itself: to have one recorded with `isolatedCapture` again, set `isolatedCapture` on that run. Without an error in the line, the recording was stopped |
+| `the map was given up (<why>), …` | as the line above, where a whole map was put out of use by a later run |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
 | `:test: no test classes here, …`, `:test: no tests ran here, …` | Maven: the execution has no test, so there is nothing to record. Nothing to fix; the doctor and the audit (`NO TESTS`) say the same, on Gradle too |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
@@ -1535,6 +1538,53 @@ A run that cannot carry is as without the setting (on Gradle it leaves no file),
 </execution>
 ```
 
+## Left-out tests in the JUnit XML report
+
+A left-out test is in no report of the build's, so a CI dashboard shows a narrowed run as one that lost
+tests. With `reportDeselected = true` in the extension (`-Pyoriwake.reportDeselected` for one invocation;
+on Maven `<reportDeselected>` or `-Dyoriwake.reportDeselected`), a selecting run adds them to the JUnit XML the
+build wrote, as skipped tests:
+
+```xml
+<testcase name="sub()" classname="com.acme.CalcTest" time="0.0">
+  <skipped message="not selected: SKIPPED">yoriwake left this test out of the run: …</skipped>
+</testcase>
+```
+
+Off by default: **it raises the report's `tests` and `skipped` counts**, and some dashboards and gates fail a build
+over skipped tests. It changes no selection, and no test's result.
+
+- **The names are the build's own.** A test has the class and name it has when it runs, so its history on a
+  dashboard goes on across narrowed and full runs.
+- **Where.** In the report of its class, where Gradle's or Surefire's own content stays as it is but for the two counts. A
+  class that ran nothing gets a report of its own, with the property `yoriwake.deselected`. On Maven,
+  Failsafe's reports too, never `failsafe-summary.xml`. A run whose tests fail reports them as well. The
+  next run on Gradle then neither takes its result from the build cache nor stores it there.
+- **The reason** after `not selected: ` is the test's in `decisions.tsv`:
+
+| Reason | Meaning |
+|---|---|
+| `SKIPPED` | The change reaches nothing the test used when the map was recorded |
+
+- **What is not added,** and counted in the line the run prints, as is a test whose report could not be written:
+  - a parameterized, repeated or dynamic test, a Spock feature with a `where:` block and a Kotest spec: a report lists
+    their invocations, which have no names until they run;
+  - a test of an engine whose names in a report are not known. Known are JUnit Jupiter, Vintage, plain JUnit 4,
+    Spock and the Platform's TestNG engine, and on Gradle ArchUnit;
+  - a test the report already has under the same class and name, such as one that a `@Suite` also runs;
+  - a test only [optimistic mode](#optimistic-mode) left out, which may reach the change.
+  - every test on a JUnit Platform older than 1.8, which does not say what the build's own filter leaves out.
+- **Never added:** a test the build's own filter leaves out, and those a complement run leaves out, which ran
+  elsewhere.
+- The run also says when a test JVM left no whole record, as one that was killed: its left-out tests may be missing.
+- **Nothing is written** where the XML report is switched off, or on Maven where its directory cannot be told or its
+  reporter names tests by their display names (`usePhrased…`).
+- **On Maven without `clean`** Surefire leaves the reports of classes it did not run. One of an earlier build whose
+  classes this run reports is replaced or removed.
+- Gradle's HTML report and build scans do not show them: both are made from Gradle's own results.
+
+Tested on Gradle 8.14 and 9.8.0, and with Surefire and Failsafe 3.0.0, 3.5.6 and 3.6.1.
+
 ## GraalVM native tests
 
 GraalVM's native plugins (`org.graalvm.buildtools.native` on Gradle,
@@ -1592,12 +1642,12 @@ Tested with Kover 0.9.8 on Gradle 8.14 and 9.8.0.
 
 ### Supported matrix
 
-A release supports what its functional suite ran, green, on the release's gate commit, and again
-on the candidate when its build files or dependency versions changed after it. Each cell is one job of `.github/workflows/matrix.yml`, or on
-Windows two that each run half of the test classes: an operating system, a Gradle version and the
-JDK Gradle's daemon runs on, written `<os>/<gradle>/<jdk>` below. Each row names the cells
-that ran it and the tests that prove it, and a check on every pull request keeps the table and the
-cells in step.
+A release supports what its functional suite ran, green, on the release's gate commit, and again on
+the candidate when its build files or dependency versions changed after it. Each cell runs as the
+shards of its system (`.github/matrix-cells.json`), each a job of `.github/workflows/matrix.yml`
+with its share of the test classes: an operating system, a Gradle version and the JDK Gradle's
+daemon runs on, written `<os>/<gradle>/<jdk>` below. Each row names the cells that ran it and the
+tests that prove it, and a check on every pull request keeps the table and the cells in step.
 
 | Axis | Value | Cells | Proved by |
 |---|---|---|---|
@@ -1618,7 +1668,7 @@ cells in step.
 | Engine | Spock 2.3-groovy-4.0, narrowed | all | `EngineSupportTest.a Spock specification is captured and selected` |
 | Host | `java` | all | `SelectionFunctionalTest.a change selects only the tests that reach it` |
 
-The same run captures a map on Linux and selects against it on Linux, and shows that a map from
+The same runs capture a map on Linux and select against it on Linux, and show that a map from
 another operating system is refused: one from Linux on macOS, and one from macOS on Linux, each run
 everything as `environment-changed` ([The environment fingerprint](#the-environment-fingerprint)).
 
@@ -2356,7 +2406,7 @@ test that runs brings those it depends on:
 A CI job starts with no map, so every run captures and none selects unless one is restored.
 
 On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-action), at the
-release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step that runs Gradle:
+release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step that runs Gradle or Maven:
 
 ```yaml
     steps:
@@ -2663,14 +2713,16 @@ selecting builds run your tests exactly as they did.
 Not in every build, and not on pull requests: one job records with `isolatedCapture`, and the other
 builds use its map.
 
-- **On each push to the default branch**, when the extra recording time is acceptable. Recording took
+- **On each push to the default branch** (`isolated-capture: true` with yoriwake-action), when the extra
+  recording time is acceptable. Recording took
   3.48 times as long (median of 36 Gradle projects, 2 or 4 test JVMs at a time; one at a time takes longer).
 - **Nightly**, when recording is slow or merges are frequent. The map is then up to a day old, so a pull
   request may run more tests.
   - No other job may save a map over the nightly one: a full run without the setting records again as
     usual and replaces it.
-  - Not with [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) for now: it saves a map on every
-    push to the default branch too, and pull requests restore the newest. Record on each push there, in the job that
+  - With [yoriwake-action](https://github.com/zeuspizza/yoriwake-action#when-to-record-in-isolation), from
+    `v0.15.0` on, set `isolated-capture: nightly` and add an `on: schedule` trigger to the workflow. Scheduled runs then
+    record in isolation and save the map, and pushes to the default branch run every test and save none. Set it in the job that
     also runs on pull requests: a map is restored only by the workflow and job that saved it.
 
 #### Which setting to choose
@@ -2720,9 +2772,11 @@ mvn verify -Dyoriwake.isolatedCapture                         # Maven
 - **Every run that records needs the setting.** A later full run without it, an
   [observing](#observing-before-you-select) one included, records again as usual and replaces the map: most
   edits then run every test again. A selecting run leaves the map alone.
-- **A very large suite needs more memory to record this way.** Recording 15,118 tests of rxjava with
-  `isolatedCapture`, Gradle's daemon ran out of it as it wrote the map, and later runs found none they
-  could use. Give it more, such as `org.gradle.jvmargs=-Xmx2g`.
+- **A very large suite takes memory to record this way**, in the build tool's own process, as it writes the
+  map. Recording rxjava's 1,354 test classes, each in a JVM of its own, writing it takes about 200 MB of
+  heap, and fits in the 512 MB Gradle has by default. Up to 0.14.0 it took about 1 GB and ran out there. If a
+  larger suite still runs out, the line says which setting to raise: `org.gradle.jvmargs` on Gradle,
+  `MAVEN_OPTS` or `.mvn/jvm.config` on Maven.
 - **Every project measured, one by one:** [results](results.md).
 
 #### When a test fails only in its own JVM
@@ -5506,7 +5560,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
   `-Dyoriwake.looseSourcesUnread`, `-Dyoriwake.failFastOrder`, `-Dyoriwake.namedTestsHint`,
-  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`,
+  `-Dyoriwake.maxUncoveredChangedLines`, `-Dyoriwake.carryCoverage`, `-Dyoriwake.reportDeselected`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -5522,7 +5576,7 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>` and `<carryCoverage>`, which their `-D`
+  six. So are `<namedTestsHint>`, `<maxUncoveredChangedLines>`, `<carryCoverage>` and `<reportDeselected>`, which their `-D`
   overrides, and `<failFastOrder>`, whose `false` the `-D` does not override. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
@@ -5610,10 +5664,9 @@ plugin is on Maven Central from 0.4.0, signed with the same key as the Gradle pl
   compared with the test JVM's environment either: a test that reads it runs with another value,
   when Maven is started elsewhere, without being selected for it. A complement run still compares
   it.
-- **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
+- **CI**: on GitHub Actions, yoriwake-action does this. Elsewhere, cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
   out `.yoriwake/yoriwake/*/raw`, `.yoriwake/yoriwake/*/selection.tsv` and `.yoriwake/yoriwake-runs`,
-  the runs kept for [a report](#what-selection-left-out). yoriwake-action runs
-  Gradle only.
+  the runs kept for [a report](#what-selection-left-out).
 - **Other modules**: an execution reaches a reactor module its build names anywhere: a dependency
   of any scope, an annotation processor path, a plugin, extension or plugin dependency, coordinates
   in any plugin's configuration, or a path into it, or above it, among what the fork is handed: its
@@ -6069,7 +6122,7 @@ that names the release that wrote the list rather than one that reads like a cha
 purge the cache over it: the default branch's next run restores narrowing.
 
 Two other messages are not upgrades: a map holding records but no `schema-version` is a capture
-that died partway (delete the directory and capture again), and a directory with neither predates
+that died partway, which the next run of the whole task replaces, and a directory with neither predates
 format versioning.
 
 ### From 0.1.0 to 0.2.0

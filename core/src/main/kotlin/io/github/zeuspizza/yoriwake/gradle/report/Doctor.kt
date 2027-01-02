@@ -167,6 +167,8 @@ internal object Doctor {
         /** Null where the doctor does not read the CI system's triggers (only GitHub's and GitLab's). */
         val pullRequests: Boolean? = false,
         val viaAction: Boolean = false,
+        /** Whether it sets the action's `isolated-capture` input. */
+        val isolatedInput: Boolean = false,
         val trustsMaps: Boolean = false,
         /** Whether it runs on a schedule (GitHub `schedule:`, GitLab's `schedule` pipeline source, Jenkins `cron`). */
         val scheduled: Boolean = false,
@@ -184,8 +186,6 @@ internal object Doctor {
         val flag: String,
         val cacheDir: String,
         val runsBuild: Regex,
-        /** Whether zeuspizza/yoriwake-action runs this tool's builds. */
-        val action: Boolean,
         /** Where the test JVM's Java is chosen. */
         val javaFrom: String,
         /** Why the test JVM's Java version was not read. */
@@ -195,12 +195,12 @@ internal object Doctor {
         val extensionDsl: Boolean,
     ) {
         GRADLE(
-            "Gradle", Token.GRADLE_VERSION, "-P", ".gradle/yoriwake", Regex("gradlew|gradle "), true,
+            "Gradle", Token.GRADLE_VERSION, "-P", ".gradle/yoriwake", Regex("gradlew|gradle "),
             "the test task's javaLauncher", "the test task's launcher did not say",
             "yoriwake { alwaysRun.add(\"<test class or glob>\") }", extensionDsl = true,
         ),
         MAVEN(
-            "Maven", Token.MAVEN_VERSION, "-D", ".yoriwake", Regex("mvnw|mvn "), false,
+            "Maven", Token.MAVEN_VERSION, "-D", ".yoriwake", Regex("mvnw|mvn "),
             "Surefire's or Failsafe's jvm, or a toolchain",
             "the POM or the command line names another JDK (Surefire's or Failsafe's jvm, or a toolchain), whose version is not read here",
             "-D${SettingsCatalog.ALWAYS_RUN}=<test class or glob>  (or the module's <alwaysRun>)",
@@ -252,13 +252,14 @@ internal object Doctor {
                 path = file.relativeTo(root).invariantSeparatorsPath,
                 github = github,
                 runsBuild = host.runsBuild.containsMatchIn(text),
-                cachesMap = text.contains(host.cacheDir) || host.action && text.contains("yoriwake-action"),
+                cachesMap = text.contains(host.cacheDir) || text.contains(ACTION),
                 pullRequests = when {
                     github -> PULL_REQUEST.containsMatchIn(text)
                     file.name == ".gitlab-ci.yml" -> text.contains("merge_request")
                     else -> null
                 },
-                viaAction = host.action && text.contains("yoriwake-action"),
+                viaAction = text.contains(ACTION),
+                isolatedInput = ISOLATED_INPUT.containsMatchIn(text),
                 trustsMaps = text.contains("trustedMaps"),
                 scheduled = SCHEDULED.containsMatchIn(text),
                 selects = text.contains(SettingNames.SELECT),
@@ -266,6 +267,25 @@ internal object Doctor {
             )
         }
     }.getOrNull()
+
+    /**
+     * How a build that runs through zeuspizza/yoriwake-action, whose `isolated-capture` input no
+     * [ci] file sets, records with `isolatedCapture` once a night; nothing for any other build.
+     */
+    fun nightlyIsolation(ci: List<CiFile>?): List<String> {
+        val files = ci.orEmpty().filter { it.github && it.viaAction }
+        if (files.isEmpty() || files.any { it.isolatedInput }) return emptyList()
+        return listOf(
+            "${files.joinToString { it.path }} ${if (files.size == 1) "runs" else "run"} yoriwake-action, which can record with isolatedCapture once a night instead",
+            "of on every merge: set isolated-capture: nightly on that step, in a workflow with an on: schedule trigger. That needs",
+            "yoriwake-action 0.15.0 or later; an older one records as if it were not set. See $REFERENCE#when-to-record-in-isolation",
+        )
+    }
+
+    private const val ACTION = "yoriwake-action"
+
+    /** The input itself, not `isolated-capture-forks`, which does nothing without it. */
+    private val ISOLATED_INPUT = Regex("""\bisolated-capture\b(?!-)""")
 
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
 
@@ -394,7 +414,7 @@ internal object Doctor {
                 findings += Finding(
                     Token.CI_RECIPE.token, Severity.INFO,
                     "CI configuration: ${ci.joinToString(", ") { it.path }}",
-                    if (host.action && ci.any(CiFile::github)) {
+                    if (ci.any(CiFile::github)) {
                         "on GitHub Actions, run the build through zeuspizza/yoriwake-action, which caches the map; see $REFERENCE#ci"
                     } else {
                         "cache $cacheDir between builds and restore the newest; see $REFERENCE#without-the-action"
@@ -411,8 +431,7 @@ internal object Doctor {
                     recommended += Finding(
                         Token.CACHE_STEP.token, Severity.INFO,
                         "keep the map between CI builds: it changes which tests run on no build, only whether a map exists to select from",
-                        line = if (host.action) "uses: zeuspizza/yoriwake-action (or a cache step for $cacheDir; $REFERENCE#without-the-action)"
-                        else "a cache step for $cacheDir ($REFERENCE#without-the-action)",
+                        line = "uses: zeuspizza/yoriwake-action (or a cache step for $cacheDir; $REFERENCE#without-the-action)",
                     )
                 }
             }

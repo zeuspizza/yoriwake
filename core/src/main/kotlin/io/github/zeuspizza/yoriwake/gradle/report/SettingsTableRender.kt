@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import java.io.File
 import java.util.Locale
@@ -42,12 +43,14 @@ private const val AFTER_A_TRIAL = "What to try comes with the first recording on
 
 /**
  * [table]'s lines, after a first recording ([recording]) or in the doctor, whose table says every
- * setting where the other counts the rare ones. Commands only where they work as printed.
+ * setting where the other counts the rare ones. Commands only where they work as printed. [ci] is the
+ * build's CI configuration, which only the doctor reads.
  */
 internal fun SettingsTable.lines(
     table: SettingsTable.Table,
     recording: Boolean,
     where: SettingsTable.Where = SettingsTable.Where.HERE,
+    ci: List<Doctor.CiFile>? = null,
 ): List<String> = buildList {
     val size = "${tests(table.tests)}, ${duration(table.seconds)}"
     if (recording) {
@@ -74,11 +77,19 @@ internal fun SettingsTable.lines(
     cells.forEach { row -> add("  " + widths.indices.joinToString("") { row[it].padEnd(widths[it]) } + row.last()) }
     if (table.leftOut.isNotEmpty()) add("Not counted, as no map of it can be read: ${table.leftOut.joinToString()}")
     when (where) {
-        SettingsTable.Where.HERE -> addAll(advice(table))
+        SettingsTable.Where.HERE -> {
+            addAll(advice(table))
+            if (table.advice in WORTH_A_TRY && table.rows.any { it.name == SettingsCatalog.isolatedCapture.name }) {
+                addAll(Doctor.nightlyIsolation(ci))
+            }
+        }
         SettingsTable.Where.TRIAL -> add(AFTER_A_TRIAL)
         SettingsTable.Where.INCLUDED_BUILD -> add(IN_ITS_OWN_BUILD)
     }
 }
+
+/** The advice that leaves a setting to try; the rest says to keep what is on. */
+private val WORTH_A_TRY = setOf(SettingsTable.Advice.TRY_BUDGET, SettingsTable.Advice.MEASURE, SettingsTable.Advice.CANNOT_TELL)
 
 private fun advice(table: SettingsTable.Table): List<String> {
     val share = (table.rows.first().tests as? SettingsTable.Tests.Share)?.share ?: 1.0

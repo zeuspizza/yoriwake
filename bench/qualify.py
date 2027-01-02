@@ -42,6 +42,7 @@ sys.path.insert(0, HERE)
 
 from process import STALLED, run  # noqa: E402
 import run as harness  # noqa: E402
+import junit_xml  # noqa: E402
 import maven_build  # noqa: E402
 import own_processes  # noqa: E402
 
@@ -247,7 +248,7 @@ def test_counts(checkout, module_dir, task, since, build="build"):
             continue
         match = re.search(r'tests="(\d+)".*?failures="(\d+)".*?errors="(\d+)"', head, re.S)
         if match:
-            total += int(match.group(1))
+            total += int(match.group(1)) - junit_xml.count_left_out(path)
             failed += int(match.group(2)) + int(match.group(3))
         elapsed = re.search(r'\stime="([\d.]+)"', head)
         if elapsed:
@@ -596,7 +597,7 @@ def maven_test_counts(checkout, module_dir, reports, since):
             continue
         attributes = dict(re.findall(r'(\w+)="([^"]*)"', suite.group(0)))
         try:
-            total += int(attributes.get("tests", 0))
+            total += int(attributes.get("tests", 0)) - junit_xml.count_left_out(path)
             failed += int(attributes.get("failures", 0)) + int(attributes.get("errors", 0))
             test_seconds += float(attributes.get("time", 0) or 0)
         except ValueError:

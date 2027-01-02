@@ -130,6 +130,8 @@ internal class DecodeRun(
     private val environmentReads: (() -> EnvironmentFingerprint.Handed?)? = null,
     /** Whether the host's own reports show that this run ran no test; false where they cannot say. */
     private val noTestRan: () -> Boolean = { false },
+    /** As [noTestRan], for a run that may have failed for it, such as one whose test JVM could not start. */
+    private val noTestStarted: () -> Boolean = noTestRan,
     /** Whether an `alwaysRun` entry that matched no test here is a warning, or only said. */
     private val warnsOfUnmatchedPins: Boolean = true,
     /** Whether the build tool counts the test task or execution as failed. */
@@ -153,6 +155,8 @@ internal class DecodeRun(
     private val failurePolicy: Outcomes.Policy = Outcomes.Policy(),
     /** The build tool, whose settings [SharedJvmAdvice] names. */
     private val host: Doctor.Host,
+    /** Where the build tool's own process is given its heap. */
+    private val heapSetting: String,
     /** Whether a budget is set beside `isolatedCapture`, and so holds once that is off. */
     private val budgetBeside: Boolean = false,
     /** Whether the build tool left some of the task's test classes out by their files, as Surefire's `excludes` do. */
@@ -260,14 +264,52 @@ internal class DecodeRun(
      * After a run beside [other] that did not pass: which tests failed may have gone with the records the
      * other build cleared, and one the map says passed could be left out next.
      */
-    private fun forgetMap(other: String) {
-        val had = SettingsTable.currentSchema(mapDir)
-        File(mapDir, AgentContract.MAP_DIGEST_FILE).delete()
-        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).delete()
+    private fun forgetMap(other: String, had: Boolean = SettingsTable.currentSchema(mapDir)) {
+        if (had) unfinish(OVERLAPPED)
         logger.lifecycle(
             "[yoriwake] $taskPath: ${besideAnother(other)}, so this run's coverage was not kept" +
                 if (had) "; as it did not pass, the next run runs every test." else "."
         )
+    }
+
+    /** Takes the map out of use for [why], which the next selecting run and the audit name. */
+    private fun unfinish(why: String) {
+        File(mapDir, AgentContract.MAP_DIGEST_FILE).delete()
+        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).delete()
+        Audit.TaskFacts.recordDecodeRefusal(mapDir, why)
+    }
+
+    /**
+     * Marks the tests this run saw fail or skip in the map it may leave, so that they run again. Returns
+     * how many, or null where not every failure could be told: the map would say of a failing test that
+     * it passes. [strict] asks for that: the records need not hold a class that failed outside its tests,
+     * so a run that is not known to have passed needs a report written [since] it began, and one that is
+     * known to have failed needs a failure in either.
+     */
+    private fun markFailures(strict: Boolean, since: Long = 0): Int? {
+        val asked = strict && !BuildsAtOnce.passed(mapDir)
+        if (asked && !JUnitXmlFailures.complete(junitXml, since)) return null
+        // Read on its own: a report that cannot be read must not cost the failures the agent's
+        // own records hold.
+        val reported = if (strict && !asked) emptySet() else runCatching {
+            JUnitXmlFailures.classes(junitXml, since) { report, problem ->
+                logger.warn("[yoriwake] $taskPath could not read $report for failures ($problem)")
+            }
+        }.getOrElse { problem ->
+            logger.warn("[yoriwake] $taskPath could not read the run's JUnit XML report for failures ($problem)")
+            emptySet()
+        }
+        return runCatching {
+            if (asked && reported.isEmpty() && !CoverageDecoder.sawFailure(mapDir)) {
+                if (BuildsAtOnce.failed(mapDir) || unaccounted() != null) return null
+            }
+            // Asked first: marking failures leaves a map as good as it was, and one from elsewhere no better.
+            val vouchedFor = !CoverageDecoder.carriesNothing(mapDir, reported) && MapProvenance.isVouchedFor(rootDir, mapDir, listedDigest)
+            CoverageDecoder.carryFailures(mapDir, reported).also { if (it > 0) writeDigest(taskPath, vouchedFor) }
+        }.getOrElse { problem ->
+            logger.warn("[yoriwake] $taskPath could not mark this run's failures in the map ($problem)")
+            null
+        }
     }
 
     private fun besideAnother(other: String) =
@@ -276,6 +318,8 @@ internal class DecodeRun(
             else ", or was killed on another machine or in a container: then delete ${ChangeSetFile.running(mapDir, other)}"
 
     private fun decodeRun() {
+        // Taken before the marker goes: a report older than it is an earlier run's.
+        val startedAt = ranMarker(CoverageDecoder.recordsDir(mapDir)).lastModified()
         val hadMap = SettingsTable.currentSchema(mapDir)
         if (selecting) Audit.TaskFacts.recordPlainNarrowed(mapDir)
         val marker = ranMarker(CoverageDecoder.recordsDir(mapDir))
@@ -493,15 +537,13 @@ internal class DecodeRun(
             )
         }
         val datesMap = observedEverything && unfinished.isEmpty() && !headMoved && !reflogMoved
-        // Keyed on running everything, not on the decode stamping the map: a full run with no worker
-        // records returns before any stamp, and the count must still reset there.
-        recordSchedule(taskPath, fullRun = datesMap)
         // Another build may have cleared this run's, or left its own.
         val hasWorkerRecords = other != null || CoverageDecoder.recordsDir(mapDir).listFiles().orEmpty()
             .any { it.isDirectory && it.name.startsWith(AgentContract.WORKER_DIR_PREFIX) }
         // Merged undated, these records would describe code the stamp's commit does not hold, and a
         // later change that undoes it would be in no diff. Kept, the map stays at one commit.
         if (!datesMap && hasWorkerRecords) {
+            recordSchedule(taskPath, fullRun = false)
             val reason = when {
                 // A narrowed selecting run is not a capture; it never meant to write the map.
                 selecting && !executedEverything -> null
@@ -513,24 +555,11 @@ internal class DecodeRun(
                 startReflogs.second != reflogsNow.second -> "the stash's reflog changed during the run"
                 else -> "the run could not be dated"
             }
-            // Read on its own: a report that cannot be read must not cost the failures the agent's
-            // own records hold.
-            val reported = runCatching {
-                JUnitXmlFailures.classes(junitXml) { report, problem ->
-                    logger.warn("[yoriwake] $taskPath could not read $report for failures ($problem)")
-                }
-            }.getOrElse { problem ->
-                logger.warn("[yoriwake] $taskPath could not read the run's JUnit XML report for failures ($problem)")
-                emptySet()
-            }
-            // Asked first: marking failures leaves a map as good as it was, and one from elsewhere no better.
-            val vouchedFor = !CoverageDecoder.carriesNothing(mapDir, reported) && MapProvenance.isVouchedFor(rootDir, mapDir, listedDigest)
-            val failures = runCatching { CoverageDecoder.carryFailures(mapDir, reported) }.getOrElse { problem ->
-                logger.warn("[yoriwake] $taskPath could not mark this run's failures in the map ($problem)")
-                0
-            }
-            if (failures > 0) {
-                writeDigest(taskPath, vouchedFor)
+            val failures = markFailures(strict = false)
+            if (failures == null) {
+                unfinish(UNMARKED)
+                logger.warn("[yoriwake] $taskPath: as the map would say that they pass, the next selecting run runs every test.")
+                return
             }
             val kept = if (failures == 0) "" else ", except that the $failures test(s) it saw fail or skip keep that outcome"
             if (reason == null) {
@@ -543,6 +572,16 @@ internal class DecodeRun(
             }
             return
         }
+        // Before the decode: one that fails leaves the older map, and one that is killed marks nothing any more.
+        // Without records or a test JVM that ran, there is no failure to mark.
+        val marked = if (!hadMap || !hasWorkerRecords && (selecting || BuildsAtOnce.noneEnded(mapDir) || runCatching(noTestStarted).getOrDefault(false))) 0
+        else markFailures(strict = true, since = startedAt)
+        // At once: the decode may be killed, and the test JVM would read the map as it is.
+        if (marked == null) unfinish(UNMARKED)
+        if (marked == null) logger.info("[yoriwake] $taskPath: which tests failed in this run, if any, could not all be told, so the older map is out of use until this one is written")
+        // Recorded as stopped until it ends, so that an older failure never explains one that was killed.
+        val refusedBefore = Audit.TaskFacts.read(mapDir).decodeRefused
+        Audit.TaskFacts.recordDecodeRefusal(mapDir, Audit.TaskFacts.DECODE_STOPPED)
         val artifacts = if (datesMap) {
             runCatching { taskArtifacts() }.getOrNull()
         } else {
@@ -561,6 +600,7 @@ internal class DecodeRun(
         // Only a capture that dates the map writes them; read once for both tables.
         val constantFields = if (!datesTheMap) null else runCatching { artifacts?.constantFields() }.getOrNull()
         var readsKnown = true
+        var wrote = false
         val outcome = runCatching {
             CoverageDecoder.decode(
                 mapDir,
@@ -698,6 +738,8 @@ internal class DecodeRun(
                 mainClasses = artifacts?.let { LineTable.MainClasses(it.unobservedJvmRunner(), it::visitMainClasses) },
                 leavesClassesOut = leavesClassesOut,
                 keepsProbesUnder = keepsProbesUnder,
+                beforeWriting = { wrote = true },
+                olderMapGivenUp = marked == null,
                 requireAlone = { BuildsAtOnce.other(mapDir)?.let { throw CoverageDecoder.NotAlone(besideAnother(it)) } },
             )
         }
@@ -706,23 +748,33 @@ internal class DecodeRun(
             val began = if (result.getOrNull() == null) BuildsAtOnce.other(mapDir) else null
             if (began == null) result else Result.failure(CoverageDecoder.NotAlone(besideAnother(began)))
         }
-        // A map we cannot write leaves the previous one alone; it never fails someone
-        // else's tests from inside a finalizer.
+        // Keyed on running everything, not on the decode stamping the map: a full run with no worker
+        // records returns before any stamp, and the count must still reset there. One whose records
+        // could not be kept leaves the map as old as it was.
+        recordSchedule(taskPath, fullRun = datesMap && outcome.isSuccess)
+        // Nothing was written, which says nothing of whether merging works now: what was known of it stands.
+        if (!wrote) Audit.TaskFacts.recordDecodeRefusal(mapDir, refusedBefore)
+        // It never fails someone else's tests from inside a finalizer.
         outcome.onFailure {
             if (it is CoverageDecoder.NotAlone) {
-                if (!BuildsAtOnce.passed(mapDir)) return forgetMap(BuildsAtOnce.other(mapDir).orEmpty())
+                if (wrote) unfinish(OVERLAPPED)
+                if (!BuildsAtOnce.passed(mapDir)) return forgetMap(BuildsAtOnce.other(mapDir).orEmpty(), hadMap)
                 logger.lifecycle(
                     "[yoriwake] $taskPath: ${it.message}, so this run's coverage was not kept" +
                         if (hadMap && !SettingsTable.currentSchema(mapDir)) ", and the next run records the map again." else "."
                 )
                 return
             }
-            // Recorded for `yoriwakeAudit`, not only warned: the kept map looks healthy
-            // while it ages.
-            Audit.TaskFacts.recordDecodeRefusal(mapDir, it.toString())
-            // It may have written part of the map, so its digest no longer describes it.
-            runCatching { File(mapDir, AgentContract.MAP_DIGEST_FILE).delete() }
-            logger.warn("[yoriwake] $taskPath could not update the map ($it)")
+            val kept = if (hadMap && !wrote) marked else null
+            // Recorded for `yoriwakeAudit`, not only warned: a kept map looks healthy while it ages.
+            if (kept == null) unfinish(it.toString()) else Audit.TaskFacts.recordDecodeRefusal(mapDir, it.toString())
+            logger.warn(
+                "[yoriwake] $taskPath could not update the map ($it)" + when (kept) {
+                    null -> ", so the next selecting run runs every test"
+                    0 -> ", so the older map stays as it was"
+                    else -> ", so the older map stays, with the $kept test(s) this run saw fail or skip marked to run"
+                } + ".${heapAdvice(host, heapSetting, it)}"
+            )
             return
         }
         when (val decoded = outcome.getOrNull()) {
@@ -743,8 +795,11 @@ internal class DecodeRun(
                 Audit.TaskFacts.recordCoverage(mapDir, false)
                 logger.warn(
                     "[yoriwake] $taskPath ran but recorded no coverage, so no map was built and " +
-                        "selection will never narrow anything here. $noCoverageCause The previous map at " +
-                        "$mapDir is unchanged."
+                        "selection will never narrow anything here. $noCoverageCause The previous map at $mapDir " + when (marked) {
+                        null -> "was given up, as not every test that failed could be marked in it."
+                        0 -> "is unchanged."
+                        else -> "stays, with the $marked test(s) this run saw fail or skip marked to run."
+                    }
                 )
             }
             else -> {
@@ -976,6 +1031,26 @@ internal class DecodeRun(
         /** Of the last build decoded here: whether the tree its snapshot of this id holds was clean. */
         @Volatile
         private var cleanStart: Pair<String, Boolean?>? = null
+
+        /** What a heap that ran out says, unlike the other limits an `OutOfMemoryError` stands for. */
+        private val HEAP_RAN_OUT = listOf("heap space", "GC overhead limit")
+
+        /** The heap a recording of 15,118 tests in 1,354 test JVMs was seen to finish in, with room to spare. */
+        private const val ENOUGH_HEAP_MB = 1024L
+
+        /** What to change after [problem], where it is this process's heap that ran out; empty for any other. */
+        fun heapAdvice(host: Doctor.Host, setting: String, problem: Throwable): String =
+            if (problem !is OutOfMemoryError || HEAP_RAN_OUT.none { it in problem.message.orEmpty() }) ""
+            else heapAdvice(host, setting, Runtime.getRuntime().maxMemory() / (1024 * 1024))
+
+        /** How [host]'s process, with [heapMb] of heap, is given more in [setting]. Some collectors count a part of `-Xmx` out of it. */
+        fun heapAdvice(host: Doctor.Host, setting: String, heapMb: Long): String =
+            " ${host.tool} had $heapMb MB of heap: give it " +
+                (if (heapMb < ENOUGH_HEAP_MB * 85 / 100) "-Xmx${ENOUGH_HEAP_MB}m or more" else "more than that") +
+                " in $setting, then record again."
+
+        private const val OVERLAPPED = Audit.TaskFacts.GIVEN_UP + "another build ran this test task at the same time"
+        private const val UNMARKED = Audit.TaskFacts.GIVEN_UP + "not every test that failed in a later run could be marked in it"
 
         private const val NO_WORK = "the test task did no work"
 

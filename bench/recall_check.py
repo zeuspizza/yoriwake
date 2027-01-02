@@ -26,6 +26,7 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import junit_xml  # noqa: E402
 import checkout as yoriwake_checkout  # noqa: E402  (the one place the checkout is resolved)
 INIT_SCRIPT = os.path.join(yoriwake_checkout.ROOT, "scripts", "yoriwake.init.gradle.kts")
 
@@ -294,6 +295,8 @@ def results(repo, module, since):
         except ET.ParseError:
             continue
         for case in root.iter("testcase"):
+            if junit_xml.left_out(case):
+                continue
             key = (case.get("classname"), case.get("name"))
             ran.add(key)
             if case.find("failure") is not None or case.find("error") is not None:

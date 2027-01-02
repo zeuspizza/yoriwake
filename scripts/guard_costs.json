@@ -8,10 +8,12 @@
   "functional/ChangedCoverageFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
+  "functional/ReportDeselectedFunctionalTest",
   "maven/CarryCoverageFunctionalTest",
   "maven/ChangedCoverageFunctionalTest",
   "maven/PitestFunctionalTest",
-  "maven/QueryHtmlFunctionalTest"
+  "maven/QueryHtmlFunctionalTest",
+  "maven/ReportDeselectedFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -139,6 +141,7 @@
   "functional/PlainRunnerSelectionFunctionalTest": {"baseline": 40, "guard": 40},
   "functional/QueryFunctionalTest": {"baseline": 35, "guard": 31},
   "functional/RefusalFunctionalTest": {"baseline": 38, "guard": 35},
+  "functional/ReportDeselectedFunctionalTest": {"baseline": 90, "guard": 30},
   "functional/ReusedCloneFunctionalTest": {"baseline": 47, "guard": 45},
   "functional/RevertAfterUndatedCaptureFunctionalTest": {"baseline": 64, "guard": 56},
   "functional/RunOfNoTestFunctionalTest": {"baseline": 38, "guard": 32},
@@ -192,6 +195,7 @@
   "maven/QueryHtmlFunctionalTest": {"baseline": 60, "guard": 40},
   "maven/ReleasedDependenciesFunctionalTest": {"baseline": 46, "guard": 48},
   "maven/ReplayFunctionalTest": {"baseline": 126, "guard": 74},
+  "maven/ReportDeselectedFunctionalTest": {"baseline": 90, "guard": 30},
   "maven/ReusedCloneFunctionalTest": {"baseline": 46, "guard": 38},
   "maven/ScopeFunctionalTest": {"baseline": 55, "guard": 35},
   "maven/SelectionFunctionalTest": {"baseline": 58, "guard": 58},

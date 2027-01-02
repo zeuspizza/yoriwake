@@ -187,6 +187,10 @@ full-run-kind	no-coverage-for-changed-bytes
 full-run-kind	startup-coverage
 full-run-kind	test-jvm-unsupported
 full-run-kind	unmappable-paths
+left-out-name	named
+left-out-name	not-reported
+left-out-name	template
+left-out-name	unnamed
 line-only-kept	asked
 line-only-kept	class-unmatched
 line-only-kept	class-vanished

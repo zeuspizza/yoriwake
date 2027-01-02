@@ -76,6 +76,13 @@ public final class AgentContract {
      */
     public static final String NATIVE_TEST_IDS_PROPERTY = "yoriwake.internal.nativeTestIds";
 
+    /**
+     * {@code true} when the build adds the tests this run leaves out to its JUnit XML report: each record
+     * then names them as a report would, in {@link #LEFT_OUT_NAME_LINE_PREFIX} lines. It decides nothing.
+     * Absent, the record is as it is without.
+     */
+    public static final String REPORT_DESELECTED_PROPERTY = "yoriwake.internal.reportDeselected";
+
     /** {@link #NARROW_PLAIN_RUNNERS_PROPERTY}'s value for plain JUnit 4. */
     public static final String NARROW_PLAIN_JUNIT4 = "junit4";
 
@@ -1340,6 +1347,27 @@ public final class AgentContract {
      * after the observation lines.
      */
     public static final String RAN_LINE_PREFIX = "#=";
+
+    /**
+     * Starts a left-out name line, {@code #~test \t kind}, one per excluded row whose names could be read, after the ran lines,
+     * only under {@link #REPORT_DESELECTED_PROPERTY}. A {@link #LEFT_OUT_NAMED} one goes on with what a
+     * report may call the test: {@code class \t the class's display name \t its title \t the test's
+     * display name \t its legacy reporting name}. The title is the class's {@code @DisplayName}, else
+     * its legacy reporting name.
+     */
+    public static final String LEFT_OUT_NAME_LINE_PREFIX = "#~";
+
+    /** The test's names follow. */
+    public static final String LEFT_OUT_NAMED = "named";
+
+    /** Its tests are named only as they run, such as a {@code @ParameterizedTest}'s invocations. */
+    public static final String LEFT_OUT_TEMPLATE = "template";
+
+    /** Nothing tells the class a report would file it under, or whether the build runs it at all. */
+    public static final String LEFT_OUT_UNNAMED = "unnamed";
+
+    /** The build's own filters leave it out too, or it is no test. */
+    public static final String LEFT_OUT_NOT_REPORTED = "not-reported";
 
     /** The run's {@link #RUN_TOKEN_PROPERTY}, noted only when the run was given one. */
     public static final String RUN_TOKEN_NOTE = "run-token";

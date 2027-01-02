@@ -236,3 +236,8 @@ drop_empty_sources = [
 # tests on the default daemon heap and left a map with no scope file, which then forced
 # every later run.
 daemon_jvmargs = "-Xmx4g"
+
+# Its recording within an isolated-capture budget takes longer than the minutes a sweep's job has left
+# beside the isolated recording. The sweep still tries, and only warns when it runs out of time.
+# Remove this once the recording is there: the sweep's run page says so.
+budget_recording_may_lack = "its isolated recording takes the whole job"

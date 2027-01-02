@@ -51,6 +51,47 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `a red recording whose reports are an earlier run's gives the older map up before it is read`(@TempDir dir: File) {
+        val project = captured(dir)
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \"", "\"Bye, \"") }
+
+        val red = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-DdisableXmlReport=true", "-X").output
+
+        assertContains(red, "BUILD FAILURE")
+        assertContains(red, "so the older map is out of use until this one is written")
+    }
+
+    @Test
+    fun `a test JVM that cannot start costs no map`(@TempDir dir: File) {
+        val project = captured(dir)
+        val version = File(File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }, "schema-version")
+        assertTrue(version.isFile)
+
+        val red = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Djvm=no-such-java").output
+
+        assertContains(red, "BUILD FAILURE")
+        assertContains(red, "is unchanged.", message = "the run was decoded")
+        assertTrue(version.isFile, red)
+    }
+
+    @Test
+    fun `the run after a recording that broke off while it wrote the map says so and runs every test`(@TempDir dir: File) {
+        val project = captured(dir)
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        val inTheWay = File(map, "first-touch.tsv.tmp").apply { resolve("x").mkdirs() }
+        assertContains(FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output, "so the next selecting run runs every test")
+        inTheWay.deleteRecursively()
+        editGreeter(project)
+
+        val output = selecting(project)
+
+        assertContains(output, "lib surefire:test (default-test): the last recording did not finish (java.io.FileNotFoundException")
+        assertFalse("annotations" in output || "environment" in output, output)
+        assertContains(output, "Running dev.demo.lib.CounterTest")
+        assertContains(output, "Running dev.demo.lib.GreeterTest")
+    }
+
+    @Test
     fun `a recording run and a selecting run that leaves tests out print nothing into the result files`(@TempDir dir: File) {
         val project = captured(dir)
 

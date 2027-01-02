@@ -47,5 +47,6 @@ internal object SettingNames {
     const val NAMED_TESTS_HINT = "yoriwake.namedTestsHint"
     const val FAIL_FAST_ORDER = "yoriwake.failFastOrder"
     const val CARRY_COVERAGE = "yoriwake.carryCoverage"
+    const val REPORT_DESELECTED = "yoriwake.reportDeselected"
     const val MAX_UNCOVERED_CHANGED_LINES = "yoriwake.maxUncoveredChangedLines"
 }

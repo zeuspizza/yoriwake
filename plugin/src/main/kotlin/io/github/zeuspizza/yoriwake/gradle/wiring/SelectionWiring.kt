@@ -930,6 +930,8 @@ private fun TestTaskWiring.refuseAnUnverifiedMap(
         // A declined run leaves the map exactly as it was: no check, no clear.
         if (refusedAtExecution(test)) return@doFirst
         val (kind, reason) = MapProvenance.verify(mapDir, listed).refusal ?: return@doFirst
+        // First, as a map no recording finished is on no list either.
+        SelectingStep.sayUnfinished(GradleSelectingHost(test, jacoco, mapDir), mapDir)
         // Optimistic mode never writes the map, so it leaves the untrusted one to a safe run to replace.
         val optimistic = test.systemProperties[AgentContract.MODE_PROPERTY]?.toString() == Strictness.OPTIMISTIC.token()
         test.logger.lifecycle(
