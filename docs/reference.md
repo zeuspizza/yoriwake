@@ -5835,7 +5835,8 @@ pass. `yoriwakeMcpSetup` or `yoriwake:mcp-setup` puts the jar there. It
 2. runs the safe selection in all of them, and in full the JVM test tasks yoriwake does not watch (of a
    project without the plugin, or registered once every project is evaluated): on Gradle `--continue`
    with each test task's name and `--rerun`, on Maven `--fail-at-end verify` with Apache's build cache off, both offline,
-   on Gradle with configure on demand off, under which yoriwake declines (steps 1 and 2 alike), and
+   on Gradle with configure on demand off, under which yoriwake declines, and without watching the file system, so
+   that Gradle looks at the files itself (steps 1 and 2 alike), and
 3. compares the project's files before and after that run, and reads what each task of that very run
    [says of itself](#what-a-run-says-of-itself).
 
