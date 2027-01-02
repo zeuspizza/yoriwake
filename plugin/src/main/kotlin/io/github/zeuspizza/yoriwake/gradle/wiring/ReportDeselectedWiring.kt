@@ -12,8 +12,12 @@ import org.gradle.api.tasks.testing.Test
 /** `reportDeselected` on Gradle: see [DeselectedXml]. */
 internal object ReportDeselectedWiring {
 
-    /** In the task's temporary directory: the reports a failed run added after Gradle had recorded the task's outputs. */
-    private fun created(test: Test) = File(test.temporaryDir, "yoriwake-reports.txt")
+    /**
+     * In the task's temporary directory: the reports a failed run added after Gradle had recorded the task's outputs.
+     * By its path, as asking the task for that directory makes it, in a build without the setting too.
+     */
+    private fun created(test: Test): Provider<File> =
+        test.project.layout.buildDirectory.file("tmp/${test.name}/yoriwake-reports.txt").map { it.asFile }
 
     /**
      * Removes what a failed run added, before any run of [test]: Gradle does not know those files as the task's,
@@ -21,8 +25,9 @@ internal object ReportDeselectedWiring {
      * its cache. A condition, as those are asked before Gradle looks at the outputs.
      */
     fun clearAlways(test: Test) {
+        val list = created(test)
         test.onlyIf("yoriwake removed the reports it added to a failed run") {
-            DeselectedXml.clear(created(it as Test))
+            DeselectedXml.clear(list.get())
             true
         }
     }
@@ -35,14 +40,14 @@ internal object ReportDeselectedWiring {
     /** After the steps of a passing run: Gradle records what they wrote as the task's own output, and removes it itself. */
     fun keepWithTheTask(test: Test) {
         val list = created(test)
-        test.doLast(YORIWAKE_ACTION) { list.delete() }
+        test.doLast(YORIWAKE_ACTION) { list.get().delete() }
     }
 
     fun step(test: Test, mapDir: File): AfterTest.Step {
         val xml = test.reports.junitXml
         // As the build leaves it once configured: it may move the report, or switch it off.
         val reports: Provider<File> = test.project.provider { xml.outputLocation.asFile.orNull?.takeIf { xml.required.getOrElse(true) } }
-        return Step(mapDir, created(test), reports)
+        return Step(mapDir, created(test).get(), reports)
     }
 
     private class Step(private val mapDir: File, private val created: File, private val reports: Provider<File>) : AfterTest.Step {
