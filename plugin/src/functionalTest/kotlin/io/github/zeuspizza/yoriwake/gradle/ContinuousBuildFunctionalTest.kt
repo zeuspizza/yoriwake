@@ -23,7 +23,8 @@ import kotlin.test.assertFalse
  * be left in a later one.
  *
  * Driven through the Tooling API, since TestKit cannot end a continuous build, with the plugin
- * resolved from the repository this build publishes to.
+ * resolved from the repository this build publishes to. These builds watch the files, as a continuous build
+ * needs it: an edit the system reports late starts its cycle late, and one it never reports ends the wait, red.
  */
 class ContinuousBuildFunctionalTest : FunctionalTestSupport() {
 

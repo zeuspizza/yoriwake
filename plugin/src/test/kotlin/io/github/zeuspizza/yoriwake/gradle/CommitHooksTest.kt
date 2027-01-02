@@ -232,7 +232,7 @@ class CommitHooksTest {
         seen.delete()
 
         assertEquals(0, git("commit", "-qm", "c", env = running).exit)
-        assertEquals(listOf("-q --console=plain yoriwakeRelated", ":test -Pyoriwake.select"), builds())
+        assertEquals(listOf("-q --console=plain --no-watch-fs yoriwakeRelated", ":test -Pyoriwake.select --no-watch-fs"), builds())
     }
 
     /** What the tests saw is then not what git is about to take. */
@@ -258,7 +258,7 @@ class CommitHooksTest {
         }
         seen.delete()
         assertEquals(0, git("commit", "-qm", "c", env = running + ("MODE" to "two")).exit)
-        assertEquals(listOf(":a:test", ":b:test"), builds().drop(1))
+        assertEquals(listOf(":a:test --no-watch-fs", ":b:test --no-watch-fs"), builds().drop(1))
     }
 
     @Test
@@ -440,7 +440,7 @@ class CommitHooksTest {
             assertEquals(1, ended.exit, "$mode: ${ended.output}")
             assertEquals(remote, done("rev-parse", "origin/main"), mode)
         }
-        assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$remote", builds().first())
+        assertEquals(listOf("-q --console=plain --no-watch-fs yoriwakeRelated -Pyoriwake.base=$remote", ":a:test --no-watch-fs"), builds().take(2))
         assertEquals(0, git("push", "-q", "origin", "main", env = running).exit)
     }
 
@@ -477,7 +477,7 @@ class CommitHooksTest {
         write("f", "1\n"); done("commit", "-qam", "one"); done("push", "-q", "--no-verify", "origin", "main:ahead")
         write("f", "2\n"); done("commit", "-qam", "two")
         assertEquals(0, git("push", "-q", "origin", "main:ahead", "main:main", env = running).exit)
-        assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$oldest", builds().first())
+        assertEquals("-q --console=plain --no-watch-fs yoriwakeRelated -Pyoriwake.base=$oldest", builds().first())
     }
 
     @Test
@@ -499,11 +499,11 @@ class CommitHooksTest {
         done("checkout", "-qb", "feature"); write("f", "1\n"); done("commit", "-qam", "covered")
         val unknown = git("push", "-q", "origin", "feature", env = running)
         assertContains(unknown.output, "what the remote has is not known here")
-        assertEquals("-q --console=plain yoriwakeRelated", builds().first())
+        assertEquals("-q --console=plain --no-watch-fs yoriwakeRelated", builds().first())
 
         done("remote", "set-head", "origin", "main"); seen.delete()
         assertEquals(0, git("push", "-q", "origin", "feature:another", env = running).exit)
-        assertEquals("-q --console=plain yoriwakeRelated -Pyoriwake.base=$remote", builds().first())
+        assertEquals("-q --console=plain --no-watch-fs yoriwakeRelated -Pyoriwake.base=$remote", builds().first())
     }
 
     @Test
@@ -511,7 +511,7 @@ class CommitHooksTest {
         for (name in listOf("pre-commit", "pre-push")) {
             val gradle = File(sources, "demo/hooks/$name").readLines()
             val maven = File(sources, "demo-maven/hooks/$name").readLines()
-            val own = { line: String -> line.startsWith("list='") || line.startsWith("base_flag=") }
+            val own = { line: String -> listOf("list='", "base_flag=", "run_flag=").any(line::startsWith) }
             assertEquals(gradle.filterNot(own), maven.filterNot(own), name)
         }
     }

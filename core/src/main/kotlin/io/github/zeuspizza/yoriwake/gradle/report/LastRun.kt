@@ -15,6 +15,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.JUnitXmlFailures
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSources
+import io.github.zeuspizza.yoriwake.gradle.change.UncompiledSources
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
 import java.io.File
@@ -60,6 +61,8 @@ internal object LastRun {
         val narrowsPlainRunners: Boolean = false,
         /** Whether the build itself knows that nothing was left out of a run asked to. */
         val leftNothingOut: Boolean = false,
+        /** The changed sources it ran without, as nothing had compiled them; see [UncompiledSources]. */
+        val uncompiled: List<String> = emptyList(),
     )
 
     const val RECORD = "record"
@@ -107,6 +110,9 @@ internal object LastRun {
         CHANGE_SET_EMPTY("change-set-empty"),
         DECLARATIONS_NOT_READ("declarations-not-read"),
     }
+
+    /** The tests ran on the classes of an earlier version of a changed source, which [Outcomes.Incomplete.detail] names. */
+    const val SOURCE_NOT_COMPILED = "source-not-compiled"
 
     private const val REPORTED_CLASS_MISSING = "reported-class-missing"
     private const val DEVELOCITY = "develocity"
@@ -219,6 +225,7 @@ internal object LastRun {
     private fun unseen(mapDir: File, run: Run, outcomes: Outcomes, since: Long): List<Outcomes.Incomplete> = buildList {
         val develocity = develocityRefusalMarker(CoverageDecoder.recordsDir(mapDir)).isFile
         val framework = Audit.TaskFacts.read(mapDir).framework
+        run.uncompiled.mapTo(this) { Outcomes.Incomplete(SOURCE_NOT_COMPILED, it) }
         if (develocity) add(Outcomes.Incomplete(DEVELOCITY, null))
         if (!develocity && framework != null && framework != Audit.TaskFacts.PLATFORM) {
             val reportedRuns = JUnitXmlFailures.anyRan(run.junitXml, since)

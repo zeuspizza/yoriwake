@@ -146,7 +146,9 @@ class DoneCheckTest {
                 command.subList(0, command.size() - 1));
         assertFalse(result.text().contains("Report the work"), result.text());
         // The query meets the build as the run does: a build script may ignore failures under `--continue`.
-        assertTrue(Files.readAllLines(new File(root, "args-query").toPath()).containsAll(List.of("--no-watch-fs", "--continue")));
+        List<String> asked = Files.readAllLines(new File(root, "args-query").toPath());
+        assertTrue(asked.contains("--continue"), asked.toString());
+        assertEquals(1, asked.stream().filter("--no-watch-fs"::equals).count(), asked.toString());
     }
 
     @Test

@@ -459,6 +459,7 @@ To find the tests of a class before editing it, call yoriwake_tests_for: it only
 Before and after editing, call yoriwake_select_tests (or ./gradlew yoriwakeQuery; on Maven
 mvn package -DskipTests yoriwake:query).
 Run the tests with the answer's runCommand, never with --tests built from its list.
+On Gradle, add --no-watch-fs to any other build right after an edit: Gradle can miss the edit.
 complete: false is normal: the run also runs tests the list cannot name.
 A line UNCOVERED (without the tool, state class-not-executed in query.json's changedCode) names changed
 classes no recorded test ran: offer a test for them, or name them in your report.

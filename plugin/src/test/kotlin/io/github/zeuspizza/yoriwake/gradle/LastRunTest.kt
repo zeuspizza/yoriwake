@@ -897,10 +897,24 @@ class LastRunTest {
         val documented = section.split("\n\n").filter { it.startsWith("| Field ") }.flatMap { it.lines().drop(2) }
             .flatMap { row -> Regex("`([A-Za-z]+)(?:\\[])?`").findAll(row.split('|')[1]).map { it.groupValues[1] } }.toSet()
         assertEquals((run.keys + run.failures().single().keys + (run["status"] as Map<*, *>).keys.map { it as String }).toSortedSet(), documented.toSortedSet())
-        for (kind in listOf("jvm-did-not-finish", "journal-unreadable", "reported-class-missing", "task-failed", "stopped-early", "runner-not-journaled", "develocity") +
+        for (kind in listOf("jvm-did-not-finish", "journal-unreadable", "reported-class-missing", "task-failed", "stopped-early", "runner-not-journaled", "develocity", "source-not-compiled") +
             LastRun.Link.entries.map { it.token } + LastRun.Unjudged.entries.map { it.token }) {
             assertContains(section, "`$kind`")
         }
+    }
+
+    @Test
+    fun `a run without a change nothing compiled is no pass, and says which source it was`() {
+        journal("1-1", 1000, *ran("$alphaTest/[method:a()]"))
+        fun run(vararg uncompiled: String) =
+            LastRun.write(mapDir, LastRun.Run(":test", "record", "head", false, null, Outcomes.Policy(), File(mapDir, "xml"), null, uncompiled = uncompiled.toList()))
+        assertEquals(true, run().status.taskPassed)
+
+        val named = run("a/A.java", "b/B.kt")
+        assertEquals(listOf(false, false), listOf(named.status.taskPassed, named.whole))
+        assertContains(named.status.statement, "It ran without a change to a source that nothing has compiled. This does not verify the change.")
+        val incomplete = (Json.parse(LastRun.fileIn(mapDir).readText()) as Map<*, *>)["incomplete"] as List<*>
+        assertEquals(listOf("a/A.java", "b/B.kt"), incomplete.map { (it as Map<*, *>)["detail"] })
     }
 
     @Test

@@ -258,7 +258,16 @@ final class BuildQuery {
             return "mvn verify -Dyoriwake.select" + (base == null ? "" : " -Dyoriwake.base=" + base);
         }
         return "./gradlew " + tasks.stream().map(BuildQuery::quoted).collect(java.util.stream.Collectors.joining(" ")) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base)
-                + wholeBuild(answers);
+                + wholeBuild(answers) + " " + NO_WATCHING;
+    }
+
+    /** {@code task} as the build answered, its own command made one for somebody who has just edited a file. */
+    Map<String, Object> handedOn(Map<String, Object> task) {
+        Map<String, Object> handed = new LinkedHashMap<>(task);
+        if (host == Host.GRADLE) {
+            handed.computeIfPresent("runCommand", (name, command) -> command + " " + NO_WATCHING);
+        }
+        return handed;
     }
 
     /** The switch a build needs that would otherwise configure only what is asked for, as its own commands have it. */
@@ -269,7 +278,7 @@ final class BuildQuery {
     /** What reports the changed lines no recorded test executes, compared with {@code base}. */
     String coverageCommand(String base, Answers answers) {
         return host == Host.MAVEN ? "mvn package -DskipTests yoriwake:changed-coverage -Dyoriwake.base=" + quoted(base)
-                : "./gradlew yoriwakeChangedCoverage -Pyoriwake.base=" + quoted(base) + wholeBuild(answers);
+                : "./gradlew yoriwakeChangedCoverage -Pyoriwake.base=" + quoted(base) + wholeBuild(answers) + " " + NO_WATCHING;
     }
 
     /** As a shell takes it for one argument, a project's name may hold a space; as the plugin's {@code LeftOutTests.quoted}. */
@@ -302,7 +311,8 @@ final class BuildQuery {
     /**
      * Has Gradle look at the files itself. While it watches them, it knows of an edit what the system reports.
      * On a Mac that report can come after the next build has begun, which then takes the old classes for up to
-     * date: a check said yes over an edit made just before.
+     * date: a check said yes over an edit made just before. An agent edits and builds in the same moment, so
+     * every build started here has it, and so has every command handed on.
      */
     static final String NO_WATCHING = "--no-watch-fs";
 
@@ -311,7 +321,7 @@ final class BuildQuery {
      * Gradle's `--continue` as that run has it: a build script may ignore failing tests under it alone.
      */
     Answers testTasks(long timeout) throws Failure {
-        return run(new Request(List.of(), List.of(), null, null, null), host == Host.MAVEN ? List.of(NO_BUILD_CACHE) : List.of(NO_WATCHING, "--continue"), timeout);
+        return run(new Request(List.of(), List.of(), null, null, null), host == Host.MAVEN ? List.of(NO_BUILD_CACHE) : List.of("--continue"), timeout);
     }
 
     /**
@@ -321,7 +331,6 @@ final class BuildQuery {
     List<String> safeRun(Collection<String> names, File answers) {
         List<String> command = new ArrayList<>(tool());
         if (host == Host.GRADLE) {
-            command.add(NO_WATCHING);
             command.add("--continue");
             for (String name : names) {
                 command.add(name);
@@ -391,7 +400,7 @@ final class BuildQuery {
             boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
             // yoriwake declines a build configured on demand, so the query would not be there to ask.
             return List.of(new File(root, windows ? "gradlew.bat" : "gradlew").getAbsolutePath(), "--offline", "-q", "--console=plain",
-                    WHOLE_BUILD);
+                    WHOLE_BUILD, NO_WATCHING);
         }
         // Windows starts neither the shell script nor a bare name that is a batch file.
         String suffix = System.getProperty("os.name", "").toLowerCase().contains("win") ? ".cmd" : "";

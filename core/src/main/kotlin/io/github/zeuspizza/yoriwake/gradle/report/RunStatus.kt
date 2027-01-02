@@ -181,6 +181,7 @@ internal class RunStatus private constructor(
             val notExecuted = noted.notRun?.notExecuted ?: 0
             return listOfNotNull(
                 told,
+                if (LastRun.SOURCE_NOT_COMPILED !in run.incomplete) null else "It ran without a change to a source that nothing has compiled. $VERIFIES_NOTHING",
                 if (notExecuted == 0) null else "${count(notExecuted, "selected test")} did not execute: disabled, never reached, or under a set-up that failed.",
                 ONE_TASK,
             ).joinToString(" ")

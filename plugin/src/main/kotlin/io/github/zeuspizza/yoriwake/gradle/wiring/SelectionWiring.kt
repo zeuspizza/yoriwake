@@ -223,6 +223,10 @@ internal fun TestTaskWiring.configureSelection(
             notReadByTests,
         )
     }
+    if (!observing) {
+        val change = settled as? SelectionSetup.Outcome.Select
+        nameUncompiledSources(project, test, mapDir, buildMemo, change?.paths.orEmpty(), change?.stamp)
+    }
     val selected = when (settled) {
         is SelectionSetup.Outcome.RunEverything -> {
             refuseAndRecord(

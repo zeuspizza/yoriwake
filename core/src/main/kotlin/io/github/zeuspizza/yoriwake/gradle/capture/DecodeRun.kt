@@ -20,6 +20,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.change.UncompiledSources
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
@@ -922,6 +923,8 @@ internal class DecodeRun(
                     narrowsPlainRunners = narrowsPlainRunners,
                     // Without a selecting run's record it left nothing out, and records.
                     leftNothingOut = complementing && !ChangeSetFile.complementRecord(mapDir).isFile,
+                    // Another kind of run does not look, and would take what a selecting one left.
+                    uncompiled = if (asksSelection) UncompiledSources.named(mapDir) else emptyList(),
                 ),
             )
         }.onFailure {

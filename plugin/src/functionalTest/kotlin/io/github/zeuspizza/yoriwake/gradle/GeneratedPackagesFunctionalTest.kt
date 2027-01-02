@@ -235,13 +235,13 @@ class GeneratedPackagesFunctionalTest : FunctionalTestSupport() {
                 "include(\"lib\", \"away\", \"app\")\n",
         )
 
-        val output = runner(dir).withArguments(":app:test", "--stacktrace").build().output
+        val output = runner(dir).withArguments(":app:test", "--stacktrace", "--no-watch-fs").build().output
 
         assertContains(output, "includes=[dev.sample.*, org.away.*, org.gen.*] ")
 
         File(dir, "app/build.gradle.kts").appendText("\n" + rewriting)
         assertTrue(File(dir, "app/build/list.txt").delete())
-        val rewritten = runner(dir).withArguments(":app:test", "--rerun", "--stacktrace").build().output
+        val rewritten = runner(dir).withArguments(":app:test", "--rerun", "--stacktrace", "--no-watch-fs").build().output
 
         assertContains(rewritten, "could not add the compiled packages to JaCoCo's scope (whether :away, :lib is on its classpath is not known)")
     }
