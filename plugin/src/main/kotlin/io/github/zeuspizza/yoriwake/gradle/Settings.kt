@@ -100,6 +100,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     }
     /** Null when not passed, so the build's `carryCoverage` answers. */
     val carryCoverage: Boolean? = lookup(CARRY_COVERAGE)?.let { parseFlag(CARRY_COVERAGE, it) }
+    /** Null when not passed, so the build's `reportDeselected` answers. */
+    val reportDeselected: Boolean? = lookup(REPORT_DESELECTED)?.let { parseFlag(REPORT_DESELECTED, it) }
     /** Null when not passed, so the build's `namedTestsHint` answers. */
     val namedTestsHint: Boolean? = lookup(NAMED_TESTS_HINT)?.let { parseFlag(NAMED_TESTS_HINT, it) }
 
@@ -177,6 +179,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val FAIL_FAST_ORDER = SettingNames.FAIL_FAST_ORDER
         const val MAX_UNCOVERED_CHANGED_LINES = SettingNames.MAX_UNCOVERED_CHANGED_LINES
         const val CARRY_COVERAGE = SettingNames.CARRY_COVERAGE
+        const val REPORT_DESELECTED = SettingNames.REPORT_DESELECTED
         const val NAMED_TESTS_HINT = SettingNames.NAMED_TESTS_HINT
         const val TRUSTED_MAPS = SettingNames.TRUSTED_MAPS
         const val MEASURE_TOLL = SettingNames.MEASURE_TOLL

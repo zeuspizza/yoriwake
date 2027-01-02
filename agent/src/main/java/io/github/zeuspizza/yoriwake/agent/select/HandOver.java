@@ -22,6 +22,7 @@ public final class HandOver {
             AgentContract.SELECT_PROPERTY, AgentContract.MODE_PROPERTY, AgentContract.OBSERVE_PROPERTY,
             AgentContract.FAIL_FAST_ORDER_PROPERTY, AgentContract.CLASS_GRANULARITY_PROPERTY,
             AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY, AgentContract.NATIVE_TEST_IDS_PROPERTY,
+            AgentContract.REPORT_DESELECTED_PROPERTY,
             AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY, AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY,
             AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY, AgentContract.JDK_INTERNALS_STRICT_PROPERTY,
             AgentContract.JUNIT4_HOOK_PROPERTY, AgentContract.CHANGED_CLASSES_PROPERTY,

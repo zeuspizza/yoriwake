@@ -207,7 +207,7 @@ def examine(name, results_dir, qualified, project=None, root=None, shape_set="de
     """One project's verdict, with everything the published table needs to print beside it.
     `shape_set` is the set `results_dir` holds: `default` at the top, a named set in its own."""
     entry = {"project": name, "rows": 0, "miss_possible": 0, "missed": 0, "unattributed_rows": 0, "optimistic_rows": 0,
-             "container_failed": 0, "mutations_rejected": None,
+             "container_failed": 0, "not_reached": 0, "mutations_rejected": None,
              "depth": None, "targets_available": None, "reason": None, "grammar": None,
              "fixture": bool((project or {}).get("fixture"))}
     path = os.path.join(results_dir, f"{name}.json")
@@ -343,6 +343,8 @@ def examine(name, results_dir, qualified, project=None, root=None, shape_set="de
     # lighter load than the full suite -- so neither can reproduce it. Counted here so the published
     # number can say how much of its population it had to set aside.
     entry["container_failed"] = sum(len(r.get("container_failed") or []) for r in checked)
+    # And what a build that ended at the project's own time limit did not reach, set aside likewise.
+    entry["not_reached"] = sum(len(r.get("not_reached") or []) for r in checked)
     # HOW MUCH OF THE SAMPLE THE GATE DISCARDED, beside the rows that survived it. A project can
     # sit just under the rejection ceiling, print `clean`, and never say that a fifth of its
     # targets were thrown away by the generator -- which is a different claim about the same
@@ -456,7 +458,7 @@ def survey(results_dir, qualification_path, root=None, shape_set="default"):
         if row["state"] != "QUALIFIED":
             entries.append({"project": name, "verdict": CANNOT_ANSWER, "rows": 0,
                             "miss_possible": 0, "missed": 0, "container_failed": 0,
-                            "mutations_rejected": None, "depth": None,
+                            "not_reached": 0, "mutations_rejected": None, "depth": None,
                             "targets_available": None, "fixture": bool(load_project(name).get("fixture")),
                             "reason": f"not qualified: {row['detail'][:110]}"})
             continue
@@ -523,6 +525,7 @@ def render(entries, shape_set="default"):
     # undecidable rows is a different claim from "0 missed" over one that set aside none, and a
     # reader cannot tell them apart unless the second number is printed next to the first.
     containers = sum(e.get("container_failed") or 0 for e in counted)
+    unreached = sum(e.get("not_reached") or 0 for e in counted)
     discarded = sum(e.get("mutations_rejected") or 0 for e in counted)
     if shape_set == run.FORCING_SET:
         print(f"\nCOMPOSITION: none -- {run.FORCING_SET} has no recall denominator; "
@@ -531,7 +534,8 @@ def render(entries, shape_set="default"):
         print(f"\nCOMPOSITION: {len(counted)} project(s) in the denominator, {rows} row(s), "
               f"{possible} row(s) where a miss was possible, {missed} missed"
               f"{f', and {containers} container(s) that never started, which this harness cannot decide'
-                 if containers else ''}."
+                 if containers else ''}"
+              f"{f', and {unreached} selected test(s) a timed-out build did not reach' if unreached else ''}."
               f"{f' {discarded} mutation(s) were discarded by the compile gate and are in no row above.'
                  if discarded else ''}")
     for verdict in (CLEAN, DIRTY, SETUP_FORCED, CANNOT_ANSWER, NO_QUESTION_ASKED, UNSTABLE_SUITE,

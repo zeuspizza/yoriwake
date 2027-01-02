@@ -202,6 +202,19 @@ class DoctorReplayTest {
     }
 
     @Test
+    fun `where row B adds isolatedCapture, the question says how yoriwake-action records nightly`(@TempDir dir: File) {
+        val ci = listOf(Doctor.CiFile(".github/workflows/ci.yml", github = true, runsBuild = false, cachesMap = true, viaAction = true))
+        for ((setting, offered) in listOf("isolatedCapture" to true, "isolatedCaptureBudget=2x" to false)) {
+            val b = combined("B", listOf("narrowDependencies", "narrowLineOnlyChanges", setting), row("x", 0, 3, testsRun = 20))
+            table(dir, listOf(row("default", 0, 3), row("narrowDependencies", 0, 3), row("narrowLineOnlyChanges", 0, 3)), listOf(rowA, b))
+            val lines = DoctorReplay.lines(read(dir), wizard = null, ci = ci).joinToString("\n")
+            assertContains(lines, "yes: -Pyoriwake.$setting")
+            assertEquals(offered, "isolated-capture: nightly" in lines, lines)
+            assertFalse("yoriwake-action" in DoctorReplay.lines(read(dir), wizard = null).joinToString("\n"))
+        }
+    }
+
+    @Test
     fun `a row B that missed a failure is not asked`(@TempDir dir: File) {
         val b = combined("B", listOf("narrowDependencies", "narrowLineOnlyChanges", "isolatedCapture"), row("x", 1, 3, testsRun = 20))
         table(dir, listOf(row("default", 0, 3), row("narrowDependencies", 0, 3), row("narrowLineOnlyChanges", 0, 3)), listOf(rowA, b))

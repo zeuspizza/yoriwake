@@ -303,6 +303,8 @@ internal class Selection(
         // First of the checks a selecting run makes once it has a change set, as on Gradle.
         trusted?.let { listed ->
             MapProvenance.verify(mapDir, listed[listedName]).refusal?.let { (refusal, reason) ->
+                // First, as a map no recording finished is on no list either.
+                SelectingStep.sayUnfinished(host, mapDir)
                 host.lifecycle(
                     "[yoriwake] ${host.name}: $reason, so the whole suite runs and " +
                         (if (host.optimistic) "the map is left for a run without -D${SettingNames.MODE}=optimistic to record. "

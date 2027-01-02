@@ -1245,9 +1245,10 @@ jobs:
         if: always()
         run: ./gradlew --stop
 
-  # The run's one summary: each job's result, each functional suite's tests and what failed
-  # (.github/run_summary.py). No required check is on it: it fails only on a warning nobody
-  # recorded, which turns the run red without blocking the merge or the push's reuse of its suites.
+  # The run's one summary: each job's result, each functional suite's tests, what failed, and what
+  # passed only on a repeat (.github/run_summary.py). No required check is on it: it fails only on a
+  # warning nobody recorded, which turns the run red without blocking the merge or the push's reuse
+  # of its suites.
   run-summary:
     name: run summary
     needs: [changes, build, maven-shard, maven, functional-shard, functional, functional-gradle9-shard, functional-gradle9,
@@ -1275,7 +1276,8 @@ jobs:
       - name: write the run's summary
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 .github/run_summary.py .github/workflows/verify.yml results
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/run_summary.py .github/workflows/verify.yml results --repeats list
       # Last, and the one step that fails this job: a warning the run's jobs left that
       # .github/recorded-warnings.txt does not name (a deprecated runtime, a cache or artifact clash).
       - name: no unrecorded warning

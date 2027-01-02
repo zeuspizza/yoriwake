@@ -347,6 +347,104 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir))
     }
 
+    /**
+     * With `-PfailingRecording`, every JVM's list of loaded classes is made unreadable, as [makeUnreadable] does
+     * it on each system, and a failed test does not stop that run. Any other damage to a record is read as less
+     * evidence, and the recording goes on.
+     */
+    private val failingRecording = """
+        val mapRoot = file(".gradle/yoriwake")
+        if (providers.gradleProperty("failingRecording").isPresent) {
+            ignoreFailures = true
+            doLast {
+                mapRoot.walk().filter { it.parentFile.name == "loaded" && it.extension == "txt" }.toList().forEach { list ->
+                    val acl = Files.getFileAttributeView(list.toPath(), AclFileAttributeView::class.java)
+                    if (acl == null) list.setReadable(false)
+                    else acl.acl = listOf(
+                        AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(acl.owner)
+                            .setPermissions(AclEntryPermission.READ_DATA).build(),
+                    ) + acl.acl
+                }
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a recording that fails leaves the older map, which then runs the test it saw fail`(@TempDir dir: File) {
+        val probe = File(dir, "probe").apply { writeText("") }
+        assumeTrue(makeUnreadable(probe), "this user can read a file denied to it (root?)")
+        probe.delete()
+        // Imported, as `java` in a build script is the plugin's extension.
+        sample(dir, "import java.nio.file.Files\nimport java.nio.file.attribute.*\n" + hostBuild(failingRecording))
+        runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
+        val alpha = File(dir, oneTest.first)
+        alpha.writeText(oneTest.second.replace("assertEquals(2", "assertEquals(5"))
+
+        val failed = runner(dir, "test", "-Pyoriwake.isolatedCapture", "-PfailingRecording").build().output
+
+        assertContains(failed, "could not update the map")
+        assertContains(failed, "the older map stays, with the 1 test(s) this run saw fail or skip marked to run")
+        // Only Beta changes from here on, which the older map says AlphaTest never reached.
+        alpha.writeText(oneTest.second)
+        changeBeta(dir)
+
+        val output = selecting(dir)
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir))
+        assertFalse("did not finish" in output, output)
+    }
+
+    @Test
+    fun `a red recording without a report gives the older map up before it is read`(@TempDir dir: File) {
+        sample(dir, hostBuild("reports.junitXml.required.set(false)"))
+        runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
+        File(dir, oneTest.first).writeText(oneTest.second.replace("assertEquals(2", "assertEquals(5"))
+
+        val red = runner(dir, "test", "-Pyoriwake.isolatedCapture", "--info").buildAndFail().output
+
+        assertContains(red, "so the older map is out of use until this one is written")
+        assertContains(red, ":test map updated")
+    }
+
+    @Test
+    fun `a build that stops before its tests start keeps the map`(@TempDir dir: File) {
+        sample(dir, hostBuild("""val stop = providers.gradleProperty("stopTests").isPresent
+            doFirst { if (stop) throw GradleException("stopped before the tests") }"""))
+        runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
+        val recorded = mapFiles(dir)
+
+        runner(dir, "test", "--rerun", "-Pyoriwake.isolatedCapture", "-PstopTests").buildAndFail()
+
+        assertEquals(recorded, mapFiles(dir))
+    }
+
+    @Test
+    fun `the run after a recording that broke off while it wrote the map says so, and records a whole one`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
+        val inTheWay = File(mapDir(dir), "${AgentContract.FIRST_TOUCH_FILE}.tmp").apply { resolve("x").mkdirs() }
+        assertContains(
+            runner(dir, "test", "--rerun", "-Pyoriwake.isolatedCapture").build().output,
+            "so the next selecting run runs every test",
+        )
+        inTheWay.deleteRecursively()
+        changeBeta(dir)
+
+        val output = selecting(dir)
+
+        assertContains(output, "the last recording did not finish (java.io.FileNotFoundException")
+        assertFalse("annotations" in output || "environment" in output, output)
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir))
+
+        commit(dir, "beta")
+        changeBetaAgain(dir)
+        assertFalse("did not finish" in selecting(dir))
+        assertEquals("narrowed", decisionNotes(dir)["outcome"])
+    }
+
+    private fun changeBetaAgain(dir: File) = File(dir, secondClass.first).run { writeText(readText().replace("n + n + n", "2 * n + n")) }
+
     @Test
     fun `a selecting run that falls back refreshes a shared map`(@TempDir dir: File) {
         sample(dir)

@@ -62,15 +62,17 @@ class RefusedStoreFunctionalTest : FunctionalTestSupport() {
             fun push(n: Int, clean: Boolean): BuildResult {
                 File(dir, source).writeText(text(n))
                 if (clean) listOf("app", "plain", "beta").forEach { File(dir, "$it/build").deleteRecursively() }
+                // A clean checkout has no note of a run another one refused.
+                if (clean) File(dir, ".gradle/yoriwake-may-run").deleteRecursively()
                 return run("-Pyoriwake.select", "-Pyoriwake.base=HEAD").run()
             }
             project(dir)
             run().build()
             val first = push(2, clean = true)
-            val outcomes = listOf(first, push(4, clean = false), push(3, clean = true), push(4, clean = true)).map { it.outcomes() }
+            val outcomes = listOf(first, push(4, clean = true), push(3, clean = true), push(4, clean = false)).map { it.outcomes() }
             val expected = listOf(
-                listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS), listOf(TaskOutcome.FAILED, TaskOutcome.UP_TO_DATE),
-                listOf(TaskOutcome.SUCCESS, TaskOutcome.FROM_CACHE), listOf(TaskOutcome.FAILED, TaskOutcome.FROM_CACHE),
+                listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS), listOf(TaskOutcome.FAILED, TaskOutcome.FROM_CACHE),
+                listOf(TaskOutcome.SUCCESS, TaskOutcome.FROM_CACHE), listOf(TaskOutcome.FAILED, TaskOutcome.SUCCESS),
             )
             when {
                 outcomes != expected -> "Gradle $version, $cached: $outcomes"

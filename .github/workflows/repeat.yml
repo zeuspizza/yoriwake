@@ -1,0 +1,46 @@
+name: repeat
+
+# Starts a supported-matrix run's failed jobs again when one of them never got a runner, which
+# happens to macOS jobs when GitHub has none free. `.github/repeat.py` holds the rule. A red test
+# alone is never repeated, and one repeated beside such a job is named first.
+#
+# workflow_run gives this job a token that can write. So it runs the default branch's code only, and
+# takes no artifact and no code from the run it looks at.
+on:
+  workflow_run:
+    workflows: [supported matrix]
+    types: [completed]
+
+permissions:
+  contents: read
+
+# One judge per run: a job the repeated run's end may start waits for the one that repeated it.
+concurrency:
+  group: repeat-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  repeat:
+    name: repeat the jobs no runner took
+    # A pull request can bring a workflow of the same name: only the matrix itself, dispatched, counts.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'workflow_dispatch'
+      && startsWith(github.event.workflow_run.path, '.github/workflows/matrix.yml')
+    runs-on: ubuntu-24.04
+    # It waits for the repeated run, to judge that too. GitHub ends any job at six hours.
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: repeat them, until each has had a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 .github/repeat.py "$RUN" "$ATTEMPT"

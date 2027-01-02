@@ -199,6 +199,17 @@ class SettingsTableFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `the doctor of a build whose workflow runs the action ends with how to record nightly`(@TempDir dir: File) {
+        modules(dir, "a" to 3)
+        runner(dir, "test").build()
+        File(dir, ".github/workflows/ci.yml").apply { parentFile.mkdirs() }.writeText("on: push\njobs:\n  t:\n    steps:\n      - uses: zeuspizza/yoriwake-action@v1\n")
+
+        val output = runner(dir, "yoriwakeDoctor", anyLength).build().output
+
+        assertContains(output, "set isolated-capture: nightly")
+    }
+
+    @Test
     fun `the doctor prints no table where a replay measured the settings`(@TempDir dir: File) {
         single(dir)
         runner(dir, "test").build()

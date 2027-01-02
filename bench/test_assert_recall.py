@@ -435,6 +435,25 @@ class ContainerFailures(unittest.TestCase):
         self.assertIn("MISSED", out)
 
 
+class NotReached(unittest.TestCase):
+    """Selected tests a build that ended at the project's own time limit did not reach."""
+
+    def test_they_are_named_and_a_left_out_one_beside_them_still_fails_the_gate(self):
+        code, out = run_gate({"project": "p", "mutations": [
+            mutation(full_failures=4, missed=["p.T::left"], not_reached=["p.T::a", "p.T::b", "p.T::c"]),
+        ]})
+        self.assertEqual(1, code, out)
+        self.assertIn("MISSED", out)
+        self.assertIn("3 not reached", out)
+        self.assertIn("NOT REACHED, neither missed nor clean", out)
+
+    def test_a_row_whose_other_failures_were_caught_still_answers(self):
+        row = mutation(full_failures=4, not_reached=["p.T::a", "p.T::b"])
+        self.assertEqual(2, assert_recall.answered_failures(row))
+        self.assertFalse(assert_recall.established_nothing(row))
+        self.assertTrue(assert_recall.established_nothing({**row, "full_failures": 2}))
+
+
 class SharedKeys(unittest.TestCase):
     """A failure on a key another test may stand for: named, neither missed nor clean."""
 

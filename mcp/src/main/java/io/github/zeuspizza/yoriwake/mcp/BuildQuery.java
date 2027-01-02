@@ -288,8 +288,8 @@ final class BuildQuery {
 
     /**
      * Has Gradle look at the files itself. While it watches them, it knows of an edit what the system reports.
-     * On a busy Mac a check said yes over an edit made just before, and the daemon's log held no report of it:
-     * that is the likely cause, not a reproduced one.
+     * On a Mac that report can come after the next build has begun, which then takes the old classes for up to
+     * date: a check said yes over an edit made just before.
      */
     static final String NO_WATCHING = "--no-watch-fs";
 

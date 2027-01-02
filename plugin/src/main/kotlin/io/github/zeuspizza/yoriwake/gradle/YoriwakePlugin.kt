@@ -754,6 +754,14 @@ public abstract class YoriwakeExtension {
     public abstract val carryCoverage: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Adds the tests a selecting run leaves out to the build's own JUnit XML report, as skipped tests under the
+     * names they have when they run: `reportDeselected = true`, or `-Pyoriwake.reportDeselected` for one
+     * invocation. It raises the report's `tests` and `skipped` counts and changes nothing that runs. Off
+     * by default.
+     */
+    public abstract val reportDeselected: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * After a run whose tests were named with `--tests`, says that other recorded tests ran the changed classes
      * too, and how to have yoriwake choose. `namedTestsHint = false`, or `-Pyoriwake.namedTestsHint=false`
      * for one invocation, turns the line off. It changes nothing else. On by default.
@@ -951,6 +959,8 @@ public abstract class YoriwakeExtension {
         namedTestsHint.convention(true)
         @Suppress("LeakingThis")
         carryCoverage.convention(false)
+        @Suppress("LeakingThis")
+        reportDeselected.convention(false)
         @Suppress("LeakingThis")
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")

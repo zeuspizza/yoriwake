@@ -168,8 +168,11 @@ class RunOfNoTestFunctionalTest : CleanCheckoutSupport() {
             listOf(TaskOutcome.SUCCESS, TaskOutcome.SUCCESS, TaskOutcome.UP_TO_DATE, TaskOutcome.UP_TO_DATE), outcomes.map { it.first },
             outcomes[2].second,
         )
-        // Nor is it told to run none again once its results are gone, which Gradle's file watching can miss.
+        // Nor is it told to run none once its results are gone, which Gradle's file watching can miss.
         File(pinned, "app/build").deleteRecursively()
+        // As a job does that restores the map before every build.
+        File(pinned, ".gradle/yoriwake").deleteRecursively()
+        File(pinned.path + "-map").copyRecursively(File(pinned, ".gradle/yoriwake"))
         assertContains(push(pinned, unread to other(3), here = true).second, "could not show it")
     }
 

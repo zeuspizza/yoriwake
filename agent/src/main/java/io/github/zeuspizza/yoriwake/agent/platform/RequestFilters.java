@@ -93,6 +93,11 @@ public final class RequestFilters implements LauncherDiscoveryListener {
         return request == null ? null : request.getConfigurationParameters().get(name).orElse(null);
     }
 
+    /** Whether the build's filters for this discovery are known: the JUnit Platform tells of it from 1.8 on. */
+    static boolean known() {
+        return request() != null;
+    }
+
     /** Whether the build leaves {@code test} out itself; false when that cannot be told. */
     static boolean exclude(TestDescriptor test) {
         LauncherDiscoveryRequest request = request();

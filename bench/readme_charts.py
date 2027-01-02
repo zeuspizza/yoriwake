@@ -174,7 +174,9 @@ def headline(projects, codebases):
             f"{_plural(asked, 'change')} where a miss was possible (in "
             f"{_plural(len(where), 'project')} from "
             f"{_plural(len(set(codebases[n] for n in where)), 'codebase')}); "
-            f"{recall['undetermined']} undetermined.")
+            f"{recall['undetermined']} undetermined"
+            + (f", {recall['not_reached']} not reached by a build that timed out" if recall["not_reached"] else "")
+            + ".")
     return text + (f" Missed: {', '.join(missed)}." if missed else "")
 
 

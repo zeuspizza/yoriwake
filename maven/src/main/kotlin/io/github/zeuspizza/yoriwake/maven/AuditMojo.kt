@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.AuditConsole
+import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
 import io.github.zeuspizza.yoriwake.gradle.report.audit
 import io.github.zeuspizza.yoriwake.gradle.report.blockers
 import io.github.zeuspizza.yoriwake.gradle.report.write
@@ -66,7 +67,7 @@ class AuditMojo : AbstractMojo() {
         for (each in audited) {
             val mapDir = MapLocation.forTask(home, each.key)
             val declined = declineOf(each, session)
-            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true)
+            val blockers = Audit.blockers(Audit.TaskFacts.read(mapDir), scopeRefusal = declined, maven = true, hasMap = SettingsTable.hasMap(mapDir))
             // Recorded by the last build that ran it; tests compiled since are for the next one.
             val noTests = Audit.TaskFacts.read(mapDir).noTests == true && !testsHere(each.project, session, each.execution.configuration as? Xpp3Dom)
                 .compiledAfter(File(mapDir, Audit.TaskFacts.FILE))

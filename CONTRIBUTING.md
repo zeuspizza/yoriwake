@@ -16,9 +16,13 @@ functional suite in shards by test class;
 `-Pyoriwake.functional.shard=2/8 -Pyoriwake.functional.shardTable=linux` runs the same classes
 as a CI job's shard 2 of 8, to reproduce one; without the table property every class hashes.
 A new functional test class needs an entry in the shard table, `.github/functional-shards.json`, in
-each suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to add.
+each Linux suite of its module: `python3 .github/test_ci.py` fails without one and prints the entry to
+add. The supported matrix reads the same table on Linux and macOS, and one of its own on Windows
+(`.github/matrix-cells.json` has each system's shards), where a class with no entry hashes until
+`functional_shards.py table` next writes it from a matrix run's results.
 A release's rehearsal runs the same shards (`release.yml`): a change to their number, tasks or table
-goes into `verify.yml` and `release.yml` together, which the same command checks.
+goes into `verify.yml`, `release.yml` and, for a Gradle suite, `.github/matrix-cells.json` together, which
+the same command checks.
 `functionalTest --tests X` runs X on Gradle 8.14 only; add `:plugin:functionalTestGradle9 --tests X`
 to run it on 9.x too.
 `-Pyoriwake.functional.gradleVersion=<v>` runs `functionalTestGradle9` on another Gradle, and
@@ -162,7 +166,7 @@ unprotected, however green the build is.
 python3 scripts/prove_guards.py --mode fast             # the cheap suites
 python3 scripts/prove_guards.py --changed origin/main   # every guard your change can affect
 python3 scripts/prove_guards.py --guard "<label>"       # one guard
-python3 scripts/prove_guards.py --mode full --shard 3/20 # CI's shard 3 of 20 of every guard, to reproduce it
+python3 scripts/prove_guards.py --mode full --shard 3/24 # CI's shard 3 of 24 of every guard, to reproduce it
 python3 scripts/prove_guards.py                         # every guard; what runs daily on main and in each release check
 python3 scripts/test_prove_guards.py                    # the harness's own tests, every anchor included
 python3 scripts/test_guard_costs.py                     # the shard cost table's derivation and report
@@ -184,8 +188,8 @@ tests, workflows other than `verify` and `guards`), runs only the guards it can 
 shards as their projected cost needs, and the benchmark's tests; one to those sources and the guard
 machinery runs every guard. Every guard also runs each day on `main` when it moved since the last
 green run of every guard (a red one names the commits since), and on dispatch in each release check.
-Otherwise each of these runs in 20 shards of its
-selected guards, balanced by the costs CI measured (`--shard I/20`, with the same `--mode` and `--changed` as the job, reproduces one; where CI took fewer shards, the job's name says how many), and a
+Otherwise each of these runs in 24 shards of its
+selected guards, balanced by the costs CI measured (`--shard I/24`, with the same `--mode` and `--changed` as the job, reproduces one; where CI took fewer shards, the job's name says how many), and a
 check job under the job's name fails unless every guard the run selects fired in exactly one shard.
 The costs are `scripts/guard_costs.json`. Every run's `--results` records each guard's seconds, and
 both checks print each shard's projected and measured job and its margin to the job's limit, and

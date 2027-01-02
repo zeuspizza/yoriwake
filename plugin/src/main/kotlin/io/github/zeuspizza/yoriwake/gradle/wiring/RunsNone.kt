@@ -64,7 +64,7 @@ internal class RunsNone(
     class Answer(val whyItMayRun: String?, val handed: String?)
 
     fun look(test: Test): Answer = runCatching {
-        val why = ofTheTask(test) ?: ofThePaths(test) ?: refusals.firstNotNullOfOrNull { it(test) }
+        val why = ofTheCheckout(test) ?: ofTheTask(test) ?: ofThePaths(test) ?: refusals.firstNotNullOfOrNull { it(test) }
         if (why != null) return Answer(why, null)
         // Under way beside the step, as git takes as long as all the rest.
         val moved = tree()
@@ -72,6 +72,15 @@ internal class RunsNone(
         decided.whyItMayRun?.let { return decided }
         moved()?.let { Answer(it, null) } ?: decided
     }.getOrElse { Answer("what it would run could not be told ($it)", null) }
+
+    /**
+     * Whether this checkout holds results of the task: what Gradle itself keeps of its tests, whoever put it there. Gradle can
+     * then find it up to date at once, and a look before every build would only slow those down. Another output of the task
+     * may be one git tracks or modules share. To be wrong here costs time alone: no look leaves the change in the key, and
+     * a look is as sure in any checkout.
+     */
+    private fun ofTheCheckout(test: Test): String? =
+        "this checkout holds results of an earlier run".takeIf { test.binaryResultsDirectory.get().asFile.exists() }
 
     /** Whether the task is as [wired], with nothing of the build's own that acts before or beside its tests. */
     private fun ofTheTask(test: Test): String? {
@@ -85,7 +94,7 @@ internal class RunsNone(
             wired == null || ownProperties(test) != wired -> "one of yoriwake's own properties is not as yoriwake set it"
             setsOwnProperty(test) -> "an option of its test JVM sets one of yoriwake's own properties"
             holdsMoreThan(MOST_ROWS) -> "the map holds more than $MOST_ROWS rows, too many to go through before a run"
-            RefusedStore.isRefused(test, mapDir) -> "the last run told to run none could not show it"
+            RefusedStore.isRefused(mapDir) -> "the last run told to run none could not show it"
             test.classpath.files.none(::isAgentJar) -> "yoriwake's agent is not on its classpath"
             else -> JvmStart.unknown(test.allJvmArgs, test.environment)?.let { "its test JVM is started with $it, which may run code of its own" }
         }

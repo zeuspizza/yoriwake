@@ -18,6 +18,8 @@ internal object DecisionParts {
         val jvms: Int,
         /** Why the record does not hold the whole task; null when nothing says it does not. */
         val partial: String?,
+        /** Whether part of it is missing: of [partial], all but tests that two test JVMs decided. */
+        val incomplete: Boolean,
         private val tally: Map<String, Int>,
         private val pins: Pins?,
         private val unmatchedPins: List<String>,
@@ -68,7 +70,7 @@ internal object DecisionParts {
     /** What starts each kind of line written after the rows, in the order the agent writes them. */
     private val MARKED = listOf(
         AgentContract.RULES_LINE_PREFIX, AgentContract.REACHED_BY_LINE_PREFIX,
-        AgentContract.OBSERVATION_LINE_PREFIX, AgentContract.RAN_LINE_PREFIX,
+        AgentContract.OBSERVATION_LINE_PREFIX, AgentContract.RAN_LINE_PREFIX, AgentContract.LEFT_OUT_NAME_LINE_PREFIX,
     )
 
     /** Notes that repeat within one record, so every distinct one is kept. */
@@ -210,6 +212,7 @@ internal object DecisionParts {
         return Merged(
             jvms,
             partial,
+            incomplete = problem != null,
             tally = counts(of(AgentContract.TALLY_NOTE)),
             pins = of(AgentContract.PINS_NOTE).firstOrNull()?.let {
                 Pins(it.count(0), it.count(1), it.count(2), it.getOrElse(3) { "" })

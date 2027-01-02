@@ -53,9 +53,15 @@ internal object BuildsAtOnce {
 
     /**
      * Told as this build's test JVMs end. What they saw fail is in files another build may clear, so
-     * this build says for itself whether all of them [passed].
+     * this build says for itself whether all of them [passed]; null where the build tool cannot tell.
      */
-    fun ended(mapDir: File, passed: Boolean) = say(mapDir) { said -> if (passed && said != FAILED) PASSED else FAILED }
+    fun ended(mapDir: File, passed: Boolean?) = say(mapDir) { said ->
+        when {
+            passed == false || said == FAILED -> FAILED
+            passed == null || said == UNTOLD -> UNTOLD
+            else -> PASSED
+        }
+    }
 
     /** More test JVMs of this build's run follow those that ended. */
     fun goesOn(mapDir: File) = say(mapDir) { said -> if (said == PASSED) BEGUN else said }
@@ -67,7 +73,15 @@ internal object BuildsAtOnce {
     }
 
     /** Whether every test JVM of this build ended without a failure; false where nobody said so. */
-    fun passed(mapDir: File): Boolean = runCatching { ChangeSetFile.running(mapDir).readText() == PASSED }.getOrDefault(false)
+    fun passed(mapDir: File): Boolean = said(mapDir) == PASSED
+
+    /** Whether a test JVM of this build ended with a failure. */
+    fun failed(mapDir: File): Boolean = said(mapDir) == FAILED
+
+    /** Whether no test JVM of this build ended: none started, or the build stopped them. */
+    fun noneEnded(mapDir: File): Boolean = said(mapDir) == BEGUN
+
+    private fun said(mapDir: File): String? = runCatching { ChangeSetFile.running(mapDir).readText() }.getOrNull()
 
     /** After the decode's last read or write beside the map, or where the build ends without one. */
     fun end(mapDir: File) {
@@ -79,6 +93,7 @@ internal object BuildsAtOnce {
     private const val BEGUN = "begun"
     private const val PASSED = "passed"
     private const val FAILED = "failed"
+    private const val UNTOLD = "untold"
 
     /** Whether [other] runs where this build cannot ask if it still does. */
     fun isElsewhere(other: String): Boolean = other != ChangeSetFile.idOf(other.substringAfterLast('-').toLongOrNull() ?: -1)

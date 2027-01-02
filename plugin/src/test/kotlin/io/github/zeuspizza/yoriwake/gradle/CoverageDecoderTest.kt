@@ -499,6 +499,64 @@ class CoverageDecoderTest {
     }
 
     @Test
+    fun `a map given up before the decode is merged as it would have been`(@TempDir root: File) {
+        val (kept, givenUp) = listOf("kept", "given-up").map { name ->
+            File(root, name).also { dir ->
+                records(dir, "1", Triple("[yoriwake:unattributed]", "NOT_A_TEST", execData("com.acme.Start" to booleanArrayOf(true))), Triple("t", "SUCCESSFUL", execData()))
+                CoverageDecoder.decode(dir, listOf("com.acme"), datesTheMap = true)
+                CoverageDecoder.recordsDir(dir).deleteRecursively()
+                if (name == "given-up") File(dir, AgentContract.MAP_SCHEMA_VERSION_FILE).delete()
+                records(dir, "1", Triple("t", "SUCCESSFUL", execData("com.acme.A" to booleanArrayOf(true))))
+                CoverageDecoder.decode(dir, listOf("com.acme"), selecting = true, datesTheMap = true, olderMapGivenUp = name == "given-up")
+            }
+        }
+
+        val coverage = File(givenUp, AgentContract.COVERAGE_FILE).readText()
+        assertContains(coverage, "com.acme.Start")
+        assertEquals(File(kept, AgentContract.COVERAGE_FILE).readText(), coverage)
+        assertEquals(
+            listOf(kept, givenUp).map { File(it, AgentContract.POSITIONS_FILE).readLines().size }.distinct().size, 1,
+            "the JVMs of what was kept",
+        )
+    }
+
+    @Test
+    fun `the union holds each name in scope once, whatever else the lists hold`(@TempDir dir: File) {
+        (1..3).forEach { records(dir, "$it", Triple("t$it", "SUCCESSFUL", execData("com.acme.A" to booleanArrayOf(true)))) }
+        loaded(dir, "1", "java.lang.String", "com.acme.Z", "com.acme.A", "")
+        loaded(dir, "2", "com.acme.A", "  ", "com.acmeother.B", "com.acme.Z")
+        loaded(dir, "3", " com.acme.B ", "com.acme.A", "java.lang.String")
+
+        CoverageDecoder.decode(dir, listOf("com.acme"), wholeTask = true, loadedScope = listOf("com.acme"))
+
+        assertEquals("com.acme.A\ncom.acme.B\ncom.acme.Z\n", File(dir, AgentContract.LOADED_FILE).readText())
+        assertFalse(CoverageDecoder.loadedDir(dir).exists())
+    }
+
+    @Test
+    fun `a capture that dates the map writes over an older one what it writes over none`(@TempDir root: File) {
+        val (over, none) = File(root, "over") to File(root, "none")
+        records(over, "1", Triple("old", "SUCCESSFUL", execData("com.acme.Old" to booleanArrayOf(true))))
+        CoverageDecoder.decode(over, listOf("com.acme"), captureCommit = "abc", datesTheMap = true)
+        CoverageDecoder.recordsDir(over).deleteRecursively()
+
+        for (dir in listOf(over, none)) {
+            records(dir, "1", Triple("t", "SUCCESSFUL", execData("com.acme.A" to booleanArrayOf(true))))
+            records(dir, "2", Triple("u", "FAILED", execData("com.acme.B" to booleanArrayOf(true))))
+            CoverageDecoder.decode(dir, listOf("com.acme"), captureCommit = "def", datesTheMap = true)
+        }
+
+        // No file holds a time or a path. A row names its JVM by the id this decode drew for its run.
+        fun files(dir: File): Map<String, String> {
+            val run = File(dir, AgentContract.POSITIONS_FILE).readLines().first().substringBefore('/')
+            return dir.listFiles()!!.filter(File::isFile).associate { it.name to it.readText().replace(run, "run") }
+        }
+        // Stamped with a digest of those ids.
+        val stamped = setOf(AgentContract.DEBUG_TOUCH_FILE)
+        assertEquals(files(none) - stamped, files(over) - stamped)
+    }
+
+    @Test
     fun `a worker that produced records but no loaded file voids the union`(@TempDir dir: File) {
         // A JVM killed before its shutdown hook ran leaves the union missing whatever only it
         // loaded. A shorter union means more skipping, so a union we cannot account for is refused

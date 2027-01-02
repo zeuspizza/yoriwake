@@ -41,7 +41,7 @@ class RunsNoneTest {
         test: TestTask = task(), paths: List<String> = listOf("other/src/main/java/A.java"),
         refusals: List<(TestTask) -> String?> = emptyList(), map: Boolean = true, rows: Int = 1, ownPath: String = ":own", java: Int? = 21, after: TestTask.() -> Unit = {},
     ): String {
-        val mapDir = File(dir, "map").apply { mkdirs() }
+        val mapDir = File(dir, "cache/yoriwake/map").apply { mkdirs() }
         File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("${AgentContract.MAP_SCHEMA_VERSION}")
         File(mapDir, "coverage.tsv").writeText(if (map) "[engine:junit-jupiter]/[class:A]/[method:a()]\tA\n".repeat(rows) else "")
         val facts = ClasspathFacts(
@@ -127,6 +127,17 @@ class RunsNoneTest {
     @Test
     fun `a test JVM whose Java is not known may run a test`() = assertContains(mayRun(java = null), "Java version")
 
+    /** Whoever put them there: a run, a copy of the directory, or a cache that restored it. */
+    @Test
+    fun `a task that has results in this checkout is not looked at, and one that has another output is`() {
+        val test = task()
+        val tracked = File(dir, "openapi.json").apply { writeText("") }
+        test.outputs.file(tracked)
+        assertContains(mayRun(test), "the step")
+        File(dir, "results/binary").mkdirs()
+        assertContains(mayRun(test), "holds results of an earlier run")
+    }
+
     /** A look over some hundred thousand tests once kept a build waiting for an hour. */
     @Test
     fun `a map of more rows than a look goes through may run a test, and is not read for one`() {
@@ -137,19 +148,14 @@ class RunsNoneTest {
     @Test
     fun `a task whose last run could not show that none ran may run a test`() {
         val test = task()
-        val mapDir = File(dir, "map")
-        val store = RefusedStore(File(dir, "said"), mapDir)
+        val mapDir = File(dir, "cache/yoriwake/map")
         assertContains(mayRun(test), "the step")
-        store.mark(test, refused = true)
+        RefusedStore(File(dir, "said"), mapDir).refuse(test)
         assertContains(mayRun(test), "could not show it")
-        File(dir, "results").deleteRecursively()
+        // A job that restores the map again leaves what Gradle remembers of the last run.
+        mapDir.deleteRecursively()
         assertContains(mayRun(test), "could not show it")
         File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).writeText("another map's")
-        assertContains(mayRun(test), "the step")
-        store.mark(test, refused = true)
-        File(mapDir, "yoriwake-may-run").delete()
-        assertContains(mayRun(test), "could not show it")
-        store.mark(test, refused = false)
         assertContains(mayRun(test), "the step")
     }
 

@@ -56,7 +56,8 @@ def case_only_a_narrowed_edit_of_the_shared_arm_that_broke_a_test_is_run():
                    "            tree_restored = bool(missed)\n            if missed:\n                if not restore(checkout):",
                    "([sweep_data.TEST_TIMES_ASKED] if args.ordered and not maven else [])",
                    "if args.ordered and snapshot is not None else None)",
-                   "project)[0] if args.ordered and not maven else None"):
+                   "ordered_run.why_not(maven, tree_restored, elapsed, selected_seconds, timed_out)",
+                   "known = set(induced) | set(full_failed)"):
         if source.count(needed) != 1:
             problems += fail(f"run.py holds {needed!r} {source.count(needed)} times, not once")
     return problems
@@ -69,7 +70,7 @@ def case_a_class_s_set_up_is_in_both_times():
                      _line("p.B", "breaks", "FAILURE", 36_000, 36_100))
     ordered = _times("\t".join([":a:test", "p.B", "B", "p.B", "CLASS", "0", "30100"]) + "\n",
                      _line("p.B", "breaks", "FAILURE", 30_000, 30_100), _line("p.A", "a", "SUCCESS", 34_000, 35_000))
-    block = ordered_run.compare(default, ordered, {("p.B", "breaks")}, _key, "fail-fast", 1.0)
+    block = ordered_run.compare(default, ordered, {("p.B", "breaks")}, set(), _key, "fail-fast", 1.0)
     if block["first_failure_seconds"] != {"default": 35.1, "ordered": 30.1} or block["ran_only_default"] \
             or block["ran_only_ordered"]:
         return fail(f"two runs with 30 s of set-up: {block}")
@@ -82,7 +83,7 @@ def case_a_row_the_run_is_for_says_why_it_was_not_made_and_never_loses_the_row()
     if ordered_run.why_not(**asked) is not None:
         problems += fail(f"a plain row is not run: {ordered_run.why_not(**asked)}")
     for change, word in (({"maven": True}, "Maven"), ({"tree_restored": True}, "edit back"),
-                         ({"elapsed": 180 * 60 - 59}, "no time")):
+                         ({"elapsed": 180 * 60 - 59}, "no time"), ({"timed_out": True}, "own time limit")):
         if word not in (ordered_run.why_not(**{**asked, **change}) or ""):
             problems += fail(f"{change} is run, or for another reason not: {ordered_run.why_not(**{**asked, **change})}")
     made = []
@@ -119,20 +120,35 @@ def case_the_time_is_from_the_first_test_to_the_first_failure_of_the_edit():
     ordered = _times(_line("p.B", "breaks", "FAILURE", 50_000, 50_250), _line("p.C", "breaks", "SUCCESS", 50_300, 50_400),
                      _line("p.A", "slow", "SUCCESS", 50_400, 58_000), _line("p.Old", "red", "FAILURE", 50_000, 50_010))
     broken = {("p.B", "breaks"), ("p.C", "breaks")}
-    block = ordered_run.compare(default, ordered, broken, _key, "fail-fast", 12.5)
+    block = ordered_run.compare(default, ordered, broken, {("p.Old", "red")}, _key, "fail-fast", 12.5)
     wanted = {"status": "ran", "order": "fail-fast", "seconds": 12.5,
               "first_failure_seconds": {"default": 8.4, "ordered": 0.25}, "ran_only_default": [],
-              "ran_only_ordered": [], "not_shown": ["p.C::breaks"], "shown_only_ordered": []}
+              "ran_only_ordered": [], "not_shown": ["p.C::breaks"], "shown_only_ordered": [],
+              "failed_only_ordered": []}
     if block != wanted:
         problems += fail(f"the two runs read as {block}")
-    more = ordered_run.compare(default, ordered[1:], broken, _key, "fail-fast", 1.0)
+    more = ordered_run.compare(default, ordered[1:], broken, set(), _key, "fail-fast", 1.0)
     if more["ran_only_default"] != ["p.B::breaks"] or more["first_failure_seconds"]["ordered"] is not None \
             or more["not_shown"] != ["p.B::breaks", "p.C::breaks"]:
         problems += fail(f"a run without the breaking test: {more}")
     for one, other in ((None, ordered), (default, None), (default, [])):
-        if ordered_run.compare(one, other, broken, _key, None, 1.0)["status"] != "no-times":
+        if ordered_run.compare(one, other, broken, set(), _key, None, 1.0)["status"] != "no-times":
             problems += fail("a run without a time for any test was compared")
     return problems
+
+
+def case_every_failure_only_the_ordered_run_had_is_named():
+    """Neither the edit's own, nor one the unmodified suite has, nor one both runs had."""
+    names = [f"t{n}" for n in range(7)]
+    default = _times(*(_line("p.A", name, "SUCCESS", 0, 1) for name in names), _line("p.A", "both", "FAILURE", 0, 1),
+                     _line("p.A", "edit", "SUCCESS", 0, 1), _line("p.A", "old", "SUCCESS", 0, 1))
+    ordered = _times(*(_line("p.A", name, "FAILURE", 0, 1) for name in (*names, "both", "edit", "old")))
+    block = ordered_run.compare(default, ordered, {("p.A", "edit")}, {("p.A", "edit"), ("p.A", "old")}, _key,
+                                "fail-fast", 1.0)
+    if block["failed_only_ordered"] != [f"p.A::{name}" for name in names] \
+            or block["shown_only_ordered"] != ["p.A::edit"]:
+        return fail(f"the failures of the ordered run alone: {block}")
+    return 0
 
 
 def case_a_line_without_both_times_is_no_time():
@@ -170,26 +186,35 @@ def _row(index, default=None, ordered=None, **block):
         row["ordered"] = {"status": "ran", "order": "fail-fast", "seconds": 22.0,
                           "first_failure_seconds": {"default": default, "ordered": ordered},
                           "ran_only_default": [], "ran_only_ordered": [], "not_shown": [],
-                          "shown_only_ordered": [], **block}
+                          "shown_only_ordered": [], "failed_only_ordered": [], **block}
     return row
 
 
 def case_the_figure_times_only_what_was_ordered_and_names_what_the_order_changed():
     problems = 0
-    files = {"okio": {"mutations": [_row(0, 10.0, 1.0), _row(1, 4.0, 5.0, not_shown=["p.A::a"]), _row(2)]},
+    files = {"okio": {"mutations": [_row(0, 10.0, 1.0), _row(1, 4.0, 5.0, not_shown=["p.A::a"], failed_only_ordered=["p.D::d"]), _row(2)]},
              "moshi": {"mutations": [_row(0, 8.0, 0.8), _row(1, 1.0, 0.0, order="off: no Jupiter"),
                                      _row(2, None, 3.0, shown_only_ordered=["p.B::b"]),
                                      _row(3, 0.0, 1.0, ran_only_ordered=["p.C::c"]),
                                      {**_row(4), "ordered": {"status": "not-run", "why": "a Maven project"}},
-                                     {**_row(5), "ordered": {"status": "stalled", "seconds": 600}}]}}
+                                     {**_row(5), "ordered": {"status": "stalled", "seconds": 600}},
+                                     {**_row(6), "ordered": {"status": "timed-out", "seconds": 603}},
+                                     {**_row(7), "ordered": {"status": "timed-out", "seconds": 602}}]}}
     figure = ordered_run.figure(files)
-    wanted = {"rows": 8, "not_run": {"not-run (a Maven project)": 1, "stalled": 1},
+    wanted = {"rows": 10, "not_run": {"not-run (a Maven project)": 1, "stalled": 1}, "timed_out": {"moshi": 2},
               "orders": {"fail-fast": 5, "off: no Jupiter": 1}, "timed_rows": 3, "timed_projects": 2,
               "default_seconds_median": 8.0, "ordered_seconds_median": 1.0, "ratio_median": 0.1,
               "sooner": 2, "later": 1, "not_shown": {"okio": [["T1", ["p.A::a"]]]},
-              "shown_only_ordered": {"moshi": [["T2", ["p.B::b"]]]}, "ran_other_tests": {"moshi": ["T3"]}}
+              "shown_only_ordered": {"moshi": [["T2", ["p.B::b"]]]},
+              "failed_only_ordered": {"okio": [["T1", ["p.D::d"]]]}, "ran_other_tests": {"moshi": ["T3"]}}
     if figure != wanted:
         problems += fail(f"the figure is {figure}")
+    # A results file from before the field: the row is timed as ever.
+    older = _row(0, 10.0, 1.0)
+    del older["ordered"]["failed_only_ordered"]
+    found = ordered_run.figure({"okio": {"mutations": [older]}})
+    if (found["timed_rows"], found["failed_only_ordered"], found["timed_out"]) != (1, {}, {}):
+        problems += fail(f"a row without the field gave {found}")
     empty = ordered_run.figure({"okio": {"mutations": [_row(0)]}})
     if empty["rows"] or empty["ratio_median"] is not None:
         problems += fail(f"rows without an ordered run gave {empty}")
@@ -224,31 +249,27 @@ def case_the_ordered_run_starts_from_the_rows_map_and_leaves_the_one_it_found():
             with open(os.path.join(path, "m"), "w", encoding="utf-8") as handle:
                 handle.write(text)
         os.makedirs(scratch)
-        # Gradle's record of the classes that failed last: the row's selecting run started from `kept`.
-        binary, kept = os.path.join(root, "binary"), os.path.join(root, "kept")
-        for path, text in ((binary, "this edit's failures"), (kept, "the build's before the row")):
-            os.makedirs(path)
-            with open(os.path.join(path, "results.bin"), "w", encoding="utf-8") as handle:
-                handle.write(text)
+        # Gradle's record of the classes that failed last, here those this edit broke.
+        binary = os.path.join(root, "a", "build", "test-results", "test", "binary")
         selected = os.path.join(scratch, "selected.log")
         with open(selected + sweep_data.TEST_TIMES_SUFFIX, "w", encoding="utf-8") as handle:
             handle.write(_line("p.A", "a", "FAILURE", 0, 7000))
         seen = {}
 
-        def build(code):
+        def build(code, said=""):
+            os.makedirs(binary, exist_ok=True)
+            with open(os.path.join(binary, "results.bin"), "w", encoding="utf-8") as handle:
+                handle.write("this edit's failures")
+
             def gradle(checkout, project, arguments, log, timeout=None):
                 seen["timeout"] = timeout
                 seen["arguments"] = arguments
-                seen["failed"] = (open(os.path.join(binary, "results.bin"), encoding="utf-8").read()
-                                  if os.path.isdir(binary) else None)
-                os.makedirs(binary, exist_ok=True)
-                with open(os.path.join(binary, "results.bin"), "w", encoding="utf-8") as handle:
-                    handle.write("the ordered run's")
+                seen["handed"] = os.path.exists(binary)
                 seen["map"] = open(os.path.join(live, "m"), encoding="utf-8").read()
                 with open(os.path.join(live, "m"), "w", encoding="utf-8") as handle:
                     handle.write("the ordered run's")
                 with open(log, "w", encoding="utf-8") as handle:
-                    handle.write("[yoriwake] :a:test fail-fast order: x\n")
+                    handle.write("[yoriwake] :a:test fail-fast order: x\n" + said)
                 with open(log + sweep_data.TEST_TIMES_SUFFIX, "w", encoding="utf-8") as handle:
                     handle.write(_line("p.A", "a", "FAILURE", 100, 400))
                 return code, 3.5
@@ -256,12 +277,21 @@ def case_the_ordered_run_starts_from_the_rows_map_and_leaves_the_one_it_found():
 
         saved = run.gradle
         try:
-            for code, results, wanted, before in ((1, ({1}, {1}), "ran", kept), (1, (None, None), "no-tests", None),
-                                                  (run.STALLED, (None, None), "stalled", kept)):
-                run.gradle = build(code)
-                block = run.run_in_order(root, {}, ":a:test", ["-Pmine"], "stem", scratch, live, started,
-                                         SimpleNamespace(scheme=run.PER_METHOD), {("p.A", "a")}, selected,
-                                         lambda since, log: results, 77, binary, before)
+            limit = ("* What went wrong:\nExecution failed for task ':a:test'.\n> Timeout has been exceeded\n\n"
+                     "* Try:\n")
+            failing = "* What went wrong:\nExecution failed for task ':a:test'.\n> There were failing tests.\n\n* Try:\n"
+            for code, results, wanted, said in (
+                    (1, ({1}, {1}), "ran", ""), (1, (None, None), "no-tests", ""),
+                    (run.STALLED, (None, None), "stalled", limit),
+                    # The project's own limit, whether the stopped build left results or none.
+                    (1, (None, None), "timed-out", limit), (1, ({1}, {1}), "timed-out", limit),
+                    # A test's own timeout is a failing test, and another task's limit is not this run's.
+                    (1, ({1}, {1}), "ran", "ATest > a() FAILED\n    test timed out after 5 seconds\n" + failing),
+                    (1, ({1}, {1}), "ran", limit.replace(":a:test", ":b:test"))):
+                run.gradle = build(code, said)
+                block = run.run_in_order(root, {"module": "a"}, ":a:test", ["-Pmine"], "stem", scratch, live, started,
+                                         SimpleNamespace(scheme=run.PER_METHOD), {("p.A", "a")}, set(), selected,
+                                         lambda since, log: results, 77)
                 if block["status"] != wanted or block["seconds"] != 3.5:
                     problems += fail(f"exit {code} with results {results}: {block}")
                 if wanted == "ran" and block["first_failure_seconds"] != {"default": 7.0, "ordered": 0.3}:
@@ -269,10 +299,8 @@ def case_the_ordered_run_starts_from_the_rows_map_and_leaves_the_one_it_found():
                 if seen["map"] != "at the row's start":
                     problems += fail(f"the ordered run selected from the map {seen['map']!r}")
                 left = open(os.path.join(live, "m"), encoding="utf-8").read()
-                if seen["failed"] != ("the build's before the row" if before else None):
-                    problems += fail(f"Gradle was handed {seen['failed']!r} to run first")
-                if open(os.path.join(binary, "results.bin"), encoding="utf-8").read() != "this edit's failures":
-                    problems += fail("the next build would start with what the ordered run failed")
+                if seen["handed"]:
+                    problems += fail("Gradle was handed the edit's own failures to run first")
                 if seen["timeout"] != 77:
                     problems += fail(f"the ordered run may take {seen['timeout']} s, not what is left")
                 if left != "after its runs":
@@ -304,6 +332,7 @@ CASES = (
     case_a_class_s_set_up_is_in_both_times,
     case_a_row_the_run_is_for_says_why_it_was_not_made_and_never_loses_the_row,
     case_the_time_is_from_the_first_test_to_the_first_failure_of_the_edit,
+    case_every_failure_only_the_ordered_run_had_is_named,
     case_a_line_without_both_times_is_no_time,
     case_the_plugin_says_whether_it_ordered_the_task,
     case_the_figure_times_only_what_was_ordered_and_names_what_the_order_changed,

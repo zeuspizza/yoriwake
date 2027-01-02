@@ -179,6 +179,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
             SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold, SettingsCatalog.testWrittenPathsUnread,
             SettingsCatalog.looseSourcesUnread, SettingsCatalog.failFastOrder, SettingsCatalog.maxUncoveredChangedLines, SettingsCatalog.carryCoverage,
+            SettingsCatalog.reportDeselected,
         ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
@@ -463,6 +464,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val carriedDir = CarryWiring.dirOf(project, test.name)
         if (carries) CarryWiring.declare(test, mapDir, carriedDir, asked = runPlan.asked == RunPlan.Kind.SELECT) else CarryWiring.clearAlways(test, carriedDir)
         val forking = project.provider { "forkEvery=${test.forkEvery}" }
+        // A complement run's tests ran elsewhere, and an observing run leaves none out.
+        val reportsDeselected = values[SettingsCatalog.reportDeselected] && selecting && !runPlan.observing
+        if (reportsDeselected) ReportDeselectedWiring.declare(test)
         val afterTest = AfterTest(
             afterTestPending(recordsDir),
             listOfNotNull(
@@ -470,6 +474,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 if (!carriesNow) null else CarryWiring.Step(
                     mapDir, carriedDir, test.temporaryDir, execution, project.provider { unionFilterOf(test).orEmpty() }, forking, classpathFacts(project, test, changedPaths = emptyList()),
                 ),
+                if (reportsDeselected) ReportDeselectedWiring.step(test, mapDir) else null,
             ),
         )
         afterTest.attachTo(test)

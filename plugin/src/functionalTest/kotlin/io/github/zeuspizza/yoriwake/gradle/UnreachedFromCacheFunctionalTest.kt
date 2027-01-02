@@ -52,6 +52,20 @@ class UnreachedFromCacheFunctionalTest : CleanCheckoutSupport() {
         assertEquals(setOf("AlphaTest", "TextTest"), ran(dir), empty.second)
     }
 
+    /** Gradle finds those results up to date by itself, without a look before every build. */
+    @Test
+    fun `a checkout that holds results is as it was, once the task ran over them`(@TempDir root: File) {
+        val dir = File(root, "build")
+        recorded(dir, Shape("plain", "\"src\""))
+        push(dir, unread to other(2))
+        val outcomes = listOf(push(dir, unread to other(3))) + (4..6).map { push(dir, unread to other(it), here = true) } + push(dir, unread to other(6), here = true)
+        assertEquals(
+            listOf(TaskOutcome.FROM_CACHE, TaskOutcome.SUCCESS, TaskOutcome.UP_TO_DATE, TaskOutcome.UP_TO_DATE, TaskOutcome.UP_TO_DATE),
+            outcomes.map { it.first }, outcomes[1].second,
+        )
+        assertContains(outcomes[1].second, "this checkout holds results of an earlier run")
+    }
+
     @Test
     fun `a test that is handed another module's sources, or names them, runs for each change of them`(@TempDir root: File) = assertNoneIsLost(
         root,

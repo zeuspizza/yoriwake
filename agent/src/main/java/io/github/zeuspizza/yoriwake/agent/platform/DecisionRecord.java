@@ -7,6 +7,7 @@ import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.DECISION
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.FORCING_KINDS_NOTE;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JVM_IDENTITY_PROPERTIES;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JVM_NOTE_PREFIX;
+import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LEFT_OUT_NAME_LINE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NOTE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OBSERVATION_LINE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RAN_LINE_PREFIX;
@@ -33,6 +34,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -94,12 +96,20 @@ public final class DecisionRecord {
     // Facts about the whole run, such as why it ran everything, which no per-test row can carry.
     private final List<String> notes = Collections.synchronizedList(new ArrayList<String>());
 
+    // What a report calls each test left out, by id; empty unless the build asked for it.
+    private final Map<String, String[]> leftOutNames = Collections.synchronizedMap(new LinkedHashMap<String, String[]>());
+
     // Where the tests left out are listed for GraalVM's native test image, or null when none is made.
     private volatile NativeTestIds nativeTestIds;
 
     /** Has {@code ids} written with this record, a failure noted in it; null writes none. */
     void writeWith(NativeTestIds ids) {
         nativeTestIds = ids;
+    }
+
+    /** Has the record say what a report calls a test it lists as left out; see {@link LeftOutName}. */
+    public void nameLeftOut(String testId, String[] fields) {
+        leftOutNames.put(testId, fields);
     }
 
     public void add(String testId, Verdict verdict) {
@@ -224,6 +234,13 @@ public final class DecisionRecord {
             String ran = row.verdict.included() ? RanTests.outcome(row.testId) : null;
             if (ran != null) {
                 out.append(RAN_LINE_PREFIX).append(Tsv.join(row.testId, ran)).append('\n');
+            }
+        }
+        for (Row row : snapshot) {
+            String[] names = row.verdict.included() ? null : leftOutNames.get(row.testId);
+            if (names != null) {
+                out.append(LEFT_OUT_NAME_LINE_PREFIX).append(Tsv.join(row.testId)).append('\t')
+                        .append(Tsv.join(names)).append('\n');
             }
         }
         long pid = ProcessHandle.current().pid();

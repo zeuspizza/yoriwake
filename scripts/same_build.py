@@ -564,7 +564,9 @@ class Copy:
         tool = self.setup.distribution(self.tool, self.version)
         if self.tool == "gradle":
             cache = "--configuration-cache" if self.cache == "on" else "--no-configuration-cache"
-            return [os.path.join(tool, "bin", "gradle"), "--console=plain", cache, *arguments]
+            # An edit made just before a build can be one Gradle's file watching did not report yet: the
+            # broken class is then not compiled, and a copy passes where the other fails.
+            return [os.path.join(tool, "bin", "gradle"), "--console=plain", cache, "--no-watch-fs", *arguments]
         settings = os.path.join(self.home, "settings.xml")
         with open(settings, "w", encoding="utf-8") as handle:
             handle.write(self.setup.maven_settings)

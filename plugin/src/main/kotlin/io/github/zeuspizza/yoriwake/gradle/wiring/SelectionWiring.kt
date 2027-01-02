@@ -551,14 +551,13 @@ private fun keyOnWhatRuns(
 
 /**
  * After a run told to run no test, whose test JVMs were to be handed [expected], keeps its result only when
- * each of them shows it ([RefusedStore]). One refused before stays so in this checkout.
+ * each of them shows it ([RefusedStore]).
  */
 private fun keepOnlyWhatWasShown(test: Test, mapDir: File, expected: (Test) -> String?) {
     val store = RefusedStore(File(test.temporaryDir, "yoriwake-attestation"), mapDir)
     test.addTestListener(store)
     test.doFirst(YORIWAKE_ACTION) { each ->
         val task = each as Test
-        store.starting(task)
         if (expected(task) != null) store.expect(task)
     }
     test.doLast(YORIWAKE_ACTION) { each ->
@@ -567,9 +566,8 @@ private fun keepOnlyWhatWasShown(test: Test, mapDir: File, expected: (Test) -> S
         val why = handed?.let(store::whyNot)
         if (why != null) {
             task.logger.info("[yoriwake] ${task.path}: this result stands for no other change, as $why")
-            RefusedStore.refuse(task)
+            store.refuse(task)
         }
-        store.mark(task, refused = why != null || handed == null && store.refusedBefore)
     }
 }
 
@@ -933,6 +931,8 @@ private fun TestTaskWiring.refuseAnUnverifiedMap(
         // A declined run leaves the map exactly as it was: no check, no clear.
         if (refusedAtExecution(test)) return@doFirst
         val (kind, reason) = MapProvenance.verify(mapDir, listed).refusal ?: return@doFirst
+        // First, as a map no recording finished is on no list either.
+        SelectingStep.sayUnfinished(GradleSelectingHost(test, jacoco, mapDir), mapDir)
         // Optimistic mode never writes the map, so it leaves the untrusted one to a safe run to replace.
         val optimistic = test.systemProperties[AgentContract.MODE_PROPERTY]?.toString() == Strictness.OPTIMISTIC.token()
         test.logger.lifecycle(

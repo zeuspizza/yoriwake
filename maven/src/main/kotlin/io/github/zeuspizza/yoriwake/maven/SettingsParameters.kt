@@ -50,6 +50,9 @@ abstract class SettingsParameters : AbstractMojo() {
     private var carryCoverage: PlexusConfiguration? = null
 
     @Parameter
+    private var reportDeselected: PlexusConfiguration? = null
+
+    @Parameter
     private var fullRunBranches: PlexusConfiguration? = null
 
     @Parameter
