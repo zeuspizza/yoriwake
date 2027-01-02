@@ -1,0 +1,341 @@
+package io.github.zeuspizza.yoriwake.gradle
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+
+/**
+ * The git hooks of the samples, in real repositories with a build that only notes what it saw. First of
+ * all a hook may not lose or change an edit that is not committed, however it ends.
+ */
+@DisabledOnOs(OS.WINDOWS, disabledReason = "the stand-in for the build, its signals and its executable bits are a POSIX shell's")
+class CommitHooksTest {
+
+    @TempDir lateinit var dir: File
+
+    private val sources = listOf(File("../samples"), File("samples")).first(File::isDirectory)
+    private val repo by lazy { File(dir, "work").apply { mkdirs() } }
+    private val seen by lazy { File(dir, "seen") }
+
+    private class Ended(val exit: Int, val output: String)
+
+    private fun start(where: File, vararg command: String, env: Map<String, String> = emptyMap()): Process =
+        ProcessBuilder(*command).directory(where).redirectErrorStream(true).redirectOutput(File(dir, "output")).redirectInput(File("/dev/null"))
+            .apply {
+                environment().keys.removeAll { it.startsWith("GIT_") || it.startsWith("YORIWAKE_") }
+                environment() += mapOf("GIT_CONFIG_GLOBAL" to File(dir, "gitconfig").path, "GIT_CONFIG_NOSYSTEM" to "1", "SEEN" to seen.path) + env
+            }.start()
+
+    private fun run(where: File, vararg command: String, env: Map<String, String> = emptyMap()): Ended {
+        val process = start(where, *command, env = env)
+        check(process.waitFor(60, TimeUnit.SECONDS)) { process.destroyForcibly(); "${command.toList()} hangs" }
+        return Ended(process.exitValue(), File(dir, "output").readText())
+    }
+
+    private fun git(vararg arguments: String, env: Map<String, String> = emptyMap(), where: File = repo) = run(where, "git", *arguments, env = env)
+
+    private fun done(vararg arguments: String, where: File = repo): String =
+        git(*arguments, where = where).also { check(it.exit == 0) { "git ${arguments.toList()}: ${it.output}" } }.output.trim()
+
+    private fun write(path: String, text: String) = File(repo, path).apply { parentFile.mkdirs(); writeText(text) }
+
+    /** A repository with the hook [name] and a build that names the one task `:test`, whose run ends as [FAIL] says. */
+    private fun repository(name: String = "pre-commit") {
+        repo.mkdirs()
+        File(dir, "gitconfig").writeText("[user]\nname=t\nemail=t@t\n[commit]\ngpgsign=false\n[init]\ndefaultBranch=main\n[protocol \"file\"]\nallow=always\n")
+        done("init", "-q")
+        write("gradlew", """
+            #!/bin/sh
+            printf '%s\n' "$*" >> "${'$'}SEEN"
+            case "$*" in
+            *yoriwakeRelated*) [ "${'$'}MODE" != broken ] || { echo "does not compile"; exit 1; }
+                printf 'caf\351\n'
+                echo "[yoriwake] :test: 1 of 2 known tests related"
+                case "${'$'}MODE" in
+                nothing) echo "[yoriwake] no test to run" ;;
+                silent) ;;
+                ignoring) echo "[yoriwake] :test: a failing test does not fail this build"; echo "[yoriwake] run: ./gradlew :test" ;;
+                two*) printf '[yoriwake] run: ./gradlew :a:test\r\n[yoriwake] run: ./gradlew :b:test\r\n' ;;
+                *) echo "[yoriwake] run: ./gradlew :test -Pyoriwake.select" ;;
+                esac ;;
+            *) case "${'$'}MODE" in
+                red) exit 1 ;;
+                slow) echo running >> "${'$'}SEEN"; exec sleep 50 ;;
+                killed) kill -9 ${'$'}${'$'} ;;
+                edits) echo more >> f ;;
+                adds) echo more > New.java ;;
+                stages) echo more >> f; git add f ;;
+                commits) echo more >> f; git commit -qam later --no-verify ;;
+                two-red) case "$*" in *:b:*) exit 1 ;; esac ;;
+                esac ;;
+            esac
+        """.trimIndent() + "\n").setExecutable(true)
+        write("f", "a\nb\nc\n")
+        write("gone", "x\n")
+        write("with space/a b", "x\n")
+        write("touched", "x\n")
+        write(".gitignore", "*.ign\n")
+        done("add", "."); done("commit", "-qm", "first")
+        File(repo, ".git/hooks/$name").apply { parentFile.mkdirs(); writeText(File(sources, "demo/hooks/$name").readText()); setExecutable(true) }
+    }
+
+    private fun indexFile() = File(repo, ".git/index").readBytes().toList()
+
+    /**
+     * Every file of [where] with its bytes and its executable bit, and what the index holds. Not the index
+     * file's own bytes, in which `git commit` notes what it looked up before it starts a hook.
+     */
+    private fun state(where: File = repo, index: Boolean = true): Map<String, String> =
+        where.walkTopDown().onEnter { it.name != ".git" }.filter(File::isFile).associate {
+            it.relativeTo(where).path to "${it.canExecute()} ${it.readBytes().toList()}"
+        } + if (index) mapOf("the index" to done("ls-files", "-s", where = where), "the refs" to done("for-each-ref", where = where)) else emptyMap()
+
+    private fun builds() = if (seen.isFile) seen.readLines().filter { it != "running" } else emptyList()
+
+    private val running = mapOf("YORIWAKE_HOOK" to "run")
+
+    /** Every kind of change that can lie beside a commit. */
+    private fun dirty() {
+        File(dir, "library").mkdirs()
+        done("init", "-q", where = File(dir, "library"))
+        File(dir, "library/inner").writeText("1\n")
+        done("add", ".", where = File(dir, "library")); done("commit", "-qm", "library", where = File(dir, "library"))
+        done("submodule", "--quiet", "add", "../library", "sub")
+        write("moved", "moved\n"); write("removed", "x\n"); write("tool", "x\n"); write("crlf", "a\r\nb\r\n")
+        done("add", "."); done("commit", "-qm", "more", "--no-verify")
+        write("f", "a\nSTAGED\nc\n"); done("add", "f"); write("f", "a\nEDITED\nc\n")
+        write("untracked", "u\n"); write("ignored.ign", "i\n"); write("with space/a b", "edited\n")
+        done("rm", "-q", "removed"); File(repo, "gone").delete()
+        done("mv", "moved", "moved here")
+        write("crlf", "a\r\nb\r\nc\r\n"); File(repo, "tool").setExecutable(true)
+        File(repo, "sub/inner").writeText("2\n")
+        // The same bytes at another time: git would note that in the index.
+        File(repo, "touched").setLastModified(1_000_000_000_000)
+    }
+
+    @Test
+    fun `beside other edits the run form stops before it builds, and every file and the index stay`() {
+        repository(); dirty()
+        val before = state()
+
+        val ended = git("commit", "-qm", "partly", env = running)
+
+        assertEquals(1, ended.exit, ended.output)
+        assertEquals(before, state())
+        assertEquals(emptyList(), builds())
+        for (name in listOf("f", "gone", "\"with space/a b\"", "crlf", "tool", "sub", "untracked")) assertContains(ended.output, "\n    $name\n")
+        for (name in listOf("ignored.ign", "touched")) assertFalse(name in ended.output, ended.output)
+    }
+
+    /** Started by the test, as git's own work on the index would hide the hook's. */
+    @Test
+    fun `the hook writes not one byte of the index, in either form`() {
+        repository(); dirty()
+        val files = state()
+        val index = indexFile()
+        for (env in listOf(emptyMap(), running)) {
+            val ended = run(repo, "sh", ".git/hooks/pre-commit", env = env)
+            assertEquals(env.size, ended.exit, ended.output)
+            assertEquals(index, indexFile())
+            assertEquals(files, state())
+        }
+    }
+
+    @Test
+    fun `the list form says that it counts the other edits, and the commit is made as it was staged`() {
+        repository(); dirty()
+        val before = state(index = false)
+
+        val ended = git("commit", "-qm", "partly")
+
+        assertEquals(0, ended.exit, ended.output)
+        assertContains(ended.output, "the list below counts them too")
+        assertContains(ended.output, "[yoriwake] :test: 1 of 2 known tests related")
+        assertEquals(before, state(index = false))
+        assertEquals("a\nSTAGED\nc", done("show", "HEAD:f"))
+        assertEquals(1, builds().size)
+    }
+
+    @Test
+    fun `the run form runs the command the list names, and a red or ended build refuses the commit`() {
+        repository()
+        write("f", "changed\n"); done("add", "f")
+        val before = state()
+        for (mode in listOf("red", "broken", "killed")) {
+            val ended = git("commit", "-qm", "c", env = running + ("MODE" to mode))
+            assertEquals(1, ended.exit, "$mode: ${ended.output}")
+            assertEquals(before, state(), mode)
+        }
+        assertContains(git("commit", "-qm", "c", env = running + ("MODE" to "broken")).output, "does not compile")
+        seen.delete()
+
+        assertEquals(0, git("commit", "-qm", "c", env = running).exit)
+        assertEquals(listOf("-q --console=plain yoriwakeRelated", ":test -Pyoriwake.select"), builds())
+    }
+
+    /** What the tests saw is then not what git is about to take. */
+    @Test
+    fun `a file edited, added or staged while the tests run refuses the commit`() {
+        for (mode in listOf("edits", "adds", "stages")) {
+            repo.deleteRecursively(); repository()
+            write("f", "changed\n"); done("add", "f")
+            val ended = git("commit", "-qm", "c", env = running + ("MODE" to mode))
+            assertEquals(1, ended.exit, "$mode: ${ended.output}")
+            assertContains(ended.output, "changed while the tests ran")
+        }
+    }
+
+    @Test
+    fun `every command the build names is run, and one that fails refuses the commit`() {
+        repository()
+        write("f", "changed\n"); done("add", "f")
+        assertEquals(1, git("commit", "-qm", "c", env = running + ("MODE" to "two-red")).exit)
+        seen.delete()
+        assertEquals(0, git("commit", "-qm", "c", env = running + ("MODE" to "two")).exit)
+        assertEquals(listOf(":a:test", ":b:test"), builds().drop(1))
+    }
+
+    @Test
+    fun `where nothing would say that a test failed, the run form refuses`() {
+        repository()
+        write("f", "changed\n"); done("add", "f")
+        for ((env, why) in mapOf(
+            running + ("MODE" to "silent") to "the build gave no answer", running + ("MODE" to "ignoring") to "would not say that one failed",
+            mapOf("YORIWAKE_HOOK" to "1") to "YORIWAKE_HOOK is run or not set", mapOf("MODE" to "broken") to "the build failed",
+        )) {
+            val ended = git("commit", "-qm", "c", env = env)
+            assertEquals(1, ended.exit, ended.output)
+            assertContains(ended.output, why)
+        }
+        assertTrue(builds().all { "yoriwakeRelated" in it }, "${builds()}")
+    }
+
+    @Test
+    fun `a file git is told not to look at, or a submodule that is not there, is not passed over`() {
+        repository(); dirty()
+        done("add", "."); done("commit", "-qm", "all", "--no-verify")
+        done("submodule", "--quiet", "deinit", "-f", "sub")
+        done("update-index", "--assume-unchanged", "f"); done("update-index", "--skip-worktree", "crlf")
+        write("gone", "staged\n"); done("add", "gone")
+        val ended = git("commit", "-qm", "c", env = running)
+        assertEquals(1, ended.exit, ended.output)
+        for (name in listOf("f", "crlf", "sub")) assertContains(ended.output, "\n    $name\n")
+    }
+
+    @Test
+    fun `a list that reaches no test runs none`() {
+        repository()
+        write("f", "changed\n"); done("add", "f")
+        val none = git("commit", "-qm", "c", env = running + ("MODE" to "nothing"))
+        assertEquals(0, none.exit, none.output)
+        assertContains(none.output, "no test to run")
+        assertEquals(1, builds().size)
+    }
+
+    /** Nothing was put aside, so there is nothing to bring back, not even after a signal no script can catch. */
+    @ParameterizedTest
+    @ValueSource(strings = ["INT", "TERM", "KILL"])
+    fun `a hook that is ended leaves everything as it was, and the next commit goes through`(signal: String) {
+        repository()
+        write("f", "changed\n"); done("add", "f"); write("ignored.ign", "i\n")
+        val before = state()
+        val index = indexFile()
+        // As git starts it; git itself is left out, as its own lock outlives a KILL.
+        val hook = start(repo, "sh", ".git/hooks/pre-commit", env = running + ("MODE" to "slow"))
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!(seen.isFile && "running" in seen.readText())) { check(hook.isAlive && System.nanoTime() < until); Thread.sleep(20) }
+
+        val all = listOf(hook.toHandle()) + hook.descendants().toList()
+        // The terminal's Ctrl-C reaches the build too, KILL the hook alone.
+        val ended = if (signal == "KILL") all.take(1) else all
+        ended.reversed().forEach { run(dir, "kill", "-$signal", "${it.pid()}") }
+        if (signal == "INT") all.forEach { if (it.isAlive) run(dir, "kill", "-TERM", "${it.pid()}") }
+
+        assertTrue(hook.waitFor(30, TimeUnit.SECONDS) && hook.exitValue() != 0)
+        all.forEach { it.destroyForcibly() }
+        assertEquals(index, indexFile())
+        assertEquals(before, state())
+        assertEquals(0, git("commit", "-qm", "c", env = running).exit)
+    }
+
+    @Test
+    fun `a commit of all, of one path, amended, and the first of a repository are taken as git makes them`() {
+        repository()
+        write("f", "1\n")
+        assertEquals(0, git("commit", "-qam", "all", env = running).exit)
+        write("f", "2\n"); write("gone", "staged\n"); done("add", "gone")
+        val one = git("commit", "-qm", "one", "f", env = running)
+        assertEquals(1, one.exit, one.output)
+        assertContains(one.output, "\n    gone\n")
+        done("add", ".")
+        assertEquals(0, git("commit", "-q", "--amend", "-m", "amended", env = running).exit)
+
+        done("checkout", "-q", "--orphan", "fresh")
+        assertEquals(0, git("commit", "-qm", "first of all", env = running).exit)
+        done("checkout", "-q", "--orphan", "empty"); done("rm", "-rqf", "--cached", ".")
+        val untracked = state()
+        val empty = git("commit", "--allow-empty", "-qm", "empty", env = running)
+        assertEquals(1, empty.exit, empty.output)
+        assertEquals(untracked, state())
+    }
+
+    @Test
+    fun `a merge, a cherry-pick and a rebase under way are concluded, or left as they are`() {
+        for (way in listOf("merge", "cherry-pick", "rebase")) {
+            repo.deleteRecursively(); repository()
+            done("checkout", "-qb", "side"); write("f", "side\n"); done("commit", "-qam", "side", "--no-verify")
+            done("checkout", "-q", "main"); write("f", "main\n"); done("commit", "-qam", "main", "--no-verify")
+            assertTrue(git(way, "side").exit != 0, way)
+            write("f", "both\n"); done("add", "f"); write("untracked", "u\n")
+            val before = state()
+
+            assertEquals(1, git("commit", "-qm", "both", env = running).exit, way)
+            assertEquals(before, state(), way)
+            File(repo, "untracked").delete()
+            val ended = git("commit", "-qm", "both", env = running)
+            assertEquals(0, ended.exit, "$way: ${ended.output}")
+            assertEquals("both", done("show", "HEAD:f"), way)
+        }
+    }
+
+    @Test
+    fun `a linked worktree is judged by its own files, and a second commit meanwhile changes nothing`() {
+        repository()
+        val linked = File(dir, "linked")
+        done("worktree", "add", "-q", linked.path)
+        write("untracked", "in the first one only\n"); write("f", "first\n"); done("add", "f")
+        File(linked, "f").writeText("linked\n"); done("add", "f", where = linked)
+        val first = state()
+
+        val slow = start(linked, "git", "commit", "-qm", "linked", env = running + ("MODE" to "slow"))
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!(seen.isFile && "running" in seen.readText())) { check(slow.isAlive && System.nanoTime() < until); Thread.sleep(20) }
+        val both = state(linked)
+        val second = ProcessBuilder("git", "commit", "-qm", "second").directory(linked).redirectErrorStream(true)
+            .apply { environment() += mapOf("GIT_CONFIG_GLOBAL" to File(dir, "gitconfig").path, "SEEN" to File(dir, "other").path, "YORIWAKE_HOOK" to "list") }.start()
+        second.inputStream.readBytes(); second.waitFor()
+        assertEquals(both.filterKeys { !it.startsWith("the ") }, state(linked).filterKeys { !it.startsWith("the ") })
+        (slow.descendants().toList() + slow.toHandle()).forEach { it.destroyForcibly() }
+
+        assertEquals(first.filterKeys { it != "the refs" }, state().filterKeys { it != "the refs" })
+    }
+
+    @Test
+    fun `the Maven hooks differ from Gradle's in the commands alone`() {
+        for (name in listOf("pre-commit")) {
+            val gradle = File(sources, "demo/hooks/$name").readLines()
+            val maven = File(sources, "demo-maven/hooks/$name").readLines()
+            val own = { line: String -> line.startsWith("list='") || line.startsWith("base_flag=") }
+            assertEquals(gradle.filterNot(own), maven.filterNot(own), name)
+        }
+    }
+}

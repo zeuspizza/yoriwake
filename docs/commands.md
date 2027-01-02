@@ -83,6 +83,15 @@ It reads the maps, runs no test, and writes `changed-coverage.md` and `.json` un
 [fail a build](reference.md#failing-a-build) when asked.
 [Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes).
 
+## Before a commit
+
+- **Answers:** which tests the change since `HEAD` reaches, and the command that runs them.
+- **Use it:** by hand, or from the git hook it comes with.
+- **Gradle:** `./gradlew -q yoriwakeRelated`. **Maven:** `mvn package -DskipTests yoriwake:related`.
+
+It runs no test, and writes a file only when asked for one.
+[Before a commit](reference.md#before-a-commit).
+
 ## Start a new git worktree from another one's map
 
 - **Does:** copies the map another worktree of the clone recorded, so that a new worktree's first
@@ -424,7 +433,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)), with `--html` also
-as [a page](reference.md#the-answer-as-a-page); on the root project,
+as [a page](reference.md#the-answer-as-a-page), and `yoriwakeRelated`, which lists that answer for
+[a commit](reference.md#before-a-commit); on the root project,
 `yoriwakeMcpSetup` and `yoriwakeChangedCoverage` (see
 [Changed code no recorded test executes](reference.md#changed-code-no-recorded-test-executes)); through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
 and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery

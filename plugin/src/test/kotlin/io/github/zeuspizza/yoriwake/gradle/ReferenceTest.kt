@@ -235,6 +235,9 @@ class ReferenceTest {
     private val foreignNames = mapOf(
         "java-library" to "Gradle's own plugin, which applies java",
         "native-maven-plugin" to "GraalVM's Maven plugin, whose test goal builds an image from the tests that ran",
+        "pre-commit" to "git's hook, and the tool of that name",
+        "assume-unchanged" to "git's mark on a file it is not to look at",
+        "skip-worktree" to "git's mark on a file a sparse checkout leaves out",
         "gradle-git-properties" to "a third-party plugin that writes git.properties onto the classpath",
     )
 
@@ -280,9 +283,9 @@ class ReferenceTest {
 
     private val tasksTable: List<String> = table(reference, "| Task | Meaning |").map { it[0] }
 
-    /** The kinds the plugin registers once per project, as `yoriwakeQuery`, by their `NAME`. */
+    /** The kinds the plugin registers once per project, as `yoriwakeQuery`, by their `NAME` or `RELATED`. */
     private val perProject: Set<String> =
-        Regex("""const val NAME = "yoriwake([A-Z][a-z]+)""").findAll(pluginSources.values.joinToString("\n"))
+        Regex("""const val (?:NAME|RELATED) = "yoriwake([A-Z][a-z]+)""").findAll(pluginSources.values.joinToString("\n"))
             .map { it.groupValues[1] }.toSet()
 
     @Test
@@ -387,5 +390,11 @@ class ReferenceTest {
     fun `the upgrading section covers the move to 0_6_0`() {
         val section = reference.substringAfter("## Upgrading and your map").substringBefore("\n## ")
         assertTrue("### From 0.5.0 to 0.6.0" in section, "no upgrade note from 0.5.0 to 0.6.0")
+    }
+
+    @Test
+    fun `the reference shows the hooks as they are, and its recipes gate them on no file`() {
+        for (name in listOf("pre-commit")) assertTrue("```sh\n${File(root, "samples/demo/hooks/$name").readText()}```\n" in referenceOnly, "reference.md shows another $name hook than samples/demo/hooks/$name")
+        assertTrue("pass_filenames: false\n        always_run: true\n" in referenceOnly && "{ '*': () =>" in referenceOnly, "a recipe no longer runs for every commit")
     }
 }

@@ -95,6 +95,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.SettingsTable
+import io.github.zeuspizza.yoriwake.gradle.report.RelatedRender
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ChangedCoverageTask
@@ -218,6 +219,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
         val wiredTasks = mutableMapOf<String, Boolean>()
         val query = QueryTask.register(project, names) { wiredTasks[it] == true }
+        val relatedBase = settings.base ?: RelatedRender.BASE
+        val related = QueryTask.register(project, names, relatedBase) { wiredTasks[it] == true }
         ChangedCoverageTask.register(project)
         UnwatchedTests.tell(project, names)
         FetchMapTask.registerAll(project, names) { wiredTasks[it] == true }
@@ -252,7 +255,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // A nested build (an included build, buildSrc) is not judged by the trial, so its tests are not wired.
             if (settings.trial && project.gradle.parent == null) TrialWiring.wire(project, name, settings)
             if (wired) {
-                ExplainTask.register(project, name, settings, values, environment, declarations, query) { t ->
+                ExplainTask.register(project, name, settings, values, environment, declarations, query, related, relatedBase) { t ->
                     configured.getValue(t.name).let { Triple(it.mapDir, it.outcome, it.fromBuildScript) }
                 }
                 FetchMapTask.register(project, name, values, environment) { t ->
